@@ -741,14 +741,22 @@ class TestPoll:
         assert handler._connected is True
 
     def test_poll_interface_disconnected(self, handler):
-        """Polling detects disconnected interface."""
+        """Polling detects a disconnected interface once it has read
+        not-connected for LINK_DOWN_GRACE_S straight (2026-11-28: a single
+        read is a possible reboot blip, see TestPollLibraryEvent)."""
+        from gateway.meshtastic_handler import LINK_DOWN_GRACE_S
         mock_iface = MagicMock()
         mock_iface.isConnected = False
         handler._interface = mock_iface
         handler._connected = True
 
         with patch.object(handler, '_handle_connection_lost'):
-            handler._poll()
+            with patch("gateway.meshtastic_handler.time.monotonic", return_value=10.0):
+                handler._poll()
+            handler._handle_connection_lost.assert_not_called()
+            with patch("gateway.meshtastic_handler.time.monotonic",
+                       return_value=10.0 + LINK_DOWN_GRACE_S):
+                handler._poll()
             handler._handle_connection_lost.assert_called_once()
 
     def test_poll_broken_pipe(self, handler):
@@ -1478,3 +1486,77 @@ class TestBroadcastWireFact:
                 {"payload": b"hello all"}, "!a1b2c3d4")
         reg.register_content_id.assert_called_once()
         reg.register_handoff.assert_called_once()
+
+
+class TestPollLibraryEvent:
+    """The meshtastic library's ``isConnected`` is a threading.Event:
+    ``not Event`` is always False, so ``_poll`` never noticed a link the
+    library gave up (found by Fable BIC-2 slice 2 r4, 2026-11-28). Down =
+    the Event CLEAR for ``LINK_DOWN_GRACE_S`` straight (the library also
+    clears it briefly on FromRadio.rebooted and sets it again after its own
+    re-config -- that must not cost a reconnect)."""
+
+    def _iface(self, live):
+        iface = MagicMock()
+        iface.isConnected = threading.Event()
+        if live:
+            iface.isConnected.set()
+        iface.nodes = {}
+        return iface
+
+    def _poll_at(self, handler, mono):
+        with patch("gateway.meshtastic_handler.time.monotonic", return_value=mono):
+            handler._poll()
+
+    def test_a_set_event_is_connected(self, handler):
+        handler._interface = self._iface(live=True)
+        with patch.object(handler, "_handle_connection_lost") as lost:
+            for m in (0.0, 100.0, 1000.0):
+                self._poll_at(handler, m)
+        lost.assert_not_called()
+
+    def test_a_cleared_event_held_past_the_grace_is_lost(self, handler):
+        from gateway.meshtastic_handler import LINK_DOWN_GRACE_S
+        handler._interface = self._iface(live=False)
+        with patch.object(handler, "_handle_connection_lost") as lost:
+            self._poll_at(handler, 1000.0)
+            self._poll_at(handler, 1000.0 + LINK_DOWN_GRACE_S - 1)
+            lost.assert_not_called()                     # inside the grace
+            self._poll_at(handler, 1000.0 + LINK_DOWN_GRACE_S)
+            lost.assert_called_once()
+
+    def test_a_reboot_blip_never_reconnects(self, handler):
+        from gateway.meshtastic_handler import LINK_DOWN_GRACE_S
+        iface = self._iface(live=False)
+        handler._interface = iface
+        with patch.object(handler, "_handle_connection_lost") as lost:
+            self._poll_at(handler, 1000.0)               # cleared (reboot)
+            iface.isConnected.set()                      # library re-configured
+            self._poll_at(handler, 1005.0)
+            iface.isConnected.clear()                    # a later, separate blip
+            self._poll_at(handler, 1006.0)
+            self._poll_at(handler, 1006.0 + LINK_DOWN_GRACE_S - 1)
+        lost.assert_not_called()                         # the clock restarted
+
+    def test_the_down_run_is_said_once(self, handler, caplog):
+        from gateway.meshtastic_handler import LINK_DOWN_GRACE_S
+        handler._interface = self._iface(live=False)
+        with patch.object(handler, "_handle_connection_lost"), caplog.at_level("INFO"):
+            for k in range(5):
+                self._poll_at(handler, 1000.0 + k)
+            self._poll_at(handler, 1000.0 + LINK_DOWN_GRACE_S)
+        msgs = [r.getMessage() for r in caplog.records]
+        assert sum("reads not connected" in m for m in msgs) == 1
+        assert sum("connection lost" in m.lower() for m in msgs) == 1
+
+    def test_a_real_library_interface_if_installed(self, handler):
+        tcp = pytest.importorskip("meshtastic.tcp_interface")
+        from gateway.meshtastic_handler import LINK_DOWN_GRACE_S
+        iface = tcp.TCPInterface.__new__(tcp.TCPInterface)
+        iface.isConnected = threading.Event()            # cleared: reader thread gone
+        iface.nodes = {}
+        handler._interface = iface
+        with patch.object(handler, "_handle_connection_lost") as lost:
+            self._poll_at(handler, 1.0)
+            self._poll_at(handler, 1.0 + LINK_DOWN_GRACE_S)
+        lost.assert_called_once()

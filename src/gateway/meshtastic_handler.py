@@ -50,6 +50,12 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+#: How long the library's ``isConnected`` must read clear before ``_poll``
+#: treats the link as lost and reconnects. ASSERTED: longer than the
+#: library's own reboot re-config blip, short beside a dead link that was
+#: never noticed at all before 2026-11-28 (measure the blip later).
+LINK_DOWN_GRACE_S = 30.0
+
 
 # pubsub is an external dependency (pypubsub) - keep safe_import
 pub, _HAS_PUBSUB = safe_import('pubsub', 'pub')
@@ -883,12 +889,11 @@ class MeshtasticHandler(BaseMessageHandler):
         """Poll Meshtastic for health check and updates."""
         if self._interface:
             try:
-                # Check if interface is still connected
-                if hasattr(self._interface, 'isConnected'):
-                    if not self._interface.isConnected:
-                        logger.warning("Meshtastic connection lost (isConnected=False)")
-                        self._handle_connection_lost()
-                        return
+                # Check if interface is still connected (the library's
+                # isConnected is an Event -- read it, never its truthiness)
+                if self._link_lost_by_library():
+                    self._handle_connection_lost()
+                    return
                 # Also check if we can access basic properties (catches broken pipes)
                 if hasattr(self._interface, 'nodes'):
                     _ = len(self._interface.nodes)
@@ -898,6 +903,45 @@ class MeshtasticHandler(BaseMessageHandler):
                 return
             except Exception as e:
                 logger.debug(f"Meshtastic health check error: {e}")
+
+    def _link_reads_down(self) -> Optional[bool]:
+        """True/False from the interface's own ``isConnected``; None when it
+        carries none. The meshtastic library's is a ``threading.Event``
+        (``not Event`` is always False -- the old test never saw a dead link,
+        Fable BIC-2 slice 2 r4, 2026-11-28); a plain bool (non-library /
+        tests) is read as itself."""
+        flag = getattr(self._interface, 'isConnected', None)
+        if isinstance(flag, threading.Event):
+            return not flag.is_set()
+        if isinstance(flag, bool):
+            return not flag
+        return None
+
+    def _link_lost_by_library(self) -> bool:
+        """Down only after the flag reads not-connected for LINK_DOWN_GRACE_S
+        straight (monotonic). The library also clears it on FromRadio.rebooted
+        and sets it again after re-configuring the SAME object; that blip must
+        not cost a reconnect. The run is said once at its start and once at
+        the decision."""
+        down = self._link_reads_down()
+        m = time.monotonic()
+        if not down:
+            if getattr(self, "_link_down_since", None) is not None:
+                logger.info("Meshtastic link reads connected again after %.0f s",
+                            max(0.0, m - self._link_down_since))
+            self._link_down_since = None
+            return False
+        since = getattr(self, "_link_down_since", None)
+        if since is None or m < since:
+            self._link_down_since = m
+            logger.info("Meshtastic link reads not connected (isConnected clear) -- "
+                        "treated as lost after %.0f s unless it recovers", LINK_DOWN_GRACE_S)
+            return LINK_DOWN_GRACE_S <= 0
+        if m - since >= LINK_DOWN_GRACE_S:
+            logger.warning("Meshtastic connection lost (isConnected clear for %.0f s)", m - since)
+            self._link_down_since = None
+            return True
+        return False
 
     def _handle_connection_lost(self) -> None:
         """Handle lost meshtastic connection - cleanup and prepare for reconnect."""
