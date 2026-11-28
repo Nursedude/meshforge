@@ -11,6 +11,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 > authoritative changelog; keep both in sync (guarded by
 > `scripts/version_consistency_check.py`).
 
+## No release — 2026-11
+
+There is no November release. A release tags code that ran on the fleet for
+a week with nothing in it needing a fix (`docs/compatibility.md`). In
+November, every commit old enough to tag had a fix for a defect it already
+carried land inside its week:
+
+- 11-25: a fresh install left `~/.config` owned by root, so the new user got
+  "Permission denied" (found by the stranger install drill, fixed `86c7f05d`).
+- 11-28: the gateway never noticed when the Meshtastic library dropped its
+  link (the check had been wrong since February; fixed `ba6caed2`).
+
+Both fixes run on the fleet now. Next try: December.
+
 ## [0.7.0-beta] - 2026-10-15
 
 ### Added
