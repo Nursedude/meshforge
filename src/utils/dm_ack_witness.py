@@ -85,13 +85,16 @@ class _Chan:
     """Everything the witness knows about ONE channel name -- one record,
     so its proofs and its failures can never be evicted apart (r2 #1)."""
     __slots__ = ("seen", "decrypted", "opened", "failed", "tested_at",
-                 "bcast_opens", "history_lost_until")
+                 "bcast_opens", "history_lost_until", "unjudged")
 
     def __init__(self, t: float, history_lost_until: Optional[float]) -> None:
         self.seen = t
         self.decrypted: Optional[float] = None   # a directed packet opened
         self.opened: Optional[float] = None      # any open that counts
         self.failed: Optional[float] = None      # the key TRIED and failed
+        #: r4 #1: opened, but not judgeable (unknown portnum, no table, pid 0)
+        #: -- never a proof, and never lets a failure read "key not held"
+        self.unjudged: Optional[float] = None
         self.tested_at: Optional[float] = None   # broadcast sampling clock
         #: packet id -> time of broadcasts opened with a known portnum
         self.bcast_opens: "OrderedDict[int, float]" = OrderedDict()
@@ -101,7 +104,8 @@ COUNTERS = ("envelopes", "broadcast", "pki_skipped", "unparseable",
             "decrypt_failed", "decrypted", "routing", "routing_unparseable",
             "other_gateway_copy", "tx_from_conflict", "reply_evicted", "decode_error",
             "broadcast_opened", "broadcast_unopened", "broadcast_sampled_out",
-            "key_untried", "portnum_check_error", "channel_evicted")
+            "key_untried", "portnum_check_error", "channel_evicted",
+            "opened_unjudged")
 
 
 class AckWitness:
@@ -247,9 +251,15 @@ class AckWitness:
             self._counts["decrypted"] += 1
             if known is None:
                 self._counts["portnum_check_error"] += 1
-            elif channel and known:
-                c = self._chan(channel, m)
-                c.decrypted = c.opened = m
+            if known:
+                if channel:
+                    c = self._chan(channel, m)
+                    c.decrypted = c.opened = m
+            else:
+                # r4 #1: opened but unjudged -- not a proof, not nothing
+                self._counts["opened_unjudged"] += 1
+                if channel:
+                    self._chan(channel, m).unjudged = m
         if not dp.is_routing or not dp.request_id:
             return
         err = dp.routing_error_name()
@@ -313,10 +323,12 @@ class AckWitness:
             self._counts["broadcast_opened"] += 1
             if known is None:
                 self._counts["portnum_check_error"] += 1
-                return                       # cannot judge it: proves nothing, said
-            if not known or not pid:
-                return                       # opened, but proves nothing
             c = self._chan(channel, t)
+            if not known or not pid:
+                # r4 #2: opened, but proves nothing -- unjudged, counted
+                self._counts["opened_unjudged"] += 1
+                c.unjudged = t
+                return
             c.opened = t
             c.bcast_opens.pop(pid, None)
             c.bcast_opens[pid] = t
@@ -393,6 +405,7 @@ class AckWitness:
                                     for n, c in self._chans.items() if c.bcast_opens},
                     "failed": _field(self._chans, "failed", wall),
                     "opened": _field(self._chans, "opened", wall),
+                    "unjudged": _field(self._chans, "unjudged", wall),
                     "history_lost": {n: wall(c.history_lost_until)
                                      for n, c in self._chans.items()
                                      if c.history_lost_until is not None},

@@ -564,8 +564,10 @@ def _key_states(snap: Dict[str, Any], now: float) -> Tuple[List[str], List[str],
     # r2 #1: a record born just after an eviction may have lost its proof
     lost = {c for c, until in (snap.get("history_lost") or {}).items()
             if until is None or now <= until}
+    # r4 #1: an open this box could not judge is still an open
     tried_failed = (set(_recent(snap.get("failed") or {}, now))
-                    - set(_recent(snap.get("opened") or {}, now)) - lost)
+                    - set(_recent(snap.get("opened") or {}, now))
+                    - set(_recent(snap.get("unjudged") or {}, now)) - lost)
     rest = [c for c in _recent(snap.get("channels") or {}, now)
             if c not in visible and c != PKI_TOPIC]
     return (visible, [c for c in rest if c in tried_failed],
@@ -588,12 +590,15 @@ def _untested_groups(snap: Dict[str, Any], now: float, untested: List[str],
             if until is None or now <= until}
     opened = set(_recent(snap.get("opened") or {}, now))
     failed = set(_recent(snap.get("failed") or {}, now))
+    unjudged = set(_recent(snap.get("unjudged") or {}, now))
     n_ev = (snap.get("counts") or {}).get("channel_evicted") or 0
     plain = "cause unknown, see above" if fault_said else _untested_why(snap)
     order = [(f"evidence for this name may have been dropped — {n_ev} channel "
               "record(s) evicted for room", lambda c: c in lost),
              ("the key opened some traffic here and not other — two keys under "
               "one name?", lambda c: c in opened and c in failed),
+             ("the key opened traffic here this box cannot judge — an unknown "
+              "app, or no packet id", lambda c: c in unjudged),
              (plain, lambda c: True)]
     groups: List[Tuple[str, List[str]]] = []
     left = list(untested)

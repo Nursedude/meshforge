@@ -570,3 +570,185 @@ class TestR2DecoderReasons:
         from utils.meshtastic_se_crypto import decode_service_envelope_why
         env = _env(frm=P5, to=ME, pid=0x7400, portnum=1, pki=True, channel="PKI")
         assert decode_service_envelope_why(env)[1] == "pki"
+
+
+# --- review r4 (Fable by running, b6670bc6) folds, red first ----------------
+
+U_PN = 300          # a private-app portnum outside the pinned table
+
+
+class _Clock:
+    """Production shape: wall and monotonic patched APART, AckWitness() with
+    no flag, snapshot(now=wall) like inbox_api's caller (r4 #3)."""
+    def __init__(self):
+        self.wall, self.mono = T0, 5000.0
+
+    def adv(self, s):
+        self.wall += s
+        self.mono += s
+
+    def __enter__(self):
+        from unittest.mock import patch
+        self._p = [patch.object(dm_ack_witness.time, "time", lambda: self.wall),
+                   patch.object(dm_ack_witness.time, "monotonic", lambda: self.mono)]
+        for p in self._p:
+            p.start()
+        w = AckWitness()
+        w.started()
+        return self, w
+
+    def __exit__(self, *a):
+        for p in self._p:
+            p.stop()
+
+    def line(self, w):
+        return inbox_api._witness_line(w.snapshot(now=self.wall), self.wall, 0)
+
+
+def _dpn(pid, channel, portnum, key_b64=None):
+    kw = {} if key_b64 is None else {"key_b64": key_b64}
+    return _env(frm=P5, to=ME, pid=pid, portnum=portnum, channel=channel,
+                gateway="!b03da894", **kw)
+
+
+class TestR4UnjudgedOpen:
+    """r4 #1 (important, CONFIRMED) + #2: an open this box cannot JUDGE is
+    still an open -- beside a failure it is untested, never "key not held"."""
+
+    def test_the_test_portnum_is_outside_the_table(self):
+        assert dm_ack_witness._known_portnum(U_PN) is False
+
+    def test_unknown_portnum_open_then_failure_is_not_key_not_held(self):
+        w = _live()
+        w.observe("t", _dpn(0xA001, "U", U_PN), now=T0)
+        w.observe("t", _directed(0xA002, "U", CUSTOM), now=T0 + 1)
+        out = _wline(w, T0 + 2)
+        assert out["unreadable"] == [] and out["untested"] == ["U"]
+        assert "cannot judge" in out["line"]
+
+    def test_failure_then_unknown_portnum_open_is_not_key_not_held(self):
+        w = _live()
+        w.observe("t", _directed(0xA011, "U", CUSTOM), now=T0)
+        w.observe("t", _dpn(0xA012, "U", U_PN), now=T0 + 1)
+        assert _wline(w, T0 + 2)["unreadable"] == []
+
+    def test_many_unjudged_opens_never_make_visible(self):
+        w = _live()
+        for i in range(20):
+            w.observe("t", _dpn(0xA100 + i, "U", U_PN), now=T0 + i)
+        out = _wline(w, T0 + 30)
+        assert out["channels"] == [] and out["untested"] == ["U"]
+        assert w.snapshot(now=T0 + 30)["counts"]["opened_unjudged"] == 20
+
+    def test_broadcast_unknown_portnum_beside_a_failure(self):
+        w = _live()
+        w.observe("t", _bcast(0xA201, "B", portnum=U_PN), now=T0)
+        w.observe("t", _bcast(0xA202, "B", key_b64=CUSTOM), now=T0 + K)
+        assert _wline(w, T0 + 2 * K)["unreadable"] == []
+
+    def test_broadcast_zero_pid_beside_a_failure(self):
+        w = _live()
+        w.observe("t", _bcast(0, "Z"), now=T0)
+        w.observe("t", _bcast(0xA302, "Z", key_b64=CUSTOM), now=T0 + K)
+        out = _wline(w, T0 + 2 * K)
+        assert out["unreadable"] == [] and out["channels"] == []
+
+    def test_table_unavailable_open_beside_a_failure(self, monkeypatch):
+        monkeypatch.setattr(dm_ack_witness, "_KNOWN_PORTNUMS", None)
+        w = _live()
+        w.observe("t", _directed(0xA401, "T"), now=T0)
+        w.observe("t", _directed(0xA402, "T", CUSTOM), now=T0 + 1)
+        s = w.snapshot(now=T0 + 2)
+        assert s["counts"]["portnum_check_error"] == 1
+        assert _wline(w, T0 + 2)["unreadable"] == []
+
+    def test_an_unjudged_open_expires_with_the_window(self):
+        w = _live()
+        win = inbox_api.DM_CHANNELS_RECENT_S
+        w.observe("t", _dpn(0xA501, "E", U_PN), now=T0)
+        w.observe("t", _directed(0xA502, "E", CUSTOM), now=T0 + win + 10)
+        assert _wline(w, T0 + win + 11)["unreadable"] == ["E"]
+
+    def test_the_counter_is_in_the_closed_vocabulary(self):
+        assert "opened_unjudged" in COUNTERS
+
+
+class TestR4ProductionClock:
+    """r4 #3: each exported stamp pinned in PRODUCTION shape."""
+
+    def test_mixed_and_bad_read_apart(self):          # kills M24, M25, M26
+        with _Clock() as (c, w):
+            w.observe("t", _bcast(1, "Mixed"))
+            c.adv(K + 1)
+            w.observe("t", _bcast(2, "Mixed", key_b64=CUSTOM))
+            w.observe("t", _directed(3, "Bad", CUSTOM))
+            c.adv(1)
+            out = c.line(w)
+        assert out["unreadable"] == ["Bad"] and out["untested"] == ["Mixed"]
+
+    def test_evicted_then_failed_is_not_key_not_held(self):   # kills M23
+        with _Clock() as (c, w):
+            w.observe("t", _directed(4, "X"))
+            for i in range(_cap_n() + 1):
+                w.observe("t", _directed(100 + i, f"o{i}"))
+            c.adv(1)
+            w.observe("t", _directed(5, "X", CUSTOM))
+            c.adv(1)
+            out = c.line(w)
+        assert "X" not in out["unreadable"] and "X" in out["untested"]
+
+    def test_a_stale_directed_failure_expires(self):          # kills M29
+        win = inbox_api.DM_CHANNELS_RECENT_S
+        with _Clock() as (c, w):
+            w.observe("t", _directed(6, "S", CUSTOM))
+            c.adv(win + 60)
+            w.observe("msh/2/e/S/!b03da894",                   # seen again, untried
+                      _env(frm=P5, to=ME, pid=7, portnum=1, pki=True, channel="S"))
+            c.adv(1)
+            out = c.line(w)
+        assert out["unreadable"] == [] and out["untested"] == ["S"]
+
+
+class TestR4Groups:
+    """r4 #4: each _untested_groups predicate and its order pinned."""
+
+    def _snap(self, **kw):
+        base = {"history_lost": {}, "opened": {}, "failed": {}, "unjudged": {},
+                "counts": {"channel_evicted": 3}}
+        base.update(kw)
+        return base
+
+    def test_one_open_alone_is_not_two_keys(self):            # M15, M16
+        g = inbox_api._untested_groups(self._snap(opened={"A": T0}), T0 + 1, ["A"])
+        assert g == [(inbox_api.UNTESTED_WHY, ["A"])]
+
+    def test_a_channel_lands_in_one_group_lost_first(self):   # M33, M34
+        s = self._snap(history_lost={"A": T0 + 99}, opened={"A": T0}, failed={"A": T0})
+        g = inbox_api._untested_groups(s, T0 + 1, ["A"])
+        assert len(g) == 1 and g[0][1] == ["A"] and "evicted" in g[0][0]
+
+    def test_the_evicted_count_is_said(self):                  # M35
+        s = self._snap(history_lost={"A": T0 + 99})
+        (why, _), = inbox_api._untested_groups(s, T0 + 1, ["A"])
+        assert "3 channel record(s)" in why
+
+    def test_a_row_never_says_see_above(self, tmp_db):         # M21
+        from test_inbox_dm_delivery import StubWitness, _dm, _read, _sent
+        from utils.dm_delivery import WAITING_S
+        mid = _dm()
+        t = _sent(mid)
+        w = StubWitness(since=t - 60, channels={"Quiet": t})
+        w.snap["decrypted"] = {}
+        w.snap["counts"] = {"decode_error": 2}
+        _, msgs, _ = _read(t + WAITING_S + 5, w)
+        d = msgs[mid]["delivery"]["detail"]
+        assert "cannot be checked yet" in d and "see above" not in d
+
+    def test_an_unjudged_open_beside_a_failure_in_production_shape(self):   # F4
+        with _Clock() as (c, w):
+            w.observe("t", _dpn(8, "U", U_PN))
+            c.adv(1)
+            w.observe("t", _directed(9, "U", CUSTOM))
+            c.adv(1)
+            out = c.line(w)
+        assert out["unreadable"] == [] and out["untested"] == ["U"]
