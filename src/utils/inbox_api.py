@@ -463,7 +463,7 @@ def _attach_delivery(threads: List[Dict[str, Any]]) -> Tuple[Dict[str, Any], Opt
                                       kept=False, why="send time unreadable")
             continue
         todo.append((t, m, sent))
-    unreadable = _unreadable_channels(snap, now)
+    _, unreadable, untested = _key_states(snap, now)
     keep = []
     for t, m, sent in todo:
         v = dd.row_verdict(dd.Send(sent, m["packet_id"], t.get("partner"),
@@ -489,6 +489,9 @@ def _attach_delivery(threads: List[Dict[str, Any]]) -> Tuple[Dict[str, Any], Opt
                 # Q6, Fable r2 #4: an ack on a channel this box cannot open
                 d["detail"] += (f" · acks on {', '.join(unreadable)} are unreadable "
                                 f"here ({_unreadable_cause(snap)})")
+            if untested and v.state != dd.ROW_WAITING and snap["witness"].since is not None:
+                d["detail"] += (f" · acks on {', '.join(untested)} cannot be checked "
+                                f"yet ({_untested_why(snap)})")
         m["delivery"] = d
         # r5 #1: any doubt about the origin keeps nothing
         if v.state in dd.ROW_FINAL_STATES and v.origin in dd.KEEPABLE_ORIGINS:
@@ -524,16 +527,42 @@ def _attach_delivery(threads: List[Dict[str, Any]]) -> Tuple[Dict[str, Any], Opt
 PKI_TOPIC = "PKI"
 
 
+#: a channel seen, but the key not yet tried or proven there (never a cause)
+UNTESTED_WHY = "nothing seen there yet that proves or refutes the key"
+
+
 def _recent(d: Dict[str, float], now: float) -> List[str]:
     return sorted(c for c, ts in (d or {}).items() if now - ts <= DM_CHANNELS_RECENT_S)
 
 
+def _visible_channels(snap: Dict[str, Any], now: float) -> List[str]:
+    """Channels whose key is PROVEN here recently: a directed packet opened,
+    or ``BCAST_PROOF_N`` distinct broadcasts opened with a known portnum."""
+    from utils.dm_ack_witness import BCAST_PROOF_N
+    proven = set(_recent(snap.get("decrypted") or {}, now))
+    for c, ts in (snap.get("bcast_opens") or {}).items():
+        if sum(1 for x in ts if now - x <= DM_CHANNELS_RECENT_S) >= BCAST_PROOF_N:
+            proven.add(c)
+    return sorted(proven)
+
+
+def _key_states(snap: Dict[str, Any], now: float) -> Tuple[List[str], List[str], List[str]]:
+    """THE one three-state reading of each recently seen channel (measured
+    11-28, hfm #2): (visible, key not held, not yet tested). "Key not held"
+    needs the key TRIED there and failing; seen with nothing tried -- or too
+    few opens to prove it -- is untested, never a missing key."""
+    visible = _visible_channels(snap, now)
+    tried_failed = set(_recent(snap.get("failed") or {}, now))
+    rest = [c for c in _recent(snap.get("channels") or {}, now)
+            if c not in visible and c != PKI_TOPIC]
+    return (visible, [c for c in rest if c in tried_failed],
+            [c for c in rest if c not in tried_failed])
+
+
 def _unreadable_channels(snap: Dict[str, Any], now: float) -> List[str]:
-    """Channels seen on the broker recently that the default key never
-    opened -- an ack there is invisible to this box (Q6, Fable r2 #4)."""
-    opened = set(_recent(snap.get("decrypted") or {}, now))
-    return [c for c in _recent(snap.get("channels") or {}, now)
-            if c not in opened and c != PKI_TOPIC]
+    """Channels seen recently where the default key was tried and proved
+    nothing -- an ack there is invisible to this box (Q6, Fable r2 #4)."""
+    return _key_states(snap, now)[1]
 
 
 def _unreadable_cause(snap: Dict[str, Any]) -> str:
@@ -544,14 +573,20 @@ def _unreadable_cause(snap: Dict[str, Any]) -> str:
     return f"cause unknown — {n} decode fault(s) seen" if n else "key not held"
 
 
+def _untested_why(snap: Dict[str, Any]) -> str:
+    """Same rule as ``_unreadable_cause``: with decode faults seen, the
+    reason is UNKNOWN, never asserted (r6 #3)."""
+    n = (snap.get("counts") or {}).get("decode_error") or 0
+    return f"cause unknown — {n} decode fault(s) seen" if n else UNTESTED_WHY
+
+
 def _witness_line(snap: Dict[str, Any], now: float, late_acks: int,
                   own: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """Q19: name what the witness covers, MEASURED: a channel counts as
     visible only once the default key opened something on it (Fable r2 #4 --
     "seen" was presence, not function)."""
     w = snap["witness"]
-    visible = _recent(snap.get("decrypted") or {}, now)
-    unreadable = _unreadable_channels(snap, now)
+    visible, unreadable, untested = _key_states(snap, now)
     mins = DM_CHANNELS_RECENT_S // 60
     if w.since is None:
         line = f"DM acks: not visible — {w.why}"
@@ -564,6 +599,8 @@ def _witness_line(snap: Dict[str, Any], now: float, late_acks: int,
         line += f" · seen but unreadable ({_unreadable_cause(snap)}): {', '.join(unreadable)}"
     elif dec_err:
         line += f" · {dec_err} decode fault(s) seen (cause unknown)"
+    if w.since is not None and untested:
+        line += f" · not yet tested here: {', '.join(untested)} ({_untested_why(snap)})"
     if _REFUTED:
         line += (f" · {len(_REFUTED)} kept verdict(s) refuted by the origin and dropped "
                  "since the map started (see the map log)")
@@ -579,7 +616,8 @@ def _witness_line(snap: Dict[str, Any], now: float, late_acks: int,
     elif own.get("info"):
         line += f" · {own['info']}"
     return {"acks_visible": w.since is not None, "since": w.since, "why": w.why,
-            "channels": visible, "unreadable": unreadable, "counts": snap["counts"],
+            "channels": visible, "unreadable": unreadable, "untested": untested,
+            "counts": snap["counts"],
             "late_acks": late_acks, "own_id": None if num is None else f"!{num:08x}",
             "own_id_source": own.get("source") or None, "own_id_note": own.get("note") or None,
             "own_id_info": own.get("info") or None,

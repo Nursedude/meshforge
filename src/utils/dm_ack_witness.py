@@ -11,7 +11,11 @@ envelope here. The witness keeps, in a bounded in-memory ring, ids only:
 * how many copies of each NON-broadcast packet id rode ``/e/`` (header only,
   plaintext) -- our radio's retransmissions of a DM = "sent N×";
 * which channel names it has seen, and when (Q19: the witness line names
-  what it covers from the broker, never from the radio).
+  what it covers from the broker, never from the radio);
+* per channel, whether the default key was TRIED there and what it proved
+  (three-state, measured on a fleet box 11-28: a broadcast-only channel the key
+  opened read "key not held" because broadcasts were never tried, hfm #2).
+  A broadcast is tried ONLY for this bookkeeping: never kept, never a reply.
 
 Never text, never a position, never a key. PKI envelopes are skipped and
 COUNTED, never an error (Q5). A broadcast envelope is counted, never
@@ -40,10 +44,17 @@ BROADCAST = 0xFFFFFFFF
 RING_WINDOW_S = ACK_RING_S
 RING_CAP = 4000
 TX_CAP = 4000
+#: Distinct broadcasts that must open with a KNOWN portnum before broadcasts
+#: alone prove a channel's key. A wrong key yields a plausible known-portnum
+#: decrypt ~5e-6 of the time (measured offline 2026-11-28, 5 / 1e6 random
+#: keys); one false open must never read "visible" (a directed open still
+#: proves alone, as before).
+BCAST_PROOF_N = 2
 #: Counters, closed vocabulary (hfm #7) -- observe before alarm (Q8).
 COUNTERS = ("envelopes", "broadcast", "pki_skipped", "unparseable",
             "decrypt_failed", "decrypted", "routing", "routing_unparseable",
-            "other_gateway_copy", "tx_from_conflict", "reply_evicted", "decode_error")
+            "other_gateway_copy", "tx_from_conflict", "reply_evicted", "decode_error",
+            "broadcast_opened", "broadcast_unopened")
 
 
 class AckWitness:
@@ -70,6 +81,11 @@ class AckWitness:
         #: channels on which the DEFAULT key opened something (r2 #4: "seen"
         #: is presence, not function -- only these can carry a visible ack)
         self._decrypted: Dict[str, float] = {}
+        #: channel -> {packet id: time} of broadcasts the default key opened
+        #: with a known portnum (newest BCAST_PROOF_N kept; distinct ids)
+        self._bcast_opens: Dict[str, "OrderedDict[int, float]"] = {}
+        #: channel -> last time the default key was TRIED there and failed
+        self._failed: Dict[str, float] = {}
         self._counts = {k: 0 for k in COUNTERS}
 
     # -- lifecycle (called by the subscriber) --------------------------------
@@ -115,7 +131,11 @@ class AckWitness:
                 self._channels[channel] = t
             if to == BROADCAST:
                 self._counts["broadcast"] += 1
-                return
+        if to == BROADCAST:
+            if not pki:
+                self._key_test_broadcast(payload, channel, pid, t)
+            return
+        with self._lock:
             # "sent N×" counts only the SENDER's own uplink of its packet
             # (gateway == from, compared as NUMBERS -- r4 #8). A bridged/other
             # gateway's copy is the same transmission heard elsewhere -- r1 F6.
@@ -155,7 +175,10 @@ class AckWitness:
             self._bump("decode_error")
             return
         if dp is None:
-            self._bump("decrypt_failed")
+            with self._lock:
+                self._counts["decrypt_failed"] += 1
+                if channel:
+                    self._failed[channel] = t
             return
         with self._lock:
             self._counts["decrypted"] += 1
@@ -192,6 +215,31 @@ class AckWitness:
             self._replies.append(RoutingReply(t, int(dp.from_node), rid, err))
             self._reply_ids[rid] += 1
 
+    def _key_test_broadcast(self, payload: bytes, channel: str, pid: int,
+                            t: float) -> None:
+        """Try the default key on a broadcast for the channel's key state
+        only. Keeps ids and times, never content; never a reply."""
+        try:
+            from utils.meshtastic_se_crypto import decode_service_envelope
+            dp = decode_service_envelope(payload)
+        except Exception:
+            self._bump("decode_error")      # a library fault, never "key not held"
+            return
+        with self._lock:
+            if dp is None:
+                self._counts["broadcast_unopened"] += 1
+                if channel:
+                    self._failed[channel] = t
+                return
+            self._counts["broadcast_opened"] += 1
+            if not channel or not pid or not _known_portnum(dp.portnum):
+                return                       # opened, but proves nothing
+            opens = self._bcast_opens.setdefault(channel, OrderedDict())
+            opens.pop(pid, None)
+            opens[pid] = t
+            while len(opens) > BCAST_PROOF_N:
+                opens.popitem(last=False)
+
     def _bump(self, k: str) -> None:
         with self._lock:
             self._counts[k] += 1
@@ -220,6 +268,9 @@ class AckWitness:
                     "tx_from": dict(self._tx_from),
                     "channels": dict(self._channels),
                     "decrypted": dict(self._decrypted),
+                    "bcast_opens": {c: sorted(o.values())
+                                    for c, o in self._bcast_opens.items()},
+                    "failed": dict(self._failed),
                     "counts": dict(self._counts)}
 
 
@@ -230,6 +281,15 @@ def _gateway_num(gateway: str) -> Optional[int]:
     """``!6201ce25`` (any case) -> its number; anything else -> None
     (r5 #8: strict -- ``int(x, 16)`` alone took ``!+201ce25``)."""
     return int(gateway[1:], 16) if _GATEWAY_ID.fullmatch(gateway) else None
+
+
+def _known_portnum(pn: int) -> bool:
+    """A PortNum the pinned protobufs name -- noise rarely lands on one."""
+    try:
+        from meshtastic.protobuf import portnums_pb2
+        return int(pn) in set(portnums_pb2.PortNum.values())
+    except Exception:
+        return False
 
 
 def _crypto_ok() -> bool:

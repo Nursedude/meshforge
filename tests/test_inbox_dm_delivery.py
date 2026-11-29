@@ -283,6 +283,7 @@ class TestReviewR2:
         w = StubWitness(since=1.0, channels={"LongFast": 9990.0, "PKI": 9990.0,
                                              "Private": 9990.0})
         w.snap["decrypted"] = {"LongFast": 9990.0}
+        w.snap["failed"] = {"Private": 9990.0}     # tried there and failed (11-28)
         out, _, _ = _read(10000, w)
         line = out["dm_witness"]["line"]
         assert out["dm_witness"]["channels"] == ["LongFast"]
@@ -294,6 +295,7 @@ class TestReviewR2:
         t = _sent(mid)
         w = StubWitness(since=t - 60, channels={"Private": t})
         w.snap["decrypted"] = {}
+        w.snap["failed"] = {"Private": t}          # tried there and failed (11-28)
         _, msgs, _ = _read(t + WAITING_S + 5, w)
         assert "Private" in msgs[mid]["delivery"]["detail"]
 
