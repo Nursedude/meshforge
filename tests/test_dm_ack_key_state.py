@@ -279,3 +279,140 @@ class TestR1RowDetail:
         assert "acks on Quiet cannot be checked yet" in msgs[mid]["delivery"]["detail"]
         _, msgs, _ = _read(t + 1, w)
         assert "cannot be checked yet" not in msgs[mid]["delivery"]["detail"]
+
+
+# --- review r2 (Fable by running, 9a01249b) folds, red first ----------------
+
+def _directed(pid, channel, key_b64=None):
+    kw = {} if key_b64 is None else {"key_b64": key_b64}
+    return _env(frm=P5, to=ME, pid=pid, portnum=1, channel=channel,
+                gateway="!b03da894", **kw)
+
+
+def _cap_n():
+    return getattr(dm_ack_witness, "CHANNEL_CAP", 256)
+
+
+class TestR2OneRecordPerChannel:
+    """r2 #1 (CONFIRMED by the reviewer): maps capped apart lost a proof and
+    kept a failure -> a false "key not held", uncounted."""
+
+    def test_sequence_a_directed_never_reads_key_not_held(self):
+        w = _live()
+        w.observe("t", _directed(0x1001, "X"), now=T0 + 1)
+        w.observe("t", _directed(0x1002, "X", CUSTOM), now=T0 + 2)
+        for i in range(_cap_n()):
+            w.observe("t", _directed(0x2000 + i, f"o{i}"), now=T0 + 3 + i * 0.01)
+        w.observe("t", _directed(0x1003, "X", CUSTOM), now=T0 + 11)
+        out = _wline(w, T0 + 12)
+        assert "X" not in out["unreadable"]
+        assert w.snapshot(now=T0 + 12)["counts"]["channel_evicted"] >= 1
+
+    def test_sequence_b_broadcast_mixed_never_reads_key_not_held(self):
+        w = _live()
+        w.observe("t", _bcast(0x3001, "M"), now=T0)
+        w.observe("t", _bcast(0x3002, "M", key_b64=CUSTOM), now=T0 + K)
+        for i in range(_cap_n()):
+            w.observe("t", _bcast(0x4000 + i, f"b{i}"), now=T0 + 2 * K + i * 0.01)
+        w.observe("t", _bcast(0x3003, "M", key_b64=CUSTOM), now=T0 + 4 * K)
+        assert "M" not in _wline(w, T0 + 5 * K)["unreadable"]
+
+    def test_a_record_born_long_after_an_eviction_can_say_key_not_held(self):
+        w = _live()
+        for i in range(_cap_n() + 1):
+            w.observe("t", _directed(0x5000 + i, f"e{i}"), now=T0 + i * 0.01)
+        later = T0 + getattr(dm_ack_witness, "KEY_EVIDENCE_WINDOW_S", 1800) + 10
+        w.observe("t", _directed(0x5900, "Late", CUSTOM), now=later)
+        assert _wline(w, later + 1)["unreadable"] == ["Late"]
+
+    def test_the_evidence_windows_are_one_number(self):
+        assert dm_ack_witness.KEY_EVIDENCE_WINDOW_S == inbox_api.DM_CHANNELS_RECENT_S
+
+
+class TestR2ClockBack:
+    """r2 #3 (hfm #6): a future-stamped proof is not recent."""
+
+    def test_a_proof_from_before_a_clock_step_back_is_not_visible(self):
+        w = _live()
+        for i in range(BCAST_PROOF_N):
+            w.observe("t", _bcast(0x6000 + i, "F"), now=T0 + 3 * 3600 + i * K)
+        for i in range(5):
+            w.observe("t", _bcast(0x6100 + i, "F", key_b64=CUSTOM), now=T0 + 3600 + i * K)
+        out = _wline(w, T0 + 3600 + 300)
+        assert "F" not in out["channels"]
+
+
+class TestR2MutantGaps:
+    """r2 #6: lines the reviewer's mutants broke with the suite still green."""
+
+    def test_broadcast_proof_expires_with_the_window(self):
+        w = _live()
+        for i in range(BCAST_PROOF_N):
+            w.observe("t", _bcast(0x7000 + i, "Old"), now=T0 + i * K)
+        win = inbox_api.DM_CHANNELS_RECENT_S
+        assert _wline(w, T0 + K)["channels"] == ["Old"]
+        assert "Old" not in _wline(w, T0 + K + win + 1)["channels"]
+
+    def test_the_pki_topic_is_never_listed(self):
+        from utils.dm_delivery import Witness
+        snap = {"witness": Witness(T0 - 60), "replies": [], "tx": {}, "tx_from": {},
+                "channels": {"PKI": T0}, "decrypted": {}, "failed": {"PKI": T0},
+                "counts": {}}
+        out = inbox_api._witness_line(snap, T0 + 1, 0)
+        assert out["untested"] == [] and out["unreadable"] == []
+
+    def test_a_blind_witness_says_no_untested_channel(self):
+        from utils.dm_delivery import Witness
+        snap = {"witness": Witness(None, "stopped"), "replies": [], "tx": {},
+                "tx_from": {}, "channels": {"Q": T0}, "decrypted": {}, "counts": {}}
+        assert "not yet tested" not in inbox_api._witness_line(snap, T0 + 1, 0)["line"]
+
+    def test_a_blind_witness_adds_no_untested_clause_to_a_row(self, tmp_db):
+        from test_inbox_dm_delivery import StubWitness, _dm, _read, _sent
+        from utils.dm_delivery import WAITING_S
+        mid = _dm()
+        t = _sent(mid)
+        w = StubWitness(since=None, why="stopped", channels={"Quiet": t})
+        _, msgs, _ = _read(t + WAITING_S + 5, w)
+        assert "cannot be checked yet" not in msgs[mid]["delivery"]["detail"]
+
+    def test_untested_why_never_asserts_a_cause_beside_decode_faults(self):
+        assert inbox_api._untested_why({"counts": {"decode_error": 2}}).startswith(
+            "cause unknown")
+        assert inbox_api._untested_why({"counts": {}}) == inbox_api.UNTESTED_WHY
+
+    def test_a_raising_decoder_on_a_broadcast_stamps_no_failure(self):
+        from unittest.mock import patch
+        w = _live()
+        with patch("utils.meshtastic_se_crypto.decode_service_envelope_why",
+                   side_effect=RuntimeError("library fault")):
+            w.observe("t", _bcast(0x7100, "R"), now=T0)
+        s = w.snapshot(now=T0 + 1)
+        assert s["counts"]["decode_error"] == 1 and "R" not in s["failed"]
+
+    def test_a_zero_packet_id_broadcast_proves_nothing(self):
+        # one real open + pid-0 opens must not add up to BCAST_PROOF_N
+        w = _live()
+        w.observe("t", _bcast(0x7500, "Z"), now=T0)
+        for i in range(1, BCAST_PROOF_N + 1):
+            w.observe("t", _bcast(0, "Z"), now=T0 + i * K)
+        assert _wline(w, T0 + 4 * K)["channels"] == []
+
+
+class TestR2DecoderReasons:
+    """r2 #5/#6: every reason is the true one."""
+
+    def test_no_usable_key_is_its_own_reason(self):
+        from utils.meshtastic_se_crypto import decode_service_envelope_why
+        assert decode_service_envelope_why(_bcast(0x7200, "x"), ["!!"])[1] == "no_usable_key"
+
+    def test_a_cipher_fault_is_never_a_failed_key(self):
+        from unittest.mock import patch
+        from utils import meshtastic_se_crypto as se
+        with patch.object(se, "_aes_ctr", side_effect=RuntimeError("openssl")):
+            assert se.decode_service_envelope_why(_bcast(0x7300, "x"))[1] == "crypto_error"
+
+    def test_a_pki_packet_is_pki(self):
+        from utils.meshtastic_se_crypto import decode_service_envelope_why
+        env = _env(frm=P5, to=ME, pid=0x7400, portnum=1, pki=True, channel="PKI")
+        assert decode_service_envelope_why(env)[1] == "pki"

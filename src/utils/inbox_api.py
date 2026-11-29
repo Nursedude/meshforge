@@ -531,8 +531,17 @@ PKI_TOPIC = "PKI"
 UNTESTED_WHY = "nothing seen there yet that proves or refutes the key"
 
 
+#: a stamp this far in the FUTURE is not "recent" (hfm #6, r2 #3: a clock
+#: stepped back must not keep a proof alive for the size of the step)
+FUTURE_SLACK_S = 60
+
+
+def _fresh(ts: float, now: float) -> bool:
+    return -FUTURE_SLACK_S <= now - ts <= DM_CHANNELS_RECENT_S
+
+
 def _recent(d: Dict[str, float], now: float) -> List[str]:
-    return sorted(c for c, ts in (d or {}).items() if now - ts <= DM_CHANNELS_RECENT_S)
+    return sorted(c for c, ts in (d or {}).items() if _fresh(ts, now))
 
 
 def _visible_channels(snap: Dict[str, Any], now: float) -> List[str]:
@@ -541,7 +550,7 @@ def _visible_channels(snap: Dict[str, Any], now: float) -> List[str]:
     from utils.dm_ack_witness import BCAST_PROOF_N
     proven = set(_recent(snap.get("decrypted") or {}, now))
     for c, ts in (snap.get("bcast_opens") or {}).items():
-        if sum(1 for x in ts if now - x <= DM_CHANNELS_RECENT_S) >= BCAST_PROOF_N:
+        if sum(1 for x in ts if _fresh(x, now)) >= BCAST_PROOF_N:
             proven.add(c)
     return sorted(proven)
 
@@ -554,8 +563,11 @@ def _key_states(snap: Dict[str, Any], now: float) -> Tuple[List[str], List[str],
     visible = _visible_channels(snap, now)
     # r1 #1: a channel name is not a key -- any recent open beside a
     # failure is MIXED evidence (untested), never "key not held"
+    # r2 #1: a record born just after an eviction may have lost its proof
+    lost = {c for c, until in (snap.get("history_lost") or {}).items()
+            if until is None or now <= until}
     tried_failed = (set(_recent(snap.get("failed") or {}, now))
-                    - set(_recent(snap.get("opened") or {}, now)))
+                    - set(_recent(snap.get("opened") or {}, now)) - lost)
     rest = [c for c in _recent(snap.get("channels") or {}, now)
             if c not in visible and c != PKI_TOPIC]
     return (visible, [c for c in rest if c in tried_failed],

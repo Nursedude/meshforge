@@ -71,15 +71,37 @@ BCAST_PROOF_N = 2
 #: (r1: a broker bridging the public server carries thousands a minute; the
 #: state needs a sample, not every packet). Skips are counted.
 KEY_TEST_EVERY_S = 5.0
-#: Per-channel maps are bounded: the oldest channel is dropped past this
-#: (r1 nit: a bridged broker brings an open-ended set of names).
+#: Per-channel RECORDS are bounded: the least recently seen channel is
+#: dropped WHOLE past this, and the drop is counted (r2 #1: separately capped
+#: maps could lose a proof and keep a failure -> a false "key not held").
 CHANNEL_CAP = 256
+#: How long a channel's key evidence counts. ``inbox_api.DM_CHANNELS_RECENT_S``
+#: is test-pinned equal (hfm #5). A record born within this long after an
+#: eviction may have lost evidence for its name: it is never "key not held".
+KEY_EVIDENCE_WINDOW_S = 30 * 60
+
+
+class _Chan:
+    """Everything the witness knows about ONE channel name -- one record,
+    so its proofs and its failures can never be evicted apart (r2 #1)."""
+    __slots__ = ("seen", "decrypted", "opened", "failed", "tested_at",
+                 "bcast_opens", "history_lost_until")
+
+    def __init__(self, t: float, history_lost_until: Optional[float]) -> None:
+        self.seen = t
+        self.decrypted: Optional[float] = None   # a directed packet opened
+        self.opened: Optional[float] = None      # any open that counts
+        self.failed: Optional[float] = None      # the key TRIED and failed
+        self.tested_at: Optional[float] = None   # broadcast sampling clock
+        #: packet id -> time of broadcasts opened with a known portnum
+        self.bcast_opens: "OrderedDict[int, float]" = OrderedDict()
+        self.history_lost_until = history_lost_until
 #: Counters, closed vocabulary (hfm #7) -- observe before alarm (Q8).
 COUNTERS = ("envelopes", "broadcast", "pki_skipped", "unparseable",
             "decrypt_failed", "decrypted", "routing", "routing_unparseable",
             "other_gateway_copy", "tx_from_conflict", "reply_evicted", "decode_error",
             "broadcast_opened", "broadcast_unopened", "broadcast_sampled_out",
-            "key_untried", "portnum_check_error")
+            "key_untried", "portnum_check_error", "channel_evicted")
 
 
 class AckWitness:
@@ -102,22 +124,12 @@ class AckWitness:
         #: ``_tx_from`` the way ``_tx`` bounds own uplinks (r5 #9)
         self._tx_order: deque = deque()
         self._tx_order_ids: set = set()
-        self._channels: Dict[str, float] = {}
-        #: channels on which the DEFAULT key opened something (r2 #4: "seen"
-        #: is presence, not function -- only these can carry a visible ack)
-        self._decrypted: Dict[str, float] = {}
-        #: channel -> {packet id: time} of broadcasts the default key opened
-        #: with a known portnum (newest BCAST_PROOF_N kept; distinct ids)
-        self._bcast_opens: Dict[str, "OrderedDict[int, float]"] = {}
-        #: channel -> last time the default key was TRIED there and failed
-        self._failed: Dict[str, float] = {}
-        #: channel -> last time the default key OPENED something there that
-        #: counts (any directed open; a broadcast with a known portnum). A
-        #: channel with a recent open is never "key not held" (r1: one name,
-        #: two keys -- mixed evidence is untested, not a missing key).
-        self._opened: Dict[str, float] = {}
-        #: channel -> last broadcast key test (the sampling clock)
-        self._key_tested_at: Dict[str, float] = {}
+        #: channel name -> its ONE record, least recently seen first (r2 #1).
+        #: "seen" is presence, not function (r2 #4 of slice 1); an open beside
+        #: a failure is mixed evidence, never "key not held" (r1 #1).
+        self._chans: "OrderedDict[str, _Chan]" = OrderedDict()
+        #: when a record was last dropped for room (None = never)
+        self._last_evicted: Optional[float] = None
         self._counts = {k: 0 for k in COUNTERS}
 
     # -- lifecycle (called by the subscriber) --------------------------------
@@ -160,8 +172,7 @@ class AckWitness:
             return
         with self._lock:
             if channel:
-                self._channels[channel] = t
-                _cap(self._channels)
+                self._chan(channel, t).seen = t
             if to == BROADCAST:
                 self._counts["broadcast"] += 1
         if to == BROADCAST:
@@ -211,8 +222,7 @@ class AckWitness:
                 if why == NO_KEY_OPENED:
                     self._counts["decrypt_failed"] += 1
                     if channel:
-                        self._failed[channel] = t
-                        _cap(self._failed)
+                        self._chan(channel, t).failed = t
                 else:
                     # r1: nothing was tried -- says nothing about the key
                     self._counts["key_untried"] += 1
@@ -220,10 +230,8 @@ class AckWitness:
         with self._lock:
             self._counts["decrypted"] += 1
             if channel:
-                self._decrypted[channel] = t
-                self._opened[channel] = t
-                _cap(self._decrypted)
-                _cap(self._opened)
+                c = self._chan(channel, t)
+                c.decrypted = c.opened = t
         if not dp.is_routing or not dp.request_id:
             return
         err = dp.routing_error_name()
@@ -263,12 +271,12 @@ class AckWitness:
         if not channel:
             return                           # nothing to learn about
         with self._lock:
-            last = self._key_tested_at.get(channel)
+            c = self._chan(channel, t)
+            last = c.tested_at
             if last is not None and 0 <= t - last < KEY_TEST_EVERY_S:
                 self._counts["broadcast_sampled_out"] += 1
                 return
-            self._key_tested_at[channel] = t
-            _cap(self._key_tested_at)
+            c.tested_at = t
         try:
             dp, why = _try_default_key(payload)
         except Exception:
@@ -279,8 +287,7 @@ class AckWitness:
             if dp is None:
                 if why == NO_KEY_OPENED:
                     self._counts["broadcast_unopened"] += 1
-                    self._failed[channel] = t
-                    _cap(self._failed)
+                    self._chan(channel, t).failed = t
                 else:
                     self._counts["key_untried"] += 1
                 return
@@ -290,17 +297,33 @@ class AckWitness:
                 return                       # cannot judge it: proves nothing, said
             if not known or not pid:
                 return                       # opened, but proves nothing
-            self._opened[channel] = t
-            _cap(self._opened)
-            opens = self._bcast_opens.setdefault(channel, OrderedDict())
-            opens.pop(pid, None)
-            opens[pid] = t
-            while len(opens) > BCAST_PROOF_N:
-                opens.popitem(last=False)
-            if len(self._bcast_opens) > CHANNEL_CAP:
-                oldest = min(self._bcast_opens,
-                             key=lambda c: max(self._bcast_opens[c].values(), default=0.0))
-                del self._bcast_opens[oldest]
+            c = self._chan(channel, t)
+            c.opened = t
+            c.bcast_opens.pop(pid, None)
+            c.bcast_opens[pid] = t
+            while len(c.bcast_opens) > BCAST_PROOF_N:
+                c.bcast_opens.popitem(last=False)
+
+    def _chan(self, channel: str, t: float) -> "_Chan":
+        """This channel's ONE record, created on first sight and marked most
+        recently seen. Past ``CHANNEL_CAP`` the least recently seen record is
+        dropped WHOLE and counted. A record born within the evidence window
+        after a drop may have lost evidence for its name (``history_lost``).
+        Caller holds the lock."""
+        c = self._chans.get(channel)
+        if c is not None:
+            self._chans.move_to_end(channel)
+            return c
+        e = self._last_evicted
+        # hfm #6: an eviction "after" this birth (clock stepped back) is lost too
+        lost = (t + KEY_EVIDENCE_WINDOW_S
+                if e is not None and t - e <= KEY_EVIDENCE_WINDOW_S else None)
+        c = self._chans[channel] = _Chan(t, lost)
+        while len(self._chans) > CHANNEL_CAP:
+            self._chans.popitem(last=False)
+            self._counts["channel_evicted"] += 1
+            self._last_evicted = t
+        return c
 
     def _bump(self, k: str) -> None:
         with self._lock:
@@ -328,12 +351,15 @@ class AckWitness:
                     "replies": replies,
                     "tx": dict(self._tx),
                     "tx_from": dict(self._tx_from),
-                    "channels": dict(self._channels),
-                    "decrypted": dict(self._decrypted),
-                    "bcast_opens": {c: sorted(o.values())
-                                    for c, o in self._bcast_opens.items()},
-                    "failed": dict(self._failed),
-                    "opened": dict(self._opened),
+                    # derived from the ONE record per channel (r2 #1)
+                    "channels": {n: c.seen for n, c in self._chans.items()},
+                    "decrypted": _field(self._chans, "decrypted"),
+                    "bcast_opens": {n: sorted(c.bcast_opens.values())
+                                    for n, c in self._chans.items() if c.bcast_opens},
+                    "failed": _field(self._chans, "failed"),
+                    "opened": _field(self._chans, "opened"),
+                    "history_lost": {n: c.history_lost_until for n, c in self._chans.items()
+                                     if c.history_lost_until is not None},
                     "counts": dict(self._counts)}
 
 
@@ -357,10 +383,14 @@ def _known_portnum(pn: int) -> Optional[bool]:
         return False
 
 
-def _cap(d: Dict[str, float]) -> None:
-    """Drop the oldest channel past ``CHANNEL_CAP`` (caller holds the lock)."""
-    while len(d) > CHANNEL_CAP:
-        del d[min(d, key=d.get)]
+def _field(chans: "OrderedDict[str, _Chan]", name: str) -> Dict[str, float]:
+    """{channel: stamp} for one field of every record that has it."""
+    out = {}
+    for n, c in chans.items():
+        v = getattr(c, name)
+        if v is not None:
+            out[n] = v
+    return out
 
 
 def _try_default_key(payload: bytes):

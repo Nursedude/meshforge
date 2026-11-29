@@ -173,7 +173,7 @@ def _plausible(data) -> bool:
 OPENED = "opened"
 NO_KEY_OPENED = "no_key_opened"
 WHY_NOT_TRIED = ("no_crypto", "parse", "no_packet", "no_ciphertext", "pki",
-                 "build", "crypto_error")
+                 "build", "crypto_error", "no_usable_key")
 
 
 def decode_service_envelope_why(
@@ -232,7 +232,7 @@ def decode_service_envelope_why(
             return (dp, OPENED) if dp is not None else (None, "build")
     if tried:
         return None, NO_KEY_OPENED
-    return None, ("crypto_error" if faulted else "no_crypto")
+    return None, ("crypto_error" if faulted else "no_usable_key")
 
 
 def decode_service_envelope(
