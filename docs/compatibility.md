@@ -19,18 +19,33 @@ ancestor*:
 1. **Pick X** on `main`, at least 7 days old, with CI green for that exact SHA.
 2. **Soak:** for the 7 days after X reached the fleet, every deploy carried X
    (X or later commits), and `scripts/honest_status.sh` exited 0 on them.
-3. **Disqualify:** if any `fix:` commit in those 7 days repairs a defect that
-   was already present in X, X is out — pick a later X and start again.
-4. **Stranger drill:** the virtual install drill (1.0 gate 5) passes on X.
-5. **Set the version on top of X:** one commit whose parent is X and which
-   changes only `src/__version__.py` and the changelog. The tag points at it;
-   no branch does, and `main` gets the same version bump separately. Its date
-   goes in the table above, and a "Tested together" row records the check.
-6. **Nothing qualifies → no release that month**, and the changelog says so.
+3. **Carry the fixes (operator 2026-11-28):** list every `fix:` commit in
+   those 7 days that repairs a defect already present in X — call them F.
+   X still qualifies if **each fix in F has itself run 7 days on the fleet**
+   with `scripts/honest_status.sh` exit 0 on every deploy since it landed.
+   A fix in F that has not had its own 7 days → wait, or pick a later X.
+   A fix in F that does not apply cleanly on X (it needs other later
+   commits) → pick a later X; never hand-edit a fix to make it fit.
+4. **Build the release commit:** X, then each fix in F cherry-picked in
+   order (`git cherry-pick -x`, so each names its source on `main`), then
+   one commit that changes only `src/__version__.py` and the changelog.
+   The changelog lists F by name. CI must be green for that exact SHA.
+   This combination never ran on the fleet as such (the fleet ran X, F and
+   everything else together); CI plus step 5 are what check it.
+5. **Stranger drill:** the virtual install drill (1.0 gate 5) passes on the
+   release commit. The drill installs the commit it is dispatched on, and the
+   release commit is on no branch, so push a candidate tag first and run
+   `gh workflow run stranger_drill.yml --ref <candidate-tag>`; delete the
+   candidate tag once the real one is pushed.
+6. **Tag:** the tag points at the release commit; no branch does, and
+   `main` gets the same version bump separately. Its date goes in the table
+   above, and a "Tested together" row records the checks.
+7. **Nothing qualifies → no release that month**, and the changelog says so.
    A skipped month is an honest result; a forced tag is not.
 
-A release says "this code ran for a week on real radios and nothing in it
-needed fixing" — not "bug-free". 1.0 has no date; its gates are separate.
+A release says "this code ran for a week on real radios, and every defect
+found in that week is fixed by a change that has also run for a week" — not
+"bug-free". 1.0 has no date; its gates are separate.
 
 | Repo | Tag | Commit | Date |
 |---|---|---|---|

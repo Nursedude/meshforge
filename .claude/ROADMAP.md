@@ -103,8 +103,8 @@ by its check. This table is the record. Status is measured, never carried: re-ru
 the check before changing a cell.
 
 **Release cadence (operator 2026-10-29):** monthly, tag X once the fleet
-ran X + later commits 7 days green and no `fix:` since repairs a defect
-in X — never HEAD; none → no release. Steps: `docs/compatibility.md`.
+ran X + later commits 7 days green; X's fixes ride once run 7
+days (11-28) — never HEAD; none → no release. Steps: `docs/compatibility.md`.
 
 | # | Gate | Passes when | Check | Status (re-checked 11-14: 0 of 10) |
 |---|---|---|---|---|
