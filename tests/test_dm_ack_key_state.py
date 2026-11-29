@@ -28,7 +28,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 from test_dm_ack_witness import ME, P5, T0, _env, _live  # noqa: E402
 
 from utils import dm_ack_witness, inbox_api  # noqa: E402
-from utils.dm_ack_witness import BCAST_PROOF_N, COUNTERS  # noqa: E402
+from utils.dm_ack_witness import BCAST_PROOF_N, COUNTERS, AckWitness  # noqa: E402
 from utils.meshtastic_se_crypto import crypto_available  # noqa: E402
 
 pytestmark = pytest.mark.skipif(
@@ -330,16 +330,170 @@ class TestR2OneRecordPerChannel:
 
 
 class TestR2ClockBack:
-    """r2 #3 (hfm #6): a future-stamped proof is not recent."""
+    """r2 #3 -> r3 seam: key evidence is MONOTONIC. A wall step either way
+    moves neither a proof nor a failure (hfm #6). ``now`` = wall, ``mono`` =
+    the monotonic reading, given apart."""
 
-    def test_a_proof_from_before_a_clock_step_back_is_not_visible(self):
+    def _w(self, w, wall, mono):
+        return inbox_api._witness_line(w.snapshot(now=wall, mono=mono), wall, 0)
+
+    def test_a_fresh_proof_survives_a_wall_step_back(self):
         w = _live()
+        M = 5000.0
         for i in range(BCAST_PROOF_N):
-            w.observe("t", _bcast(0x6000 + i, "F"), now=T0 + 3 * 3600 + i * K)
+            w.observe("t", _bcast(0x6000 + i, "F"), now=T0 + 3 * 3600 + i * K, mono=M + i * K)
+        for i in range(5):    # wall stepped back 2 h; real time moved on
+            w.observe("t", _bcast(0x6100 + i, "F", key_b64=CUSTOM),
+                      now=T0 + 3600 + i * K, mono=M + (2 + i) * K)
+        out = self._w(w, T0 + 3600 + 300, M + 8 * K)
+        assert out["channels"] == ["F"] and out["unreadable"] == []
+
+    def test_a_proof_older_than_the_window_in_real_time_is_not_visible(self):
+        w = _live()
+        M = 5000.0
+        for i in range(BCAST_PROOF_N):
+            w.observe("t", _bcast(0x6200 + i, "G"), now=T0 + i * K, mono=M + i * K)
+        win = inbox_api.DM_CHANNELS_RECENT_S
+        # the wall clock says 1 s later; real time says the window passed
+        out = self._w(w, T0 + K + 1, M + K + win + 1)
+        assert "G" not in out["channels"]
+
+
+class TestR3Monotonic:
+    """r3 #1 (important, CONFIRMED) + #2 (pre_existing): one foreign-key
+    packet after a wall step must never read "key not held"."""
+
+    def _w(self, w, wall, mono):
+        return inbox_api._witness_line(w.snapshot(now=wall, mono=mono), wall, 0)
+
+    def test_step_back_then_one_failure_is_not_key_not_held(self):
+        w = _live()
+        w.observe("t", _directed(0x8001, "X"), now=T0 + 1000, mono=100.0)
+        w.observe("t", _directed(0x8002, "X", CUSTOM), now=T0 + 5, mono=105.0)
+        out = self._w(w, T0 + 5, 106.0)
+        assert "X" not in out["unreadable"] and out["channels"] == ["X"]
+
+    def test_step_forward_then_one_failure_is_not_key_not_held(self):
+        w = _live()
+        w.observe("t", _directed(0x8101, "Y"), now=T0, mono=100.0)
+        w.observe("t", _directed(0x8102, "Y", CUSTOM), now=T0 + 3605, mono=105.0)
+        out = self._w(w, T0 + 3606, 106.0)
+        assert "Y" not in out["unreadable"] and out["channels"] == ["Y"]
+
+    def test_production_default_reads_the_monotonic_clock(self):
+        from unittest.mock import patch
+        w = _live()
+        with patch.object(dm_ack_witness.time, "monotonic", return_value=100.0), \
+             patch.object(dm_ack_witness.time, "time", return_value=T0 + 9999):
+            w.observe("t", _directed(0x8201, "P"))
+        with patch.object(dm_ack_witness.time, "monotonic", return_value=101.0), \
+             patch.object(dm_ack_witness.time, "time", return_value=T0):
+            snap = w.snapshot()
+        assert snap["decrypted"]["P"] == T0 - 1.0      # 1 s old, whatever the wall said
+
+
+    def test_the_production_call_shape_lists_a_fresh_channel(self):
+        """inbox_api calls snapshot(now=time.time()) against stamps taken with
+        no clock argument: the fold's first cut read that wall `now` as a
+        monotonic reading and the page went BLIND (caught by a live drill)."""
+        import time as _t
+        w = AckWitness()
+        w.started()
+        for i in range(BCAST_PROOF_N):
+            w.observe("t", _bcast(0x8F00 + i, "Live"), mono=_t.monotonic() - (BCAST_PROOF_N - i) * K)
+        w.observe("t", _directed(0x8F10, "Dir"))
+        now = _t.time()
+        out = inbox_api._witness_line(w.snapshot(now=now), now, 0)
+        assert "Live" in out["channels"] and "Dir" in out["channels"]
+
+
+class TestR3DirectedProof:
+    """r3 #3: a single directed open proves the key only with a known portnum."""
+
+    def test_an_unknown_portnum_directed_open_proves_nothing(self):
+        w = _live()
+        w.observe("t", _env(frm=P5, to=ME, pid=0x8301, portnum=99, channel="U",
+                            gateway="!b03da894"), now=T0)
+        s = w.snapshot(now=T0 + 1)
+        assert s["counts"]["decrypted"] == 1          # the ack path counted it
+        assert _wline(w, T0 + 1)["channels"] == []
+
+    def test_a_directed_ack_is_still_recorded(self):
+        w = _live()
+        w.observe("t", _env(frm=P5, to=ME, pid=0x8302, request_id=0x77, channel="U",
+                            gateway="!b03da894"), now=T0)
+        (r,) = w.snapshot(now=T0 + 1)["replies"]
+        assert r.request_id == 0x77
+        assert _wline(w, T0 + 1)["channels"] == ["U"]   # ROUTING is a known portnum
+
+
+class TestR3Reasons:
+    """r3 #4: an untested channel says its REAL reason."""
+
+    def test_evicted_evidence_is_named_with_the_count(self):
+        w = _live()
+        w.observe("t", _directed(0x8401, "X"), now=T0)
+        for i in range(_cap_n()):
+            w.observe("t", _directed(0x8500 + i, f"o{i}"), now=T0 + 1 + i * 0.01)
+        w.observe("t", _directed(0x8402, "X", CUSTOM), now=T0 + 30)
+        line = _wline(w, T0 + 31)["line"]
+        assert "X" in _wline(w, T0 + 31)["untested"]
+        assert "may have been dropped" in line and "evicted for room" in line
+
+    def test_mixed_evidence_is_named(self):
+        w = _live()
+        w.observe("t", _bcast(0x8601, "M2"), now=T0)
+        w.observe("t", _bcast(0x8602, "M2", key_b64=CUSTOM), now=T0 + K)
+        assert "two keys under one name" in _wline(w, T0 + 2 * K)["line"]
+
+    def test_nothing_tried_keeps_the_plain_reason(self):
+        w = _live()
+        w.observe("msh/2/e/Q/!b03da894",
+                  _env(frm=P5, to=ME, pid=0x8701, portnum=1, pki=True, channel="Q"), now=T0)
+        assert f"not yet tested here: Q ({inbox_api.UNTESTED_WHY})" in _wline(w, T0 + 1)["line"]
+
+
+class TestR3MutantGaps:
+    """r3 #7: behaviour-changing survivors."""
+
+    def test_a_recently_seen_channel_survives_churn_lru_not_fifo(self):
+        w = _live()
+        w.observe("t", _directed(0x8801, "Keep"), now=T0)
+        for i in range(_cap_n() - 1):
+            w.observe("t", _directed(0x9000 + i, f"a{i}"), now=T0 + 1 + i * 0.01)
+        w.observe("t", _directed(0x8802, "Keep"), now=T0 + 10)       # touched again
         for i in range(5):
-            w.observe("t", _bcast(0x6100 + i, "F", key_b64=CUSTOM), now=T0 + 3600 + i * K)
-        out = _wline(w, T0 + 3600 + 300)
-        assert "F" not in out["channels"]
+            w.observe("t", _directed(0x9500 + i, f"z{i}"), now=T0 + 11 + i * 0.01)
+        assert "Keep" in w.snapshot(now=T0 + 12)["channels"]
+
+    def test_broadcast_proofs_per_channel_are_bounded(self):
+        w = _live()
+        for i in range(BCAST_PROOF_N + 5):
+            w.observe("t", _bcast(0x9600 + i, "B"), now=T0 + i * K)
+        assert len(w.snapshot(now=T0 + 9 * K)["bcast_opens"]["B"]) == BCAST_PROOF_N
+
+    def test_an_empty_channel_broadcast_is_never_decrypted(self):
+        w = _live()
+        w.observe("t", _bcast(0x9700, ""), now=T0)
+        c = w.snapshot(now=T0)["counts"]
+        assert c["broadcast"] == 1 and c["broadcast_opened"] == 0 and c["key_untried"] == 0
+
+    def test_a_stale_failure_is_not_key_not_held(self):
+        w = _live()
+        w.observe("t", _directed(0x9801, "S", CUSTOM), now=T0)
+        win = inbox_api.DM_CHANNELS_RECENT_S
+        w.observe("msh/2/e/S/!b03da894",                   # seen again, nothing tried
+                  _env(frm=P5, to=ME, pid=0x9802, portnum=1, pki=True, channel="S"),
+                  now=T0 + win + 5)
+        out = _wline(w, T0 + win + 6)
+        assert out["unreadable"] == [] and out["untested"] == ["S"]
+
+    def test_a_birth_before_the_last_drop_on_a_test_clock_is_lost(self):
+        w = _live()
+        for i in range(_cap_n() + 1):
+            w.observe("t", _directed(0x9900 + i, f"d{i}"), now=T0 + 100 + i * 0.01)
+        w.observe("t", _directed(0x9F00, "Early", CUSTOM), now=T0 + 50)   # clock earlier
+        assert "Early" not in _wline(w, T0 + 51)["unreadable"]
 
 
 class TestR2MutantGaps:

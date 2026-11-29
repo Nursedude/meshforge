@@ -70,7 +70,7 @@ def _ack(frm=P5, request_id=PID, pid=0x5151, error=0):
 
 
 def _live():
-    w = AckWitness()
+    w = AckWitness(mono_from_now=True)
     w.started(now=T0 - 60)
     return w
 

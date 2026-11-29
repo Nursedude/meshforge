@@ -77,7 +77,7 @@ def _ack(frm=P5, error=0, request_id=DM_ID, pid=0x5151, channel="LongFast"):
 
 
 def _live():
-    w = AckWitness()
+    w = AckWitness(mono_from_now=True)
     w.started(now=T0 - 60)
     return w
 
@@ -160,7 +160,7 @@ class TestObserve:
 class TestPosture:
 
     def test_new_witness_is_blind_and_says_why(self):
-        wt = AckWitness().snapshot(now=T0)["witness"]
+        wt = AckWitness(mono_from_now=True).snapshot(now=T0)["witness"]
         assert wt.since is None and wt.why
 
     def test_stop_blinds_and_restart_restarts_coverage(self):
@@ -268,7 +268,7 @@ class TestReviewR2:
 class TestMutantsWitness:
 
     def test_mut_a_second_start_never_moves_coverage(self):
-        w = AckWitness()
+        w = AckWitness(mono_from_now=True)
         w.started(now=T0)
         w.started(now=T0 + 50)
         assert w.snapshot(now=T0 + 60)["witness"].since == T0

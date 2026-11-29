@@ -275,7 +275,7 @@ def _header(*, frm, to, pid, gateway):
 
 
 def _live():
-    w = AckWitness()
+    w = AckWitness(mono_from_now=True)
     w.started(now=T0 - 60)
     return w
 

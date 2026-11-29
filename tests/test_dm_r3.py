@@ -73,7 +73,7 @@ class TestSelfDm:
 
 
 def test_witness_keeps_the_sender_of_each_uplinked_dm():
-    w = dm_ack_witness.AckWitness()
+    w = dm_ack_witness.AckWitness(mono_from_now=True)
     w.started(now=T0 - 60)
     from meshtastic.protobuf import mesh_pb2, mqtt_pb2
     pkt = mesh_pb2.MeshPacket()

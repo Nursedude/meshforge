@@ -105,8 +105,14 @@ COUNTERS = ("envelopes", "broadcast", "pki_skipped", "unparseable",
 
 
 class AckWitness:
-    def __init__(self, *, now: Optional[float] = None) -> None:
+    def __init__(self, *, now: Optional[float] = None,
+                 mono_from_now: bool = False) -> None:
         self._lock = threading.Lock()
+        #: key evidence is MONOTONIC (r3 seam). Production reads
+        #: ``time.monotonic()`` whatever wall ``now`` a caller passes
+        #: (``inbox_api`` passes ``time.time()``). TEST SEAM ONLY: True makes
+        #: a given ``now`` the monotonic reading too (one synthetic clock).
+        self._mono_from_now = mono_from_now
         self._since: Optional[float] = None
         self._why = "the MQTT ack witness has not started"
         self._replies: deque = deque()          # bounded by hand: evictions are counted
@@ -151,9 +157,15 @@ class AckWitness:
     # -- the MQTT thread -----------------------------------------------------
 
     def observe(self, topic: str, payload: bytes, *,
-                now: Optional[float] = None) -> None:
-        """One ``/e/`` envelope. Never raises."""
+                now: Optional[float] = None, mono: Optional[float] = None) -> None:
+        """One ``/e/`` envelope. Never raises.
+
+        ``t`` (wall) stamps the ack ring as before; ``m`` (monotonic) stamps
+        every per-channel KEY fact (r3: a wall step either way moved key
+        evidence -- the seam, hfm #6). ``now``/``mono`` are test seams; with
+        ``mono_from_now`` the two are one synthetic clock."""
         t = time.time() if now is None else now
+        m = self._m(now, mono)
         with self._lock:
             self._counts["envelopes"] += 1
         if not _HAS_MQTT_PB:
@@ -172,12 +184,12 @@ class AckWitness:
             return
         with self._lock:
             if channel:
-                self._chan(channel, t).seen = t
+                self._chan(channel, m).seen = m
             if to == BROADCAST:
                 self._counts["broadcast"] += 1
         if to == BROADCAST:
             if not pki:
-                self._key_test_broadcast(payload, channel, pid, t)
+                self._key_test_broadcast(payload, channel, pid, m)
             return
         with self._lock:
             # "sent N×" counts only the SENDER's own uplink of its packet
@@ -222,16 +234,22 @@ class AckWitness:
                 if why == NO_KEY_OPENED:
                     self._counts["decrypt_failed"] += 1
                     if channel:
-                        self._chan(channel, t).failed = t
+                        self._chan(channel, m).failed = m
                 else:
                     # r1: nothing was tried -- says nothing about the key
                     self._counts["key_untried"] += 1
             return
+        # r3 #3: one directed open proves the key only with a KNOWN portnum
+        # (a wrong key "opens" any-portnum noise ~5e-5); the ack path below
+        # is unchanged either way
+        known = _known_portnum(dp.portnum)
         with self._lock:
             self._counts["decrypted"] += 1
-            if channel:
-                c = self._chan(channel, t)
-                c.decrypted = c.opened = t
+            if known is None:
+                self._counts["portnum_check_error"] += 1
+            elif channel and known:
+                c = self._chan(channel, m)
+                c.decrypted = c.opened = m
         if not dp.is_routing or not dp.request_id:
             return
         err = dp.routing_error_name()
@@ -265,6 +283,7 @@ class AckWitness:
 
     def _key_test_broadcast(self, payload: bytes, channel: str, pid: int,
                             t: float) -> None:
+        # ``t`` here is the MONOTONIC reading (key evidence never uses wall)
         """Try the default key on a broadcast for the channel's key state
         only. Keeps ids and times, never content; never a reply. Sampled
         per channel; the decrypt runs OUTSIDE the lock."""
@@ -315,7 +334,8 @@ class AckWitness:
             self._chans.move_to_end(channel)
             return c
         e = self._last_evicted
-        # hfm #6: an eviction "after" this birth (clock stepped back) is lost too
+        # monotonic, so t >= e in production; a negative delta (a test clock)
+        # counts as lost too -- conservative, never "key not held"
         lost = (t + KEY_EVIDENCE_WINDOW_S
                 if e is not None and t - e <= KEY_EVIDENCE_WINDOW_S else None)
         c = self._chans[channel] = _Chan(t, lost)
@@ -325,15 +345,30 @@ class AckWitness:
             self._last_evicted = t
         return c
 
+    def _m(self, now: Optional[float], mono: Optional[float]) -> float:
+        """The monotonic reading for key evidence (see ``__init__``)."""
+        if mono is not None:
+            return mono
+        if self._mono_from_now and now is not None:
+            return now
+        return time.monotonic()
+
     def _bump(self, k: str) -> None:
         with self._lock:
             self._counts[k] += 1
 
     # -- the HTTP thread -----------------------------------------------------
 
-    def snapshot(self, *, now: Optional[float] = None) -> Dict[str, Any]:
-        """Everything a reader needs, copied under the lock."""
+    def snapshot(self, *, now: Optional[float] = None,
+                 mono: Optional[float] = None) -> Dict[str, Any]:
+        """Everything a reader needs, copied under the lock. Per-channel key
+        stamps are exported as ``now - monotonic age``: a reader's ``now - ts``
+        is real elapsed time, whatever the wall clock did (r3)."""
         t = time.time() if now is None else now
+        mn = self._m(now, mono)
+
+        def wall(x: float) -> float:
+            return t - (mn - x)
         with self._lock:
             floor = t - RING_WINDOW_S
             replies = [r for r in self._replies if r.t >= floor]
@@ -352,13 +387,14 @@ class AckWitness:
                     "tx": dict(self._tx),
                     "tx_from": dict(self._tx_from),
                     # derived from the ONE record per channel (r2 #1)
-                    "channels": {n: c.seen for n, c in self._chans.items()},
-                    "decrypted": _field(self._chans, "decrypted"),
-                    "bcast_opens": {n: sorted(c.bcast_opens.values())
+                    "channels": {n: wall(c.seen) for n, c in self._chans.items()},
+                    "decrypted": _field(self._chans, "decrypted", wall),
+                    "bcast_opens": {n: sorted(wall(x) for x in c.bcast_opens.values())
                                     for n, c in self._chans.items() if c.bcast_opens},
-                    "failed": _field(self._chans, "failed"),
-                    "opened": _field(self._chans, "opened"),
-                    "history_lost": {n: c.history_lost_until for n, c in self._chans.items()
+                    "failed": _field(self._chans, "failed", wall),
+                    "opened": _field(self._chans, "opened", wall),
+                    "history_lost": {n: wall(c.history_lost_until)
+                                     for n, c in self._chans.items()
                                      if c.history_lost_until is not None},
                     "counts": dict(self._counts)}
 
@@ -383,13 +419,13 @@ def _known_portnum(pn: int) -> Optional[bool]:
         return False
 
 
-def _field(chans: "OrderedDict[str, _Chan]", name: str) -> Dict[str, float]:
-    """{channel: stamp} for one field of every record that has it."""
+def _field(chans: "OrderedDict[str, _Chan]", name: str, conv) -> Dict[str, float]:
+    """{channel: exported stamp} for one field of every record that has it."""
     out = {}
     for n, c in chans.items():
         v = getattr(c, name)
         if v is not None:
-            out[n] = v
+            out[n] = conv(v)
     return out
 
 

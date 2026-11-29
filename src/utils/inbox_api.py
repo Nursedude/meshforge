@@ -490,8 +490,9 @@ def _attach_delivery(threads: List[Dict[str, Any]]) -> Tuple[Dict[str, Any], Opt
                 d["detail"] += (f" · acks on {', '.join(unreadable)} are unreadable "
                                 f"here ({_unreadable_cause(snap)})")
             if untested and v.state != dd.ROW_WAITING and snap["witness"].since is not None:
-                d["detail"] += (f" · acks on {', '.join(untested)} cannot be checked "
-                                f"yet ({_untested_why(snap)})")
+                for why, names in _untested_groups(snap, now, untested):
+                    d["detail"] += (f" · acks on {', '.join(names)} cannot be checked "
+                                    f"yet ({why})")
         m["delivery"] = d
         # r5 #1: any doubt about the origin keeps nothing
         if v.state in dd.ROW_FINAL_STATES and v.origin in dd.KEEPABLE_ORIGINS:
@@ -531,13 +532,10 @@ PKI_TOPIC = "PKI"
 UNTESTED_WHY = "nothing seen there yet that proves or refutes the key"
 
 
-#: a stamp this far in the FUTURE is not "recent" (hfm #6, r2 #3: a clock
-#: stepped back must not keep a proof alive for the size of the step)
-FUTURE_SLACK_S = 60
-
-
 def _fresh(ts: float, now: float) -> bool:
-    return -FUTURE_SLACK_S <= now - ts <= DM_CHANNELS_RECENT_S
+    """Key stamps from the witness are AGE-CORRECT (monotonic age, r3), so
+    ``now - ts`` is real elapsed time; a wall step moves neither side."""
+    return now - ts <= DM_CHANNELS_RECENT_S
 
 
 def _recent(d: Dict[str, float], now: float) -> List[str]:
@@ -582,6 +580,31 @@ def _unreadable_cause(snap: Dict[str, Any]) -> str:
     return f"cause unknown — {n} decode fault(s) seen" if n else "key not held"
 
 
+def _untested_groups(snap: Dict[str, Any], now: float, untested: List[str],
+                     fault_said: bool = False) -> List[Tuple[str, List[str]]]:
+    """[(reason, channels)] -- each untested channel under its REAL reason
+    (r3 #4): evidence possibly evicted, mixed evidence, or nothing yet."""
+    lost = {c for c, until in (snap.get("history_lost") or {}).items()
+            if until is None or now <= until}
+    opened = set(_recent(snap.get("opened") or {}, now))
+    failed = set(_recent(snap.get("failed") or {}, now))
+    n_ev = (snap.get("counts") or {}).get("channel_evicted") or 0
+    plain = "cause unknown, see above" if fault_said else _untested_why(snap)
+    order = [(f"evidence for this name may have been dropped — {n_ev} channel "
+              "record(s) evicted for room", lambda c: c in lost),
+             ("the key opened some traffic here and not other — two keys under "
+              "one name?", lambda c: c in opened and c in failed),
+             (plain, lambda c: True)]
+    groups: List[Tuple[str, List[str]]] = []
+    left = list(untested)
+    for why, test in order:
+        hit = [c for c in left if test(c)]
+        if hit:
+            groups.append((why, hit))
+            left = [c for c in left if c not in hit]
+    return groups
+
+
 def _untested_why(snap: Dict[str, Any]) -> str:
     """Same rule as ``_unreadable_cause``: with decode faults seen, the
     reason is UNKNOWN, never asserted (r6 #3)."""
@@ -615,8 +638,8 @@ def _witness_line(snap: Dict[str, Any], now: float, late_acks: int,
         fault_said = True
     if w.since is not None and untested:
         # r1 nit: the decode-fault cause is said ONCE per line
-        why = "cause unknown, see above" if fault_said else _untested_why(snap)
-        line += f" · not yet tested here: {', '.join(untested)} ({why})"
+        for why, names in _untested_groups(snap, now, untested, fault_said):
+            line += f" · not yet tested here: {', '.join(names)} ({why})"
     if _REFUTED:
         line += (f" · {len(_REFUTED)} kept verdict(s) refuted by the origin and dropped "
                  "since the map started (see the map log)")
