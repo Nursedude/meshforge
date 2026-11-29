@@ -23,6 +23,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'src'))
 
 from commands import messaging as messaging_mod  # noqa: E402
 from utils import dm_ack_witness, dm_delivery, inbox_api, own_radio  # noqa: E402
+sys.path.insert(0, os.path.dirname(__file__))
+from test_dm_ack_witness import no_key_cause  # noqa: E402
 from utils.dm_ack_witness import COUNTERS, RING_CAP, TX_CAP, AckWitness  # noqa: E402
 from utils.dm_delivery import (  # noqa: E402
     REPLY_MAX_S, ROW_DELIVERED, ROW_FAILED, ROW_LEFT_UNCONFIRMED, ROW_NO_ACK,
@@ -356,7 +358,7 @@ class TestDecodeFaultIsNotAKey:
                 "channels": {"LongFast": T0}, "decrypted": {},
                 "counts": {"decode_error": 4}}
         line = inbox_api._witness_line(snap, T0 + 1, 0)["line"]
-        assert "4 decode fault(s) seen" in line and "key not held" not in line   # r6 #3
+        assert "4 decode fault(s) seen" in line and no_key_cause(line)   # r6 #3
 
 
 class TestKeptDetailTail:

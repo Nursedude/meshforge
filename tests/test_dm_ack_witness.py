@@ -278,3 +278,15 @@ class TestMutantsWitness:
         w = _live()
         w.observe(TOPIC, _ack(), now=T0)
         assert w.snapshot(now=T0 + RING_WINDOW_S + 1)["replies"] == []
+
+
+#: Any wording that asserts a KEY cause (keywording r1 #2: a guard on one
+#: exact constant let "key not held" -- or any rewording -- back in unseen).
+KEY_CAUSE_TELLS = ("key not held", "not hold", "does not open", "did not open",
+                   "not openable", "default key")
+
+
+def no_key_cause(text):
+    """True when ``text`` asserts no key cause (shared by the DM tests)."""
+    low = (text or "").lower()
+    return not any(t in low for t in KEY_CAUSE_TELLS)

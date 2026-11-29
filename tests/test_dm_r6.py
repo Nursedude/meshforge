@@ -16,6 +16,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'src'))
 
 from commands import messaging as messaging_mod  # noqa: E402
 from utils import dm_ack_witness, inbox_api, own_radio  # noqa: E402
+sys.path.insert(0, os.path.dirname(__file__))
+from test_dm_ack_witness import no_key_cause  # noqa: E402
 from utils.dm_ack_witness import TX_CAP, AckWitness  # noqa: E402
 from utils.dm_delivery import (  # noqa: E402
     ORIGIN_REMOTE, ORIGIN_SELF, ORIGIN_UNKNOWN, OWN_UNREADABLE, ROW_DELIVERED, ROW_FAILED,
@@ -50,14 +52,15 @@ def _store(tmp_path, monkeypatch, to="!b03da894", own_id=None):
     return r.data["message_id"]
 
 
-def _reader(mid, tx_from=None, witness=None, counts=None, channels=None):
+def _reader(mid, tx_from=None, witness=None, counts=None, channels=None, failed=None,
+            extra=None):
     def read(now, replies, full=False):
         class W:
             def snapshot(self, now=None):
                 return {"witness": witness or Witness(T0 - 10 ** 9), "replies": replies,
                         "tx": {}, "tx_from": dict(tx_from or {}),
                         "channels": dict(channels or {}), "decrypted": {},
-                        "counts": dict(counts or {})}
+                        "counts": dict(counts or {}), "failed": dict(failed or {})} | dict(extra or {})
         with patch.object(inbox_api.time, "time", return_value=now), \
              patch("utils.message_listener.get_listener_status", return_value={}), \
              patch("utils.inbox_legs.load_sections", return_value=None), \
@@ -247,7 +250,7 @@ def test_wording_a_blind_witness_adds_no_key_note(tmp_path, monkeypatch):
     mid = _store(tmp_path, monkeypatch, own_id=ME)
     d = _reader(mid, witness=Witness(None, "no crypto"), channels={"LongFast": T0})(
         T0 + 120, [])["delivery"]
-    assert "key not held" not in d["detail"] and "unreadable here" not in d["detail"]
+    assert no_key_cause(d["detail"]) and "unreadable here" not in d["detail"]
 
 
 def test_wording_decode_faults_never_assert_a_cause(tmp_path, monkeypatch):
@@ -256,7 +259,7 @@ def test_wording_decode_faults_never_assert_a_cause(tmp_path, monkeypatch):
         T0 + 120, [], full=True)
     for text in (d["delivery"]["detail"], out["dm_witness"]["line"]):
         assert "cause unknown" in text
-        assert "not the key" not in text and "key not held" not in text
+        assert "not the key" not in text and no_key_cause(text)
 
 
 # --- _tx_order (r6 #7, #8, survivors 34-36) ---------------------------------
@@ -315,3 +318,81 @@ class TestTxOrder:
         w.observe(TOPIC, _header(frm=OTHER, to=P5, pid=PID, gateway="!5f01371f"), now=T0 + 3)
         s = w.snapshot(now=T0 + 4)
         assert s["tx_from"].get(PID) == ME and s["counts"]["tx_from_conflict"] == 1
+
+
+def test_wording_a_blind_witness_beside_a_failed_channel_adds_no_key_note(
+        tmp_path, monkeypatch):
+    """keywording r1 M3: the blind-witness fixture had no FAILED channel, so
+    the cause was never rendered and its negative assert pinned nothing."""
+    mid = _store(tmp_path, monkeypatch, own_id=ME)
+    rd = _reader(mid, witness=Witness(None, "no crypto"),
+                 channels={"meshforge": T0}, failed={"meshforge": T0})
+    d = rd(T0 + 120, [])["delivery"]
+    assert no_key_cause(d["detail"]) and "unreadable here" not in d["detail"]
+    live = _reader(mid, channels={"meshforge": T0}, failed={"meshforge": T0})
+    assert inbox_api.NOT_OPENED_WHY in live(T0 + 120, [])["delivery"]["detail"]
+
+
+def test_detail_each_channel_reason_is_exact(tmp_path, monkeypatch):
+    """keywording r2 P2: in a delivery detail, the unreadable channel and the
+    untested channel each carry EXACTLY their reason, segment by segment."""
+    mid = _store(tmp_path, monkeypatch, own_id=ME)
+    d = _reader(mid, channels={"A": T0, "B": T0}, failed={"A": T0})(
+        T0 + 120, [])["delivery"]["detail"]
+    assert f" · acks on A are unreadable here ({inbox_api.NOT_OPENED_WHY})" in d
+    assert f" · acks on B cannot be checked yet ({inbox_api.UNTESTED_WHY})" in d
+
+
+def _detail_tail(tmp_path, monkeypatch, **kw):
+    """(detail with no key channels, detail with ``kw``) for one stored row."""
+    mid = _store(tmp_path, monkeypatch, own_id=ME)
+    counts = kw.pop("counts", None)
+    d0 = _reader(mid, counts=counts)(T0 + 120, [])["delivery"]["detail"]
+    d = _reader(mid, counts=counts, **kw)(T0 + 120, [])["delivery"]["detail"]
+    return d0, d
+
+
+@pytest.mark.parametrize("kw,tail", [
+    (dict(channels={"A": T0, "B": T0}, failed={"A": T0}),
+     [f"acks on A are unreadable here ({inbox_api.NOT_OPENED_WHY})",
+      f"acks on B cannot be checked yet ({inbox_api.UNTESTED_WHY})"]),
+    (dict(channels={"A": T0, "B": T0}, failed={"A": T0, "B": T0}),     # r3 X3
+     [f"acks on A, B are unreadable here ({inbox_api.NOT_OPENED_WHY})"]),
+    (dict(channels={"A": T0}, failed={"A": T0},                         # r3 X2/H3
+          counts={"decode_error": 2}),
+     ["acks on A are unreadable here (cause unknown — 2 decode fault(s) seen)"]),
+])
+def test_detail_is_exactly_the_verdict_plus_the_key_segments(
+        tmp_path, monkeypatch, kw, tail):
+    """keywording r3 H7: substring asserts let a claim ride AFTER the reason
+    ("… channel keys) — this box is missing the key"). The detail is now
+    EXACTLY the no-channel detail plus these segments, nothing else."""
+    d0, d = _detail_tail(tmp_path, monkeypatch, **kw)
+    assert d == d0 + "".join(f" · {s}" for s in tail)
+
+
+def test_every_rendered_detail_segment_is_in_the_grammar(tmp_path, monkeypatch):
+    """keywording r4 seam (I2/I3): the delivery detail is the key-free
+    detail plus segments that each FULLMATCH the closed grammar, over the
+    FULL counter vocabulary and every key map."""
+    import random
+    from test_dm_ack_key_state import (classify, fuzz_snapshot,  # noqa: E402
+                                       segment_grammar)
+    gr = segment_grammar()
+    rng = random.Random(1129)
+    mid = _store(tmp_path, monkeypatch, own_id=ME)
+    kinds = set()
+    for i in range(250):
+        snap = fuzz_snapshot(rng, blind=(i % 10 == 0))
+        w, counts = snap.pop("witness"), snap.pop("counts")
+        d0 = _reader(mid, witness=w, counts=counts)(T0 + 120, [])["delivery"]["detail"]
+        d = _reader(mid, witness=w, counts=counts, extra=snap)(
+            T0 + 120, [])["delivery"]["detail"]
+        assert d.startswith(d0), (d0, d)
+        tail = d[len(d0):]
+        segs = tail.split(" · ")[1:] if tail else []
+        assert tail == "".join(f" · {s}" for s in segs)
+        kinds.update(classify(segs, ("detail_unreadable", "detail_untested"), gr))
+        if w.since is None:
+            assert not segs                       # a blind witness adds none
+    assert kinds == {"detail_unreadable", "detail_untested"}

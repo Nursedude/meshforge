@@ -14,6 +14,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'src'))
 
 from commands import messaging as messaging_mod  # noqa: E402
 from utils import dm_ack_witness, inbox_api, own_radio  # noqa: E402
+sys.path.insert(0, os.path.dirname(__file__))
+from test_dm_ack_witness import no_key_cause  # noqa: E402
 from utils.dm_ack_witness import RING_CAP, RING_WINDOW_S, TX_CAP, AckWitness  # noqa: E402
 from utils.dm_delivery import (  # noqa: E402
     ROW_DELIVERED, ROW_FAILED, ROW_LEFT_UNCONFIRMED, ROW_NO_ACK, WAITING_S,
@@ -222,8 +224,8 @@ class TestDecodeWording:
         mid = _store(tmp_path, monkeypatch, own_id=ME)
         rows = _reader(mid, counts={"decode_error": 3}, channels={"LongFast": T0})
         d, out = rows(T0 + 120, [], full=True)
-        assert "key not held" not in d["delivery"]["detail"]
-        assert "key not held" not in out["dm_witness"]["line"]
+        assert no_key_cause(d["delivery"]["detail"])
+        assert no_key_cause(out["dm_witness"]["line"])
 
 
 @needs_pb

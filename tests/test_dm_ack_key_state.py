@@ -25,7 +25,7 @@ import pytest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'src'))
 sys.path.insert(0, os.path.dirname(__file__))
 
-from test_dm_ack_witness import ME, P5, T0, _env, _live  # noqa: E402
+from test_dm_ack_witness import ME, P5, T0, _env, _live, no_key_cause  # noqa: E402
 
 from utils import dm_ack_witness, inbox_api  # noqa: E402
 from utils.dm_ack_witness import BCAST_PROOF_N, COUNTERS, AckWitness  # noqa: E402
@@ -61,7 +61,7 @@ class TestWitnessKeyEvidence:
         out = _wline(w, T0 + BCAST_PROOF_N * K)
         assert out["channels"] == ["Regional"]
         assert "Regional" not in out["unreadable"]
-        assert "key not held" not in out["line"]
+        assert no_key_cause(out["line"])
 
     def test_a_broadcast_is_still_never_a_reply_or_a_copy(self):
         w = _live()
@@ -78,7 +78,7 @@ class TestWitnessKeyEvidence:
         out = _wline(w, T0 + 1)
         assert out["channels"] == [] and out["unreadable"] == []
         assert out["untested"] == ["Regional"]
-        assert "key not held" not in out["line"]
+        assert no_key_cause(out["line"])
         assert "not yet tested here: Regional" in out["line"]
 
     def test_the_same_packet_twice_is_one_proof_not_two(self):
@@ -94,7 +94,8 @@ class TestWitnessKeyEvidence:
             w.observe("t", _bcast(0x200 + i, "meshforge", key_b64=CUSTOM), now=T0 + i * K)
         out = _wline(w, T0 + 4 * K)
         assert out["unreadable"] == ["meshforge"] and out["channels"] == []
-        assert "seen but unreadable (key not held): meshforge" in out["line"]
+        assert (f"seen but unreadable ({inbox_api.NOT_OPENED_WHY}): meshforge"
+                in out["line"])
         assert w.snapshot(now=T0 + 4 * K)["counts"]["broadcast_unopened"] == 4
 
     def test_seen_with_nothing_to_try_is_untested(self):
@@ -105,7 +106,7 @@ class TestWitnessKeyEvidence:
                   now=T0)
         out = _wline(w, T0 + 1)
         assert out["untested"] == ["Quiet"] and out["unreadable"] == []
-        assert "key not held" not in out["line"]
+        assert no_key_cause(out["line"])
 
     def test_counters_stay_a_closed_vocabulary(self):
         assert {"broadcast_opened", "broadcast_unopened"} <= set(COUNTERS)
@@ -129,7 +130,7 @@ class TestRowDetail:
         snap = {"witness": Witness(T0 - 60), "replies": [], "tx": {}, "tx_from": {},
                 "channels": {"Secret": T0}, "decrypted": {}, "counts": {}}
         out = inbox_api._witness_line(snap, T0 + 1, 0)
-        assert "key not held" not in out["line"] and out["untested"] == ["Secret"]
+        assert no_key_cause(out["line"]) and out["untested"] == ["Secret"]
 
 
 # --- review r1 (35dcbd79) folds, red first -----------------------------------
@@ -159,7 +160,7 @@ class TestR1MixedEvidence:
         w.observe("t", _bcast(0x501, "Regional", key_b64=CUSTOM), now=T0 + K)
         out = _wline(w, T0 + 2 * K)
         assert out["unreadable"] == [] and out["untested"] == ["Regional"]
-        assert "key not held" not in out["line"]
+        assert no_key_cause(out["line"])
 
     def test_a_directed_open_beside_a_directed_failure_is_visible(self):
         w = _live()
@@ -927,3 +928,361 @@ class TestR6Nits:
         ``t >= now - window`` keep (dm_ack_witness RING prune)."""
         assert inbox_api._fresh(T0, T0 + age) is fresh
         assert (inbox_api._recent({"A": T0}, T0 + age) == ["A"]) is fresh
+
+
+class TestUnreadableNamesTheWitnessNotTheBox:
+    """Operator 11-29: moc1 SHOULD hold the meshforge key, yet its line read
+    "seen but unreadable (key not held): meshforge". The witness tries ONLY
+    the default key (``_try_default_key``), so a failure measures the
+    WITNESS's key list, never what this box's radio holds."""
+
+    def test_the_cause_names_the_default_key_and_the_witness(self):
+        why = inbox_api.NOT_OPENED_WHY
+        assert "default key" in why and "witness" in why
+        assert "channel keys" in why
+        assert "key not held" not in why
+
+    def test_the_line_never_says_key_not_held(self):
+        w = _live()
+        for i in range(4):
+            w.observe("t", _bcast(0x300 + i, "meshforge", key_b64=CUSTOM),
+                      now=T0 + i * K)
+        line = _wline(w, T0 + 4 * K)["line"]
+        assert "key not held" not in line
+        assert inbox_api.NOT_OPENED_WHY in line
+
+    def test_the_cause_is_the_one_constant_with_no_faults(self):
+        assert inbox_api._unreadable_cause({"counts": {}}) == inbox_api.NOT_OPENED_WHY
+        assert "cause unknown" in inbox_api._unreadable_cause(
+            {"counts": {"decode_error": 2}})
+
+    def _both_paths(self, w, channel, key_b64, base):
+        """One DIRECTED (the ack path) and one broadcast envelope."""
+        w.observe("t", _env(frm=P5, to=ME, pid=base, channel=channel,
+                            key_b64=key_b64), now=T0)
+        w.observe("t", _bcast(base + 1, channel, key_b64=key_b64), now=T0 + K)
+
+    def test_the_witness_really_tries_only_the_default_key(self, monkeypatch):
+        """Pins the premise on BOTH paths and on the EFFECTIVE key set (r1 #1:
+        a ``keys is None`` spy on one broadcast missed the directed path and
+        a widened default). If the witness ever tries more keys, the wording
+        must be revisited -- it would then be false the other way."""
+        # r2 N1: spy the CIPHER, not ``expand_psk`` -- a key that never
+        # passes through the expander is still a key tried
+        from utils import meshtastic_se_crypto as se
+        tried = []
+        real = se._aes_ctr
+
+        def spy(key, nonce, ciphertext):
+            tried.append(bytes(key))
+            return real(key, nonce, ciphertext)
+        monkeypatch.setattr(se, "_aes_ctr", spy)
+        w = _live()
+        self._both_paths(w, "meshforge", CUSTOM, 0x3A10)
+        assert len(tried) >= 2                       # both paths tried a key
+        assert set(tried) == {se.DEFAULT_KEY}
+
+    @pytest.mark.parametrize("key_b64", ["Ag==", CUSTOM])
+    def test_a_non_default_key_stays_unopened_on_both_paths(self, key_b64):
+        """Behaviour pin beside the spy: index 2 (the default key's nearest
+        derived sibling) and a custom key never open, directed or broadcast."""
+        w = _live()
+        self._both_paths(w, "Priv", key_b64, 0x3B10)
+        out = _wline(w, T0 + 2 * K)
+        assert out["unreadable"] == ["Priv"] and out["channels"] == []
+        assert inbox_api.NOT_OPENED_WHY in out["line"]
+
+    def _failed_snap(self, **counts):
+        w = _live()
+        for i in range(2):
+            w.observe("t", _bcast(0x3C10 + i, "meshforge", key_b64=CUSTOM),
+                      now=T0 + i * K)
+        s = w.snapshot(now=T0 + 2 * K)
+        s["counts"] = dict(s["counts"], **counts)
+        return s
+
+    def test_decode_faults_beside_an_unreadable_channel_assert_no_key(self):
+        """Pre-existing gap (r1 M2b): no fixture rendered an unreadable
+        channel beside decode faults, so a key cause there went unseen."""
+        out = inbox_api._witness_line(self._failed_snap(decode_error=2), T0 + 2 * K, 0)
+        assert out["unreadable"] == ["meshforge"]
+        assert "cause unknown" in out["line"] and no_key_cause(out["line"])
+
+    def test_a_blind_witness_beside_a_failed_channel_asserts_no_key(self):
+        """r1 M3b: a blind witness says why it is blind, never a key cause."""
+        s = self._failed_snap()
+        s["witness"] = dm_ack_witness.Witness(None, "no crypto")
+        out = inbox_api._witness_line(s, T0 + 2 * K, 0)
+        assert out["line"].startswith("DM acks: not visible")
+        assert no_key_cause(out["line"])
+
+
+#: THE closed vocabulary of key-state reasons, pinned by EXACT text
+#: (keywording r2 I1: a denylist of tells let 15/16 rewordings -- and the
+#: constant itself reworded into a box claim -- pass green). Changing any
+#: reason means changing this table, deliberately, in review.
+GOLDEN_REASONS = {
+    "untested": "nothing seen there yet that proves or refutes the key",
+    "not_opened": ("the default key did not open what it tried there — this "
+                   "witness tries only the default key, not this radio's "
+                   "channel keys"),
+    "mixed": ("some traffic here opened and some did not — two keys under one "
+              "name, or a wrong key's chance open"),
+    "unjudged": ("something opened here that this box cannot judge — an app "
+                 "type this box does not know, or no packet id; a wrong key "
+                 "can also do this, so it is not counted as proof"),
+    "unjudged_no_table": ("something opened here that this box cannot judge — "
+                          "this box cannot check app types (its PortNum table "
+                          "is unavailable); a wrong key can also do this, so "
+                          "it is not counted as proof"),
+    "evicted": ("evidence for this name may have been dropped — {n} channel "
+                "record(s) evicted for room"),
+    "faults": "cause unknown — {n} decode fault(s) seen",
+    "see_above": "cause unknown, see above",
+}
+
+
+def _golden_match(text):
+    """The GOLDEN key ``text`` is, or None (count slots match digits only)."""
+    import re
+    for k, g in GOLDEN_REASONS.items():
+        pat = "^" + re.escape(g).replace(re.escape("{n}"), r"\d+") + "$"
+        if re.match(pat, text):
+            return k
+    return None
+
+
+class TestGoldenReasons:
+    """keywording r2 seam: every reason the key-state line or a delivery
+    detail can carry is ONE of a closed, exactly-pinned set."""
+
+    def _s(self, **kw):
+        base = {"history_lost": {}, "opened": {}, "failed": {}, "unjudged": {},
+                "counts": {}}
+        base.update(kw)
+        return base
+
+    def test_each_reason_is_its_exact_text(self):
+        g = GOLDEN_REASONS
+        assert inbox_api.UNTESTED_WHY == g["untested"]
+        assert inbox_api.NOT_OPENED_WHY == g["not_opened"]
+        assert inbox_api._unreadable_cause({"counts": {}}) == g["not_opened"]
+        assert inbox_api._unreadable_cause(
+            {"counts": {"decode_error": 3}}) == g["faults"].format(n=3)
+        assert inbox_api._untested_why(
+            {"counts": {"decode_error": 3}}) == g["faults"].format(n=3)
+        assert inbox_api._unjudged_why({"counts": {}}) == g["unjudged"]
+        assert inbox_api._unjudged_why(
+            {"counts": {"portnum_check_error": 1}}) == g["unjudged_no_table"]
+        cases = [
+            (self._s(history_lost={"A": T0 + 99},
+                     counts={"channel_evicted": 2}), g["evicted"].format(n=2)),
+            (self._s(opened={"A": T0}, failed={"A": T0}), g["mixed"]),
+            (self._s(unjudged={"A": T0}), g["unjudged"]),
+            (self._s(), g["untested"]),
+        ]
+        for snap, want in cases:
+            assert inbox_api._untested_groups(snap, T0 + 1, ["A"]) == [(want, ["A"])]
+        assert inbox_api._untested_groups(self._s(), T0 + 1, ["A"],
+                                          fault_said=True) == [(g["see_above"], ["A"])]
+
+    def test_every_reason_ever_produced_is_golden(self):
+        """Closed enum, closed consumer (hfm #7): every reason produced over
+        the FUZZED inputs is golden, and the fuzz reaches all of them. It only
+        covers the inputs it varies (r3): a new branch with new words is
+        caught by ``test_every_reason_literal_in_the_source_is_golden``."""
+        import random
+        rng = random.Random(11_29)
+        chans = ["A", "B", "C"]
+        seen = set()
+        for _ in range(600):
+            def pick():
+                return {c: T0 for c in chans if rng.random() < 0.4}
+            snap = self._s(history_lost={c: T0 + 99 for c in pick()},
+                           opened=pick(), failed=pick(), unjudged=pick(),
+                           counts={k: rng.choice([0, 0, 1, 4]) for k in
+                                   ("channel_evicted", "decode_error",
+                                    "portnum_check_error")})
+            for fs in (False, True):
+                for why, _ in inbox_api._untested_groups(snap, T0 + 1, chans, fs):
+                    k = _golden_match(why)
+                    assert k is not None, why
+                    seen.add(k)
+            k = _golden_match(inbox_api._unreadable_cause(snap))
+            assert k in ("not_opened", "faults")
+            seen.add(k)
+        assert seen == set(GOLDEN_REASONS)          # the fuzz reached them all
+
+    def test_unreadable_beside_untested_each_segment_exact(self, monkeypatch):
+        """r2 P2 -- the production shape on the operator's box: each
+        channel's reason is checked in ITS OWN segment, not whole-line."""
+        monkeypatch.setattr(inbox_api, "_REFUTED", {})
+        snap = {"witness": dm_ack_witness.Witness(T0 - 100),
+                "channels": {"A": T0, "B": T0}, "failed": {"A": T0},
+                "counts": {}}
+        line = inbox_api._witness_line(snap, T0 + 1, 0)["line"]
+        g = GOLDEN_REASONS
+        assert line == (
+            "DM acks: witness listening, but no channel key proven here in the "
+            f"last 30 min · seen but unreadable ({g['not_opened']}): A"
+            f" · not yet tested here: B ({g['untested']})"
+            " · own radio id: unknown (a DM to it is ruled out only by its "
+            "uplinked header)")
+
+
+class TestGoldenShapesAndSource:
+    """keywording r3: exact text for every multi-channel shape (X1/X4/G2/G10),
+    and a STRUCTURAL guard for new reason text (the fuzz covers only the
+    inputs it varies -- r3 showed 10/13 new branches passing it)."""
+
+    OWN = (" · own radio id: unknown (a DM to it is ruled out only by its "
+           "uplinked header)")
+
+    def _line(self, monkeypatch, **snap):
+        monkeypatch.setattr(inbox_api, "_REFUTED", {})
+        s = {"witness": dm_ack_witness.Witness(T0 - 100), "counts": {}}
+        s.update(snap)
+        return inbox_api._witness_line(s, T0 + 1, 0)["line"]
+
+    def test_two_unreadable_channels(self, monkeypatch):          # X4
+        g = GOLDEN_REASONS
+        assert self._line(monkeypatch, channels={"A": T0, "B": T0},
+                          failed={"A": T0, "B": T0}) == (
+            "DM acks: witness listening, but no channel key proven here in the "
+            f"last 30 min · seen but unreadable ({g['not_opened']}): A, B" + self.OWN)
+
+    def test_visible_beside_unreadable(self, monkeypatch):        # X1, G2
+        g = GOLDEN_REASONS
+        assert self._line(monkeypatch, channels={"V": T0, "A": T0},
+                          decrypted={"V": T0}, failed={"A": T0}) == (
+            "DM acks visible on: V — decrypted here in the last 30 min"
+            f" · seen but unreadable ({g['not_opened']}): A" + self.OWN)
+
+    def test_faults_beside_unreadable_and_untested(self, monkeypatch):  # G10
+        assert self._line(monkeypatch, channels={"A": T0, "B": T0},
+                          failed={"A": T0}, counts={"decode_error": 2}) == (
+            "DM acks: witness listening, but no channel key proven here in the "
+            "last 30 min · seen but unreadable (cause unknown — 2 decode "
+            "fault(s) seen): A · not yet tested here: B (cause unknown, see "
+            "above)" + self.OWN)
+
+    REASON_FUNCS = ("_unreadable_cause", "_untested_groups", "_unjudged_why",
+                    "_untested_why")
+
+    def test_every_reason_literal_in_the_source_is_golden(self):
+        """Any TEXT literal (a str with a space; docstrings skipped) in the
+        reason functions must be part of a golden sentence -- a new branch
+        with new words fails here whatever condition reaches it."""
+        import ast
+        import inspect
+        tree = ast.parse(inspect.getsource(inbox_api))
+        golden = list(GOLDEN_REASONS.values())
+        found = set()
+        for node in ast.walk(tree):
+            if not (isinstance(node, ast.FunctionDef) and node.name in self.REASON_FUNCS):
+                continue
+            found.add(node.name)
+            body = node.body
+            if (body and isinstance(body[0], ast.Expr)
+                    and isinstance(body[0].value, ast.Constant)):
+                body = body[1:]                      # the docstring
+            for stmt in body:
+                for sub in ast.walk(stmt):
+                    if (isinstance(sub, ast.Constant) and isinstance(sub.value, str)
+                            and " " in sub.value):
+                        assert any(sub.value in g for g in golden), (node.name, sub.value)
+        assert found == set(self.REASON_FUNCS)
+
+
+# --- the OUTPUT grammar (keywording r4 seam) --------------------------------
+#: r4: a claim could still arrive from a module constant, a new helper, or a
+#: new render-site segment on a counter no fixture set -- every guard so far
+#: read the SOURCE or one fixture. This one reads the RENDERED text: every
+#: " · " segment of the line / detail must FULLMATCH one closed pattern.
+BLIND_WHY = "the witness is blind (fuzz)"
+CHANS = ("A", "B", "C", "V")
+
+
+def segment_grammar():
+    """{kind: compiled fullmatch pattern} built from ``GOLDEN_REASONS``."""
+    import re
+
+    def esc(t):
+        return re.escape(t).replace(re.escape("{n}"), r"\d+")
+    g = GOLDEN_REASONS
+    ch = r"[A-Z](?:, [A-Z])*"
+    cause = "|".join(esc(g[k]) for k in ("not_opened", "faults"))
+    untested = "|".join(esc(v) for k, v in g.items() if k != "not_opened")
+    pats = {
+        "head_blind": "DM acks: not visible — " + re.escape(BLIND_WHY),
+        "head_visible": f"DM acks visible on: {ch} — decrypted here in the last 30 min",
+        "head_listening": ("DM acks: witness listening, but no channel key "
+                           "proven here in the last 30 min"),
+        "unreadable": rf"seen but unreadable \((?:{cause})\): {ch}",
+        "faults_note": r"\d+ decode fault\(s\) seen \(cause unknown\)",
+        "untested": rf"not yet tested here: {ch} \((?:{untested})\)",
+        "own": (r"own radio id: unknown \(a DM to it is ruled out only by its "
+                r"uplinked header\)"),
+        "detail_unreadable": rf"acks on {ch} are unreadable here \((?:{cause})\)",
+        "detail_untested": rf"acks on {ch} cannot be checked yet \((?:{untested})\)",
+    }
+    return {k: re.compile(v) for k, v in pats.items()}
+
+
+def fuzz_snapshot(rng, blind=False):
+    """A witness snapshot over the FULL counter vocabulary and every key map."""
+    def pick(p=0.35):
+        return [c for c in CHANS if rng.random() < p]
+    t = lambda: T0 - rng.choice([0, 60, 1799, 1801, 4000])       # noqa: E731
+    return {
+        "witness": dm_ack_witness.Witness(None, BLIND_WHY) if blind
+        else dm_ack_witness.Witness(T0 - 100),
+        "channels": {c: t() for c in pick(0.8)},
+        "decrypted": {c: t() for c in pick(0.15)},
+        "failed": {c: t() for c in pick()},
+        "opened": {c: t() for c in pick(0.2)},
+        "unjudged": {c: t() for c in pick(0.2)},
+        "bcast_opens": {c: [t() for _ in range(rng.choice([1, 2, 3]))] for c in pick(0.2)},
+        "history_lost": {c: rng.choice([None, T0 + 99, T0 - 99]) for c in pick(0.15)},
+        "counts": {k: rng.choice([0, 0, 1, 2, 5]) for k in COUNTERS},
+        "replies": [], "tx": {}, "tx_from": {},
+    }
+
+
+def classify(segments, kinds, grammar):
+    """The kind each segment fullmatches (from ``kinds``), or raise."""
+    out = []
+    for s in segments:
+        hit = [k for k in kinds if grammar[k].fullmatch(s)]
+        assert hit, f"segment outside the grammar: {s!r}"
+        out.append(hit[0])
+    return out
+
+
+class TestOutputGrammar:
+
+    def test_every_rendered_line_segment_is_in_the_grammar(self, monkeypatch):
+        import random
+        monkeypatch.setattr(inbox_api, "_REFUTED", {})
+        gr = segment_grammar()
+        rng = random.Random(20261129)
+        import re
+        reason_pats = {k: re.compile(re.escape(v).replace(re.escape("{n}"), r"\d+"))
+                       for k, v in GOLDEN_REASONS.items()}
+        reasons = set()
+        seen = set()
+        for i in range(3000):
+            snap = fuzz_snapshot(rng, blind=(i % 10 == 0))
+            segs = inbox_api._witness_line(snap, T0, 0)["line"].split(" · ")
+            line = " · ".join(segs)
+            reasons.update(k for k, p in reason_pats.items() if p.search(line))
+            seen.update(classify(segs[:1], ("head_blind", "head_visible",
+                                            "head_listening"), gr))
+            body = classify(segs[1:], ("unreadable", "faults_note", "untested",
+                                       "own"), gr)
+            assert body and body[-1] == "own" and body.count("own") == 1
+            seen.update(body)
+        # the fuzz reached every line kind (else it proves nothing)
+        assert seen == {"head_blind", "head_visible", "head_listening",
+                        "unreadable", "faults_note", "untested", "own"}
+        assert reasons == set(GOLDEN_REASONS), set(GOLDEN_REASONS) - reasons

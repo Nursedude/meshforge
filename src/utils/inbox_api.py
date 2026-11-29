@@ -531,6 +531,15 @@ PKI_TOPIC = "PKI"
 #: a channel seen, but the key not yet tried or proven there (never a cause)
 UNTESTED_WHY = "nothing seen there yet that proves or refutes the key"
 
+#: the witness tried its key there and nothing opened. It tries ONLY the
+#: default key (``dm_ack_witness._try_default_key``), so this measures the
+#: WITNESS's key list, never what this box's radio holds (operator 11-29:
+#: moc1 holds the meshforge key; the line said "key not held"). Tests pin
+#: the premise -- if the witness ever tries more keys, revisit this.
+NOT_OPENED_WHY = ("the default key did not open what it tried there — this "
+                  "witness tries only the default key, not this radio's "
+                  "channel keys")
+
 
 def _fresh(ts: float, now: float) -> bool:
     """Key stamps from the witness are AGE-CORRECT (monotonic age, r3), so
@@ -555,12 +564,13 @@ def _visible_channels(snap: Dict[str, Any], now: float) -> List[str]:
 
 def _key_states(snap: Dict[str, Any], now: float) -> Tuple[List[str], List[str], List[str]]:
     """THE one three-state reading of each recently seen channel (measured
-    11-28, hfm #2): (visible, key not held, not yet tested). "Key not held"
-    needs the key TRIED there and failing; seen with nothing tried -- or too
+    11-28, hfm #2): (visible, unreadable, not yet tested). "Unreadable"
+    needs the witness's key TRIED there and failing (it tries only the
+    default key -- ``NOT_OPENED_WHY``); seen with nothing tried -- or too
     few opens to prove it -- is untested, never a missing key."""
     visible = _visible_channels(snap, now)
     # r1 #1: a channel name is not a key -- any recent open beside a
-    # failure is MIXED evidence (untested), never "key not held"
+    # failure is MIXED evidence (untested), never "unreadable"
     # r2 #1: a record born just after an eviction may have lost its proof
     lost = {c for c, until in (snap.get("history_lost") or {}).items()
             if until is None or now <= until}
@@ -579,7 +589,7 @@ def _unreadable_cause(snap: Dict[str, Any]) -> str:
     channel is UNKNOWN -- neither a missing key nor a library fault is
     asserted (``decode_error`` is a lifetime count, not per channel)."""
     n = (snap.get("counts") or {}).get("decode_error") or 0
-    return f"cause unknown — {n} decode fault(s) seen" if n else "key not held"
+    return f"cause unknown — {n} decode fault(s) seen" if n else NOT_OPENED_WHY
 
 
 def _untested_groups(snap: Dict[str, Any], now: float, untested: List[str],
@@ -636,8 +646,9 @@ def _witness_line(snap: Dict[str, Any], now: float, late_acks: int,
                   own: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """Q19: name what the witness covers, MEASURED, three-state through
     ``_key_states``: visible = a directed open, or ``BCAST_PROOF_N`` distinct
-    known-portnum broadcast opens (``_visible_channels``); key not held =
-    tried and failed with no open; otherwise not yet tested (Fable r2 #4 --
+    known-portnum broadcast opens (``_visible_channels``); unreadable =
+    the default key tried and failed with no open (``NOT_OPENED_WHY``);
+    otherwise not yet tested (Fable r2 #4 --
     "seen" was presence, not function; 11-28 r1)."""
     w = snap["witness"]
     visible, unreadable, untested = _key_states(snap, now)
