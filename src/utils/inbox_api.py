@@ -595,8 +595,11 @@ def _untested_groups(snap: Dict[str, Any], now: float, untested: List[str],
     plain = "cause unknown, see above" if fault_said else _untested_why(snap)
     order = [(f"evidence for this name may have been dropped — {n_ev} channel "
               "record(s) evicted for room", lambda c: c in lost),
-             ("the key opened some traffic here and not other — two keys under "
-              "one name?", lambda c: c in opened and c in failed),
+             # r6 N2: no directed open here (that is visible), so the open is
+             # at most one broadcast -- a wrong key's chance open fits too
+             ("some traffic here opened and some did not — two keys under one "
+              "name, or a wrong key's chance open",
+              lambda c: c in opened and c in failed),
              (_unjudged_why(snap), lambda c: c in unjudged),
              (plain, lambda c: True)]
     groups: List[Tuple[str, List[str]]] = []
@@ -618,7 +621,7 @@ def _unjudged_why(snap: Dict[str, Any]) -> str:
                 "unavailable)")
     else:
         what = "an app type this box does not know, or no packet id"
-    return (f"something decrypted here that this box cannot judge — {what}; "
+    return (f"something opened here that this box cannot judge — {what}; "
             "a wrong key can also do this, so it is not counted as proof")
 
 
@@ -644,7 +647,8 @@ def _witness_line(snap: Dict[str, Any], now: float, late_acks: int,
     elif visible:
         line = f"DM acks visible on: {', '.join(visible)} — decrypted here in the last {mins} min"
     else:
-        line = f"DM acks: witness listening, but nothing decrypted here in the last {mins} min"
+        # r6 N1: never "nothing decrypted" beside an unjudged open
+        line = f"DM acks: witness listening, but no channel key proven here in the last {mins} min"
     dec_err = (snap.get("counts") or {}).get("decode_error") or 0
     fault_said = False
     if w.since is not None and unreadable:

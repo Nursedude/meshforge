@@ -889,3 +889,41 @@ class TestR5UnjudgedGroups:
         assert [c for _, cs in g for c in cs] == ["A", "B"]
         assert g[0][1] == ["A"] and "cannot judge" in g[0][0]
         assert g[1] == (inbox_api.UNTESTED_WHY, ["B"])
+
+
+class TestR6Nits:
+    """r6 (Fable CLEAN on 3649111f) nits N1-N3."""
+
+    def test_an_unjudged_open_does_not_contradict_the_headline(self, monkeypatch):
+        """N1: the line said "nothing decrypted here" and, in the same breath,
+        "(something decrypted here that this box cannot judge)"."""
+        monkeypatch.setattr(dm_ack_witness, "_KNOWN_PORTNUMS", None)
+        w = _live()
+        w.observe("t", _bcast(0xC601, "U"), now=T0)
+        line = _wline(w, T0 + 1)["line"]
+        assert "cannot judge" in line              # the unjudged group is there
+        assert "nothing decrypted" not in line
+        assert "something decrypted" not in line
+        assert "no channel key proven here" in line
+        assert "something opened here that this box cannot judge" in line
+
+    def test_the_mixed_reason_never_asserts_the_key_opened_it(self):
+        """N2 (F5's twin): a mixed channel has no directed open, so its open
+        is at most one broadcast -- a wrong key's chance open fits too."""
+        s = {"history_lost": {}, "opened": {"A": T0}, "failed": {"A": T0},
+             "unjudged": {}, "counts": {}}
+        (why, chans), = inbox_api._untested_groups(s, T0 + 1, ["A"])
+        assert chans == ["A"]
+        assert "the key opened" not in why
+        assert "two keys under one name" in why and "wrong key" in why
+
+    @pytest.mark.parametrize("age,fresh", [
+        (0.0, True),
+        (inbox_api.DM_CHANNELS_RECENT_S, True),          # the edge is inside,
+        (inbox_api.DM_CHANNELS_RECENT_S + 0.001, False),  # like the ring's >=
+    ])
+    def test_the_window_edge_is_inclusive(self, age, fresh):
+        """N3: ``_fresh`` keeps the exact edge, matching the witness ring's
+        ``t >= now - window`` keep (dm_ack_witness RING prune)."""
+        assert inbox_api._fresh(T0, T0 + age) is fresh
+        assert (inbox_api._recent({"A": T0}, T0 + age) == ["A"]) is fresh

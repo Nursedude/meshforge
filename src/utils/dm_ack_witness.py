@@ -63,9 +63,10 @@ RING_CAP = 4000
 TX_CAP = 4000
 #: Distinct broadcasts that must open with a KNOWN portnum before broadcasts
 #: alone prove a channel's key. A wrong key yields a plausible known-portnum
-#: decrypt ~5e-5 of the time on a 12-byte packet, ~2.7e-5 at 20 B (r5 reviewer,
-#: measured 2026-11-28; the 5e-6 first written here was 10x low); one false
-#: open must never read "visible" (a directed open still proves alone).
+#: decrypt ~5e-5 of the time on a 12-byte packet (r5 + r6 reviewers, measured
+#: 2026-11-28/29; the 5e-6 first written here was 10x low), and on the order of
+#: 2e-5 at 20 B (2.7e-5 r5, 1.8e-5 r6 -- not reproduced, sampling noise); one
+#: false open must never read "visible" (a directed open still proves alone).
 BCAST_PROOF_N = 2
 #: A broadcast is key-tested at most once per channel per this many seconds
 #: (r1: a broker bridging the public server carries thousands a minute; the
