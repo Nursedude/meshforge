@@ -552,17 +552,14 @@ def _key_states(snap: Dict[str, Any], now: float) -> Tuple[List[str], List[str],
     needs the key TRIED there and failing; seen with nothing tried -- or too
     few opens to prove it -- is untested, never a missing key."""
     visible = _visible_channels(snap, now)
-    tried_failed = set(_recent(snap.get("failed") or {}, now))
+    # r1 #1: a channel name is not a key -- any recent open beside a
+    # failure is MIXED evidence (untested), never "key not held"
+    tried_failed = (set(_recent(snap.get("failed") or {}, now))
+                    - set(_recent(snap.get("opened") or {}, now)))
     rest = [c for c in _recent(snap.get("channels") or {}, now)
             if c not in visible and c != PKI_TOPIC]
     return (visible, [c for c in rest if c in tried_failed],
             [c for c in rest if c not in tried_failed])
-
-
-def _unreadable_channels(snap: Dict[str, Any], now: float) -> List[str]:
-    """Channels seen recently where the default key was tried and proved
-    nothing -- an ack there is invisible to this box (Q6, Fable r2 #4)."""
-    return _key_states(snap, now)[1]
 
 
 def _unreadable_cause(snap: Dict[str, Any]) -> str:
@@ -582,9 +579,11 @@ def _untested_why(snap: Dict[str, Any]) -> str:
 
 def _witness_line(snap: Dict[str, Any], now: float, late_acks: int,
                   own: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
-    """Q19: name what the witness covers, MEASURED: a channel counts as
-    visible only once the default key opened something on it (Fable r2 #4 --
-    "seen" was presence, not function)."""
+    """Q19: name what the witness covers, MEASURED, three-state through
+    ``_key_states``: visible = a directed open, or ``BCAST_PROOF_N`` distinct
+    known-portnum broadcast opens (``_visible_channels``); key not held =
+    tried and failed with no open; otherwise not yet tested (Fable r2 #4 --
+    "seen" was presence, not function; 11-28 r1)."""
     w = snap["witness"]
     visible, unreadable, untested = _key_states(snap, now)
     mins = DM_CHANNELS_RECENT_S // 60
@@ -595,12 +594,17 @@ def _witness_line(snap: Dict[str, Any], now: float, late_acks: int,
     else:
         line = f"DM acks: witness listening, but nothing decrypted here in the last {mins} min"
     dec_err = (snap.get("counts") or {}).get("decode_error") or 0
+    fault_said = False
     if w.since is not None and unreadable:
         line += f" · seen but unreadable ({_unreadable_cause(snap)}): {', '.join(unreadable)}"
+        fault_said = bool(dec_err)
     elif dec_err:
         line += f" · {dec_err} decode fault(s) seen (cause unknown)"
+        fault_said = True
     if w.since is not None and untested:
-        line += f" · not yet tested here: {', '.join(untested)} ({_untested_why(snap)})"
+        # r1 nit: the decode-fault cause is said ONCE per line
+        why = "cause unknown, see above" if fault_said else _untested_why(snap)
+        line += f" · not yet tested here: {', '.join(untested)} ({why})"
     if _REFUTED:
         line += (f" · {len(_REFUTED)} kept verdict(s) refuted by the origin and dropped "
                  "since the map started (see the map log)")

@@ -34,9 +34,26 @@ from collections import Counter, OrderedDict, deque
 from typing import Any, Dict, List, Optional, Tuple
 
 from utils.dm_delivery import ACK_RING_S, RoutingReply, Witness
+from utils.meshtastic_se_crypto import NO_KEY_OPENED
 from utils.safe_import import safe_import
 
 _mqtt_pb2, _HAS_MQTT_PB = safe_import("meshtastic.protobuf.mqtt_pb2")
+_portnums_pb2, _HAS_PORTNUMS = safe_import("meshtastic.protobuf.portnums_pb2")
+
+
+def _portnum_table() -> Optional[frozenset]:
+    """The pinned PortNum values, built ONCE (r1: was rebuilt per broadcast
+    under the lock). None = the table is unavailable -- counted, never
+    read as "proves nothing" in silence (hfm #9)."""
+    if not _HAS_PORTNUMS:
+        return None
+    try:
+        return frozenset(int(v) for v in _portnums_pb2.PortNum.values())
+    except Exception:
+        return None
+
+
+_KNOWN_PORTNUMS = _portnum_table()
 
 BROADCAST = 0xFFFFFFFF
 #: Ring bounds. ~13 log lines/min on a busy box; routing replies are a small
@@ -50,11 +67,19 @@ TX_CAP = 4000
 #: keys); one false open must never read "visible" (a directed open still
 #: proves alone, as before).
 BCAST_PROOF_N = 2
+#: A broadcast is key-tested at most once per channel per this many seconds
+#: (r1: a broker bridging the public server carries thousands a minute; the
+#: state needs a sample, not every packet). Skips are counted.
+KEY_TEST_EVERY_S = 5.0
+#: Per-channel maps are bounded: the oldest channel is dropped past this
+#: (r1 nit: a bridged broker brings an open-ended set of names).
+CHANNEL_CAP = 256
 #: Counters, closed vocabulary (hfm #7) -- observe before alarm (Q8).
 COUNTERS = ("envelopes", "broadcast", "pki_skipped", "unparseable",
             "decrypt_failed", "decrypted", "routing", "routing_unparseable",
             "other_gateway_copy", "tx_from_conflict", "reply_evicted", "decode_error",
-            "broadcast_opened", "broadcast_unopened")
+            "broadcast_opened", "broadcast_unopened", "broadcast_sampled_out",
+            "key_untried", "portnum_check_error")
 
 
 class AckWitness:
@@ -86,6 +111,13 @@ class AckWitness:
         self._bcast_opens: Dict[str, "OrderedDict[int, float]"] = {}
         #: channel -> last time the default key was TRIED there and failed
         self._failed: Dict[str, float] = {}
+        #: channel -> last time the default key OPENED something there that
+        #: counts (any directed open; a broadcast with a known portnum). A
+        #: channel with a recent open is never "key not held" (r1: one name,
+        #: two keys -- mixed evidence is untested, not a missing key).
+        self._opened: Dict[str, float] = {}
+        #: channel -> last broadcast key test (the sampling clock)
+        self._key_tested_at: Dict[str, float] = {}
         self._counts = {k: 0 for k in COUNTERS}
 
     # -- lifecycle (called by the subscriber) --------------------------------
@@ -129,6 +161,7 @@ class AckWitness:
         with self._lock:
             if channel:
                 self._channels[channel] = t
+                _cap(self._channels)
             if to == BROADCAST:
                 self._counts["broadcast"] += 1
         if to == BROADCAST:
@@ -168,22 +201,29 @@ class AckWitness:
                 self._counts["pki_skipped"] += 1
                 return
         try:
-            from utils.meshtastic_se_crypto import decode_service_envelope
-            dp = decode_service_envelope(payload)
+            dp, why = _try_default_key(payload)
         except Exception:
             # a library fault, never "key not held" (r4 #4)
             self._bump("decode_error")
             return
         if dp is None:
             with self._lock:
-                self._counts["decrypt_failed"] += 1
-                if channel:
-                    self._failed[channel] = t
+                if why == NO_KEY_OPENED:
+                    self._counts["decrypt_failed"] += 1
+                    if channel:
+                        self._failed[channel] = t
+                        _cap(self._failed)
+                else:
+                    # r1: nothing was tried -- says nothing about the key
+                    self._counts["key_untried"] += 1
             return
         with self._lock:
             self._counts["decrypted"] += 1
             if channel:
                 self._decrypted[channel] = t
+                self._opened[channel] = t
+                _cap(self._decrypted)
+                _cap(self._opened)
         if not dp.is_routing or not dp.request_id:
             return
         err = dp.routing_error_name()
@@ -218,27 +258,49 @@ class AckWitness:
     def _key_test_broadcast(self, payload: bytes, channel: str, pid: int,
                             t: float) -> None:
         """Try the default key on a broadcast for the channel's key state
-        only. Keeps ids and times, never content; never a reply."""
+        only. Keeps ids and times, never content; never a reply. Sampled
+        per channel; the decrypt runs OUTSIDE the lock."""
+        if not channel:
+            return                           # nothing to learn about
+        with self._lock:
+            last = self._key_tested_at.get(channel)
+            if last is not None and 0 <= t - last < KEY_TEST_EVERY_S:
+                self._counts["broadcast_sampled_out"] += 1
+                return
+            self._key_tested_at[channel] = t
+            _cap(self._key_tested_at)
         try:
-            from utils.meshtastic_se_crypto import decode_service_envelope
-            dp = decode_service_envelope(payload)
+            dp, why = _try_default_key(payload)
         except Exception:
             self._bump("decode_error")      # a library fault, never "key not held"
             return
+        known = _known_portnum(dp.portnum) if dp is not None else None
         with self._lock:
             if dp is None:
-                self._counts["broadcast_unopened"] += 1
-                if channel:
+                if why == NO_KEY_OPENED:
+                    self._counts["broadcast_unopened"] += 1
                     self._failed[channel] = t
+                    _cap(self._failed)
+                else:
+                    self._counts["key_untried"] += 1
                 return
             self._counts["broadcast_opened"] += 1
-            if not channel or not pid or not _known_portnum(dp.portnum):
+            if known is None:
+                self._counts["portnum_check_error"] += 1
+                return                       # cannot judge it: proves nothing, said
+            if not known or not pid:
                 return                       # opened, but proves nothing
+            self._opened[channel] = t
+            _cap(self._opened)
             opens = self._bcast_opens.setdefault(channel, OrderedDict())
             opens.pop(pid, None)
             opens[pid] = t
             while len(opens) > BCAST_PROOF_N:
                 opens.popitem(last=False)
+            if len(self._bcast_opens) > CHANNEL_CAP:
+                oldest = min(self._bcast_opens,
+                             key=lambda c: max(self._bcast_opens[c].values(), default=0.0))
+                del self._bcast_opens[oldest]
 
     def _bump(self, k: str) -> None:
         with self._lock:
@@ -271,6 +333,7 @@ class AckWitness:
                     "bcast_opens": {c: sorted(o.values())
                                     for c, o in self._bcast_opens.items()},
                     "failed": dict(self._failed),
+                    "opened": dict(self._opened),
                     "counts": dict(self._counts)}
 
 
@@ -283,13 +346,28 @@ def _gateway_num(gateway: str) -> Optional[int]:
     return int(gateway[1:], 16) if _GATEWAY_ID.fullmatch(gateway) else None
 
 
-def _known_portnum(pn: int) -> bool:
-    """A PortNum the pinned protobufs name -- noise rarely lands on one."""
+def _known_portnum(pn: int) -> Optional[bool]:
+    """A PortNum the pinned protobufs name -- noise rarely lands on one.
+    None = the table is unavailable (the caller counts it)."""
+    if _KNOWN_PORTNUMS is None:
+        return None
     try:
-        from meshtastic.protobuf import portnums_pb2
-        return int(pn) in set(portnums_pb2.PortNum.values())
-    except Exception:
+        return int(pn) in _KNOWN_PORTNUMS
+    except (TypeError, ValueError):
         return False
+
+
+def _cap(d: Dict[str, float]) -> None:
+    """Drop the oldest channel past ``CHANNEL_CAP`` (caller holds the lock)."""
+    while len(d) > CHANNEL_CAP:
+        del d[min(d, key=d.get)]
+
+
+def _try_default_key(payload: bytes):
+    """(packet or None, why) -- why is the decoder's closed reason; only
+    ``NO_KEY_OPENED`` means the key was tried and failed (r1)."""
+    from utils import meshtastic_se_crypto as se
+    return se.decode_service_envelope_why(payload)
 
 
 def _crypto_ok() -> bool:

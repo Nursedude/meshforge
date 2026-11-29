@@ -345,7 +345,7 @@ class TestDecodeFaultIsNotAKey:
     @needs_pb
     def test_a_raising_decoder_is_a_decode_error(self):
         w = _live()
-        with patch("utils.meshtastic_se_crypto.decode_service_envelope",
+        with patch("utils.meshtastic_se_crypto.decode_service_envelope_why",
                    side_effect=ImportError("no cryptography")):
             w.observe(TOPIC, _ack(), now=T0)
         c = w.snapshot(now=T0 + 1)["counts"]

@@ -36,7 +36,7 @@ import base64
 import logging
 import struct
 from dataclasses import dataclass
-from typing import List, Optional
+from typing import List, Optional, Tuple
 
 from utils.safe_import import safe_import
 
@@ -167,26 +167,31 @@ def _plausible(data) -> bool:
     return True
 
 
-def decode_service_envelope(
-    payload: bytes, keys: Optional[List[str]] = None,
-) -> Optional[DecodedPacket]:
-    """Parse + decrypt one ServiceEnvelope MQTT payload.
+#: Why ``decode_service_envelope_why`` opened nothing -- a CLOSED vocabulary
+#: (hfm #7). Only ``NO_KEY_OPENED`` means a key was TRIED on ciphertext and
+#: none proved it; every other reason says nothing about the key (BIC-2 r1).
+OPENED = "opened"
+NO_KEY_OPENED = "no_key_opened"
+WHY_NOT_TRIED = ("no_crypto", "parse", "no_packet", "no_ciphertext", "pki",
+                 "build", "crypto_error")
 
-    ``keys`` is a list of base64 channel PSKs to try (default: the meshtastic
-    default key). Returns a :class:`DecodedPacket` on success, or None for a
-    parse failure, a PKC packet, or a payload no key decrypts.
-    """
+
+def decode_service_envelope_why(
+    payload: bytes, keys: Optional[List[str]] = None,
+) -> Tuple[Optional[DecodedPacket], str]:
+    """``decode_service_envelope`` plus WHY: ``(packet, OPENED)`` or
+    ``(None, reason)`` with reason in ``NO_KEY_OPENED`` / ``WHY_NOT_TRIED``."""
     if not crypto_available():
-        return None
+        return None, "no_crypto"
     if keys is None:
         keys = [DEFAULT_KEY_B64]
     try:
         se = _mqtt_pb2.ServiceEnvelope()
         se.ParseFromString(payload)
     except Exception:
-        return None
+        return None, "parse"
     if not se.HasField("packet"):
-        return None
+        return None, "no_packet"
     pkt = se.packet
     pid = int(pkt.id)
     frm = int(getattr(pkt, "from"))
@@ -196,25 +201,47 @@ def decode_service_envelope(
 
     # Cleartext channel — already decoded.
     if pkt.HasField("decoded"):
-        return _build(pkt.decoded, frm, to, pid, ch_id, want_ack)
+        dp = _build(pkt.decoded, frm, to, pid, ch_id, want_ack)
+        return (dp, OPENED) if dp is not None else (None, "build")
 
     if not pkt.encrypted:
-        return None
+        return None, "no_ciphertext"
     if getattr(pkt, "pki_encrypted", False):
-        return None  # curve25519 DM — not channel-decryptable
+        return None, "pki"  # curve25519 DM — not channel-decryptable
 
     nonce = _nonce(pid, frm)
     ciphertext = bytes(pkt.encrypted)
+    tried = faulted = False
     for kb64 in keys:
         key = expand_psk(kb64)
         if key is None or len(key) not in (16, 32):
             continue
         try:
             plain = _aes_ctr(key, nonce, ciphertext)
+        except Exception:
+            faulted = True       # the cipher library, not the key
+            continue
+        tried = True
+        try:
             data = _mesh_pb2.Data()
             data.ParseFromString(plain)
         except Exception:
-            continue
+            continue             # noise: this key did not open it
         if _plausible(data):
-            return _build(data, frm, to, pid, ch_id, want_ack)
-    return None
+            dp = _build(data, frm, to, pid, ch_id, want_ack)
+            return (dp, OPENED) if dp is not None else (None, "build")
+    if tried:
+        return None, NO_KEY_OPENED
+    return None, ("crypto_error" if faulted else "no_crypto")
+
+
+def decode_service_envelope(
+    payload: bytes, keys: Optional[List[str]] = None,
+) -> Optional[DecodedPacket]:
+    """Parse + decrypt one ServiceEnvelope MQTT payload.
+
+    ``keys`` is a list of base64 channel PSKs to try (default: the meshtastic
+    default key). Returns a :class:`DecodedPacket` on success, or None for a
+    parse failure, a PKC packet, or a payload no key decrypts.
+    """
+    return decode_service_envelope_why(payload, keys)[0]
