@@ -597,8 +597,7 @@ def _untested_groups(snap: Dict[str, Any], now: float, untested: List[str],
               "record(s) evicted for room", lambda c: c in lost),
              ("the key opened some traffic here and not other — two keys under "
               "one name?", lambda c: c in opened and c in failed),
-             ("the key opened traffic here this box cannot judge — an unknown "
-              "app, or no packet id", lambda c: c in unjudged),
+             (_unjudged_why(snap), lambda c: c in unjudged),
              (plain, lambda c: True)]
     groups: List[Tuple[str, List[str]]] = []
     left = list(untested)
@@ -608,6 +607,19 @@ def _untested_groups(snap: Dict[str, Any], now: float, untested: List[str],
             groups.append((why, hit))
             left = [c for c in left if c not in hit]
     return groups
+
+
+def _unjudged_why(snap: Dict[str, Any]) -> str:
+    """r5 F4/F5: an unjudged open is SAID as what it is. It may be wrong-key
+    noise (never "the key opened traffic"); a missing PortNum table is named
+    as that, never as "an unknown app" (``portnum_check_error`` counts it)."""
+    if (snap.get("counts") or {}).get("portnum_check_error"):
+        what = ("this box cannot check app types (its PortNum table is "
+                "unavailable)")
+    else:
+        what = "an app type this box does not know, or no packet id"
+    return (f"something decrypted here that this box cannot judge — {what}; "
+            "a wrong key can also do this, so it is not counted as proof")
 
 
 def _untested_why(snap: Dict[str, Any]) -> str:

@@ -63,9 +63,9 @@ RING_CAP = 4000
 TX_CAP = 4000
 #: Distinct broadcasts that must open with a KNOWN portnum before broadcasts
 #: alone prove a channel's key. A wrong key yields a plausible known-portnum
-#: decrypt ~5e-6 of the time (measured offline 2026-11-28, 5 / 1e6 random
-#: keys); one false open must never read "visible" (a directed open still
-#: proves alone, as before).
+#: decrypt ~5e-5 of the time on a 12-byte packet, ~2.7e-5 at 20 B (r5 reviewer,
+#: measured 2026-11-28; the 5e-6 first written here was 10x low); one false
+#: open must never read "visible" (a directed open still proves alone).
 BCAST_PROOF_N = 2
 #: A broadcast is key-tested at most once per channel per this many seconds
 #: (r1: a broker bridging the public server carries thousands a minute; the
@@ -244,7 +244,8 @@ class AckWitness:
                     self._counts["key_untried"] += 1
             return
         # r3 #3: one directed open proves the key only with a KNOWN portnum
-        # (a wrong key "opens" any-portnum noise ~5e-5); the ack path below
+        # (a wrong key "opens" noise ~1.7e-4 at 12 B, ~5e-5 of it with a
+        # known portnum -- r5 measured); the ack path below
         # is unchanged either way
         known = _known_portnum(dp.portnum)
         with self._lock:

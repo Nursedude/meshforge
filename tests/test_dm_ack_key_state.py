@@ -9,8 +9,8 @@ held)" -- a cause nothing measured (hfm #2).
 Three states, each from evidence:
   visible        -- a directed packet opened, or >= BCAST_PROOF_N distinct
                     broadcasts opened with a KNOWN portnum (a wrong key
-                    "opens" ~5e-6 of packets with a known portnum, measured
-                    offline 11-28 over 1e6; two together ~never);
+                    "opens" ~5e-5 of 12-byte packets with a known portnum,
+                    r5 measured 11-28; two together ~never);
   key not held   -- the key was TRIED here and nothing proved it;
   not yet tested -- seen, but nothing the key could be tried on (or too few
                     opens to prove it). Never "key not held".
@@ -752,3 +752,140 @@ class TestR4Groups:
             c.adv(1)
             out = c.line(w)
         assert out["unreadable"] == [] and out["untested"] == ["U"]
+
+
+class TestR5UnjudgedClock:
+    """r5 F1 (W15): the ``unjudged`` stamp is MONOTONIC in production shape.
+    A wall stamp exported as ``now - monotonic age`` lands far in the future
+    -> fresh forever -> a missing key is suppressed from "key not held"
+    permanently. Wall stepped APART from monotonic to tell them apart."""
+
+    WIN = inbox_api.DM_CHANNELS_RECENT_S
+
+    def _expires(self, first):
+        with _Clock() as (c, w):
+            first(w)
+            c.mono += self.WIN + 10          # real time passes past the window
+            c.wall -= 5 * 86400               # while the wall steps back 5 d
+            w.observe("t", _directed(0xB002, "U", CUSTOM))
+            c.adv(1)
+            return c.line(w)
+
+    def test_a_directed_unjudged_open_expires_in_real_time(self):
+        out = self._expires(lambda w: w.observe("t", _dpn(0xB001, "U", U_PN)))
+        assert out["unreadable"] == ["U"] and out["untested"] == []
+
+    def test_a_broadcast_unjudged_open_expires_in_real_time(self):
+        out = self._expires(
+            lambda w: w.observe("t", _bcast(0xB011, "U", portnum=U_PN)))
+        assert out["unreadable"] == ["U"] and out["untested"] == []
+
+    def test_a_fresh_unjudged_open_survives_a_wall_step_forward(self):
+        with _Clock() as (c, w):
+            w.observe("t", _dpn(0xB021, "U", U_PN))
+            c.adv(1)
+            c.wall += 5 * 86400
+            w.observe("t", _directed(0xB022, "U", CUSTOM))
+            c.adv(1)
+            out = c.line(w)
+        assert out["unreadable"] == [] and out["untested"] == ["U"]
+
+
+class TestR5TableUnavailable:
+    """r5 F2 (W1) + F3 (W13, W7): with no PortNum table nothing is ever a
+    proof -- directed or broadcast -- and every such open is counted."""
+
+    def test_directed_opens_without_a_table_are_never_visible(self, monkeypatch):
+        monkeypatch.setattr(dm_ack_witness, "_KNOWN_PORTNUMS", None)
+        w = _live()
+        for i in range(3):
+            w.observe("t", _directed(0xB101 + i, "T"), now=T0 + i)
+        s = w.snapshot(now=T0 + 5)
+        out = _wline(w, T0 + 5)
+        assert out["channels"] == [] and out["untested"] == ["T"]
+        assert "T" not in s["decrypted"] and "T" not in s["opened"]
+        assert s["counts"]["portnum_check_error"] == 3
+        assert s["counts"]["opened_unjudged"] == 3
+
+    def test_broadcast_opens_without_a_table_are_counted_unjudged(self, monkeypatch):
+        monkeypatch.setattr(dm_ack_witness, "_KNOWN_PORTNUMS", None)
+        w = _live()
+        for i in range(3):
+            w.observe("t", _bcast(0xB201 + i, "B"), now=T0 + i * K)
+        s = w.snapshot(now=T0 + 3 * K)
+        assert s["counts"]["opened_unjudged"] == 3
+        assert s["counts"]["portnum_check_error"] == 3
+        assert s["bcast_opens"] == {} and "B" in s["unjudged"]
+
+    def test_a_broadcast_without_a_table_beside_a_failure(self, monkeypatch):
+        monkeypatch.setattr(dm_ack_witness, "_KNOWN_PORTNUMS", None)
+        w = _live()
+        w.observe("t", _bcast(0xB301, "B"), now=T0)
+        w.observe("t", _bcast(0xB302, "B", key_b64=CUSTOM), now=T0 + K)
+        out = _wline(w, T0 + 2 * K)
+        assert out["unreadable"] == [] and out["untested"] == ["B"]
+
+
+class TestR5UnjudgedWording:
+    """r5 F4: a missing table is said as THAT, never as "an unknown app";
+    r5 F5: an unjudged open may be wrong-key noise -- never asserted as
+    "the key opened traffic"."""
+
+    def _why(self, counts):
+        s = {"history_lost": {}, "opened": {}, "failed": {},
+             "unjudged": {"U": T0}, "counts": counts}
+        (why, chans), = inbox_api._untested_groups(s, T0 + 1, ["U"])
+        assert chans == ["U"]
+        return why
+
+    def test_an_unavailable_table_is_named(self):
+        why = self._why({"portnum_check_error": 2})
+        assert "app type" in why and "unavailable" in why
+        assert "unknown app" not in why
+
+    def test_unknown_app_or_no_id_is_named_when_the_table_is_there(self):
+        why = self._why({})
+        assert "app type this box does not know" in why and "packet id" in why
+
+    def test_the_reason_never_asserts_the_key_opened_it(self):
+        for counts in ({}, {"portnum_check_error": 1}):
+            why = self._why(counts)
+            assert "the key opened" not in why
+            assert "wrong key" in why and "not counted as proof" in why
+
+    def test_the_line_still_says_cannot_judge(self):
+        assert "cannot judge" in self._why({})
+        assert "cannot judge" in self._why({"portnum_check_error": 1})
+
+
+class TestR5UnjudgedGroups:
+    """r5 F6 (I4-I6): the unjudged group's place in the order, and expiry."""
+
+    def _snap(self, **kw):
+        base = {"history_lost": {}, "opened": {}, "failed": {}, "unjudged": {},
+                "counts": {"channel_evicted": 1}}
+        base.update(kw)
+        return base
+
+    def test_lost_beats_unjudged(self):                       # I4
+        s = self._snap(history_lost={"A": T0 + 99}, unjudged={"A": T0})
+        (why, _), = inbox_api._untested_groups(s, T0 + 1, ["A"])
+        assert "evicted" in why
+
+    def test_mixed_beats_unjudged(self):                      # I5
+        s = self._snap(opened={"A": T0}, failed={"A": T0}, unjudged={"A": T0})
+        (why, _), = inbox_api._untested_groups(s, T0 + 1, ["A"])
+        assert "two keys" in why
+
+    def test_a_stale_unjudged_falls_to_the_plain_reason(self):  # I6
+        win = inbox_api.DM_CHANNELS_RECENT_S
+        s = self._snap(unjudged={"A": T0})
+        g = inbox_api._untested_groups(s, T0 + win + 1, ["A"])
+        assert g == [(inbox_api.UNTESTED_WHY, ["A"])]
+
+    def test_unjudged_beats_plain_and_each_channel_lands_once(self):
+        s = self._snap(unjudged={"A": T0})
+        g = inbox_api._untested_groups(s, T0 + 1, ["A", "B"])
+        assert [c for _, cs in g for c in cs] == ["A", "B"]
+        assert g[0][1] == ["A"] and "cannot judge" in g[0][0]
+        assert g[1] == (inbox_api.UNTESTED_WHY, ["B"])
