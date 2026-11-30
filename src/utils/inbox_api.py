@@ -968,7 +968,8 @@ def _rx_coverage() -> Dict[str, Any]:
         # THE sentence (r3+r4 were both the page saying something untrue,
         # in JS nothing here could run -- the seam: built once, here, tested)
         try:
-            out["own_key_line"] = own_key_line(out["own_key"], out["own_key_keys"])
+            out["own_key_line"] = own_key_line(out["own_key"], out["own_key_keys"],
+                                               envelopes=_witness_envelopes())
         except Exception as e:
             # r8 N3: a line fault says unknown for THIS line only -- never
             # blanks state / store_failed / channels_seen with it
@@ -987,7 +988,8 @@ _OWN_KEY_OFF = {
 }
 
 
-def own_key_line(counts: Optional[Dict[str, Any]], keys: str) -> str:
+def own_key_line(counts: Optional[Dict[str, Any]], keys: str,
+                 envelopes: Optional[int] = None) -> str:
     """The inbox's one sentence for the own-key text leg (slice 1).
 
     r8 seam (r4-r7 were each the line claiming what this leg cannot know):
@@ -998,7 +1000,14 @@ def own_key_line(counts: Optional[Dict[str, Any]], keys: str) -> str:
 
     * keys never read / stale -> OFF, with why, and no count (Fable r3);
     * anything it cannot tell -> unknown, never "0";
-    * routine telemetry (``own_key_not_text``) is not on the line (r4 I2).
+    * routine telemetry (``own_key_not_text``) is not on the line (r4 I2);
+    * ``envelopes`` = the ``/e/`` witness's count of EVERY encrypted envelope
+      this listener received (None = not listening / unreadable). Exactly 0
+      adds the blind clause (live 11-30, moc4/kiai: MQTT uplink off on the
+      radio read as "0 opened" = a quiet mesh, hfm #2). It states the
+      witness's COUNT, never a claim about the wire -- never inferred
+      from this leg's own counters (Fable r1 I1: texts before the key read,
+      stale keys, PKI, unheld channels all leave them at zero).
     Counts only -- never a key, a channel name or a text."""
     if keys in _OWN_KEY_OFF:
         return _OWN_KEY_HEAD + _OWN_KEY_OFF[keys]
@@ -1009,6 +1018,16 @@ def own_key_line(counts: Optional[Dict[str, Any]], keys: str) -> str:
         v = counts.get(k, 0)
         return v if isinstance(v, int) and not isinstance(v, bool) and v >= 0 else 0
     parts = [f"{n('own_key_texts')} text(s) opened and handed on"]
+    # a zero wire beside a counted arrival is a contradiction, not a claim
+    if type(envelopes) is int and envelopes == 0 and not any(
+            n(k) for k in counts if isinstance(k, str) and k.startswith("own_key_")):
+        # r2 seam (r1+r2 were both the WORDING outrunning the counter): say
+        # only what the counter is -- what this listener COUNTED -- plus the
+        # settings a ham checks, never "of any kind arrived" (oversize/odd
+        # topics bypass the count) and never ONE knob as the whole story
+        parts[0] += (" — this listener counted 0 encrypted uplink packet(s) "
+                     "(check the radio's MQTT module: uplink on its channels; "
+                     "this box's broker address; root topic msh)")
     if n("own_key_not_opened"):
         parts.append(f"{n('own_key_not_opened')} packet(s) its keys did not open")
     if n("own_key_index_ambiguous"):
@@ -1022,6 +1041,22 @@ def own_key_line(counts: Optional[Dict[str, Any]], keys: str) -> str:
     if faults:
         parts.append(f"{faults} FAULT(S) in this leg")
     return _OWN_KEY_HEAD + ", ".join(parts) + " (since the listener started)."
+
+
+def _witness_envelopes() -> Optional[int]:
+    """Every ``/e/`` envelope this process's witness received, or None when
+    it is not listening (``since`` None) or cannot be read -- None never
+    becomes a "nothing arrived" claim."""
+    try:
+        from utils import dm_ack_witness
+        snap = dm_ack_witness.get_witness().snapshot()
+        if snap["witness"].since is None:
+            return None
+        v = snap["counts"].get("envelopes")
+        return v if type(v) is int and v >= 0 else None
+    except Exception as e:
+        logger.debug("inbox: witness envelopes unreadable: %s", type(e).__name__)
+        return None
 
 
 def _own_key_keys_state() -> str:

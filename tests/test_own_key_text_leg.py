@@ -595,9 +595,9 @@ class TestTheSentence:
     """The seam (r3 + r4 were both the page's line saying something untrue,
     in JS nothing here could run): ``inbox_api.own_key_line`` builds it once."""
 
-    def _line(self, counts, keys):
+    def _line(self, counts, keys, **kw):
         from utils.inbox_api import own_key_line
-        return own_key_line(counts, keys)
+        return own_key_line(counts, keys, **kw)
 
     @pytest.mark.parametrize("keys", ["never", "stale"])
     def test_off_is_said_and_carries_no_count(self, keys):
@@ -612,6 +612,113 @@ class TestTheSentence:
 
     def test_fresh_and_quiet_says_zero_opened(self):
         assert "0 text(s) opened" in self._line({}, "fresh")
+
+    # live 11-30 (moc4, kiai): keys fresh, listener ~2 h, ZERO envelopes on
+    # the wire while moc1 counted 142 (radio MQTT uplink off -- a posture,
+    # operator 11-30) -- "0 text(s) opened" read as a quiet mesh (hfm #2).
+    # Fable r1 I1: gate on the WIRE count (the /e/ witness's envelopes),
+    # never on this leg's counters (pre-key / stale-key / PKI / unheld
+    # channels all arrive and leave them at zero).
+    BLIND = ("0 text(s) opened and handed on — this listener counted 0 encrypted uplink "
+             "packet(s) (check the radio's MQTT module: uplink on its channels; this box's "
+             "broker address; root topic msh)")
+
+    def test_zero_envelopes_on_the_wire_is_said(self):
+        assert self.BLIND in self._line({}, "fresh", envelopes=0)
+
+    @pytest.mark.parametrize("env", [None, 1, 142, True, False, -1, 0.0, "0"])
+    def test_anything_but_a_measured_zero_adds_no_blind_clause(self, env):
+        assert "counted 0 encrypted" not in self._line({}, "fresh", envelopes=env)
+
+    def test_the_default_is_no_claim(self):
+        assert "counted 0 encrypted" not in self._line({}, "fresh")
+
+    @pytest.mark.parametrize("keys", ["never", "stale", "unknown"])
+    def test_off_or_unknown_never_carries_the_clause(self, keys):
+        assert "counted 0 encrypted" not in self._line({}, keys, envelopes=0)
+
+    @pytest.mark.parametrize("key", ["own_key_texts", "own_key_not_opened",
+                                     "own_key_index_ambiguous", "own_key_bad_ids",
+                                     "own_key_leg_errors", "own_key_callback_errors",
+                                     "own_key_not_text", "own_key_future"])
+    def test_r2_n1_a_zero_wire_beside_any_counted_arrival_is_no_claim(self, key):
+        assert "counted 0 encrypted" not in self._line({key: 3}, "fresh", envelopes=0)
+
+    @pytest.mark.parametrize("snap", ["raise", {"witness": None, "counts": {}},
+                                      "missing", "str", "bool", "neg"])
+    def test_r2_i2_an_unreadable_witness_is_none_never_zero(self, snap):
+        from utils import dm_ack_witness, inbox_api
+        from utils.dm_delivery import Witness
+        w = MagicMock()
+        listening = Witness(since=1.0)
+        if snap == "raise":
+            w.snapshot.side_effect = RuntimeError("x")
+        elif snap == "missing":
+            w.snapshot.return_value = {"witness": listening, "counts": {}}
+        elif snap in ("str", "bool", "neg"):
+            v = {"str": "0", "bool": False, "neg": -1}[snap]
+            w.snapshot.return_value = {"witness": listening, "counts": {"envelopes": v}}
+        else:
+            w.snapshot.return_value = snap
+        with patch.object(dm_ack_witness, "_WITNESS", w):
+            assert inbox_api._witness_envelopes() is None
+
+    def test_r2_a_listening_witness_count_is_read_as_is(self):
+        from utils import dm_ack_witness, inbox_api
+        from utils.dm_delivery import Witness
+        w = MagicMock()
+        w.snapshot.return_value = {"witness": Witness(since=1.0), "counts": {"envelopes": 0}}
+        with patch.object(dm_ack_witness, "_WITNESS", w):
+            assert inbox_api._witness_envelopes() == 0
+
+    def _rx_line(self, sub, witness):
+        from utils import message_listener as ml, dm_ack_witness, inbox_api
+        from utils.message_listener import MessageListener, MODE_MQTT
+        listener = MessageListener(mode=MODE_MQTT, store_messages=False)
+        listener._mqtt_subscriber = sub
+        with patch.object(ml, "_listener", listener), \
+                patch.object(dm_ack_witness, "_WITNESS", witness):
+            return inbox_api._rx_coverage()["own_key_line"]
+
+    def _witness(self, started=True):
+        from utils.dm_ack_witness import AckWitness
+        w = AckWitness()
+        if started:
+            w.started()
+        return w
+
+    def test_consumer_blind_listener_says_it(self):
+        _load(MOC1)
+        assert self.BLIND in self._rx_line(_local(), self._witness())
+
+    def test_consumer_r1_case_a_texts_before_the_key_read_are_arrivals(self):
+        # Fable r1 I1 case A: texts arrive before the keys are read -> every
+        # own_key_* counter stays 0, yet packets DID arrive: no blind clause
+        from utils import dm_ack_witness
+        w = self._witness()
+        sub = _local()
+        with patch.object(dm_ack_witness, "_WITNESS", w):
+            for pid in range(3):
+                _feed(sub, _text_env(pid=0x7500 + pid))
+        _load(MOC1)
+        assert not sub.get_stats().get("own_key_texts")
+        line = self._rx_line(sub, w)
+        assert "counted 0 encrypted" not in line and line.startswith(
+            "Encrypted uplink on this radio's channels: 0 text(s) opened")
+
+    def test_consumer_unheld_channel_envelopes_are_arrivals(self):
+        # r1 case E: a channel this radio does not hold -- NOT_MINE, uncounted
+        from utils import dm_ack_witness
+        _load(MOC1)
+        w = self._witness()
+        sub = _local()
+        with patch.object(dm_ack_witness, "_WITNESS", w):
+            _feed(sub, _text_env(channel="Other"), channel="Other")
+        assert "counted 0 encrypted" not in self._rx_line(sub, w)
+
+    def test_consumer_witness_not_listening_is_no_claim(self):
+        _load(MOC1)
+        assert "counted 0 encrypted" not in self._rx_line(_local(), self._witness(False))
 
     def test_routine_telemetry_is_not_a_refusal_on_the_line(self):
         line = self._line({"own_key_not_text": 50}, "fresh")
@@ -822,6 +929,10 @@ class TestR8SentenceGrammar:
     import re as _re
     CLAUSES = [
         _re.compile(r"\d+ text\(s\) opened and handed on"),
+        # live 11-30: zero arrivals of ANY outcome = blind, said as measured
+        _re.compile(r"0 text\(s\) opened and handed on — this listener counted 0 "
+                    r"encrypted uplink packet\(s\) \(check the radio's MQTT module: "
+                    r"uplink on its channels; this box's broker address; root topic msh\)"),
         _re.compile(r"\d+ packet\(s\) its keys did not open"),
         _re.compile(r"\d+ text\(s\) not handed on — each arrived while its channel "
                     r"name was on two radio slots"),
@@ -843,10 +954,12 @@ class TestR8SentenceGrammar:
     #: (r8 I2 "arrived in the last 15 min", r10 I2 "is on two slots")
     PRESENT_TENSE = (" is ", " are ", "now", "live", "rename")
 
+    @pytest.mark.parametrize("envelopes", [None, 0, 9])
     @pytest.mark.parametrize("mask", range(1 << 7))
-    def test_every_fresh_line_is_only_measured_clauses(self, mask):
+    def test_every_fresh_line_is_only_measured_clauses(self, mask, envelopes):
+        from utils.inbox_api import own_key_line
         counts = {k: i + 1 for i, k in enumerate(self.KEYS) if mask >> i & 1}
-        line = self._line(counts)
+        line = own_key_line(counts, "fresh", envelopes=envelopes)
         assert line.startswith(self.HEAD) and line.endswith(self.TAIL)
         for clause in line[len(self.HEAD):-len(self.TAIL)].split(", "):
             assert any(c.fullmatch(clause) for c in self.CLAUSES), clause
