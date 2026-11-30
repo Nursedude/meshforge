@@ -160,7 +160,7 @@ product, `--days 7` logged in each handoff (a measure, not a gate; operator 11-1
 
 
 - **BIC-2** [MF][MA] S+F twin→MA — per-leg delivery truth, shown per message, UNKNOWN first-class (= 1.0 gate 3)
-  30-DAY (by 11-24), NARROWED (operator 11-10): `/inbox` broadcast heard-by, UNKNOWN shown, echo-fold fix + unknown-state default (`INBOX-T` F1/F2/F11); never "delivered". A FLEET truth. DMs + bridged legs: design the cross-process ack path first, then a new date. MA after. Done: provenance § BIC-2. Left: DM view phone acceptance (`plans/bic2_dm_delivery_design_2026_11_25.md`; 3-state key witness DEPLOYED 11-29 `a0090d04`; r5 nits next), rc1 30-day soak, MA twin, bridged legs.
+  30-DAY (by 11-24), NARROWED (operator 11-10): `/inbox` broadcast heard-by, UNKNOWN shown, echo-fold fix + unknown-state default (`INBOX-T` F1/F2/F11); never "delivered". A FLEET truth. DMs + bridged legs: design the cross-process ack path first, then a new date. MA after. Done: provenance § BIC-2. Left: DM view phone acceptance (`plans/bic2_dm_delivery_design_2026_11_25.md`; ack window re-measure), rc1 30-day soak, MA twin, bridged legs.
   Observe before alarming: counters first, then a soak baseline (pass rule: gate 3).
   Counters live MF+MA + the MF-first twin-fix list: provenance § BIC-2 (moved verbatim 2026-11-14, MF012).
   INBOX-2 FOLDED IN (operator 11-14): steps 1-3 (`f97e053f`) wired (heard-by live 11-15). Queue detail: provenance 11-16. Accept on the operator's phone, never on tests alone.
@@ -180,6 +180,7 @@ PARKED 11-04, revisit 12-04:
 
 - **DOC-1** [MF][MA] S twin→MA — in-app how-tos, risky flows first
   `plans/doc1_in_app_howtos_2026_11_03.md`
+- **DOC-SHOW** [MF] S — README shows the TUI + Pi sizing from fleet data `plans/doc_show_2026_11_30.md`
 - **BR-T2** [MF][MA] S+F twin→MA — `mesh_bridge` residuals after BR-T closed (11-14): WIRE-2 readers `bbae6ee8` left (`wire_ids` doc), #3 dedup by (from, packet id) (still `md5(content)`, `mesh_bridge.py:81`), #7 wall-clock queue dedup, #9 reconcile passes ≤5 % bridge loss, #14b MQTT-leg reachability (design), #15 re-attach drops a packet (frequency unmeasured), #17 wording, T-15, C21-W (a serial leg that WEDGES without closing reads as RF loss). `research/landscape_2026_11_09.md` §B.
 - **FW28-0** [MF] S — 2 m / fw 2.8 / sensors Phase 0, no new edge (artifact S3q4BVaULGGQbRFYvsaWAV; portnum done): MQTT JSON decoder reads nested `device_metrics`, firmware sends flat (0 MQTT rows); amateur band view hides 2 m; slot formula lacks ham padding. Each red-first. ⚠️ Never roll 2.8.2 without upstream #12337 (DMShell ON). +Per-release upstream diff into the topic doc §11 (operator footwork; model BIC-4; MeshCore MA-first). HW-SYNC after BIC-2 slices: presets from upstream + drift test (femtofox.yaml = Pi pins).
 - **R2** [MF][MA] F — moc3 antenna baseline → swap (it stays SMALL) → repeat R2 with n≥5 per size, interference logged on every run
