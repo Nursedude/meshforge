@@ -269,6 +269,10 @@ class MeshtasticDataCollectorMixin:
             # there no reading exists (operator 11-28: header-only rule).
             if interface_is_this_box_radio(interface):
                 note_own_node(num, source=f"map collector connection ({attr})")
+                # BIC-2 step 2: this radio's own channel keys, same session,
+                # same gate -- held in memory only (utils.own_channel_keys)
+                from utils.own_channel_keys import note_channels
+                note_channels(interface)
         else:
             # map tagging only: the localNode fallback stays (a stale id there
             # only withholds radio_last_heard from one row -- never a verdict)

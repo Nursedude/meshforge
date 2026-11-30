@@ -333,13 +333,19 @@ def test_wording_a_blind_witness_beside_a_failed_channel_adds_no_key_note(
     assert inbox_api.NOT_OPENED_WHY in live(T0 + 120, [])["delivery"]["detail"]
 
 
+#: BIC-2 step 2: these hand-built snapshots carry no ``own_keys`` (a real
+#: witness always does), so the default-key cause says its reading is
+#: unavailable -- the exact sentence, never a bare prefix
+_UNREAD_DICT = inbox_api.NOT_OPENED_WHY + " (their reading is unavailable)"
+
+
 def test_detail_each_channel_reason_is_exact(tmp_path, monkeypatch):
     """keywording r2 P2: in a delivery detail, the unreadable channel and the
     untested channel each carry EXACTLY their reason, segment by segment."""
     mid = _store(tmp_path, monkeypatch, own_id=ME)
     d = _reader(mid, channels={"A": T0, "B": T0}, failed={"A": T0})(
         T0 + 120, [])["delivery"]["detail"]
-    assert f" · acks on A are unreadable here ({inbox_api.NOT_OPENED_WHY})" in d
+    assert f" · acks on A are unreadable here ({_UNREAD_DICT})" in d
     assert f" · acks on B cannot be checked yet ({inbox_api.UNTESTED_WHY})" in d
 
 
@@ -354,10 +360,10 @@ def _detail_tail(tmp_path, monkeypatch, **kw):
 
 @pytest.mark.parametrize("kw,tail", [
     (dict(channels={"A": T0, "B": T0}, failed={"A": T0}),
-     [f"acks on A are unreadable here ({inbox_api.NOT_OPENED_WHY})",
+     [f"acks on A are unreadable here ({_UNREAD_DICT})",
       f"acks on B cannot be checked yet ({inbox_api.UNTESTED_WHY})"]),
     (dict(channels={"A": T0, "B": T0}, failed={"A": T0, "B": T0}),     # r3 X3
-     [f"acks on A, B are unreadable here ({inbox_api.NOT_OPENED_WHY})"]),
+     [f"acks on A, B are unreadable here ({_UNREAD_DICT})"]),
     (dict(channels={"A": T0}, failed={"A": T0},                         # r3 X2/H3
           counts={"decode_error": 2}),
      ["acks on A are unreadable here (cause unknown — 2 decode fault(s) seen)"]),

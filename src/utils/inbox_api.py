@@ -487,8 +487,9 @@ def _attach_delivery(threads: List[Dict[str, Any]]) -> Tuple[Dict[str, Any], Opt
                 d["detail"] += f" · {kept_why}"
             if unreadable and v.state != dd.ROW_WAITING and snap["witness"].since is not None:
                 # Q6, Fable r2 #4: an ack on a channel this box cannot open
-                d["detail"] += (f" · acks on {', '.join(unreadable)} are unreadable "
-                                f"here ({_unreadable_cause(snap)})")
+                for why, names in _unreadable_groups(snap, unreadable):
+                    d["detail"] += (f" · acks on {', '.join(names)} are unreadable "
+                                    f"here ({why})")
             if untested and v.state != dd.ROW_WAITING and snap["witness"].since is not None:
                 for why, names in _untested_groups(snap, now, untested):
                     d["detail"] += (f" · acks on {', '.join(names)} cannot be checked "
@@ -527,18 +528,28 @@ def _attach_delivery(threads: List[Dict[str, Any]]) -> Tuple[Dict[str, Any], Opt
 #: with the default key, n=6).
 PKI_TOPIC = "PKI"
 
+#: one constant, two consumers (hfm #5): the witness writes it in ``key_src``
+from utils.own_channel_keys import OWN_NO_CRYPTO as _OCK_NO_CRYPTO  # noqa: E402
+
 
 #: a channel seen, but the key not yet tried or proven there (never a cause)
 UNTESTED_WHY = "nothing seen there yet that proves or refutes the key"
 
-#: the witness tried its key there and nothing opened. It tries ONLY the
-#: default key (``dm_ack_witness._try_default_key``), so this measures the
-#: WITNESS's key list, never what this box's radio holds (operator 11-29:
-#: moc1 holds the meshforge key; the line said "key not held"). Tests pin
-#: the premise -- if the witness ever tries more keys, revisit this.
+#: the witness tried the DEFAULT key there and nothing opened, and this
+#: radio's own channel keys were NOT read here (``own_channel_keys`` UNREAD:
+#: no connection to this box's radio read them, or the reading aged out).
+#: It measures the WITNESS's key list, never what the radio holds (operator
+#: 11-29: moc1 holds the meshforge key; the line said "key not held").
 NOT_OPENED_WHY = ("the default key did not open what it tried there — this "
-                  "witness tries only the default key, not this radio's "
-                  "channel keys")
+                  "radio's channel keys were not read here, so the witness "
+                  "could try only the default key")
+#: step 2 (operator 11-29): what was tried there, by ``key_src`` state
+OWN_NOT_OPENED_WHY = "this radio's own key for that name did not open what it tried there"
+NOT_HELD_WHY = ("this radio holds no channel by that name, and the default key "
+                "did not open what it tried there")
+#: untested reason for a channel this radio runs with encryption OFF
+OWN_NO_CRYPTO_WHY = ("this radio runs that channel with encryption off, so "
+                     "encrypted traffic there is not under its key")
 
 
 def _fresh(ts: float, now: float) -> bool:
@@ -584,12 +595,53 @@ def _key_states(snap: Dict[str, Any], now: float) -> Tuple[List[str], List[str],
             [c for c in rest if c not in tried_failed])
 
 
-def _unreadable_cause(snap: Dict[str, Any]) -> str:
-    """r5 #4 / r6 #3: with decode faults seen, the cause of an unreadable
-    channel is UNKNOWN -- neither a missing key nor a library fault is
-    asserted (``decode_error`` is a lifetime count, not per channel)."""
+def _unread_keys_why(snap: Dict[str, Any]) -> str:
+    """NOT_OPENED_WHY plus WHY this radio's keys were not read -- from the
+    registry's own status, counts and age only (never a key)."""
+    from utils import own_channel_keys as ock
+    st = snap.get("own_keys") or {}
+    state = st.get("state")
+    fault = st.get("fault")
+    age = st.get("age_s")
+    if fault in ock.FAULTS:
+        when = f"the last read failed — {fault}"
+    elif state == "stale" and isinstance(age, (int, float)) and age >= 0:
+        when = f"last read {int(age // 60)} min ago, too old to use"
+    elif state == "never":
+        when = "no connection here has read them"
+    elif state == "fresh":
+        # tried while unread; a reading arrived since -- the next envelope
+        # there is tried with them (and drops this evidence)
+        when = "they were read after this was tried"
+    else:
+        when = "their reading is unavailable"
+    return f"{NOT_OPENED_WHY} ({when})"
+
+
+def _unreadable_groups(snap: Dict[str, Any], unreadable: List[str]) -> List[Tuple[str, List[str]]]:
+    """[(cause, channels)] -- THE one reading of why each unreadable channel
+    did not open, by WHAT was tried there (``key_src``, step 2). With decode
+    faults seen the cause is UNKNOWN for all of them (r5 #4 / r6 #3)."""
+    if not unreadable:
+        return []
     n = (snap.get("counts") or {}).get("decode_error") or 0
-    return f"cause unknown — {n} decode fault(s) seen" if n else NOT_OPENED_WHY
+    if n:
+        return [(f"cause unknown — {n} decode fault(s) seen", list(unreadable))]
+    from utils import own_channel_keys as ock
+    src = snap.get("key_src") or {}
+    order = [(OWN_NOT_OPENED_WHY, lambda c: src.get(c) == ock.OWN),
+             (NOT_HELD_WHY, lambda c: src.get(c) == ock.NOT_HELD),
+             # UNREAD, or a state this reader does not know -- the default
+             # key was what ran, so the old, measured sentence stands
+             (_unread_keys_why(snap), lambda c: True)]
+    groups: List[Tuple[str, List[str]]] = []
+    left = list(unreadable)
+    for why, test in order:
+        hit = [c for c in left if test(c)]
+        if hit:
+            groups.append((why, hit))
+            left = [c for c in left if c not in hit]
+    return groups
 
 
 def _untested_groups(snap: Dict[str, Any], now: float, untested: List[str],
@@ -611,6 +663,10 @@ def _untested_groups(snap: Dict[str, Any], now: float, untested: List[str],
               "name, or a wrong key's chance open",
               lambda c: c in opened and c in failed),
              (_unjudged_why(snap), lambda c: c in unjudged),
+             # step 2: encrypted traffic on a channel this radio runs in the
+             # clear is never under its key -- said, never "nothing seen"
+             (OWN_NO_CRYPTO_WHY,
+              lambda c: (snap.get("key_src") or {}).get(c) == _OCK_NO_CRYPTO),
              (plain, lambda c: True)]
     groups: List[Tuple[str, List[str]]] = []
     left = list(untested)
@@ -663,7 +719,8 @@ def _witness_line(snap: Dict[str, Any], now: float, late_acks: int,
     dec_err = (snap.get("counts") or {}).get("decode_error") or 0
     fault_said = False
     if w.since is not None and unreadable:
-        line += f" · seen but unreadable ({_unreadable_cause(snap)}): {', '.join(unreadable)}"
+        for why, names in _unreadable_groups(snap, unreadable):
+            line += f" · seen but unreadable ({why}): {', '.join(names)}"
         fault_said = bool(dec_err)
     elif dec_err:
         line += f" · {dec_err} decode fault(s) seen (cause unknown)"

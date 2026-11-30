@@ -94,7 +94,7 @@ class TestWitnessKeyEvidence:
             w.observe("t", _bcast(0x200 + i, "meshforge", key_b64=CUSTOM), now=T0 + i * K)
         out = _wline(w, T0 + 4 * K)
         assert out["unreadable"] == ["meshforge"] and out["channels"] == []
-        assert (f"seen but unreadable ({inbox_api.NOT_OPENED_WHY}): meshforge"
+        assert (f"seen but unreadable ({inbox_api.NOT_OPENED_WHY} (no connection here has read them)): meshforge"
                 in out["line"])
         assert w.snapshot(now=T0 + 4 * K)["counts"]["broadcast_unopened"] == 4
 
@@ -952,9 +952,10 @@ class TestUnreadableNamesTheWitnessNotTheBox:
         assert inbox_api.NOT_OPENED_WHY in line
 
     def test_the_cause_is_the_one_constant_with_no_faults(self):
-        assert inbox_api._unreadable_cause({"counts": {}}) == inbox_api.NOT_OPENED_WHY
-        assert "cause unknown" in inbox_api._unreadable_cause(
-            {"counts": {"decode_error": 2}})
+        why = inbox_api._unreadable_groups({"counts": {}}, ["A"])[0][0]
+        assert why.startswith(inbox_api.NOT_OPENED_WHY + " (")
+        assert "cause unknown" in inbox_api._unreadable_groups(
+            {"counts": {"decode_error": 2}}, ["A"])[0][0]
 
     def _both_paths(self, w, channel, key_b64, base):
         """One DIRECTED (the ack path) and one broadcast envelope."""
@@ -1021,11 +1022,41 @@ class TestUnreadableNamesTheWitnessNotTheBox:
 #: (keywording r2 I1: a denylist of tells let 15/16 rewordings -- and the
 #: constant itself reworded into a box claim -- pass green). Changing any
 #: reason means changing this table, deliberately, in review.
+#: the bare default-key sentence (``inbox_api.NOT_OPENED_WHY``); never
+#: rendered alone since step 2 -- always with an ``unread_*`` suffix
+_NOT_OPENED = ("the default key did not open what it tried there — this "
+               "radio's channel keys were not read here, so the witness "
+               "could try only the default key")
+#: reasons only an UNREADABLE channel carries (never an untested one)
+CAUSE_KEYS = ("unread_never", "unread_stale", "unread_fault_table",
+              "unread_fault_shape", "unread_since", "unread_unavail",
+              "own_not_opened", "not_held", "faults")
+
+#: step 2 fuzz inputs: every ``key_src`` state, every ``own_keys`` shape
+from utils import own_channel_keys as _ock  # noqa: E402
+KEY_SRC_FUZZ = _ock.STATES
+OWN_KEYS_FUZZ = (None, {"state": "never"}, {"state": "fresh", "age_s": 3.0},
+                 {"state": "stale", "age_s": 4000.0}, {"state": "error"},
+                 {"state": "never", "fault": _ock.FAULT_NO_TABLE},
+                 {"state": "stale", "age_s": 5000.0, "fault": _ock.FAULT_SHAPE})
+
 GOLDEN_REASONS = {
     "untested": "nothing seen there yet that proves or refutes the key",
-    "not_opened": ("the default key did not open what it tried there — this "
-                   "witness tries only the default key, not this radio's "
-                   "channel keys"),
+    # step 2: the default-key cause always carries WHY this radio's keys
+    # were not read (one closed suffix per ``own_keys`` state / fault)
+    **{f"unread_{k}": (_NOT_OPENED + f" ({v})") for k, v in {
+        "never": "no connection here has read them",
+        "stale": "last read {n} min ago, too old to use",
+        "fault_table": "the last read failed — the connection delivered no channel list",
+        "fault_shape": "the last read failed — its channel list could not be parsed",
+        "since": "they were read after this was tried",
+        "unavail": "their reading is unavailable",
+    }.items()},
+    "own_not_opened": "this radio's own key for that name did not open what it tried there",
+    "not_held": ("this radio holds no channel by that name, and the default key "
+                 "did not open what it tried there"),
+    "own_no_crypto": ("this radio runs that channel with encryption off, so "
+                      "encrypted traffic there is not under its key"),
     "mixed": ("some traffic here opened and some did not — two keys under one "
               "name, or a wrong key's chance open"),
     "unjudged": ("something opened here that this box cannot judge — an app "
@@ -1065,10 +1096,30 @@ class TestGoldenReasons:
     def test_each_reason_is_its_exact_text(self):
         g = GOLDEN_REASONS
         assert inbox_api.UNTESTED_WHY == g["untested"]
-        assert inbox_api.NOT_OPENED_WHY == g["not_opened"]
-        assert inbox_api._unreadable_cause({"counts": {}}) == g["not_opened"]
-        assert inbox_api._unreadable_cause(
-            {"counts": {"decode_error": 3}}) == g["faults"].format(n=3)
+        assert inbox_api.NOT_OPENED_WHY == _NOT_OPENED
+        ug = inbox_api._unreadable_groups
+        assert ug({"counts": {}}, ["A"]) == [(g["unread_unavail"], ["A"])]
+        assert ug({"counts": {"decode_error": 3}}, ["A"]) == [
+            (g["faults"].format(n=3), ["A"])]
+        for state, want in (("own", "own_not_opened"), ("not_held", "not_held"),
+                            ("unread", "unread_unavail")):
+            assert ug({"counts": {}, "key_src": {"A": state}}, ["A"]) == [(g[want], ["A"])]
+        for own_keys, want in (
+                ({"state": "never"}, "unread_never"),
+                ({"state": "stale", "age_s": 125.0}, "unread_stale"),
+                ({"state": "never", "fault": "the connection delivered no channel list"},
+                 "unread_fault_table"),
+                ({"state": "stale", "age_s": 9.0,
+                  "fault": "its channel list could not be parsed"}, "unread_fault_shape"),
+                ({"state": "fresh", "age_s": 1.0}, "unread_since"),
+                ({"state": "error"}, "unread_unavail")):
+            why = ug({"counts": {}, "own_keys": own_keys}, ["A"])[0][0]
+            assert _golden_match(why) == want, (own_keys, why)
+        assert ug({"counts": {}, "own_keys": {"state": "stale", "age_s": 125.0}},
+                  ["A"])[0][0] == g["unread_stale"].format(n=2)
+        assert inbox_api._untested_groups(
+            self._s(key_src={"A": "own_no_crypto"}), T0 + 1, ["A"]) == [
+                (g["own_no_crypto"], ["A"])]
         assert inbox_api._untested_why(
             {"counts": {"decode_error": 3}}) == g["faults"].format(n=3)
         assert inbox_api._unjudged_why({"counts": {}}) == g["unjudged"]
@@ -1100,17 +1151,21 @@ class TestGoldenReasons:
                 return {c: T0 for c in chans if rng.random() < 0.4}
             snap = self._s(history_lost={c: T0 + 99 for c in pick()},
                            opened=pick(), failed=pick(), unjudged=pick(),
+                           key_src={c: rng.choice(KEY_SRC_FUZZ) for c in pick()},
+                           own_keys=rng.choice(OWN_KEYS_FUZZ),
                            counts={k: rng.choice([0, 0, 1, 4]) for k in
                                    ("channel_evicted", "decode_error",
                                     "portnum_check_error")})
             for fs in (False, True):
                 for why, _ in inbox_api._untested_groups(snap, T0 + 1, chans, fs):
                     k = _golden_match(why)
-                    assert k is not None, why
+                    # "faults" is the one reason both kinds can carry
+                    assert k is not None and (k not in CAUSE_KEYS or k == "faults"), why
                     seen.add(k)
-            k = _golden_match(inbox_api._unreadable_cause(snap))
-            assert k in ("not_opened", "faults")
-            seen.add(k)
+            for why, _ in inbox_api._unreadable_groups(snap, chans):
+                k = _golden_match(why)
+                assert k in CAUSE_KEYS, why
+                seen.add(k)
         assert seen == set(GOLDEN_REASONS)          # the fuzz reached them all
 
     def test_unreadable_beside_untested_each_segment_exact(self, monkeypatch):
@@ -1124,7 +1179,7 @@ class TestGoldenReasons:
         g = GOLDEN_REASONS
         assert line == (
             "DM acks: witness listening, but no channel key proven here in the "
-            f"last 30 min · seen but unreadable ({g['not_opened']}): A"
+            f"last 30 min · seen but unreadable ({g['unread_unavail']}): A"
             f" · not yet tested here: B ({g['untested']})"
             " · own radio id: unknown (a DM to it is ruled out only by its "
             "uplinked header)")
@@ -1149,14 +1204,14 @@ class TestGoldenShapesAndSource:
         assert self._line(monkeypatch, channels={"A": T0, "B": T0},
                           failed={"A": T0, "B": T0}) == (
             "DM acks: witness listening, but no channel key proven here in the "
-            f"last 30 min · seen but unreadable ({g['not_opened']}): A, B" + self.OWN)
+            f"last 30 min · seen but unreadable ({g['unread_unavail']}): A, B" + self.OWN)
 
     def test_visible_beside_unreadable(self, monkeypatch):        # X1, G2
         g = GOLDEN_REASONS
         assert self._line(monkeypatch, channels={"V": T0, "A": T0},
                           decrypted={"V": T0}, failed={"A": T0}) == (
             "DM acks visible on: V — decrypted here in the last 30 min"
-            f" · seen but unreadable ({g['not_opened']}): A" + self.OWN)
+            f" · seen but unreadable ({g['unread_unavail']}): A" + self.OWN)
 
     def test_faults_beside_unreadable_and_untested(self, monkeypatch):  # G10
         assert self._line(monkeypatch, channels={"A": T0, "B": T0},
@@ -1166,8 +1221,14 @@ class TestGoldenShapesAndSource:
             "fault(s) seen): A · not yet tested here: B (cause unknown, see "
             "above)" + self.OWN)
 
-    REASON_FUNCS = ("_unreadable_cause", "_untested_groups", "_unjudged_why",
-                    "_untested_why")
+    REASON_FUNCS = ("_unreadable_groups", "_unread_keys_why", "_untested_groups",
+                    "_unjudged_why", "_untested_why")
+
+    def test_the_key_source_vocabulary_is_closed(self):
+        """hfm #7: a new ``own_channel_keys`` state must fail here until the
+        reason functions (and this grammar) say what it means."""
+        assert _ock.STATES == ("own", "own_no_crypto", "not_held", "unread")
+        assert _ock.FAULTS == (_ock.FAULT_NO_TABLE, _ock.FAULT_SHAPE)
 
     def test_every_reason_literal_in_the_source_is_golden(self):
         """Any TEXT literal (a str with a space; docstrings skipped) in the
@@ -1211,8 +1272,9 @@ def segment_grammar():
         return re.escape(t).replace(re.escape("{n}"), r"\d+")
     g = GOLDEN_REASONS
     ch = r"[A-Z](?:, [A-Z])*"
-    cause = "|".join(esc(g[k]) for k in ("not_opened", "faults"))
-    untested = "|".join(esc(v) for k, v in g.items() if k != "not_opened")
+    cause = "|".join(esc(g[k]) for k in CAUSE_KEYS)
+    untested = "|".join(esc(v) for k, v in g.items()
+                        if k not in CAUSE_KEYS or k == "faults")
     pats = {
         "head_blind": "DM acks: not visible — " + re.escape(BLIND_WHY),
         "head_visible": f"DM acks visible on: {ch} — decrypted here in the last 30 min",
@@ -1246,6 +1308,8 @@ def fuzz_snapshot(rng, blind=False):
         "history_lost": {c: rng.choice([None, T0 + 99, T0 - 99]) for c in pick(0.15)},
         "counts": {k: rng.choice([0, 0, 1, 2, 5]) for k in COUNTERS},
         "replies": [], "tx": {}, "tx_from": {},
+        "key_src": {c: rng.choice(KEY_SRC_FUZZ) for c in pick(0.7)},
+        "own_keys": rng.choice(OWN_KEYS_FUZZ),
     }
 
 

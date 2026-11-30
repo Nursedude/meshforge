@@ -36,7 +36,7 @@ import base64
 import logging
 import struct
 from dataclasses import dataclass
-from typing import List, Optional, Tuple
+from typing import List, Optional, Tuple, Union
 
 from utils.safe_import import safe_import
 
@@ -177,7 +177,7 @@ WHY_NOT_TRIED = ("no_crypto", "parse", "no_packet", "no_ciphertext", "pki",
 
 
 def decode_service_envelope_why(
-    payload: bytes, keys: Optional[List[str]] = None,
+    payload: bytes, keys: Optional[List[Union[str, bytes]]] = None,
 ) -> Tuple[Optional[DecodedPacket], str]:
     """``decode_service_envelope`` plus WHY: ``(packet, OPENED)`` or
     ``(None, reason)`` with reason in ``NO_KEY_OPENED`` / ``WHY_NOT_TRIED``."""
@@ -213,7 +213,9 @@ def decode_service_envelope_why(
     ciphertext = bytes(pkt.encrypted)
     tried = faulted = False
     for kb64 in keys:
-        key = expand_psk(kb64)
+        # raw AES bytes (``own_channel_keys``, already firmware-expanded) or
+        # a base64 PSK
+        key = bytes(kb64) if isinstance(kb64, (bytes, bytearray)) else expand_psk(kb64)
         if key is None or len(key) not in (16, 32):
             continue
         try:

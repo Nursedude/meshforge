@@ -1288,5 +1288,16 @@ def _pin_own_node_config(monkeypatch):
     monkeypatch.setattr(own_radio, "_read_config",
                         lambda: {"state": "unset", "num": None, "why": ""})
     own_radio._reset()      # slice-2 r6 F6: no reading leaks between tests
+    # BIC-2 step 2: the radio's channel-key registry is the same kind of
+    # per-process reading, written by the same drain (a collector test left
+    # one behind and a later witness line read "last read 201 min ago")
+    try:
+        from utils import own_channel_keys
+    except ImportError:
+        own_channel_keys = None
+    if own_channel_keys is not None:
+        own_channel_keys._reset()
     yield
     own_radio._reset()
+    if own_channel_keys is not None:
+        own_channel_keys._reset()

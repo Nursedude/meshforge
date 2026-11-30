@@ -86,7 +86,8 @@ class _Chan:
     """Everything the witness knows about ONE channel name -- one record,
     so its proofs and its failures can never be evicted apart (r2 #1)."""
     __slots__ = ("seen", "decrypted", "opened", "failed", "tested_at",
-                 "bcast_opens", "history_lost_until", "unjudged")
+                 "bcast_opens", "history_lost_until", "unjudged",
+                 "key_ident", "key_state")
 
     def __init__(self, t: float, history_lost_until: Optional[float]) -> None:
         self.seen = t
@@ -100,13 +101,23 @@ class _Chan:
         #: packet id -> time of broadcasts opened with a known portnum
         self.bcast_opens: "OrderedDict[int, float]" = OrderedDict()
         self.history_lost_until = history_lost_until
+        #: step 2: WHAT was tried here (``own_channel_keys.keys_for`` ident
+        #: + state). Evidence is about one key: a new ident drops it.
+        self.key_ident: Optional[tuple] = None
+        self.key_state: Optional[str] = None
+
+    def drop_key_evidence(self) -> None:
+        """What another key proved or refuted says nothing about this one.
+        ``seen``, the sampling clock and ``history_lost_until`` stay."""
+        self.decrypted = self.opened = self.failed = self.unjudged = None
+        self.bcast_opens.clear()
 #: Counters, closed vocabulary (hfm #7) -- observe before alarm (Q8).
 COUNTERS = ("envelopes", "broadcast", "pki_skipped", "unparseable",
             "decrypt_failed", "decrypted", "routing", "routing_unparseable",
             "other_gateway_copy", "tx_from_conflict", "reply_evicted", "decode_error",
             "broadcast_opened", "broadcast_unopened", "broadcast_sampled_out",
             "key_untried", "portnum_check_error", "channel_evicted",
-            "opened_unjudged")
+            "opened_unjudged", "own_no_crypto", "key_changed")
 
 
 class AckWitness:
@@ -229,7 +240,7 @@ class AckWitness:
                 self._counts["pki_skipped"] += 1
                 return
         try:
-            dp, why = _try_default_key(payload)
+            dp, why = self._try_keys(payload, channel, m)
         except Exception:
             # a library fault, never "key not held" (r4 #4)
             self._bump("decode_error")
@@ -242,7 +253,7 @@ class AckWitness:
                         self._chan(channel, m).failed = m
                 else:
                     # r1: nothing was tried -- says nothing about the key
-                    self._counts["key_untried"] += 1
+                    self._counts[_untried_counter(why)] += 1
             return
         # r3 #3: one directed open proves the key only with a KNOWN portnum
         # (a wrong key "opens" noise ~1.7e-4 at 12 B, ~5e-5 of it with a
@@ -309,7 +320,7 @@ class AckWitness:
                 return
             c.tested_at = t
         try:
-            dp, why = _try_default_key(payload)
+            dp, why = self._try_keys(payload, channel, t)
         except Exception:
             self._bump("decode_error")      # a library fault, never "key not held"
             return
@@ -320,7 +331,7 @@ class AckWitness:
                     self._counts["broadcast_unopened"] += 1
                     self._chan(channel, t).failed = t
                 else:
-                    self._counts["key_untried"] += 1
+                    self._counts[_untried_counter(why)] += 1
                 return
             self._counts["broadcast_opened"] += 1
             if known is None:
@@ -358,6 +369,26 @@ class AckWitness:
             self._counts["channel_evicted"] += 1
             self._last_evicted = t
         return c
+
+    def _try_keys(self, payload: bytes, channel: str, m: float):
+        """(packet or None, why) under THIS radio's key for ``channel`` when
+        it holds one (and only that key), else the default key (step 2).
+        A change in what is tried drops the channel's key evidence first.
+        Keys pass to the decoder only; they never enter a record."""
+        state, keys, ident = _own_keys_for(channel, m)
+        if channel:
+            with self._lock:
+                c = self._chan(channel, m)
+                if c.key_ident != ident:
+                    if c.key_ident is not None:
+                        c.drop_key_evidence()
+                        self._counts["key_changed"] += 1
+                    c.key_ident = ident
+                c.key_state = state
+        dp, why = _decode(payload, _key_list(state, keys))
+        if dp is None and why == "no_usable_key" and state == _OCK_NO_CRYPTO:
+            why = OWN_NO_CRYPTO_WHY
+        return dp, why
 
     def _m(self, now: Optional[float], mono: Optional[float]) -> float:
         """The monotonic reading for key evidence (see ``__init__``)."""
@@ -411,6 +442,11 @@ class AckWitness:
                     "history_lost": {n: wall(c.history_lost_until)
                                      for n, c in self._chans.items()
                                      if c.history_lost_until is not None},
+                    # step 2: which key was tried per channel -- a STATE
+                    # name, never a key (``own_channel_keys.STATES``)
+                    "key_src": {n: c.key_state for n, c in self._chans.items()
+                                if c.key_state is not None},
+                    "own_keys": _own_keys_status(mn),
                     "counts": dict(self._counts)}
 
 
@@ -447,8 +483,51 @@ def _field(chans: "OrderedDict[str, _Chan]", name: str, conv) -> Dict[str, float
 def _try_default_key(payload: bytes):
     """(packet or None, why) -- why is the decoder's closed reason; only
     ``NO_KEY_OPENED`` means the key was tried and failed (r1)."""
+    return _decode(payload, None)
+
+
+#: an encrypted packet on a channel THIS radio runs with encryption off --
+#: no key of the radio's applies; counted, never "unreadable"
+OWN_NO_CRYPTO_WHY = "own_no_crypto"
+from utils.own_channel_keys import OWN_NO_CRYPTO as _OCK_NO_CRYPTO  # noqa: E402
+
+
+def _decode(payload: bytes, keys):
+    """``keys`` None = the default key; a list = exactly those raw keys."""
     from utils import meshtastic_se_crypto as se
-    return se.decode_service_envelope_why(payload)
+    return se.decode_service_envelope_why(payload, keys)
+
+
+def _key_list(state: str, keys):
+    from utils import own_channel_keys as ock
+    if state == ock.OWN:
+        return [k.raw for k in keys]
+    if state == ock.OWN_NO_CRYPTO:
+        return []
+    return None
+
+
+def _own_keys_for(channel: str, m: float):
+    """(state, keys, ident) -- never raises: a registry fault is UNREAD."""
+    try:
+        from utils import own_channel_keys as ock
+        return ock.keys_for(channel, mono=m)
+    except Exception:
+        return "unread", (), ("unread", -1)
+
+
+def _own_keys_status(m: float) -> Dict[str, Any]:
+    """Counts and age only -- never a key (``own_channel_keys.status``)."""
+    try:
+        from utils import own_channel_keys as ock
+        return ock.status(mono=m)
+    except Exception as e:
+        return {"state": "error", "channels": 0, "age_s": None,
+                "fault": type(e).__name__, "counts": {}}
+
+
+def _untried_counter(why: str) -> str:
+    return "own_no_crypto" if why == OWN_NO_CRYPTO_WHY else "key_untried"
 
 
 def _crypto_ok() -> bool:
