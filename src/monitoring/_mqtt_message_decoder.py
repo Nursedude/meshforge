@@ -77,6 +77,16 @@ class MQTTMessageDecoderMixin:
 
     def _handle_json_message(self, topic: str, payload: bytes) -> None:
         """Handle JSON-formatted Meshtastic message."""
+        # Inbox slice 2: EVERY JSON message stamps its publishing gateway --
+        # the topic's last segment, BEFORE parsing (r3 #4: an own message
+        # that fails to parse was still published). The radio's own JSON
+        # after a DM is the one measure of JSON on/off (r2/r3 seam).
+        gw = topic.rsplit("/", 1)[-1]
+        try:
+            from utils import dm_reach
+            dm_reach.get_reach().note_json(gw)
+        except Exception:
+            self._bump_dm_reach_error()
         try:
             data = json.loads(payload.decode('utf-8'))
         except (json.JSONDecodeError, UnicodeDecodeError):
@@ -115,6 +125,19 @@ class MQTTMessageDecoderMixin:
         if data.get("sender") and data.get("sender") != origin:
             self._ensure_node(data["sender"])  # observed uplinking; no stats
 
+        # Inbox slice 2: the radio's READABLE copy of a sealed (PKI) DM --
+        # ids only; a header-only copy (type "", no payload) is not readable
+        # (Fable r1 #3: "payload" PRESENT, not truthy -- a "0" text is one).
+        # The gateway is the TOPIC's, as for the stamp above -- one rule.
+        if "/json/PKI/" in topic and data.get("type") and \
+                data.get("payload") is not None:
+            try:
+                from utils import dm_reach
+                dm_reach.get_reach().note_readable(data.get("id"), data.get("from"),
+                                                   data.get("to"), gw)
+            except Exception:
+                self._bump_dm_reach_error()
+
         # Handle specific message types
         msg_type = data.get("type", "")
 
@@ -126,6 +149,19 @@ class MQTTMessageDecoderMixin:
             self._handle_telemetry(data)
         elif msg_type == "text":
             self._handle_text_message(data)
+
+    def _bump_dm_reach_error(self) -> None:
+        """Witnessed (Fable r1 #11), never only a debug line; ONE name with
+        the ack witness's counter (r3 #8)."""
+        with self._stats_lock:
+            self._stats["dm_reach_error"] = self._stats.get("dm_reach_error", 0) + 1
+        try:
+            # r4 I3: into the counter the inbox line READS -- a dropped stamp
+            # must never leave the cause clause standing unqualified
+            from utils import dm_ack_witness
+            dm_ack_witness.get_witness().note_reach_fault()
+        except Exception:
+            pass   # the stat above is the witness of last resort
 
     def _handle_encrypted_message(self, topic: str, payload: bytes) -> None:
         """Handle encrypted message - track node existence and optionally decrypt."""

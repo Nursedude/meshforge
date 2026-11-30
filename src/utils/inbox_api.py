@@ -771,7 +771,12 @@ def _witness_line(snap: Dict[str, Any], now: float, late_acks: int,
         line += f" · ⚠ {own['note']}"
     elif own.get("info"):
         line += f" · {own['info']}"
-    return {"acks_visible": w.since is not None, "since": w.since, "why": w.why,
+    dm_reach, dm_line = _dm_reach_view(snap, num)
+    # slice 2 fold: "visible" is a MEASURED key state, never "the witness is
+    # listening" (moc4/kiai read true at 0 envelopes) -- ``listening`` says that
+    return {"acks_visible": bool(visible), "listening": w.since is not None,
+            "since": w.since, "why": w.why,
+            "dm_reach": dm_reach, "dm_line": dm_line,
             "channels": visible, "unreadable": unreadable, "untested": untested,
             "counts": snap["counts"],
             "late_acks": late_acks, "own_id": None if num is None else f"!{num:08x}",
@@ -779,6 +784,51 @@ def _witness_line(snap: Dict[str, Any], now: float, late_acks: int,
             "own_id_info": own.get("info") or None,
             "refuted_kept": len(_REFUTED),
             "line": line}
+
+
+def _dm_reach_view(snap: Dict[str, Any], own_num: Optional[int]) -> Tuple[Optional[Dict[str, Any]], str]:
+    """Inbox slice 2: DMs sent to THIS radio -- the counts and THE sentence
+    (``dm_reach.dm_line``). Whether an unpaired packet is in this inbox is
+    asked of the STORE, whatever leg filed it (Fable r1 #1). Never raises: a
+    fault says unknown for this line only."""
+    from utils import dm_reach
+    try:
+        w = snap["witness"]
+        reach = dm_reach.get_reach()
+        s = reach.summary(own_num) if own_num is not None else None
+        env = (snap.get("counts") or {}).get("envelopes")
+        base = (s or {}).get("base_envelopes")
+        if type(env) is not int or env < 0:
+            env = None
+        elif type(base) is int:
+            # THIS epoch's envelopes (r1 #4); a base past the lifetime count
+            # is a broken reading -- unknown, never the lifetime count (r2)
+            env = env - base if 0 <= base <= env else None
+        since = ""
+        if w.since is not None:
+            t0 = datetime.fromtimestamp(w.since)
+            # r2 #9: an epoch from another day carries its date
+            since = t0.strftime("%H:%M" if t0.date() == datetime.now().date()
+                                else "%Y-%m-%d %H:%M")
+        missing, store_why, plain_missing = None, "", None
+        plain_ids = (s or {}).get("plain_ids") or []
+        if s and (s.get("unpaired") or plain_ids):
+            try:
+                from commands import messaging as store
+                have = store.rows_with_packet_ids(
+                    [(p, f) for p, f, _ in s.get("unpaired") or []] + list(plain_ids))
+                missing = [u for u in s.get("unpaired") or [] if (u[0], u[1]) not in have]
+                plain_missing = sum(1 for k in plain_ids if tuple(k) not in have)
+            except Exception as e:
+                store_why = f"the inbox store could not be read ({type(e).__name__})"
+        return s, dm_reach.dm_line(s, listening=w.since is not None, why=w.why,
+                                   since=since, own_known=own_num is not None,
+                                   envelopes=env, missing=missing, store_why=store_why,
+                                   faults=(snap.get("counts") or {}).get("dm_reach_error") or 0,
+                                   plain_missing=plain_missing)
+    except Exception as e:
+        logger.warning("inbox: DM reach line raised: %s", type(e).__name__)
+        return None, "DMs to this radio: unknown here."
 
 
 #: what a send says when the fleet evidence itself could not be read

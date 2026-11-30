@@ -248,6 +248,8 @@ header button{border:1px solid var(--accent);background:none;color:var(--accent)
           if (res.j.era_error) blindBits.push("duplicate fold limited: " + res.j.era_error);
           if (res.j.delivery_error) blindBits.push("DM delivery: " + res.j.delivery_error);
           if (res.j.dm_witness && res.j.dm_witness.line) blindBits.push(res.j.dm_witness.line);
+          // slice 2: can a DM to this radio appear here (built + tested in utils/dm_reach.dm_line)
+          if (res.j.dm_witness && res.j.dm_witness.dm_line) blindBits.push(res.j.dm_witness.dm_line);
           $("status").textContent = threads.length + " conversations · updated " + new Date().toLocaleTimeString() +
             (blindBits.length ? " · " + blindBits.join(" · ") : "");
         } else if (res.status === 403) {

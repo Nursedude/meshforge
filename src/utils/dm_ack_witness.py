@@ -55,6 +55,9 @@ def _portnum_table() -> Optional[frozenset]:
 
 _KNOWN_PORTNUMS = _portnum_table()
 
+#: the topic/channel_id the firmware uplinks every PKI DM on (MQTT.cpp
+#: onSend: ``mp_encrypted.pki_encrypted || mp_decoded.pki_encrypted``)
+PKI_CHANNEL = "PKI"
 BROADCAST = 0xFFFFFFFF
 #: Ring bounds. ~13 log lines/min on a busy box; routing replies are a small
 #: fraction. 24 h / 4000 is headroom, not a measurement.
@@ -117,7 +120,7 @@ COUNTERS = ("envelopes", "broadcast", "pki_skipped", "unparseable",
             "other_gateway_copy", "tx_from_conflict", "reply_evicted", "decode_error",
             "broadcast_opened", "broadcast_unopened", "broadcast_sampled_out",
             "key_untried", "portnum_check_error", "channel_evicted",
-            "opened_unjudged", "key_changed")
+            "opened_unjudged", "key_changed", "dm_reach_error")
 
 
 class AckWitness:
@@ -157,11 +160,22 @@ class AckWitness:
     # -- lifecycle (called by the subscriber) --------------------------------
 
     def started(self, now: Optional[float] = None) -> None:
-        """The subscription is live. Resets nothing already seen."""
+        """The subscription is live. Resets nothing already seen here; a NEW
+        epoch (after a stop, or the first start) resets ``dm_reach`` (slice 2)."""
         with self._lock:
-            if self._since is None:
+            new_epoch = self._since is None
+            if new_epoch:
                 self._since = time.time() if now is None else now
             self._why = ""
+            base = self._counts["envelopes"]
+        if new_epoch:
+            # inbox slice 2: DM-reach coverage is this epoch's, like ours
+            # (Fable r1 #4 -- a gap is never folded into a "since" count)
+            try:
+                from utils import dm_reach
+                dm_reach.get_reach().reset(base_envelopes=base)
+            except Exception:
+                self._bump("dm_reach_error")
 
     def stopped(self, why: str) -> None:
         """The subscription dropped: the witness is blind from now on. Its
@@ -169,6 +183,11 @@ class AckWitness:
         with self._lock:
             self._since = None
             self._why = why or "the MQTT ack witness stopped"
+
+    def note_reach_fault(self) -> None:
+        """A fault recording DMs anywhere in this process (the JSON leg too,
+        Fable r4 I3): ONE counter, the one the inbox line reads."""
+        self._bump("dm_reach_error")
 
     # -- the MQTT thread -----------------------------------------------------
 
@@ -193,7 +212,15 @@ class AckWitness:
             pkt = se.packet
             to, pid, frm = int(pkt.to), int(pkt.id), int(getattr(pkt, "from"))
             channel = str(se.channel_id)[:32]
-            pki = bool(getattr(pkt, "pki_encrypted", False))
+            # The RECEIVER's own uplink of a PKI DM carries pki_encrypted
+            # FALSE (measured live 2026-11-30 08:05/08:08 on two fleet boxes;
+            # firmware copies the packet before decoding sets the flag --
+            # Fable r4 I1): the PKI topic is the fact, the flag is not.
+            # Residual (Fable r5 #3): a user channel literally NAMED "PKI" is
+            # read as PKI here -- the firmware conflates that name too
+            # (MQTT.cpp downlink); its acks/key tests are not judged here.
+            pki = bool(getattr(pkt, "pki_encrypted", False)) or channel == PKI_CHANNEL
+            decoded = pkt.WhichOneof("payload_variant") == "decoded"
             gateway = str(se.gateway_id)
         except Exception:
             self._bump("unparseable")
@@ -207,6 +234,18 @@ class AckWitness:
             if not pki:
                 self._key_test_broadcast(payload, channel, pid, m)
             return
+        if pki:
+            # inbox slice 2: a DM's ids (never its bytes) -- whether a DM to
+            # this radio can appear here is judged at read time. A DECODED
+            # envelope is the radio's MQTT encryption off: plain on the
+            # broker, never "sealed" (r4 I2)
+            try:
+                from utils import dm_reach
+                note = dm_reach.get_reach().note_plain if decoded \
+                    else dm_reach.get_reach().note_sealed
+                note(pid, frm, to, gateway, mono=m)
+            except Exception:
+                self._bump("dm_reach_error")
         with self._lock:
             # "sent N×" counts only the SENDER's own uplink of its packet
             # (gateway == from, compared as NUMBERS -- r4 #8). A bridged/other

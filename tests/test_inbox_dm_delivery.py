@@ -150,6 +150,15 @@ class TestWitnessLine:
         assert w["channels"] == ["LongFast"]          # seen in the recent window only
         assert "LongFast" in w["line"]
 
+    def test_listening_with_no_key_proven_is_not_visible(self, tmp_db):
+        # slice 2 fold (moc4/kiai 11-30: true at 0 envelopes): "visible" is a
+        # measured key state; presence of the listener is ``listening``
+        _dm()
+        out, _, _ = _read(10000, StubWitness(since=1.0))
+        w = out["dm_witness"]
+        assert w["acks_visible"] is False and w["listening"] is True
+        assert w["dm_line"].startswith("DMs to this radio: ")
+
     def test_blind_witness_line_says_why(self, tmp_db):
         _dm()
         out, _, _ = _read(1000, StubWitness(since=None, why="MQTT disconnected (rc=7)"))

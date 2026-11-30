@@ -573,6 +573,8 @@ def dm_delivery_lines(fetched) -> list:
     out = []
     w = doc.get("dm_witness") or {}
     out.append(w.get("line") or "DM acks: UNKNOWN — the map sent no witness line")
+    # slice 2: can a DM sent to this radio appear here (the map builds it)
+    out.append(w.get("dm_line") or "DMs to this radio: UNKNOWN — the map sent no line")
     if w.get("late_acks"):
         out.append(f"{w['late_acks']} ack(s) arrived after the waiting window "
                    f"(the window may be too short)")

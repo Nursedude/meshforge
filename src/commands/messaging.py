@@ -1062,6 +1062,33 @@ def dm_origins(sends: List[tuple]) -> Dict[int, int]:
         conn.close()
 
 
+def rows_with_packet_ids(pairs: List[tuple]) -> set:
+    """Inbox slice 2: ``{(packet_id, from_num)}`` of ``pairs`` that have a
+    row in this store, from that sender -- whatever leg filed it (Fable r1
+    #1). Ids only, never content. Raises on a store error: the caller says
+    so (unknown, never "no row")."""
+    if not pairs:
+        return set()
+    conn = _init_db()
+    try:
+        from utils.dm_reach import node_num
+        out = set()
+        for pid, frm in pairs:
+            for r in conn.execute("SELECT from_id FROM messages WHERE packet_id = ?",
+                                  (pid,)):
+                f = r["from_id"]
+                # a writer may store "!hex" (any case) or the decimal number
+                # (r2 #7: message_listener passes fromId else from, raw)
+                if isinstance(f, str) and f.strip().isdigit():
+                    f = int(f.strip())
+                if node_num(f) == frm:
+                    out.add((pid, frm))
+                    break
+        return out
+    finally:
+        conn.close()
+
+
 def drop_dm_kept(items: List[tuple]) -> int:
     """Remove kept verdicts for ``[(message_id, packet_id)]`` -- a kept
     ``delivered`` the origin seam now refutes (Fable r6 #6). Returns the
