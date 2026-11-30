@@ -216,13 +216,21 @@ def decode_service_envelope_why(
         # raw AES bytes (``own_channel_keys``, already firmware-expanded) or
         # a base64 PSK
         key = bytes(kb64) if isinstance(kb64, (bytes, bytearray)) else expand_psk(kb64)
-        if key is None or len(key) not in (16, 32):
+        if key == b"" and isinstance(kb64, (bytes, bytearray)):
+            # encryption OFF on the sender's channel: the firmware's
+            # encryptPacket is a no-op at key length 0 and the packet still
+            # rides as ``encrypted`` (CryptoEngine.cpp, Router::perhapsEncode)
+            # -- the bytes ARE the Data. Only a raw b"" (own_channel_keys)
+            # asks for this; a base64 PSK never does.
+            plain = ciphertext
+        elif key is None or len(key) not in (16, 32):
             continue
-        try:
-            plain = _aes_ctr(key, nonce, ciphertext)
-        except Exception:
-            faulted = True       # the cipher library, not the key
-            continue
+        else:
+            try:
+                plain = _aes_ctr(key, nonce, ciphertext)
+            except Exception:
+                faulted = True       # the cipher library, not the key
+                continue
         tried = True
         try:
             data = _mesh_pb2.Data()

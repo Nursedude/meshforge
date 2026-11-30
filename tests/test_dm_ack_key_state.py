@@ -1027,15 +1027,31 @@ class TestUnreadableNamesTheWitnessNotTheBox:
 _NOT_OPENED = ("the default key did not open what it tried there — this "
                "radio's channel keys were not read here, so the witness "
                "could try only the default key")
+#: step 2 r1: the "this radio's channel keys" line segment -- counts + age,
+#: one of four closed heads, an optional closed fault tail (fullmatch)
+KEYS_SEGMENT = (
+    r"this radio's channel keys: (?:"
+    r"read \d+ min ago \(\d+ channel name\(s\)\)"
+    r"|last read \d+ min ago, too old to use — only the default key is tried"
+    r"|not read here — only the default key is tried"
+    r"|reading unavailable — only the default key is tried)"
+    r"(?:; the last re-read failed — (?:the connection delivered no channel list"
+    r"|its channel list could not be parsed))?")
+
 #: reasons only an UNREADABLE channel carries (never an untested one)
 CAUSE_KEYS = ("unread_never", "unread_stale", "unread_fault_table",
               "unread_fault_shape", "unread_since", "unread_unavail",
-              "own_not_opened", "not_held", "faults")
+              "own_not_opened", "own_clear_not_opened", "not_held", "faults")
 
 #: step 2 fuzz inputs: every ``key_src`` state, every ``own_keys`` shape
 from utils import own_channel_keys as _ock  # noqa: E402
 KEY_SRC_FUZZ = _ock.STATES
 OWN_KEYS_FUZZ = (None, {"state": "never"}, {"state": "fresh", "age_s": 3.0},
+                 {"state": "fresh", "age_s": 125.0, "channels": 3},
+                 {"state": "fresh", "age_s": 9.0, "channels": 1,
+                  "fault": _ock.FAULT_NO_TABLE},
+                 {"state": "fresh", "age_s": 1.0, "channels": 2,
+                  "fault": "ValueError('open text never printed')"},
                  {"state": "stale", "age_s": 4000.0}, {"state": "error"},
                  {"state": "never", "fault": _ock.FAULT_NO_TABLE},
                  {"state": "stale", "age_s": 5000.0, "fault": _ock.FAULT_SHAPE})
@@ -1055,8 +1071,9 @@ GOLDEN_REASONS = {
     "own_not_opened": "this radio's own key for that name did not open what it tried there",
     "not_held": ("this radio holds no channel by that name, and the default key "
                  "did not open what it tried there"),
-    "own_no_crypto": ("this radio runs that channel with encryption off, so "
-                      "encrypted traffic there is not under its key"),
+    # r1 I1: tried as plaintext; never a claim the traffic was "encrypted"
+    "own_clear_not_opened": ("this radio runs that channel with encryption off, "
+                             "and what arrived there did not read as its plain packets"),
     "mixed": ("some traffic here opened and some did not — two keys under one "
               "name, or a wrong key's chance open"),
     "unjudged": ("something opened here that this box cannot judge — an app "
@@ -1117,9 +1134,12 @@ class TestGoldenReasons:
             assert _golden_match(why) == want, (own_keys, why)
         assert ug({"counts": {}, "own_keys": {"state": "stale", "age_s": 125.0}},
                   ["A"])[0][0] == g["unread_stale"].format(n=2)
+        assert ug({"counts": {}, "key_src": {"A": "own_no_crypto"}}, ["A"]) == [
+            (g["own_clear_not_opened"], ["A"])]
+        # an encryption-off channel is never an UNTESTED reason of its own
         assert inbox_api._untested_groups(
             self._s(key_src={"A": "own_no_crypto"}), T0 + 1, ["A"]) == [
-                (g["own_no_crypto"], ["A"])]
+                (g["untested"], ["A"])]
         assert inbox_api._untested_why(
             {"counts": {"decode_error": 3}}) == g["faults"].format(n=3)
         assert inbox_api._unjudged_why({"counts": {}}) == g["unjudged"]
@@ -1285,6 +1305,7 @@ def segment_grammar():
         "untested": rf"not yet tested here: {ch} \((?:{untested})\)",
         "own": (r"own radio id: unknown \(a DM to it is ruled out only by its "
                 r"uplinked header\)"),
+        "keys": KEYS_SEGMENT,
         "detail_unreadable": rf"acks on {ch} are unreadable here \((?:{cause})\)",
         "detail_untested": rf"acks on {ch} cannot be checked yet \((?:{untested})\)",
     }
@@ -1343,10 +1364,13 @@ class TestOutputGrammar:
             seen.update(classify(segs[:1], ("head_blind", "head_visible",
                                             "head_listening"), gr))
             body = classify(segs[1:], ("unreadable", "faults_note", "untested",
-                                       "own"), gr)
+                                       "keys", "own"), gr)
             assert body and body[-1] == "own" and body.count("own") == 1
+            # step 2: the keys segment rides once, right before the own id
+            # (fuzz always carries ``own_keys``, as a real witness does)
+            assert body.count("keys") == 1 and body[-2] == "keys"
             seen.update(body)
         # the fuzz reached every line kind (else it proves nothing)
         assert seen == {"head_blind", "head_visible", "head_listening",
-                        "unreadable", "faults_note", "untested", "own"}
+                        "unreadable", "faults_note", "untested", "keys", "own"}
         assert reasons == set(GOLDEN_REASONS), set(GOLDEN_REASONS) - reasons

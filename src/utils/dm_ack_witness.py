@@ -117,7 +117,7 @@ COUNTERS = ("envelopes", "broadcast", "pki_skipped", "unparseable",
             "other_gateway_copy", "tx_from_conflict", "reply_evicted", "decode_error",
             "broadcast_opened", "broadcast_unopened", "broadcast_sampled_out",
             "key_untried", "portnum_check_error", "channel_evicted",
-            "opened_unjudged", "own_no_crypto", "key_changed")
+            "opened_unjudged", "key_changed")
 
 
 class AckWitness:
@@ -253,7 +253,7 @@ class AckWitness:
                         self._chan(channel, m).failed = m
                 else:
                     # r1: nothing was tried -- says nothing about the key
-                    self._counts[_untried_counter(why)] += 1
+                    self._counts["key_untried"] += 1
             return
         # r3 #3: one directed open proves the key only with a KNOWN portnum
         # (a wrong key "opens" noise ~1.7e-4 at 12 B, ~5e-5 of it with a
@@ -331,7 +331,7 @@ class AckWitness:
                     self._counts["broadcast_unopened"] += 1
                     self._chan(channel, t).failed = t
                 else:
-                    self._counts[_untried_counter(why)] += 1
+                    self._counts["key_untried"] += 1
                 return
             self._counts["broadcast_opened"] += 1
             if known is None:
@@ -385,10 +385,7 @@ class AckWitness:
                         self._counts["key_changed"] += 1
                     c.key_ident = ident
                 c.key_state = state
-        dp, why = _decode(payload, _key_list(state, keys))
-        if dp is None and why == "no_usable_key" and state == _OCK_NO_CRYPTO:
-            why = OWN_NO_CRYPTO_WHY
-        return dp, why
+        return _decode(payload, _key_list(state, keys))
 
     def _m(self, now: Optional[float], mono: Optional[float]) -> float:
         """The monotonic reading for key evidence (see ``__init__``)."""
@@ -486,12 +483,6 @@ def _try_default_key(payload: bytes):
     return _decode(payload, None)
 
 
-#: an encrypted packet on a channel THIS radio runs with encryption off --
-#: no key of the radio's applies; counted, never "unreadable"
-OWN_NO_CRYPTO_WHY = "own_no_crypto"
-from utils.own_channel_keys import OWN_NO_CRYPTO as _OCK_NO_CRYPTO  # noqa: E402
-
-
 def _decode(payload: bytes, keys):
     """``keys`` None = the default key; a list = exactly those raw keys."""
     from utils import meshtastic_se_crypto as se
@@ -499,11 +490,11 @@ def _decode(payload: bytes, keys):
 
 
 def _key_list(state: str, keys):
+    """The raw keys for a name this radio holds (b"" = encryption off, read
+    as plaintext -- r1 I1), else None = the default key."""
     from utils import own_channel_keys as ock
-    if state == ock.OWN:
+    if state in (ock.OWN, ock.OWN_NO_CRYPTO):
         return [k.raw for k in keys]
-    if state == ock.OWN_NO_CRYPTO:
-        return []
     return None
 
 
@@ -524,10 +515,6 @@ def _own_keys_status(m: float) -> Dict[str, Any]:
     except Exception as e:
         return {"state": "error", "channels": 0, "age_s": None,
                 "fault": type(e).__name__, "counts": {}}
-
-
-def _untried_counter(why: str) -> str:
-    return "own_no_crypto" if why == OWN_NO_CRYPTO_WHY else "key_untried"
 
 
 def _crypto_ok() -> bool:

@@ -115,7 +115,11 @@ class TestOwnKeyIsTried:
         assert len(s["bcast_opens"]["meshforge"]) == 2
         assert "meshforge" not in s["failed"]
 
-    def test_encryption_off_channel_is_counted_never_a_failure(self):
+    def test_encryption_off_channel_is_tried_as_plaintext(self):
+        """r1 I1: the firmware sends an encryption-off channel's Data bytes
+        UNENCRYPTED in ``encrypted``; the witness reads them so. A packet
+        that does not read as plaintext there is a tried-and-failed (the
+        cause says encryption off), never "encrypted traffic"."""
         from meshtastic.protobuf import channel_pb2, config_pb2
         c = channel_pb2.Channel(index=0, role=1)
         c.settings.name, c.settings.psk = "open", b"\x00"
@@ -126,8 +130,7 @@ class TestOwnKeyIsTried:
         w = _live()
         _obs(w, _ack_on("open", SECRET_B64), T0 + 1, channel="open")
         s = w.snapshot(now=T0 + 2)
-        assert "open" not in s["failed"]
-        assert s["counts"]["own_no_crypto"] == 1
+        assert "open" in s["failed"] and s["replies"] == []
         assert s["key_src"]["open"] == ock.OWN_NO_CRYPTO
 
 

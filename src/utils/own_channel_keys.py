@@ -63,7 +63,7 @@ PRESET_DISPLAY = {
 
 #: :func:`keys_for` states (closed vocabulary -- hfm #7)
 OWN = "own"              # this radio holds a channel by that name; try its key(s)
-OWN_NO_CRYPTO = "own_no_crypto"  # ... with encryption OFF (no key can apply)
+OWN_NO_CRYPTO = "own_no_crypto"  # ... with encryption OFF (tried as plaintext)
 NOT_HELD = "not_held"    # a fresh table, and no channel by that name
 UNREAD = "unread"        # no fresh table -- nothing is known about this radio
 STATES = (OWN, OWN_NO_CRYPTO, NOT_HELD, UNREAD)
@@ -186,9 +186,12 @@ def build_table(channels: Any, lora: Any) -> Tuple[Dict[str, Tuple[Tuple[Channel
             continue
         name = mqtt_channel_name(str(ch.settings.name), use_preset, preset)
         keys, nocrypto = table.get(name, ([], False))
+        # r1 I1: encryption OFF is a key too -- the empty key, under which
+        # the firmware's ``encrypted`` bytes ARE the Data (the decoder reads
+        # a raw b"" as plaintext)
         if key == b"":
             nocrypto = True
-        elif ChannelKey(key) not in keys:
+        if ChannelKey(key) not in keys:
             keys = keys + [ChannelKey(key)]
         table[name] = (keys, nocrypto)
     return {n: (tuple(k), nc) for n, (k, nc) in table.items()}, skipped
@@ -234,7 +237,10 @@ def _fresh_table(m: float) -> Optional[Dict[str, Any]]:
     """Caller holds the lock."""
     if _STATE is None:
         return None
-    if not (0 <= m - _STATE["mono"] <= KEYS_FRESH_S):
+    # r1 I2: a NEGATIVE age is the race (an envelope stamped just before a
+    # re-read on the collector thread), never staleness: monotonic time
+    # cannot step back, so the reading is simply newer than the question.
+    if not (m - _STATE["mono"] <= KEYS_FRESH_S):
         return None
     return _STATE["table"]
 
@@ -252,8 +258,9 @@ def keys_for(name: str, *, mono: Optional[float] = None) -> Tuple[str, Tuple[Cha
         if name not in table:
             return NOT_HELD, (), (NOT_HELD, gen)
         keys, nocrypto = table[name]
-        if not keys:
-            return OWN_NO_CRYPTO, (), (OWN_NO_CRYPTO, gen)
+        if all(not k.raw for k in keys):
+            # only the clear "key": what is tried is the plaintext reading
+            return OWN_NO_CRYPTO, keys, (OWN_NO_CRYPTO, gen)
         return OWN, keys, (OWN, gen)
 
 
@@ -266,8 +273,8 @@ def status(*, mono: Optional[float] = None) -> Dict[str, Any]:
         if _STATE is None:
             return {"state": "never", "channels": 0, "age_s": None,
                     "fault": _LAST_FAULT, "counts": counts}
-        age = m - _STATE["mono"]
-        fresh = 0 <= age <= KEYS_FRESH_S
+        age = max(0.0, m - _STATE["mono"])     # r1 I2: newer than asked = age 0
+        fresh = age <= KEYS_FRESH_S
         return {"state": "fresh" if fresh else "stale",
                 "channels": len(_STATE["table"]), "age_s": age,
                 "fault": _LAST_FAULT, "counts": counts}

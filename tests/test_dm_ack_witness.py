@@ -287,6 +287,12 @@ KEY_CAUSE_TELLS = ("key not held", "not hold", "does not open", "did not open",
 
 
 def no_key_cause(text):
-    """True when ``text`` asserts no key cause (shared by the DM tests)."""
-    low = (text or "").lower()
+    """True when ``text`` asserts no key cause (shared by the DM tests).
+    BIC-2 step 2: the "this radio's channel keys: …" segment states what the
+    witness TRIES (method, not a cause); its exact wording is closed by the
+    output grammar (test_dm_ack_key_state KEYS_SEGMENT), so it is set aside
+    here -- every other segment is still checked."""
+    segs = [s for s in (text or "").split(" · ")
+            if not s.startswith("this radio's channel keys: ")]
+    low = " · ".join(segs).lower()
     return not any(t in low for t in KEY_CAUSE_TELLS)

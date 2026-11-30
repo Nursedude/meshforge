@@ -528,8 +528,6 @@ def _attach_delivery(threads: List[Dict[str, Any]]) -> Tuple[Dict[str, Any], Opt
 #: with the default key, n=6).
 PKI_TOPIC = "PKI"
 
-#: one constant, two consumers (hfm #5): the witness writes it in ``key_src``
-from utils.own_channel_keys import OWN_NO_CRYPTO as _OCK_NO_CRYPTO  # noqa: E402
 
 
 #: a channel seen, but the key not yet tried or proven there (never a cause)
@@ -547,9 +545,11 @@ NOT_OPENED_WHY = ("the default key did not open what it tried there — this "
 OWN_NOT_OPENED_WHY = "this radio's own key for that name did not open what it tried there"
 NOT_HELD_WHY = ("this radio holds no channel by that name, and the default key "
                 "did not open what it tried there")
-#: untested reason for a channel this radio runs with encryption OFF
-OWN_NO_CRYPTO_WHY = ("this radio runs that channel with encryption off, so "
-                     "encrypted traffic there is not under its key")
+#: r1 I1: a channel this radio runs with encryption OFF is tried as its
+#: plaintext (the firmware sends the Data bytes unencrypted); this is what
+#: did not parse -- never a claim that the traffic was "encrypted"
+OWN_CLEAR_NOT_OPENED_WHY = ("this radio runs that channel with encryption off, "
+                            "and what arrived there did not read as its plain packets")
 
 
 def _fresh(ts: float, now: float) -> bool:
@@ -618,6 +618,34 @@ def _unread_keys_why(snap: Dict[str, Any]) -> str:
     return f"{NOT_OPENED_WHY} ({when})"
 
 
+def _own_keys_segment(snap: Dict[str, Any]) -> str:
+    """What the witness knows of THIS radio's channel keys, said on the line
+    (the feature is visible in the app, not only in a cause). COUNTS and AGE
+    only -- never a channel name beside a key, never open fault text.
+    "" only for a snapshot with no ``own_keys`` at all (hand-built test
+    shapes; a real witness always carries it, ``_own_keys_status``)."""
+    if "own_keys" not in snap:
+        return ""
+    from utils import own_channel_keys as ock
+    st = snap.get("own_keys") or {}
+    state, age, n = st.get("state"), st.get("age_s"), st.get("channels")
+    num = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool) and v >= 0  # noqa: E731
+    head = "this radio's channel keys: "
+    if state == "fresh" and num(age) and num(n):
+        seg = head + f"read {int(age // 60)} min ago ({int(n)} channel name(s))"
+    elif state == "stale" and num(age):
+        seg = head + (f"last read {int(age // 60)} min ago, too old to use — only "
+                      "the default key is tried")
+    elif state == "never":
+        seg = head + "not read here — only the default key is tried"
+    else:
+        seg = head + "reading unavailable — only the default key is tried"
+    fault = st.get("fault")
+    if fault in ock.FAULTS:
+        seg += f"; the last re-read failed — {fault}"
+    return seg
+
+
 def _unreadable_groups(snap: Dict[str, Any], unreadable: List[str]) -> List[Tuple[str, List[str]]]:
     """[(cause, channels)] -- THE one reading of why each unreadable channel
     did not open, by WHAT was tried there (``key_src``, step 2). With decode
@@ -630,6 +658,7 @@ def _unreadable_groups(snap: Dict[str, Any], unreadable: List[str]) -> List[Tupl
     from utils import own_channel_keys as ock
     src = snap.get("key_src") or {}
     order = [(OWN_NOT_OPENED_WHY, lambda c: src.get(c) == ock.OWN),
+             (OWN_CLEAR_NOT_OPENED_WHY, lambda c: src.get(c) == ock.OWN_NO_CRYPTO),
              (NOT_HELD_WHY, lambda c: src.get(c) == ock.NOT_HELD),
              # UNREAD, or a state this reader does not know -- the default
              # key was what ran, so the old, measured sentence stands
@@ -663,10 +692,6 @@ def _untested_groups(snap: Dict[str, Any], now: float, untested: List[str],
               "name, or a wrong key's chance open",
               lambda c: c in opened and c in failed),
              (_unjudged_why(snap), lambda c: c in unjudged),
-             # step 2: encrypted traffic on a channel this radio runs in the
-             # clear is never under its key -- said, never "nothing seen"
-             (OWN_NO_CRYPTO_WHY,
-              lambda c: (snap.get("key_src") or {}).get(c) == _OCK_NO_CRYPTO),
              (plain, lambda c: True)]
     groups: List[Tuple[str, List[str]]] = []
     left = list(untested)
@@ -732,6 +757,9 @@ def _witness_line(snap: Dict[str, Any], now: float, late_acks: int,
     if _REFUTED:
         line += (f" · {len(_REFUTED)} kept verdict(s) refuted by the origin and dropped "
                  "since the map started (see the map log)")
+    keys_seg = _own_keys_segment(snap)
+    if keys_seg:
+        line += f" · {keys_seg}"
     own = own or {}
     num = own.get("num")
     # r4 #1: what rules out a DM to this box's own radio, said; slice 2: the
