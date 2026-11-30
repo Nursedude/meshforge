@@ -12,8 +12,10 @@ Key-material contract (the operator's condition, test-pinned):
 * keys live in this module's memory only -- never logged, never written to a
   file or DB, never in a snapshot, an API body or an exception message;
 * a key is held inside :class:`ChannelKey`, whose ``repr``/``str`` withhold it;
-* the only readers are :func:`keys_for` (the witness's decrypt path) and the
-  tests. :func:`status` exports COUNTS and AGE, never names-to-keys.
+* the only readers are :func:`keys_for` (the witness's decrypt path),
+  :func:`text_keys_for` (the inbox's ``/e/`` text leg, slice 1 --
+  ``monitoring._mqtt_own_key_leg``) and the tests. :func:`status` exports
+  COUNTS and AGE, never names-to-keys.
 
 The one writer is the map collector's TCP drain, gated on the SAME wire fact
 as the own-node id (``own_radio.interface_is_this_box_radio``: localhost,
@@ -159,10 +161,11 @@ def _preset_name(lora: Any) -> Optional[str]:
         return None
 
 
-def build_table(channels: Any, lora: Any) -> Tuple[Dict[str, Tuple[Tuple[ChannelKey, ...], bool]], int]:
-    """``({name: (keys, no_crypto)}, skipped)`` from a radio's channel list
-    and its LoRa config. Raises on a shape it cannot read (the caller keeps
-    the prior table and counts the fault)."""
+def _rows(channels: Any, lora: Any) -> Tuple[List[Tuple[str, bytes, int]], int]:
+    """``([(mqtt name, firmware key, channel index)], skipped)`` -- THE one
+    walk of a radio's channel list: the key table and the index map are both
+    derived from it, so they can never disagree about which channels count
+    (hfm #5). Raises on a shape it cannot read."""
     use_preset = bool(getattr(lora, "use_preset"))
     preset = _preset_name(lora) if use_preset else None
     chans = list(channels)
@@ -171,7 +174,7 @@ def build_table(channels: Any, lora: Any) -> Tuple[Dict[str, Tuple[Tuple[Channel
         if int(ch.role) == _ROLE_PRIMARY and ch.HasField("settings"):
             primary_psk = bytes(ch.settings.psk)
             break
-    table: Dict[str, Tuple[List[ChannelKey], bool]] = {}
+    rows: List[Tuple[str, bytes, int]] = []
     skipped = 0
     for ch in chans:
         role = int(ch.role)
@@ -185,6 +188,30 @@ def build_table(channels: Any, lora: Any) -> Tuple[Dict[str, Tuple[Tuple[Channel
             skipped += 1
             continue
         name = mqtt_channel_name(str(ch.settings.name), use_preset, preset)
+        rows.append((name, key, int(ch.index)))
+    return rows, skipped
+
+
+def build_index(rows: List[Tuple[str, bytes, int]]) -> Dict[str, Optional[int]]:
+    """``{mqtt name: channel index}`` -- None where one name sits on two
+    indices (the inbox then refuses to file a text there on a guess)."""
+    out: Dict[str, Optional[int]] = {}
+    for name, _key, idx in rows:
+        out[name] = idx if name not in out or out[name] == idx else None
+    return out
+
+
+def build_table(channels: Any, lora: Any) -> Tuple[Dict[str, Tuple[Tuple[ChannelKey, ...], bool]], int]:
+    """``({name: (keys, no_crypto)}, skipped)`` from a radio's channel list
+    and its LoRa config. Raises on a shape it cannot read (the caller keeps
+    the prior table and counts the fault)."""
+    rows, skipped = _rows(channels, lora)
+    return _table(rows), skipped
+
+
+def _table(rows: List[Tuple[str, bytes, int]]) -> Dict[str, Tuple[Tuple[ChannelKey, ...], bool]]:
+    table: Dict[str, Tuple[List[ChannelKey], bool]] = {}
+    for name, key, _idx in rows:
         keys, nocrypto = table.get(name, ([], False))
         # r1 I1: encryption OFF is a key too -- the empty key, under which
         # the firmware's ``encrypted`` bytes ARE the Data (the decoder reads
@@ -194,7 +221,7 @@ def build_table(channels: Any, lora: Any) -> Tuple[Dict[str, Tuple[Tuple[Channel
         if ChannelKey(key) not in keys:
             keys = keys + [ChannelKey(key)]
         table[name] = (keys, nocrypto)
-    return {n: (tuple(k), nc) for n, (k, nc) in table.items()}, skipped
+    return {n: (tuple(k), nc) for n, (k, nc) in table.items()}
 
 
 def note_channels(interface: Any, *, mono: Optional[float] = None) -> None:
@@ -215,7 +242,8 @@ def note_channels(interface: Any, *, mono: Optional[float] = None) -> None:
         if not channels or lora is None:
             raise ValueError
         why = FAULT_SHAPE
-        table, skipped = build_table(channels, lora)
+        rows, skipped = _rows(channels, lora)
+        table, index = _table(rows), build_index(rows)
     except Exception:
         # closed sentences only: an exception's own text never leaves here
         with _LOCK:
@@ -229,7 +257,7 @@ def note_channels(interface: Any, *, mono: Optional[float] = None) -> None:
         for name in set(old) | set(table):
             if old.get(name) != table.get(name):
                 _GEN[name] = _GEN.get(name, 0) + 1
-        _STATE = {"table": table, "mono": m}
+        _STATE = {"table": table, "index": index, "mono": m}
         _LAST_FAULT = None
 
 
@@ -251,17 +279,37 @@ def keys_for(name: str, *, mono: Optional[float] = None) -> Tuple[str, Tuple[Cha
     evidence gathered under another key is never carried over."""
     m = time.monotonic() if mono is None else mono
     with _LOCK:
-        table = _fresh_table(m)
-        if table is None:
-            return UNREAD, (), (UNREAD, 0)
-        gen = _GEN.get(name, 0)
-        if name not in table:
-            return NOT_HELD, (), (NOT_HELD, gen)
-        keys, nocrypto = table[name]
-        if all(not k.raw for k in keys):
-            # only the clear "key": what is tried is the plaintext reading
-            return OWN_NO_CRYPTO, keys, (OWN_NO_CRYPTO, gen)
-        return OWN, keys, (OWN, gen)
+        return _lookup(name, m)
+
+
+def _lookup(name: str, m: float) -> Tuple[str, Tuple[ChannelKey, ...], Tuple[str, int]]:
+    """Caller holds the lock -- the one verdict both readers share."""
+    table = _fresh_table(m)
+    if table is None:
+        return UNREAD, (), (UNREAD, 0)
+    gen = _GEN.get(name, 0)
+    if name not in table:
+        return NOT_HELD, (), (NOT_HELD, gen)
+    keys, nocrypto = table[name]
+    if all(not k.raw for k in keys):
+        # only the clear "key": what is tried is the plaintext reading
+        return OWN_NO_CRYPTO, keys, (OWN_NO_CRYPTO, gen)
+    return OWN, keys, (OWN, gen)
+
+
+def text_keys_for(name: str, *, mono: Optional[float] = None) -> Tuple[str, Tuple[ChannelKey, ...], Optional[int]]:
+    """``(state, keys, index)`` for the inbox's text leg (slice 1): the
+    same verdict as :func:`keys_for`, read in the SAME lock as this radio's
+    channel index for that name (None = not held, or one name on two
+    indices -- never a guess). Two keys under one name means two indices:
+    the text leg decodes with them, then refuses to FILE a text there
+    ("ambiguous", Fable r5), so key ORDER cannot change what is filed
+    (Fable r1 N2 -- r2 nit R1 stays open on the witness)."""
+    m = time.monotonic() if mono is None else mono
+    with _LOCK:
+        state, keys, _ident = _lookup(name, m)
+        index = _STATE["index"].get(name) if state in (OWN, OWN_NO_CRYPTO) else None
+    return state, keys, index
 
 
 def status(*, mono: Optional[float] = None) -> Dict[str, Any]:

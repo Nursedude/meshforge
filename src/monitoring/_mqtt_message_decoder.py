@@ -24,6 +24,7 @@ import time
 from datetime import datetime
 from typing import Any, Dict, Optional
 
+from monitoring import _mqtt_own_key_leg as _own_key_leg
 from monitoring._mqtt_types import (
     MQTTMessage,
     MQTTNode,
@@ -135,6 +136,11 @@ class MQTTMessageDecoderMixin:
             if node_id.startswith("!"):
                 self._ensure_node(node_id)
 
+        # Slice 1: a channel THIS radio holds opens under its own key(s); the
+        # default-key path below is for everything the registry cannot place
+        if self._own_key_text_leg(payload):
+            return
+
         # Attempt decryption if crypto bridge is available
         try:
             from utils.mqtt_decryptor import get_decryptor
@@ -146,6 +152,79 @@ class MQTTMessageDecoderMixin:
                     self._process_decrypted_text(result, parts)
         except Exception:
             pass  # Crypto not available — existing behavior unchanged
+
+    def _json_leg_covers(self) -> bool:
+        """True (and counted) while the JSON leg MEASURABLY carries every
+        uplinked text on the local subscriber -- an encrypted-leg copy would
+        be a second row. Config alone is not coverage (JSON off on the radio
+        = the encrypted leg is the only text path)."""
+        last_json = getattr(self, '_json_last_rx_mono', None)
+        if (getattr(self, '_config', {}).get("json_channel") == "+"
+                and last_json is not None
+                and time.monotonic() - last_json <= JSON_LEG_LIVE_S):
+            with self._stats_lock:
+                self._stats["encrypted_text_json_covered"] = \
+                    self._stats.get("encrypted_text_json_covered", 0) + 1
+            return True
+        return False
+
+    def _own_key_text_leg(self, payload: bytes) -> bool:
+        """Inbox slice 1: True when THIS radio's own channel keys own the
+        envelope (``monitoring._mqtt_own_key_leg``) -- filed, or counted as
+        why not. Only the map's inbox listener (``ack_witness``) runs it;
+        False = the caller's existing path, unchanged."""
+        if not getattr(self, '_config', {}).get("ack_witness"):
+            return False
+        try:
+            outcome, f = _own_key_leg.open_text(payload)
+        except Exception:
+            outcome, f = _own_key_leg.LEG_ERROR, None
+        if outcome == _own_key_leg.NOT_MINE:
+            return False
+        # NO JSON cover (operator 11-29 after r8-r10: "JSON is live" never
+        # proves THIS text is in it) -- the read fold joins the twin
+        # r1 I1: every outcome but NOT_MINE is counted -- a fault included;
+        # an outcome outside the vocabulary counts as a fault, never silently
+        if outcome not in _own_key_leg.STAT:
+            outcome = _own_key_leg.LEG_ERROR
+        if outcome == _own_key_leg.TEXT:
+            try:
+                sender_id = node_num_to_id(f["from_node"])
+                self._ensure_node(sender_id)
+                msg = MQTTMessage(
+                    message_id=str(f["packet_id"]),
+                    from_id=sender_id,
+                    to_id=node_num_to_id(f["to_node"]) or "",
+                    text=f["text"],
+                    channel=f["channel_index"],
+                    # the JSON leg's OWN gate (r12 I1): rx_* ride outside the
+                    # ciphertext, forgeable; out of range / inf / nan = None
+                    snr=self._safe_float(f.get("rx_snr"), *VALID_SNR_RANGE),
+                    rssi=self._safe_int(f.get("rx_rssi"), *VALID_RSSI_RANGE),
+                )
+            except Exception:
+                outcome = _own_key_leg.LEG_ERROR   # r2 N2: nothing was filed
+            else:
+                self._deliver_text(msg)
+        # counted AFTER the fact: "texts" means filed, never "about to be"
+        stat = _own_key_leg.STAT[outcome]
+        with self._stats_lock:
+            self._stats[stat] = self._stats.get(stat, 0) + 1
+        # a fault falls back to the existing path; every other outcome is
+        # this radio's channel, decided here (never the default-key leg)
+        return outcome != _own_key_leg.LEG_ERROR
+
+    def _deliver_text(self, msg: MQTTMessage) -> None:
+        with self._messages_lock:
+            self._messages.append(msg)
+        # snapshot, as the JSON leg's packet observers do (r4 N9)
+        for cb in list(getattr(self, '_message_callbacks', [])):
+            try:
+                cb(msg)
+            except Exception:
+                with self._stats_lock:   # hfm #9: the swallow's witness
+                    self._stats["own_key_callback_errors"] = \
+                        self._stats.get("own_key_callback_errors", 0) + 1
 
     def _process_decrypted_text(self, result: dict, topic_parts: list) -> None:
         """Process a successfully decrypted text message."""
@@ -167,13 +246,7 @@ class MQTTMessageDecoderMixin:
             # is MEASURABLY delivering: config alone is not coverage — with
             # JSON off on the radio this leg is the only text path. Discovery
             # above stays either way.
-            last_json = getattr(self, '_json_last_rx_mono', None)
-            if (getattr(self, '_config', {}).get("json_channel") == "+"
-                    and last_json is not None
-                    and time.monotonic() - last_json <= JSON_LEG_LIVE_S):
-                with self._stats_lock:
-                    self._stats["encrypted_text_json_covered"] = \
-                        self._stats.get("encrypted_text_json_covered", 0) + 1
+            if self._json_leg_covers():
                 return
 
             msg = MQTTMessage(

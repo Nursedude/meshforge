@@ -25,6 +25,7 @@ Usage:
 import logging
 import threading
 import time
+from collections import OrderedDict
 from dataclasses import dataclass, field
 from typing import Optional, Callable, List, Dict, Any
 from datetime import datetime
@@ -58,6 +59,11 @@ MODE_MQTT = "mqtt"
 
 # Meshtastic's hop ceiling — hopStart/hopLimit are 3-bit header fields
 MAX_HOPS = 7
+
+#: r12 hand-off fold memory cap (entries). At the fold window (600 s) this
+#: holds ~1.7 texts/s of distinct packets -- far above a LoRa channel's
+#: text rate; an evicted key can only cost a visible double, never a text.
+HANDOFF_SEEN_MAX = 1024
 
 
 def _hop_field(value):
@@ -95,6 +101,15 @@ class ListenerStatus:
     # never appears here, and the inbox/TUI say so.
     channels_seen: Dict[str, int] = field(default_factory=dict)
     subscription: Optional[str] = None
+    # texts that reached this listener but did NOT reach the store (a raise
+    # or a failed result) -- the witness for "heard here, not in the inbox"
+    # (inbox slice 1, Fable r4 I1: a count of hand-offs is not a saved row)
+    store_failed: int = 0
+    # second copies of one packet (sender + packet id + text) folded at the
+    # MQTT hand-off -- the JSON twin of an own-key text (r12), counted, never
+    # stored or pushed twice
+    handoff_twins: int = 0
+    handoff_fold_errors: int = 0   # hfm #9: the fold's swallow witness
 
     def to_dict(self) -> dict:
         return {
@@ -105,6 +120,9 @@ class ListenerStatus:
             'error': self.error,
             'channels_seen': dict(self.channels_seen),
             'subscription': self.subscription,
+            'store_failed': self.store_failed,
+            'handoff_twins': self.handoff_twins,
+            'handoff_fold_errors': self.handoff_fold_errors,
         }
 
     def note_channel(self, channel) -> None:
@@ -156,6 +174,9 @@ class MessageListener:
         self._thread: Optional[threading.Thread] = None
         self._interface = None
         self._mqtt_subscriber = None  # For MQTT mode
+        # r12 hand-off fold: (sender, packet id, text) -> monotonic first seen
+        self._handoff_seen: "OrderedDict[tuple, float]" = OrderedDict()
+        self._handoff_lock = threading.Lock()
         self._owns_connection = False  # Track if we created the connection
         self._callbacks: List[Callable] = []
         self._lock = threading.Lock()
@@ -200,6 +221,35 @@ class MessageListener:
     def get_status(self) -> ListenerStatus:
         """Get current listener status."""
         return self._status
+
+    def _store(self, call) -> None:
+        """THE one store hand-off for both legs: a raise OR a failed result
+        is witnessed in ``store_failed`` (Fable r4 I1 -- "heard here, not in
+        the inbox" is said, not swallowed). The log carries the exception
+        TYPE only: a store error can quote the row (message text)."""
+        try:
+            from commands import messaging
+            res = call(messaging)
+            # only a result that SAYS it saved counts as saved
+            ok = getattr(res, "success", None) is True
+        except Exception as e:
+            ok = False
+            logger.debug("Could not store message: %s", type(e).__name__)
+        if not ok:
+            self._status.store_failed += 1
+
+    def own_key_counts(self) -> Optional[Dict[str, int]]:
+        """The own-key text leg's counters (inbox slice 1, Fable r2 N1: a
+        count no one reads is not a witness). None = no MQTT subscriber here
+        to ask -- unknown, never zero. Counts only, never a key or a text."""
+        sub = getattr(self, "_mqtt_subscriber", None)
+        if sub is None:
+            return None
+        try:
+            return {k: int(v) for k, v in sub.get_stats().items()
+                    if k.startswith("own_key_")}
+        except Exception:
+            return None
 
     def start(self) -> bool:
         """
@@ -292,7 +342,9 @@ class MessageListener:
             self._mqtt_subscriber.register_message_callback(self._on_mqtt_message)
             self._status.subscription = (
                 f"mqtt {self.mqtt_broker}:{self.mqtt_port} — every channel this "
-                f"radio uplinks as JSON (a channel without uplink is invisible here)")
+                f"radio uplinks as JSON, plus encrypted uplink on the channels "
+                f"whose keys were read from this box's own radio (a channel with "
+                f"no uplink at all is invisible here)")
 
             # Start the subscriber
             if self._mqtt_subscriber.start():
@@ -539,20 +591,16 @@ class MessageListener:
 
         # Store message if enabled
         if self.store_messages:
-            try:
-                from commands import messaging
-                messaging.store_incoming(
-                    from_id=from_id,
-                    content=content,
-                    network="meshtastic",
-                    to_id=msg_data['to_id'],
-                    channel=channel,
-                    snr=snr,
-                    rssi=rssi,
-                    packet_id=messaging.wire_packet_id(packet.get('id')),
-                )
-            except Exception as e:
-                logger.debug(f"Could not store message: {e}")
+            self._store(lambda messaging: messaging.store_incoming(
+                from_id=from_id,
+                content=content,
+                network="meshtastic",
+                to_id=msg_data['to_id'],
+                channel=channel,
+                snr=snr,
+                rssi=rssi,
+                packet_id=messaging.wire_packet_id(packet.get('id')),
+            ))
 
         # Notify callbacks
         with self._lock:
@@ -677,12 +725,53 @@ class MessageListener:
         except Exception as e:
             logger.debug(f"Error processing position: {e}")
 
+    def _handoff_twin(self, mqtt_msg) -> bool:
+        """r12 (Fable r11 I1, operator 11-30): True = a second copy of ONE
+        packet -- same sender + wire packet id + text, inside the inbox fold's
+        own window (``inbox_heard.JOIN_AFTER_S``, one constant with
+        ``inbox_api._fold_duplicates`` step c). With no JSON cover, the
+        own-key leg and the JSON leg both hand on a JSON-on radio's texts;
+        this is the ONE place every consumer (store, map WS, TUI) is spared
+        the double. Only a copy WITH a recipient is remembered -- the old
+        default-key path's to_id "" copy never absorbs the JSON twin (inbox
+        fold a's rule). A copy with no wire packet id is never folded. A
+        fault folds nothing (handed on, counted): a double, never a loss.
+        Residual (Fable r12 N2): the key is remembered BEFORE the store, so a
+        first copy whose store fails also absorbs its twin -- witnessed in
+        ``store_failed``, as one failed store of a single copy always was."""
+        try:
+            from commands.messaging import wire_packet_id
+            from utils.inbox_heard import JOIN_AFTER_S
+            pid = wire_packet_id(mqtt_msg.message_id)
+            sender = mqtt_msg.from_id
+            if pid is None or not sender:
+                return False
+            key = (sender, pid, mqtt_msg.text)
+            now = time.monotonic()
+            with self._handoff_lock:
+                seen = self._handoff_seen.get(key)
+                if seen is not None and 0 <= now - seen <= JOIN_AFTER_S:
+                    self._status.handoff_twins += 1
+                    return True
+                if mqtt_msg.to_id:
+                    self._handoff_seen[key] = now
+                    self._handoff_seen.move_to_end(key)
+                    while len(self._handoff_seen) > HANDOFF_SEEN_MAX:
+                        self._handoff_seen.popitem(last=False)
+            return False
+        except Exception as e:
+            self._status.handoff_fold_errors += 1
+            logger.debug("hand-off fold fault: %s", type(e).__name__)
+            return False
+
     def _on_mqtt_message(self, mqtt_msg):
         """Handle message received via MQTT subscriber.
 
         Args:
             mqtt_msg: MQTTMessage from mqtt_subscriber
         """
+        if self._handoff_twin(mqtt_msg):
+            return
         try:
             # Update status
             self._status.messages_received += 1
@@ -705,27 +794,25 @@ class MessageListener:
                 'via_mqtt': True,  # Flag that this came from MQTT
             }
 
+            # the journal gets WHO/WHERE, never the words: private-channel
+            # text now reaches here with JSON off (inbox slice 1, Fable r1 P4)
             logger.info(
                 f"MQTT RX: {mqtt_msg.from_id} -> {mqtt_msg.to_id or 'broadcast'} "
-                f"[ch={mqtt_msg.channel}, SNR={mqtt_msg.snr}]: {mqtt_msg.text[:50]}..."
+                f"[ch={mqtt_msg.channel}, SNR={mqtt_msg.snr}] {len(mqtt_msg.text)} chars"
             )
 
             # Store message if enabled
             if self.store_messages:
-                try:
-                    from commands import messaging
-                    messaging.store_incoming(
-                        from_id=mqtt_msg.from_id,
-                        content=mqtt_msg.text,
-                        network="meshtastic",
-                        to_id=msg_data['to_id'],
-                        channel=mqtt_msg.channel,
-                        snr=mqtt_msg.snr,
-                        rssi=mqtt_msg.rssi,
-                        packet_id=messaging.wire_packet_id(mqtt_msg.message_id),
-                    )
-                except Exception as e:
-                    logger.debug(f"Could not store message: {e}")
+                self._store(lambda messaging: messaging.store_incoming(
+                    from_id=mqtt_msg.from_id,
+                    content=mqtt_msg.text,
+                    network="meshtastic",
+                    to_id=msg_data['to_id'],
+                    channel=mqtt_msg.channel,
+                    snr=mqtt_msg.snr,
+                    rssi=mqtt_msg.rssi,
+                    packet_id=messaging.wire_packet_id(mqtt_msg.message_id),
+                ))
 
             # Notify callbacks
             with self._lock:
@@ -815,7 +902,9 @@ def stop_listener():
 def get_listener_status() -> dict:
     """Get status of the global listener."""
     if _listener:
-        return _listener.get_status().to_dict()
+        out = _listener.get_status().to_dict()
+        out['own_key'] = _listener.own_key_counts()
+        return out
     return {'state': DISCONNECTED, 'error': 'Listener not initialized'}
 
 

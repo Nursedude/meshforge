@@ -167,7 +167,9 @@ class TestFaultLayersAreBothClosed:
     def test_registry_fault_is_a_closed_sentence_even_when_the_exception_names_a_key(self, monkeypatch):
         def boom(*a, **k):
             raise ValueError(f"bad psk {SECRET.hex()}")
-        monkeypatch.setattr(ock, "build_table", boom)
+        # slice 1: the one walk of the channel list (table + index both
+        # derive from it) is where a read now faults
+        monkeypatch.setattr(ock, "_rows", boom)
         ock.note_channels(_iface([_ch(0, 1, "x", SECRET)]), mono=T0)
         st = ock.status(mono=T0)
         assert st["fault"] in ock.FAULTS and SECRET.hex() not in repr(st)

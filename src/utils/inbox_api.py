@@ -957,11 +957,82 @@ def _rx_coverage() -> Dict[str, Any]:
     try:
         from utils.message_listener import get_listener_status
         st = get_listener_status()
-        return {k: st.get(k) for k in ("state", "messages_received", "channels_seen",
-                                       "subscription", "connected_since", "error")}
+        # own_key: the encrypted leg's counters on this radio's channels
+        # (slice 1) -- None = unknown here, never "0 filed"
+        out = {k: st.get(k) for k in ("state", "messages_received", "channels_seen",
+                                      "subscription", "connected_since", "error",
+                                      "own_key", "store_failed")}
+        # ...and whether that leg is ON: a count beside unread keys is not
+        # "nothing arrived", it is "this leg is off" (Fable r3)
+        out["own_key_keys"] = _own_key_keys_state()
+        # THE sentence (r3+r4 were both the page saying something untrue,
+        # in JS nothing here could run -- the seam: built once, here, tested)
+        try:
+            out["own_key_line"] = own_key_line(out["own_key"], out["own_key_keys"])
+        except Exception as e:
+            # r8 N3: a line fault says unknown for THIS line only -- never
+            # blanks state / store_failed / channels_seen with it
+            logger.warning("inbox: own-key line builder raised: %s", type(e).__name__)
+            out["own_key_line"] = _OWN_KEY_HEAD + "unknown here."
+        return out
     except Exception as e:
         logger.debug("inbox: listener status unreadable: %s", e)
         return {"state": "unknown"}
+
+
+_OWN_KEY_HEAD = "Encrypted uplink on this radio's channels: "
+_OWN_KEY_OFF = {
+    "never": "OFF here — this radio's channel keys were not read on this box.",
+    "stale": "OFF here — this radio's channel keys were read too long ago to use.",
+}
+
+
+def own_key_line(counts: Optional[Dict[str, Any]], keys: str) -> str:
+    """The inbox's one sentence for the own-key text leg (slice 1).
+
+    r8 seam (r4-r7 were each the line claiming what this leg cannot know):
+    a CLOSED grammar -- every clause is a count THIS leg measured, phrased
+    as what THIS leg did ("opened", "handed on", "not handed on"). No clause
+    speaks for another leg (never "shown", never which key another path
+    tries); test-pinned clause by clause over every count combination.
+
+    * keys never read / stale -> OFF, with why, and no count (Fable r3);
+    * anything it cannot tell -> unknown, never "0";
+    * routine telemetry (``own_key_not_text``) is not on the line (r4 I2).
+    Counts only -- never a key, a channel name or a text."""
+    if keys in _OWN_KEY_OFF:
+        return _OWN_KEY_HEAD + _OWN_KEY_OFF[keys]
+    if keys != "fresh" or not isinstance(counts, dict):
+        return _OWN_KEY_HEAD + "unknown here."
+
+    def n(k: str) -> int:
+        v = counts.get(k, 0)
+        return v if isinstance(v, int) and not isinstance(v, bool) and v >= 0 else 0
+    parts = [f"{n('own_key_texts')} text(s) opened and handed on"]
+    if n("own_key_not_opened"):
+        parts.append(f"{n('own_key_not_opened')} packet(s) its keys did not open")
+    if n("own_key_index_ambiguous"):
+        # per EVENT, past tense (r10 I2): a cumulative count never carries a
+        # present-tense state ("is on two slots") that a rename makes untrue
+        parts.append(f"{n('own_key_index_ambiguous')} text(s) not handed on — each "
+                     "arrived while its channel name was on two radio slots")
+    if n("own_key_bad_ids"):
+        parts.append(f"{n('own_key_bad_ids')} text(s) not handed on — impossible node ids")
+    faults = n("own_key_leg_errors") + n("own_key_callback_errors")
+    if faults:
+        parts.append(f"{faults} FAULT(S) in this leg")
+    return _OWN_KEY_HEAD + ", ".join(parts) + " (since the listener started)."
+
+
+def _own_key_keys_state() -> str:
+    """``fresh`` / ``stale`` / ``never`` from the registry's status (counts
+    and age only, never a key); ``unknown`` when it cannot be read."""
+    try:
+        from utils import own_channel_keys as ock
+        s = ock.status().get("state")
+        return s if s in ("fresh", "stale", "never") else "unknown"
+    except Exception:
+        return "unknown"
 
 
 def validate_send(data: Any) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:

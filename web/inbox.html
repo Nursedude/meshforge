@@ -290,6 +290,13 @@ header button{border:1px solid var(--accent);background:none;color:var(--accent)
       "BLIND here (no MQTT uplink on the radio): " + blind.map(name).join(", ")));
     if (/^mqtt/.test(rx.subscription || "")) c.append(document.createTextNode(
       " — this box listens to its radio's MQTT uplink; a channel without uplink never reaches this inbox."));
+    // the sentence is built (and tested) server-side: inbox_api.own_key_line
+    if (mqttRx) c.append(document.createTextNode(" · " + (rx.own_key_line ||
+      "Encrypted uplink on this radio's channels: unknown here.")));
+    // heard by this listener, NOT in the store: said, never swallowed (r4 I1)
+    var lost = Number(rx.store_failed || 0);
+    if (lost) c.append(document.createTextNode(" · "), el("b", "blind",
+      lost + " text(s) heard here but NOT saved to this inbox (store error, since the listener started)"));
   }
 
   // ── texts the RADIO heard that this page cannot show (downlink gap, 11-17) ──

@@ -2,7 +2,8 @@
 keys live in the map's memory ONLY -- no :5000 endpoint echoes key material.
 
 Two layers:
-* STRUCTURAL -- only the ack witness reads keys (``keys_for``); only the
+* STRUCTURAL -- only the ack witness (``keys_for``) and the inbox text leg
+  (``text_keys_for``, slice 1) read keys; only the
   map's TCP drain writes them; the inbox reads constants and status. A new
   reader anywhere in ``src/`` fails here before it can reach a response.
 * END TO END -- a key loaded through the real registry and used by the real
@@ -47,14 +48,27 @@ class TestOnlyTheWitnessReadsKeys:
                    if re.search(r"\bkeys_for\s*\(", text)}
         assert callers == {"utils/own_channel_keys.py", "utils/dm_ack_witness.py"}
 
-    def test_the_registry_has_exactly_three_importers(self):
+    def test_text_keys_for_has_one_caller(self):
+        """Inbox slice 1: the ``/e/`` text leg is the second (and only
+        other) reader -- a third must be added HERE, on purpose."""
+        callers = {rel for rel, text in _src_files()
+                   if re.search(r"\btext_keys_for\s*\(", text)}
+        assert callers == {"utils/own_channel_keys.py", "monitoring/_mqtt_own_key_leg.py"}
+
+    def test_the_text_leg_never_logs(self):
+        text = open(os.path.join(SRC, "monitoring", "_mqtt_own_key_leg.py"),
+                    encoding="utf-8").read()
+        assert "logger" not in text and "logging" not in text and "print(" not in text
+
+    def test_the_registry_has_exactly_four_importers(self):
         imp = re.compile(r"^\s*(?:from\s+utils\.own_channel_keys\s+import|"
                          r"from\s+utils\s+import\s+[^\n]*\bown_channel_keys\b|"
                          r"import\s+utils\.own_channel_keys)", re.M)
         users = {rel for rel, text in _src_files()
                  if imp.search(text) and rel != "utils/own_channel_keys.py"}
         assert users == {"utils/dm_ack_witness.py", "utils/inbox_api.py",
-                         "utils/_map_collector_meshtastic.py"}
+                         "utils/_map_collector_meshtastic.py",
+                         "monitoring/_mqtt_own_key_leg.py"}
 
     def test_the_inbox_never_calls_into_the_key_path(self):
         text = open(os.path.join(SRC, "utils", "inbox_api.py"), encoding="utf-8").read()

@@ -544,6 +544,9 @@ class MQTTNodelessSubscriber(MQTTMessageDecoderMixin):
                     with self._stats_lock:
                         self._stats["witness_only_envelopes"] = \
                             self._stats.get("witness_only_envelopes", 0) + 1
+                    # inbox slice 1: a channel THIS radio holds still files
+                    # its texts (own key, own index); its counters are its own
+                    self._own_key_text_leg(payload)
                     self._periodic_maintenance()   # r3: still on a quiet own channel
                     return
 

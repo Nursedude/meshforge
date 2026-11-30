@@ -45,9 +45,12 @@ class MQTTDecryptorBridge:
             try:
                 self._processor = _MeshPacketProcessor(encryption_key=default_key)
                 self._available = True
-                logger.info("MQTT decryptor initialized (key=%s)", default_key)
+                # never the key itself: a channel PSK in the journal is a
+                # published key (inbox slice 1 trap, 2026-11-29)
+                logger.info("MQTT decryptor initialized")
             except Exception as e:
-                logger.debug("Failed to initialize MeshPacketProcessor: %s", e)
+                logger.debug("Failed to initialize MeshPacketProcessor: %s",
+                             type(e).__name__)
 
     @property
     def is_available(self) -> bool:
@@ -68,7 +71,8 @@ class MQTTDecryptorBridge:
         try:
             return self._processor.set_channel_key(key)
         except Exception as e:
-            logger.debug("Failed to set decryption key: %s", e)
+            # the exception's text may quote the key -- its type only
+            logger.debug("Failed to set decryption key: %s", type(e).__name__)
             return False
 
     def decrypt_packet(self, raw_bytes: bytes,
@@ -108,7 +112,7 @@ class MQTTDecryptorBridge:
 
             except Exception as e:
                 self._failed_count += 1
-                logger.debug("Packet decryption failed: %s", e)
+                logger.debug("Packet decryption failed: %s", type(e).__name__)
                 return None
 
     def get_stats(self) -> Dict:

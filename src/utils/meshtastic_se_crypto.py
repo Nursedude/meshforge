@@ -115,6 +115,11 @@ class DecodedPacket:
     packet_id: int
     channel_id: str          # channel NAME from the envelope
     want_ack: bool = False
+    #: the uplinking radio's reading, OUTSIDE the ciphertext; None when the
+    #: field is 0 -- the firmware's own "unset" (MeshPacketSerializer.cpp:425
+    #: writes snr/rssi to JSON only when != 0), never a reading of zero
+    rx_snr: Optional[float] = None
+    rx_rssi: Optional[int] = None
 
     @property
     def is_routing(self) -> bool:
@@ -136,7 +141,17 @@ class DecodedPacket:
             return None
 
 
-def _build(data, frm, to, pid, ch_id, want_ack) -> Optional[DecodedPacket]:
+def _rx(pkt) -> Tuple[Optional[float], Optional[int]]:
+    """(rx_snr, rx_rssi) from the envelope's MeshPacket; 0 = unset = None."""
+    try:
+        snr = float(getattr(pkt, "rx_snr", 0) or 0)
+        rssi = int(getattr(pkt, "rx_rssi", 0) or 0)
+    except Exception:
+        return None, None
+    return (snr if snr != 0 else None), (rssi if rssi != 0 else None)
+
+
+def _build(data, frm, to, pid, ch_id, want_ack, rx=(None, None)) -> Optional[DecodedPacket]:
     try:
         return DecodedPacket(
             portnum=int(data.portnum),
@@ -147,6 +162,8 @@ def _build(data, frm, to, pid, ch_id, want_ack) -> Optional[DecodedPacket]:
             packet_id=int(pid),
             channel_id=str(ch_id),
             want_ack=bool(want_ack),
+            rx_snr=rx[0],
+            rx_rssi=rx[1],
         )
     except Exception:
         return None
@@ -198,10 +215,11 @@ def decode_service_envelope_why(
     to = int(pkt.to)
     ch_id = se.channel_id
     want_ack = bool(getattr(pkt, "want_ack", False))
+    rx = _rx(pkt)
 
     # Cleartext channel — already decoded.
     if pkt.HasField("decoded"):
-        dp = _build(pkt.decoded, frm, to, pid, ch_id, want_ack)
+        dp = _build(pkt.decoded, frm, to, pid, ch_id, want_ack, rx)
         return (dp, OPENED) if dp is not None else (None, "build")
 
     if not pkt.encrypted:
@@ -238,7 +256,7 @@ def decode_service_envelope_why(
         except Exception:
             continue             # noise: this key did not open it
         if _plausible(data):
-            dp = _build(data, frm, to, pid, ch_id, want_ack)
+            dp = _build(data, frm, to, pid, ch_id, want_ack, rx)
             return (dp, OPENED) if dp is not None else (None, "build")
     if tried:
         return None, NO_KEY_OPENED
