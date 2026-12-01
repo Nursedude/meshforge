@@ -27,7 +27,7 @@ import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 from utils.tx_guard import assert_rns_tx_allowed
 
 logger = logging.getLogger("lab.tracer")
@@ -304,6 +304,108 @@ class _PathTableOnce:
 # added to the post-init bound so it never eats the 20 s buffer.
 PATH_WITNESS_JOIN_S = 5.0
 
+# The unit's systemd backstop (templates/systemd/meshforge-tracer-user.service
+# TimeoutStartSec -- test-pinned to this value, hfm #5). It must outlast the
+# worst-case fire below, or systemd kills a slow fire before it logs its
+# results and path-at-timeout lines -- blind exactly when the mesh is bad.
+# Below the timer's 10-min cadence. Was 120 s while a 9-peer fire's own bound
+# was ~442 s (0 kills in 6,130 fires, max 47.7 s -- never reached, 11-30).
+UNIT_TIMEOUT_START_S = 540
+# Work after the post-init bound: the tmpdir removal, the state-file write and
+# the RNS/LXMF atexit handlers (teardown + result sort run INSIDE the bound).
+# NOT bounded in-process -- an allowance; systemd is the only backstop there.
+EXIT_TAIL_S = 10.0
+# Init time NOT covered by RNS_INIT_TIMEOUT_S or the rnsd-listener wait
+# constant (utils.rns_init.init_reticulum_with_watchdog; review r1 I1, r2 I1).
+# An ALLOWANCE, enumerated, not a hard bound -- the >=60 s headroom pin carries
+# what is not modelled:
+#   preflight: two is_service_enabled("rnsd") checks (5 s each) + the `ss -xnpl`
+#     owner scan, its 0.2 s settle and one re-scan (5 s each)  = 20.2 s
+#   wait overshoot: _wait_for_rnsd_listener checks its deadline only at the
+#     loop top, so one more iteration (scan + 0.2 s + re-scan + 0.5 s poll)
+#     can run past it                                          = 10.7 s
+INIT_ALLOWANCE_S = (2 * 5.0 + 5.0 + 0.2 + 5.0) + (5.0 + 0.2 + 5.0 + 0.5)
+# The INSTALLED unit says its own backstop (templates/systemd/
+# meshforge-tracer-user.service: Environment= beside TimeoutStartSec=, test-
+# pinned equal). The fire compares against what systemd will actually enforce,
+# and a unit installed before this line existed is SAID (review r2 I3).
+UNIT_TIMEOUT_ENV = "MESHFORGE_TRACER_UNIT_TIMEOUT_S"
+
+
+def post_init_bound_s(
+    n_peers: int,
+    *,
+    path_timeout_s: float = DEFAULT_PATH_TIMEOUT_S,
+    path_retries: int = DEFAULT_PATH_RETRIES,
+    path_retry_backoff_s: float = DEFAULT_PATH_RETRY_BACKOFF_S,
+    ack_timeout_s: float = DEFAULT_ACK_TIMEOUT_S,
+    peer_timeout_overrides: Optional[Dict[str, float]] = None,
+) -> float:
+    """THE post-init bound ``run_trace`` hands ``bounded_block``. Per peer up
+    to retries*(timeout+backoff) (worst-case override wins); the ACK wait is
+    concurrent; 20 s covers LXMRouter init + announce + send-loop overhead;
+    the witness's bounded join is added, never taken from that buffer."""
+    # _resolve_path makes at least one attempt whatever --path-retries says
+    attempts = max(1, path_retries)
+    per_peer_max_s = attempts * (path_timeout_s + path_retry_backoff_s)
+    overrides = peer_timeout_overrides or {}
+    if overrides:
+        per_peer_max_s = max(per_peer_max_s, max(
+            attempts * (t + path_retry_backoff_s) for t in overrides.values()))
+    return n_peers * per_peer_max_s + ack_timeout_s + 20.0 + PATH_WITNESS_JOIN_S
+
+
+def init_bound_s() -> float:
+    """Estimated worst case for RNS init: the allowance above + the wait for
+    rnsd's listener (a fire right after a reboot or an rnsd restart) + the
+    constructor watchdog. Read from their constants at call time."""
+    from lab import _lab_common
+    from utils import rns_init
+    return (INIT_ALLOWANCE_S + rns_init.DEFAULT_WAIT_FOR_RNSD_TIMEOUT_S
+            + _lab_common.RNS_INIT_TIMEOUT_S)
+
+
+def fire_bound_s(n_peers: int, **kw: Any) -> float:
+    """ESTIMATED worst case for a fire: init (an allowance, see
+    INIT_ALLOWANCE_S) + the post-init bound (hard: bounded_block) + the exit
+    tail (an allowance). Peer loading / state pruning before init and the
+    exit tail are unbounded in-process; systemd backstops them."""
+    return init_bound_s() + post_init_bound_s(n_peers, **kw) + EXIT_TAIL_S
+
+
+def backstop_warning(worst_s: float, n_peers: int, env: Dict[str, str],
+                     pid: int) -> Optional[str]:
+    """The one start-of-fire line about the unit's backstop, or None.
+
+    Reads what the INSTALLED unit declares (``UNIT_TIMEOUT_ENV``). When this
+    process IS the unit's main process (``SYSTEMD_EXEC_PID`` == ``pid``, set by
+    systemd >= 248 for ExecStart; review r3 N3: INVOCATION_ID is inherited by
+    anything a unit spawns, e.g. virtual_fleet, and would accuse it) a unit
+    that declares nothing predates the fix -- its TimeoutStartSec may still be
+    120 s -- and that is said. Any other run has no backstop to compare against."""
+    raw = env.get(UNIT_TIMEOUT_ENV)
+    if raw is None:
+        if env.get("SYSTEMD_EXEC_PID") != str(pid):
+            return None
+        return ("tracer: the installed unit does not declare its backstop (%s) -- it "
+                "predates 2026-11-30 and its TimeoutStartSec may still be 120 s, below "
+                "this fire's ~%.0f s worst case; re-run scripts/install_lab_traffic.sh"
+                % (UNIT_TIMEOUT_ENV, worst_s))
+    try:
+        backstop = float(raw)
+    except ValueError:
+        backstop = float("nan")
+    if not backstop > 0:  # NaN, 0, negative: unreadable, never "fits"
+        return ("tracer: the unit's declared backstop %s=%r is unreadable -- cannot "
+                "tell whether this fire's ~%.0f s worst case fits" % (UNIT_TIMEOUT_ENV, raw, worst_s))
+    if worst_s > backstop:
+        return ("tracer: worst-case fire %.0f s (%d peers) exceeds the unit's "
+                "TimeoutStartSec %.0f s -- systemd may kill a slow fire before it logs; "
+                "raise TimeoutStartSec + %s together "
+                "(templates/systemd/meshforge-tracer-user.service) or split lab_peers"
+                % (worst_s, n_peers, backstop, UNIT_TIMEOUT_ENV))
+    return None
+
 
 def describe_path(reticulum, dest_hash: bytes, now: Optional[float] = None) -> str:
     """rnsd's OWN path entry for ``dest_hash``, as a one-line log fragment.
@@ -449,6 +551,15 @@ def run_trace(
     )
 
     self_short = short_name()
+    # A fire whose own worst case outlasts the unit's backstop is SAID up
+    # front: systemd would kill it silently, results and witness lines too.
+    worst_s = fire_bound_s(
+        len(peers), path_timeout_s=path_timeout_s, path_retries=path_retries,
+        path_retry_backoff_s=path_retry_backoff_s, ack_timeout_s=ack_timeout_s,
+        peer_timeout_overrides=peer_timeout_overrides)
+    warn = backstop_warning(worst_s, len(peers), dict(os.environ), os.getpid())
+    if warn:
+        logger.warning(warn)
     pending: Dict[int, _PendingPing] = {}
     peer_hash_by_seq: Dict[int, bytes] = {}
 
@@ -484,19 +595,10 @@ def run_trace(
         # per-peer can take up to retries*(timeout+backoff), ACK wait is
         # concurrent, 20s buffer covers LXMRouter init + announce + send-
         # loop overhead.
-        per_peer_max_s = path_retries * (path_timeout_s + path_retry_backoff_s)
-        # Honor per-peer overrides — pick the worst-case peer's budget.
-        overrides = peer_timeout_overrides or {}
-        if overrides:
-            override_max = max(
-                path_retries * (t + path_retry_backoff_s)
-                for t in overrides.values()
-            )
-            per_peer_max_s = max(per_peer_max_s, override_max)
-        post_init_timeout_s = (
-            len(peers) * per_peer_max_s + ack_timeout_s + 20.0
-            + PATH_WITNESS_JOIN_S
-        )
+        post_init_timeout_s = post_init_bound_s(
+            len(peers), path_timeout_s=path_timeout_s, path_retries=path_retries,
+            path_retry_backoff_s=path_retry_backoff_s, ack_timeout_s=ack_timeout_s,
+            peer_timeout_overrides=peer_timeout_overrides)
         # The flush rides every exit from this region (TX-guard refusal, a
         # raise mid-send) INSIDE the bound: LXMF must persist while the dir
         # exists, or the exit re-creates it (1,553 leaked dirs, 2026-11-17).

@@ -835,3 +835,173 @@ def test_base_exception_in_the_ask_is_unknown_with_its_own_reason():
     from lab.lxmf_tracer import _PathTableOnce, describe_path
     s = describe_path(_PathTableOnce(_PathRet(exc=SystemExit(3)), join_s=1.0), _DEST, now=1.0)
     assert s == "path=UNKNOWN (SystemExit)"
+
+
+# ------------- unit backstop vs the in-process bound (r1/r2 pre-existing, 11-30)
+
+import os  # noqa: E402
+
+_TEMPLATES = os.path.join(os.path.dirname(__file__), "..", "templates", "systemd")
+
+
+def _unit_value(name, key):
+    import re
+    text = open(os.path.join(_TEMPLATES, name)).read()
+    m = re.findall(r"^%s=(.+)$" % key, text, re.M)
+    assert len(m) == 1, (name, key, m)
+    return m[0].strip()
+
+
+@pytest.fixture
+def stock_init(monkeypatch):
+    """Pin the env-overridable init constants (review r2 N2): the numbers
+    below are hand-computed against THESE, never ambient env."""
+    from lab import _lab_common
+    from utils import rns_init
+    monkeypatch.setattr(_lab_common, "RNS_INIT_TIMEOUT_S", 60.0)
+    monkeypatch.setattr(rns_init, "DEFAULT_WAIT_FOR_RNSD_TIMEOUT_S", 30.0)
+
+
+def test_unit_backstop_template_declares_one_value():
+    """TimeoutStartSec, the Environment= line the fire reads, and the code
+    constant are ONE value (hfm #5): editing one alone fails here."""
+    from lab import lxmf_tracer as t
+    svc = "meshforge-tracer-user.service"
+    assert int(_unit_value(svc, "TimeoutStartSec")) == t.UNIT_TIMEOUT_START_S
+    assert _unit_value(svc, "Environment") == "%s=%d" % (t.UNIT_TIMEOUT_ENV, t.UNIT_TIMEOUT_START_S)
+
+
+def test_backstop_fits_inside_the_timer_cadence():
+    from lab import lxmf_tracer as t
+    assert _unit_value("meshforge-tracer-user.timer", "OnCalendar") == "*-*-* *:00/10:00"
+    assert t.UNIT_TIMEOUT_START_S < 600
+
+
+def test_bounds_are_pinned_by_hand(stock_init):
+    """Review r1/r2 I2: absolute numbers, every term live. Defaults: 3 retries
+    x (8 + 1.5) = 28.5 s/peer; + 30 ack + 20 buffer + 5 witness join."""
+    from lab import lxmf_tracer as t
+    assert t.INIT_ALLOWANCE_S == 20.2 + 10.7
+    assert t.init_bound_s() == 30.9 + 30.0 + 60.0
+    assert t.post_init_bound_s(1) == 83.5
+    assert t.post_init_bound_s(9) == 311.5
+    assert t.fire_bound_s(9) == 120.9 + 311.5 + 10.0
+    # 9 peers = both tester boxes' lab_peers (11-30); the old 120 s could not hold it
+    assert t.fire_bound_s(9) > 120
+    # headroom at the fleet's size, so a backstop trimmed toward the bound fails
+    assert t.UNIT_TIMEOUT_START_S - t.fire_bound_s(9) >= 60
+
+
+def test_init_bound_follows_its_constants(monkeypatch):
+    from lab import _lab_common, lxmf_tracer as t
+    from utils import rns_init
+    monkeypatch.setattr(_lab_common, "RNS_INIT_TIMEOUT_S", 7.0)
+    monkeypatch.setattr(rns_init, "DEFAULT_WAIT_FOR_RNSD_TIMEOUT_S", 3.0)
+    assert t.init_bound_s() == t.INIT_ALLOWANCE_S + 10.0
+
+
+def test_post_init_bound_terms():
+    from lab import lxmf_tracer as t
+    kw = dict(path_timeout_s=3.0, path_retries=2, path_retry_backoff_s=2.0, ack_timeout_s=11.0)
+    tail = 11.0 + 20.0 + 5.0
+    # the base uses backoff: 2 x (3 + 2) = 10 per peer
+    assert t.post_init_bound_s(4, **kw) == 4 * 10.0 + tail
+    # the WORST of several overrides wins: 2 x (30 + 2) = 64
+    assert t.post_init_bound_s(4, peer_timeout_overrides={"a": 6.0, "b": 30.0}, **kw) \
+        == 4 * 64.0 + tail
+    # an override SMALLER than the base never shrinks it
+    assert t.post_init_bound_s(4, peer_timeout_overrides={"a": 1.0}, **kw) == 4 * 10.0 + tail
+    # --path-retries 0 still makes one attempt (_resolve_path clamps): never a 0 budget
+    assert t.post_init_bound_s(4, **dict(kw, path_retries=0)) == 4 * 5.0 + tail
+    # ... on the override branch too (review r3 N1): 1 x (30 + 2) = 32
+    assert t.post_init_bound_s(4, peer_timeout_overrides={"a": 30.0},
+                               **dict(kw, path_retries=0)) == 4 * 32.0 + tail
+
+
+def test_fire_bound_carries_every_argument(stock_init):
+    """Review r3 I1: hand-computed, n != 9, every argument non-default -- a
+    fire_bound_s that drops n_peers or any kwarg fails here."""
+    from lab import lxmf_tracer as t
+    got = t.fire_bound_s(3, path_timeout_s=3.0, path_retries=2, path_retry_backoff_s=2.0,
+                         ack_timeout_s=11.0, peer_timeout_overrides={"a": 30.0})
+    # init 30.9 + 30 + 60; post 3 x 2 x (30 + 2) + 11 + 20 + 5; tail 10
+    assert got == 120.9 + (3 * 64.0 + 36.0) + 10.0
+
+
+def test_run_trace_bounds_with_the_one_formula(monkeypatch, tmp_path):
+    """bounded_block gets post_init_bound_s(...) for the SAME args -- every
+    one non-default, so dropping any of them from the call is caught."""
+    t, _lxmf, peers = _trace_harness(monkeypatch, tmp_path, _PathRet([]), n_peers=3)
+    kw = dict(path_timeout_s=0.01, ack_timeout_s=0.05, path_retries=2,
+              path_retry_backoff_s=0.7, peer_timeout_overrides={"p1": 2.0})
+    t.run_trace(peers, **kw)
+    assert abs(t._test_bounds[-1] - t.post_init_bound_s(3, **kw)) < 1e-9
+
+
+@pytest.mark.parametrize("delta,warned", [(0.0, False), (-0.05, True)])
+def test_the_warning_threshold_uses_every_argument(monkeypatch, tmp_path, caplog, delta, warned,
+                                                   stock_init):
+    """The warning is computed from THIS fire's real arguments against the
+    backstop the INSTALLED unit declares -- exactly at the bound says
+    nothing, 0.05 s under it warns (the override alone moves this bound
+    0.12 s, so dropping it is caught)."""
+    import logging
+    t, _lxmf, peers = _trace_harness(monkeypatch, tmp_path, _PathRet([]), n_peers=3)
+    kw = dict(path_timeout_s=0.01, ack_timeout_s=0.05, path_retries=2,
+              path_retry_backoff_s=0.002, peer_timeout_overrides={"p1": 0.03})
+    # HAND-computed (review r3 I1: never derived from fire_bound_s itself),
+    # against the PINNED init constants (r4 I2: never ambient env):
+    # init 30.9 + 30 + 60 = 120.9; 3 peers x 2 x (0.03 + 0.002) = 0.192
+    # + 0.05 ack + 20 buffer + 5 witness join = 25.242; + 10 tail
+    want = 156.142
+    monkeypatch.setenv(t.UNIT_TIMEOUT_ENV, repr(want + delta))
+    with caplog.at_level(logging.WARNING, logger="lab.tracer"):
+        t.run_trace(peers, **kw)
+    got = [r.getMessage() for r in caplog.records if "TimeoutStartSec" in r.getMessage()]
+    assert bool(got) is warned
+    # r4 I1: the call site passes THIS fire's peer count
+    assert all("(3 peers)" in m for m in got)
+
+
+class TestBackstopWarning:
+    """Review r2 I3: the comparison is against what systemd will enforce."""
+
+    def test_a_unit_that_declares_nothing_under_systemd_is_said(self):
+        from lab import lxmf_tracer as t
+        w = t.backstop_warning(442.4, 9, {"SYSTEMD_EXEC_PID": "4242"}, 4242)
+        assert w and "predates 2026-11-30" in w and "install_lab_traffic.sh" in w
+
+    def test_a_child_of_some_unit_is_not_accused(self):
+        """Review r3 N3: a process a unit spawned (virtual_fleet, a shell in a
+        user service) inherits the unit's env, but is not its main process."""
+        from lab import lxmf_tracer as t
+        assert t.backstop_warning(442.4, 9, {"SYSTEMD_EXEC_PID": "4242",
+                                             "INVOCATION_ID": "abc"}, 9999) is None
+
+    def test_run_trace_passes_its_own_pid(self, monkeypatch, tmp_path, caplog):
+        import logging
+        t, _l, peers = _trace_harness(monkeypatch, tmp_path, _PathRet([]), n_peers=1)
+        monkeypatch.delenv(t.UNIT_TIMEOUT_ENV, raising=False)
+        monkeypatch.setenv("SYSTEMD_EXEC_PID", str(os.getpid()))
+        with caplog.at_level(logging.WARNING, logger="lab.tracer"):
+            t.run_trace(peers, path_timeout_s=0.01, ack_timeout_s=0.05, path_retries=1)
+        assert [r for r in caplog.records if "predates 2026-11-30" in r.getMessage()]
+
+    def test_a_hand_run_outside_systemd_says_nothing(self):
+        from lab import lxmf_tracer as t
+        assert t.backstop_warning(442.4, 9, {}, 4242) is None
+
+    def test_a_fitting_unit_says_nothing(self):
+        from lab import lxmf_tracer as t
+        assert t.backstop_warning(442.4, 9, {t.UNIT_TIMEOUT_ENV: "540", "SYSTEMD_EXEC_PID": "4242"}, 4242) is None
+
+    def test_a_small_declared_backstop_is_named(self):
+        from lab import lxmf_tracer as t
+        w = t.backstop_warning(442.4, 13, {t.UNIT_TIMEOUT_ENV: "120"}, 1)
+        assert w and "442 s (13 peers)" in w and "TimeoutStartSec 120 s" in w
+
+    @pytest.mark.parametrize("raw", ["junk", "nan", "0", "-5", ""])
+    def test_an_unreadable_declaration_is_never_fits(self, raw):
+        from lab import lxmf_tracer as t
+        w = t.backstop_warning(1.0, 1, {t.UNIT_TIMEOUT_ENV: raw}, 1)
+        assert w and "unreadable" in w

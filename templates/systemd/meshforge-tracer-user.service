@@ -30,11 +30,16 @@ Wants=network-online.target
 Type=oneshot
 WorkingDirectory=/opt/meshforge/src
 ExecStart=/usr/bin/python3 -m lab.lxmf_tracer
-# Kills the unit if it sits in start phase >120s. Backstops the in-process
-# watchdog (init_reticulum_with_watchdog), which only covers RNS init —
-# rnsd RPC wedges can still hang LXMRouter/announce/send. See
-# project_rnsd_rpc_listener_wedge.md (moc1 2026-05-16 post-init wedge).
-TimeoutStartSec=120
+# Kills the unit if it sits in start phase >540s -- the backstop behind the
+# tracer's own bounds (the RNS init watchdog and bounded_block over the
+# post-init region); see project_rnsd_rpc_listener_wedge.md (moc1 2026-05-16).
+# Must outlast the tracer's estimated worst-case fire (lab.lxmf_tracer.
+# fire_bound_s, ~442 s at 9 peers) and stay under the 10-min timer. The
+# Environment= line DECLARES this value to the fire, which warns when it does
+# not fit (or when an installed unit lacks the line). Both are test-pinned to
+# lxmf_tracer.UNIT_TIMEOUT_START_S. Was 120 s (below the fire's bound) until 2026-11-30.
+TimeoutStartSec=540
+Environment=MESHFORGE_TRACER_UNIT_TIMEOUT_S=540
 StandardOutput=journal
 StandardError=journal
 SyslogIdentifier=meshforge-tracer
