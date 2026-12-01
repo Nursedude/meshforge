@@ -410,6 +410,27 @@ if [[ -f "$MPTCP_TMPL" ]]; then
     fi
 fi
 
+# Cap Chromium's disk cache with a managed policy. 2026-12-01, measured on the
+# manager (the one desktop box): ~/.cache/chromium 2.5 GB, root fs 72%.
+# Chromium enforces the cap itself and evicts as it goes — the maintainable
+# fix, not a cron deleting a live browser's cache. Only where Chromium is
+# installed (/etc/chromium exists); takes effect at the browser's next start.
+# DiskCacheSize bounds the HTTP cache ("Cache/"); "Code Cache/js" + "/wasm"
+# size themselves separately (Fable r1, unmeasured) — this is NOT a cap on
+# the whole ~/.cache/chromium. Check after a restart: chrome://policy.
+CHROMIUM_POLICY_TMPL="$INSTALL_DIR/templates/chromium/policies/managed/meshforge-disk-cache.json"
+CHROMIUM_POLICY_DST="/etc/chromium/policies/managed/meshforge-disk-cache.json"
+if [[ -f "$CHROMIUM_POLICY_TMPL" && -d "/etc/chromium" ]]; then
+    if ! cmp -s "$CHROMIUM_POLICY_TMPL" "$CHROMIUM_POLICY_DST"; then
+        mkdir -p "$(dirname "$CHROMIUM_POLICY_DST")"
+        cp "$CHROMIUM_POLICY_TMPL" "$CHROMIUM_POLICY_DST"
+        chmod 644 "$CHROMIUM_POLICY_DST"
+        echo -e "  ${GREEN}✓ Chromium HTTP disk-cache cap installed (512 MB; Code Cache is sized separately; applies at next browser start)${NC}"
+    else
+        echo -e "  ${GREEN}✓ Chromium disk-cache cap already current${NC}"
+    fi
+fi
+
 # Deploy the meshtasticd MUDP-leg self-heal guard (oneshot + timer). The guard
 # script self-gates: it no-ops unless meshtasticd is active AND the box has been
 # seen actually using UDP multicast (224.0.0.69:4403), so it is safe to install

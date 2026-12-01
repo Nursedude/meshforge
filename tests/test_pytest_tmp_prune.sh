@@ -465,6 +465,267 @@ check "exports: the verdict SAYS what it pruned" \
   "$(echo "$out" | grep -q 'tree exports: pruned 2' && echo ok)"
 CLAUDE_TMP_BASE="$TMP/claude-none"
 
+# ── bare repo copies in ~/.cache are DISK that only grows (2026-12-01) ────
+#
+# After /tmp crashed the manager (11-29) review + mutant copies moved to
+# ~/.cache — nothing removed them: 9 GB, root fs 72%. Operator: "maintainable
+# and not a manual rm". Only a BARE copy (src/launcher_tui directly inside, no
+# .git anywhere) idle by CTIME goes; wrappers / worktrees / git trees are
+# refused and COUNTED. Fable r1 drilled all three important cases below.
+# ctime cannot be back-dated, so fixtures are aged with the PRUNE_NOW_S test
+# clock: things made before T_MID are "old" once PRUNE_NOW_S = T_MID + 72h.
+CC="$TMP/cache-fixture"
+mkcopy() { mkdir -p "$1/src/launcher_tui"; echo x > "$1/src/launcher_tui/main.py"; echo x > "$1/README.md"; }
+mkcopy "$CC/rev_old"
+mkcopy "$CC/meshforge-review/fable-old"
+mkcopy "$CC/meshforge-review/fable-fresh"
+mkcopy "$CC/wt_old"; echo "gitdir: /x/.git/worktrees/wt_old" > "$CC/wt_old/.git"
+mkdir -p "$CC/C_wrapper"; echo notes > "$CC/C_wrapper/findings.md"; mkcopy "$CC/C_wrapper/r2"
+mkcopy "$CC/D_holder"; mkdir -p "$CC/D_holder/wt"; echo "gitdir: /x" > "$CC/D_holder/wt/.git"
+mkcopy "$CC/E_clone"; mkdir -p "$CC/E_clone/.git/refs"
+mkcopy "$CC/future_old"; touch -d "@$(( $(date +%s) + 400*86400 ))" "$CC/future_old/README.md"
+mkcopy "$CC/$(printf 'N l\nx *g')"
+mkdir -p "$CC/chromium/Default/Cache" "$CC/pip/http"
+echo x > "$CC/chromium/Default/Cache/blob"; echo x > "$CC/pip/http/blob"
+mkcopy "$TMP/real_repo"; ln -s "$TMP/real_repo" "$CC/link_to_repo"
+ln -s "$TMP/real_repo" "$CC/meshforge-review/link_in_container"
+mkdir -p "$TMP/linked_container"; mkcopy "$TMP/linked_container/inner_old"
+CC2="$TMP/cache-linked"; mkdir -p "$CC2"; ln -s "$TMP/linked_container" "$CC2/meshforge-review"
+T_MID=$(( $(date +%s) + 1 )); sleep 2
+# made AFTER T_MID = in use: a plain fresh copy, a git-archive --prefix copy
+# of an old commit (EVERY entry incl. the top dir carries the commit's mtime),
+# and a `cp -a` of an idle tree
+mkcopy "$CC/meshforge-review/fable-fresh-new"
+mkcopy "$TMP/src_tree"; find "$TMP/src_tree" -exec touch -h -d "@$(( T_MID - 30*86400 ))" {} +
+tar -C "$TMP" -cf "$TMP/arch.tar" src_tree; tar -C "$CC" -xf "$TMP/arch.tar"; mv "$CC/src_tree" "$CC/prefix_fresh"
+cp -a "$TMP/src_tree" "$CC/cpa_fresh"
+echo y > "$CC/meshforge-review/fable-fresh/src/launcher_tui/main.py"   # an older copy, written to now
+BASE="$TMP/no-pytest-tree"
+# 1) the 72 h default: at T_MID + 71h nothing has been idle long enough
+out="$(PRUNE_NOW_S=$(( T_MID + 71*3600 )) CACHE_EXPORT_BASE="$CC" run_pgrep 1)"
+check "cache: at 71 h idle nothing is pruned (the 72 h default holds)" \
+  "$([ -d "$CC/rev_old" ] && [ -d "$CC/meshforge-review/fable-old" ] && echo ok)"
+# 2) at T_MID + 72h
+out="$(PRUNE_NOW_S=$(( T_MID + 72*3600 )) CACHE_EXPORT_BASE="$CC" run_pgrep 1)"
+check "cache: an idle bare copy under the cache root is pruned" \
+  "$([ -d "$CC/rev_old" ] && echo '' || echo ok)"
+check "cache: an idle bare copy inside the meshforge-review container is pruned" \
+  "$([ -d "$CC/meshforge-review/fable-old" ] && echo '' || echo ok)"
+check "cache: a copy holding a FUTURE-dated fixture still goes (ctime, not mtime)" \
+  "$([ -d "$CC/future_old" ] && echo '' || echo ok)"
+check "cache: a NEWLINE name is never judged (kept) and the run does not crash" \
+  "$([ -d "$CC/$(printf 'N l\nx *g')" ] && echo ok)"
+check "cache: the run still speaks a verdict after the odd name" \
+  "$(echo "$out" | grep -q 'pytest_tmp_prune: OK' && echo ok)"
+check "cache: the container itself is kept" "$([ -d "$CC/meshforge-review" ] && echo ok)"
+check "cache: a copy WRITTEN TO recently is kept" \
+  "$([ -f "$CC/meshforge-review/fable-fresh/src/launcher_tui/main.py" ] && echo ok)"
+check "cache: a fresh copy is kept" "$([ -d "$CC/meshforge-review/fable-fresh-new" ] && echo ok)"
+check "cache: a git-archive --prefix copy of an old commit, made now, is kept" \
+  "$([ -f "$CC/prefix_fresh/src/launcher_tui/main.py" ] && echo ok)"
+check "cache: a cp -a of an idle tree, made now, is kept" \
+  "$([ -f "$CC/cpa_fresh/src/launcher_tui/main.py" ] && echo ok)"
+check "cache: a git WORKTREE (.git file at its root) is kept" "$([ -f "$CC/wt_old/.git" ] && echo ok)"
+check "cache: notes beside a NESTED copy (a wrapper) are kept" "$([ -f "$CC/C_wrapper/findings.md" ] && echo ok)"
+check "cache: a worktree one level DOWN keeps its holder" "$([ -f "$CC/D_holder/wt/.git" ] && echo ok)"
+check "cache: a tree with a .git DIR (clone / git init) is kept" "$([ -d "$CC/E_clone/.git" ] && echo ok)"
+check "cache: a symlink to a repo tree is never followed (target intact)" \
+  "$([ -f "$TMP/real_repo/src/launcher_tui/main.py" ] && [ -L "$CC/link_to_repo" ] && [ -L "$CC/meshforge-review/link_in_container" ] && echo ok)"
+check "cache: browser + pip caches are never touched" \
+  "$([ -f "$CC/chromium/Default/Cache/blob" ] && [ -f "$CC/pip/http/blob" ] && echo ok)"
+check "cache: the verdict SAYS what it pruned and what it refused" \
+  "$(echo "$out" | grep -q 'cache copies: pruned 3 bare.*4 kept (git/wrapper.*; 1 unobservable kept' && echo ok)"
+# 3) a SYMLINKED container is never descended
+PRUNE_NOW_S=$(( T_MID + 72*3600 )) CACHE_EXPORT_BASE="$CC2" run_pgrep 1 >/dev/null
+check "cache: a symlinked container is never descended" \
+  "$([ -d "$TMP/linked_container/inner_old" ] && echo ok)"
+# 4) an unreadable subtree = unobservable: kept AND counted (not silent)
+if [ "$(id -u)" != 0 ]; then
+  CU="$TMP/cache-unobs"; mkcopy "$CU/u_old"; mkdir -p "$CU/u_old/locked"; chmod 000 "$CU/u_old/locked"
+  out="$(PRUNE_NOW_S=$(( $(date +%s) + 80*3600 )) CACHE_EXPORT_BASE="$CU" run_pgrep 1)"
+  chmod 755 "$CU/u_old/locked"
+  check "cache: an unreadable copy is kept" "$([ -d "$CU/u_old" ] && echo ok)"
+  check "cache: ... and counted as unobservable in the verdict" \
+    "$(echo "$out" | grep -q '1 unobservable kept' && echo ok)"
+  # an unremovable copy is a FAIL naming the blocker
+  CS="$TMP/cache-stuck"; mkcopy "$CS/stuck_old"; mkdir -p "$CS/stuck_old/src/ro"; echo x > "$CS/stuck_old/src/ro/f"
+  chmod 555 "$CS/stuck_old/src/ro"
+  out="$(PRUNE_NOW_S=$(( $(date +%s) + 80*3600 )) CACHE_EXPORT_BASE="$CS" run_pgrep 1)"
+  chmod 755 "$CS/stuck_old/src/ro"
+  check "cache: an unremovable copy is a FAIL naming the blocker" \
+    "$(echo "$out" | grep -q 'FAIL.*stuck_old' && echo ok)"
+fi
+# 5) the default base is $HOME/.cache (behaviour, not a grep)
+H2="$TMP/home2"; mkcopy "$H2/.cache/def_old"
+PATH="$PATH" PYTEST_TMP_BASE="$BASE" CRON_VERDICT_LOG="$VERDICTS" PRUNE_NOW_S=$(( $(date +%s) + 80*3600 )) \
+  CRON_VERDICT_BIN="$HERE/../scripts/cron_verdict.sh" HOME="$H2" bash "$SCRIPT" >/dev/null 2>&1
+check "cache: with no CACHE_EXPORT_BASE the pass runs on \$HOME/.cache" \
+  "$([ -d "$H2/.cache/def_old" ] && echo '' || echo ok)"
+# 6) HOME unset: the pass is skipped, the run still speaks (no set -u crash)
+out="$(env -u HOME PATH="$PATH" PYTEST_TMP_BASE="$BASE" CRON_VERDICT_LOG="$VERDICTS" \
+  CRON_VERDICT_BIN="$HERE/../scripts/cron_verdict.sh" CLAUDE_TMP_BASE="$CLAUDE_TMP_BASE" bash "$SCRIPT" 2>&1)"; rc=$?
+check "cache: HOME unset => pass skipped, rc 0, verdict spoken" \
+  "$([ "$rc" = 0 ] && echo "$out" | grep -q 'cache copies: skipped (no cache base)' && echo ok)"
+# 7) Fable r2. (I1) an unremovable copy must FAIL on EVERY run, not once: the
+#    old partial rm stripped src/launcher_tui, the remnant was no longer
+#    repo-shaped, and every later run said OK with it still on disk.
+if [ "$(id -u)" != 0 ]; then
+  C7="$TMP/cache-stuck2"; mkcopy "$C7/stuck"; mkdir -p "$C7/stuck/src/ro"; echo x > "$C7/stuck/src/ro/f"
+  chmod 555 "$C7/stuck/src/ro"
+  o1="$(PRUNE_NOW_S=$(( $(date +%s) + 80*3600 )) CACHE_EXPORT_BASE="$C7" run_pgrep 1)"
+  o2="$(PRUNE_NOW_S=$(( $(date +%s) + 800*3600 )) CACHE_EXPORT_BASE="$C7" run_pgrep 1)"
+  chmod 755 "$C7/stuck/src/ro"
+  check "cache r2: an unremovable copy FAILs on the first run" "$(echo "$o1" | grep -q 'FAIL.*stuck' && echo ok)"
+  check "cache r2: ... and STILL FAILs on the next run" "$(echo "$o2" | grep -q 'FAIL.*stuck' && echo ok)"
+  check "cache r2: ... and nothing of it was deleted (still repo-shaped)" \
+    "$([ -f "$C7/stuck/src/launcher_tui/main.py" ] && echo ok)"
+  # (N4) an unreadable copy root or src/ is counted, not silently kept
+  # (r3 N-c) only a tree that IS this repo is counted; an unreadable root or a
+  # foreign src/ (pip's) is left alone silently — it is not provably ours
+  C8="$TMP/cache-unobs2"; mkcopy "$C8/a"; mkdir -p "$C8/a/scripts"; echo x > "$C8/a/scripts/pytest_tmp_prune.sh"
+  mkcopy "$C8/b"; mkdir -p "$C8/pip/src/pkg"
+  chmod 000 "$C8/a/src" "$C8/b" "$C8/pip/src"
+  out="$(PRUNE_NOW_S=$(( $(date +%s) + 80*3600 )) CACHE_EXPORT_BASE="$C8" run_pgrep 1)"
+  chmod 755 "$C8/a/src" "$C8/b" "$C8/pip/src"
+  check "cache r2/r3: an unreadable src/ in THIS repo's tree is counted; root + foreign src are not" \
+    "$(echo "$out" | grep -q '; 1 unobservable kept' && [ -d "$C8/a" ] && [ -d "$C8/b" ] && [ -d "$C8/pip/src" ] && echo ok)"
+fi
+# (I2) the REAL clock path, with no PRUNE_NOW_S: a copy made just now is kept
+# at the default window; with a 0 h window it goes
+C9="$TMP/cache-realclock"; mkcopy "$C9/fresh"
+CACHE_EXPORT_BASE="$C9" run_pgrep 1 >/dev/null
+check "cache r2: real clock, default window: a fresh copy is kept" "$([ -d "$C9/fresh" ] && echo ok)"
+sleep 1
+CACHE_EXPORT_IDLE_H=0 CACHE_EXPORT_BASE="$C9" run_pgrep 1 >/dev/null
+check "cache r2: real clock, 0 h window: it goes" "$([ -d "$C9/fresh" ] && echo '' || echo ok)"
+# (N5) a non-integer window skips the pass and SAYS so; never prunes, never crashes
+C10="$TMP/cache-badwin"; mkcopy "$C10/fresh"
+for w in -1 abc 1.5; do
+  out="$(CACHE_EXPORT_IDLE_H="$w" CACHE_EXPORT_BASE="$C10" run_pgrep 1)"; rc=$?
+  check "cache r2: window '$w' => skipped, said, rc 0, nothing pruned" \
+    "$([ "$rc" = 0 ] && [ -d "$C10/fresh" ] && echo "$out" | grep -q 'cache copies: skipped (bad CACHE_EXPORT_IDLE_H' && echo ok)"
+done
+# (N1) a copy a live process has as its cwd is kept, however idle
+C11="$TMP/cache-live"; mkcopy "$C11/soak"
+( cd "$C11/soak" && exec sleep 60 ) & SOAK=$!
+out="$(PRUNE_NOW_S=$(( $(date +%s) + 80*3600 )) CACHE_EXPORT_BASE="$C11" run_pgrep 1)"
+kill "$SOAK" 2>/dev/null; wait "$SOAK" 2>/dev/null
+check "cache r2: a copy that is a live process's cwd is kept" "$([ -d "$C11/soak" ] && echo ok)"
+check "cache r2: ... and counted as in use" "$(echo "$out" | grep -q '1 in use by a process' && echo ok)"
+# (N6) DISK MB freed never trips the tmpfs CONCERN
+C12="$TMP/cache-big"; mkcopy "$C12/big"; head -c 3000000 /dev/zero > "$C12/big/blob"
+BASE="$TMP/empty-pytest-tree"; mkdir -p "$BASE"   # the CONCERN branch runs only with a tree
+out="$(PYTEST_TMP_CONCERN_MB=1 PRUNE_NOW_S=$(( $(date +%s) + 80*3600 )) CACHE_EXPORT_BASE="$C12" run_pgrep 1)"
+check "cache r2: freeing cache DISK never raises the tmpfs CONCERN" \
+  "$([ ! -d "$C12/big" ] && echo "$out" | grep -q 'pytest_tmp_prune: OK' && echo ok)"
+BASE="$TMP/no-pytest-tree"
+# a du that prints nothing: sizes read 0, the run still prunes and speaks
+C13="$TMP/cache-nodu"; mkcopy "$C13/x"
+mkcopy "$C13/refused"; mkdir -p "$C13/refused/.git"   # the refused path sums sizes too
+printf '#!/usr/bin/env bash\nexit 0\n' > "$STUB/du"; chmod +x "$STUB/du"
+out="$(PRUNE_NOW_S=$(( $(date +%s) + 80*3600 )) CACHE_EXPORT_BASE="$C13" run_pgrep 1)"
+rm -f "$STUB/du"
+check "cache r2: an empty du reading is 0, the run prunes and speaks" \
+  "$([ ! -d "$C13/x" ] && [ -d "$C13/refused" ] && echo "$out" | grep -q 'cache copies: pruned 1 bare.*1 kept (git' && echo ok)"
+# 8) Fable r3. (I1) the base is resolved PHYSICALLY before cwd matching: a
+#    symlinked or trailing-slash base pruned a copy a live process sat in
+C14="$TMP/cache-real"; mkcopy "$C14/soak"; ln -s "$C14" "$TMP/cache-viaLink"
+( cd "$C14/soak/src" && exec sleep 60 ) & SOAK=$!
+for b in "$TMP/cache-viaLink" "$C14/" "/$C14" "//$C14"; do   # r4 I1: leading // too
+  out="$(PRUNE_NOW_S=$(( $(date +%s) + 80*3600 )) CACHE_EXPORT_BASE="$b" run_pgrep 1)"
+  check "cache r3: base '$(basename "$b")' (link / trailing slash): a copy in use (cwd in a SUBDIR) is kept" \
+    "$([ -d "$C14/soak" ] && echo "$out" | grep -q '1 in use by a process' && echo ok)"
+done
+kill "$SOAK" 2>/dev/null; wait "$SOAK" 2>/dev/null
+# (I2) every number goes through one reader: overflow / octal-looking / 08
+C15="$TMP/cache-nums"; mkcopy "$C15/fresh"
+for w in 99999999999999999999 1234567; do
+  out="$(CACHE_EXPORT_IDLE_H="$w" CACHE_EXPORT_BASE="$C15" run_pgrep 1)"
+  check "cache r3: window '$w' (too long) => skipped and said, fresh copy kept" \
+    "$([ -d "$C15/fresh" ] && echo "$out" | grep -q 'skipped (bad CACHE_EXPORT_IDLE_H' && echo ok)"
+done
+out="$(PRUNE_NOW_S=$(( $(date +%s) + 9*3600 )) CACHE_EXPORT_IDLE_H=010 CACHE_EXPORT_BASE="$C15" run_pgrep 1)"
+check "cache r3: window 010 is TEN hours (not octal 8): a 9 h-idle copy is kept, said as 10h" \
+  "$([ -d "$C15/fresh" ] && echo "$out" | grep -q 'idle > 10h' && echo ok)"
+out="$(PRUNE_NOW_S=$(( $(date +%s) + 9*3600 )) CACHE_EXPORT_IDLE_H=08 CACHE_EXPORT_BASE="$C15" run_pgrep 1 2>&1)"
+check "cache r3: window 08 is 8 h: no error, the 9 h-idle copy goes" \
+  "$([ ! -d "$C15/fresh" ] && echo "$out" | grep -q 'idle > 8h' && ! echo "$out" | grep -q 'value too great' && echo ok)"
+mkcopy "$C15/fresh2"
+out="$(PRUNE_NOW_S=abc CACHE_EXPORT_BASE="$C15" run_pgrep 1)"; rc=$?
+check "cache r3: an unreadable test clock skips the pass, rc 0, verdict spoken" \
+  "$([ "$rc" = 0 ] && [ -d "$C15/fresh2" ] && echo "$out" | grep -q 'skipped (unreadable clock' && echo ok)"
+# (N-b) an EMPTY read-only dir does not block rm, so the copy goes (no false FAIL)
+if [ "$(id -u)" != 0 ]; then
+  C16="$TMP/cache-emptyro"; mkcopy "$C16/c"; mkdir -p "$C16/c/emptyro"; chmod 555 "$C16/c/emptyro"
+  out="$(PRUNE_NOW_S=$(( $(date +%s) + 80*3600 )) CACHE_EXPORT_BASE="$C16" run_pgrep 1)"
+  [ -d "$C16/c/emptyro" ] && chmod 755 "$C16/c/emptyro"
+  check "cache r3: an idle copy holding an EMPTY read-only dir is pruned, no FAIL" \
+    "$([ ! -d "$C16/c" ] && echo "$out" | grep -q 'pytest_tmp_prune: OK' && echo ok)"
+fi
+# (N-g) an X/src SYMLINK is refused (not pruned); refused MB are reported
+C17="$TMP/cache-srclink"; mkdir -p "$C17/o/inner/src/launcher_tui"; ln -s inner/src "$C17/o/src"
+head -c 2200000 /dev/zero > "$C17/o/blob"
+out="$(PRUNE_NOW_S=$(( $(date +%s) + 80*3600 )) CACHE_EXPORT_BASE="$C17" run_pgrep 1)"
+check "cache r3: a copy whose src/ is a symlink is refused, and its MB are reported" \
+  "$([ -d "$C17/o" ] && echo "$out" | grep -q '1 kept (git/wrapper, not provably regenerable: 2 MB)' && echo ok)"
+# 9) Fable r4. (N1) reading NO cwd at all is blindness: every copy is kept
+C18="$TMP/cache-blind"; mkcopy "$C18/c"
+printf '#!/usr/bin/env bash\nexit 1\n' > "$STUB/readlink"; chmod +x "$STUB/readlink"
+out="$(PRUNE_NOW_S=$(( $(date +%s) + 80*3600 )) CACHE_EXPORT_BASE="$C18" run_pgrep 1)"
+rm -f "$STUB/readlink"
+check "cache r4: no readable cwd at all => blind => the copy is kept (counted in use)" \
+  "$([ -d "$C18/c" ] && echo "$out" | grep -q '1 in use by a process' && echo ok)"
+# (N3) src/launcher_tui itself a symlink is refused, the target untouched
+C19="$TMP/cache-ltlink"; mkdir -p "$C19/w/src" "$C19/w/n/src/launcher_tui" "$TMP/lt_target"; echo p > "$TMP/lt_target/p"
+ln -s "$TMP/lt_target" "$C19/w/src/launcher_tui"
+out="$(PRUNE_NOW_S=$(( $(date +%s) + 80*3600 )) CACHE_EXPORT_BASE="$C19" run_pgrep 1)"
+check "cache r4: a copy whose src/launcher_tui is a symlink is refused" \
+  "$([ -d "$C19/w" ] && [ -f "$TMP/lt_target/p" ] && echo "$out" | grep -q '1 kept (git/wrapper' && echo ok)"
+# (N2 m18) a symlinked CHILD inside the container is never judged or followed
+C20="$TMP/cache-cchild"; mkdir -p "$C20/meshforge-review"; mkcopy "$TMP/cchild_target"
+ln -s "$TMP/cchild_target" "$C20/meshforge-review/linked"
+PRUNE_NOW_S=$(( $(date +%s) + 80*3600 )) CACHE_EXPORT_BASE="$C20" run_pgrep 1 >/dev/null
+check "cache r4: a symlinked container child is left alone (link + target)" \
+  "$([ -L "$C20/meshforge-review/linked" ] && [ -f "$TMP/cchild_target/src/launcher_tui/main.py" ] && echo ok)"
+# (N4) an unlistable base is SAID, not an all-zero verdict
+if [ "$(id -u)" != 0 ]; then
+  C21="$TMP/cache-unlist"; mkcopy "$C21/c"; chmod 300 "$C21"
+  out="$(PRUNE_NOW_S=$(( $(date +%s) + 80*3600 )) CACHE_EXPORT_BASE="$C21" run_pgrep 1)"
+  chmod 755 "$C21"
+  check "cache r4: an unlistable base => skipped, said unobservable" \
+    "$([ -d "$C21/c" ] && echo "$out" | grep -q 'unlistable — unobservable' && echo ok)"
+fi
+# (N5) a bad value is echoed on ONE line
+out="$(CACHE_EXPORT_IDLE_H=$'72\nX' CACHE_EXPORT_BASE="$C18" run_pgrep 1)"
+check "cache r4: a bad window with a newline is refused and echoed on one line" \
+  "$(echo "$out" | grep -q "bad CACHE_EXPORT_IDLE_H '72?X'" && echo ok)"
+# 10) Fable r5. (I1) a copy named with a TRAILING newline, in use at its root, is kept
+C22="$TMP/cache-nlname"; mkcopy "$C22/copy"$'\n'; mkcopy "$C22/meshforge-review/kid"$'\n'
+( cd "$C22/copy"$'\n' && exec sleep 60 ) & SOAK=$!
+( cd "$C22/meshforge-review/kid"$'\n' && exec sleep 60 ) & SOAK2=$!
+out="$(PRUNE_NOW_S=$(( $(date +%s) + 80*3600 )) CACHE_EXPORT_BASE="$C22" run_pgrep 1)"
+kill "$SOAK" "$SOAK2" 2>/dev/null; wait "$SOAK" "$SOAK2" 2>/dev/null
+check "cache r5: trailing-newline copy names (root + container child) in use are kept" \
+  "$([ -d "$C22/copy"$'\n' ] && [ -d "$C22/meshforge-review/kid"$'\n' ] && echo "$out" | grep -q 'pruned 0 bare' && echo ok)"
+# a base with a newline is never judged (it resolved to a DIFFERENT dir)
+C23="$TMP/cache-nlbase"; mkcopy "$C23/c"; mkdir -p "$C23"$'\n'
+out="$(PRUNE_NOW_S=$(( $(date +%s) + 80*3600 )) CACHE_EXPORT_BASE="$C23"$'\n' run_pgrep 1)"
+check "cache r5: a base with a newline is never judged" \
+  "$([ -d "$C23/c" ] && echo "$out" | grep -q 'cache copies: skipped' && echo ok)"
+# (N3) CDPATH set + relative base: no doubled path, the pass runs normally
+C24="$TMP/cache-cdpath"; mkcopy "$C24/c"
+out="$(cd "$TMP" && CDPATH="$TMP" PRUNE_NOW_S=$(( $(date +%s) + 80*3600 )) CACHE_EXPORT_BASE="cache-cdpath" run_pgrep 1)"
+check "cache r5: CDPATH + a relative base judge the right dir, one-line verdict" \
+  "$([ ! -d "$C24/c" ] && echo "$out" | grep -q 'cache copies: pruned 1 bare' && echo ok)"
+# (N2) an existing base that cannot be entered (mode 000) is SAID
+if [ "$(id -u)" != 0 ]; then
+  C25="$TMP/cache-000"; mkcopy "$C25/c"; chmod 000 "$C25"
+  out="$(PRUNE_NOW_S=$(( $(date +%s) + 80*3600 )) CACHE_EXPORT_BASE="$C25" run_pgrep 1)"
+  chmod 755 "$C25"
+  check "cache r5: a mode-000 base is said unlistable, not 'no cache base'" \
+    "$([ -d "$C25/c" ] && echo "$out" | grep -q 'unlistable — unobservable' && echo ok)"
+fi
+
 
 # 8. Fable round 2 (2026-11-20). (a) a .lock that is NOT a regular file must
 #    never be OPENED: a FIFO blocked `head` and hung the cron with no verdict

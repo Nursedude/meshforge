@@ -149,7 +149,161 @@ if [ -d "$CLAUDE_BASE" ]; then
     fi
   done
 fi
-c_detail="claude scratch: pruned $c_pruned of $c_total session dir(s) idle > ${CLAUDE_IDLE_DAYS}d, freed $((c_freed_kb / 1024)) MB; tree exports: pruned $e_pruned idle > ${CLAUDE_EXPORT_IDLE_H}h, freed $((e_freed_kb / 1024)) MB"
+
+# ── bare repo copies in ~/.cache (2026-12-01) ───────────────────────────
+# After /tmp crashed the manager (2026-11-29) review + mutant copies moved to
+# ~/.cache — off tmpfs, onto DISK that only grew: 9 GB measured, root fs 72%.
+# Operator: "maintainable and not a manual rm". DISK, not RAM — so the freed
+# MB stay out of the tmpfs CONCERN threshold below.
+#
+# Only a BARE copy goes: a direct child of the cache root (or of a CONTAINER,
+# meshforge-review/, judged child by child) that IS a repo tree
+# (src/launcher_tui directly inside it) with NO .git anywhere in it. A wrapper
+# (notes beside a nested copy), a git worktree, a git-init'd or cloned tree
+# (unpushed work is indistinguishable from scratch) is REFUSED — and counted,
+# so what is left stays visible in the verdict instead of silently growing.
+#
+# Idle = no entry's CTIME newer than the cutoff. ctime, not mtime (Fable r1):
+# `git archive --prefix` / `cp -a` / tar stamp every entry — the top dir too —
+# with the COMMIT's date, so a copy made a minute ago read as days idle; ctime
+# is set by the kernel at creation and cannot be back-dated that way. A
+# FUTURE ctime (the clock stepped back) reads as fresh = keep, the safe side.
+# find failing anywhere inside (unreadable dir) = unobservable = keep + count.
+# A copy a live process has as its cwd is kept (counted "in use").
+# Residuals, stated: a note written INTO a bare copy goes with it after the
+# window — a review copy is regenerable; its findings travel in the report.
+# "In use" is cwd only: a process launched by absolute path from elsewhere,
+# or one owned by ANOTHER user (a sudo soak; its cwd is unreadable to us),
+# is invisible — it needs 72 h with no write anywhere in the copy. Non-git
+# work (.hg, loose notes) in a bare copy is treated as regenerable. A bind
+# mount of a copy elsewhere hides its users (nothing here bind-mounts). A
+# clock stepped FORWARD > the window after a copy was made (RTC-less Pi
+# booting stale, then NTP) makes a minutes-old copy read idle — only the cwd
+# check protects it then (honest_failure_modes #6; small, regenerable).
+CACHE_EXPORT_BASE="${CACHE_EXPORT_BASE:-${HOME:+$HOME/.cache}}"
+CACHE_EXPORT_IDLE_H="${CACHE_EXPORT_IDLE_H:-72}"
+CACHE_CONTAINERS="meshforge-review"
+k_pruned=0; k_freed_kb=0; k_refused=0; k_refused_kb=0; k_unobs=0; k_live=0
+# ONE reader for every number this pass takes from outside (Fable r3: the
+# window check let 99999999999999999999 overflow into pruning a fresh copy,
+# read 010 as octal 8, and crashed on 08). Digits only, bounded length,
+# always base 10. Prints the value; returns 1 for anything else.
+_uint() {  # $1 = value, $2 = max digits
+  case "$1" in ''|*[!0-9]*) return 1 ;; esac
+  [ "${#1}" -le "$2" ] || return 1
+  printf '%d' "$((10#$1))"
+}
+_kb() {  # $1 = dir; prints its size in KB as digits only (a newline in a name cannot leak in)
+  local v
+  v="$(du -sk -- "$1" 2>/dev/null | head -n 1 | cut -f1)"
+  case "$v" in ''|*[!0-9]*) echo 0 ;; *) echo "$v" ;; esac
+}
+# Working dirs of this user's live processes (Fable r2 N1): a soak or server
+# started from a copy keeps its cwd there and lazy-imports from it long after
+# its last write — ctime cannot see it. Read once, and only when a copy is
+# actually about to go. /proc cwd links are PHYSICAL paths; the base is made
+# physical too (Fable r3 I1: a symlinked or trailing-slash base never
+# matched). No /proc = unobservable = every copy counts as in use (kept).
+_live_state=unread; _live_cwds=()
+_in_use() {  # $1 = dir (physical); 0 = in use, or unobservable
+  local c t
+  if [ "$_live_state" = unread ]; then
+    if [ -d /proc/self ]; then
+      _live_state=ok
+      for c in /proc/[0-9]*/cwd; do
+        t="$(readlink -- "$c" 2>/dev/null)" && [ -n "$t" ] && _live_cwds+=("$t")
+      done
+      # this process's own cwd is always readable when /proc is observable:
+      # reading NONE is blindness, not "nothing in use" (Fable r4 N1)
+      [ "${#_live_cwds[@]}" -gt 0 ] || _live_state=blind
+    else
+      _live_state=blind
+    fi
+  fi
+  [ "$_live_state" = ok ] || return 0
+  for c in "${_live_cwds[@]+"${_live_cwds[@]}"}"; do
+    case "$c" in "$1"|"$1"/*) return 0 ;; esac
+  done
+  return 1
+}
+_prune_cache_copy() {  # $1 = a candidate dir
+  local x="$1" recent g kb
+  [ -d "$x" ] && [ ! -L "$x" ] || return 0
+  # A newline in the path is never judged (Fable r5 I1): $(…) strips trailing
+  # newlines from the /proc cwd it is compared with, so such a copy could be
+  # in use and look free. No copy we make is named so; kept and counted.
+  case "$x" in *$'\n'*) k_unobs=$((k_unobs + 1)); return 0 ;; esac
+  # an unreadable root cannot be shape-tested: not provably ours, left alone.
+  [ -r "$x" ] && [ -x "$x" ] || return 0
+  # an unreadable src/ inside a tree that IS this repo (its own pruner is
+  # there) is kept and SAID (Fable r2 N4); pip's src/ etc. stay silent (r3)
+  if [ -d "$x/src" ] && { [ ! -r "$x/src" ] || [ ! -x "$x/src" ]; }; then
+    [ -f "$x/scripts/pytest_tmp_prune.sh" ] && k_unobs=$((k_unobs + 1))
+    return 0
+  fi
+  # not repo-shaped at all (browser, pip, toolchain caches): not ours, not counted
+  [ -n "$(find "$x" -maxdepth 3 -type d -path '*/src/launcher_tui' -print -quit 2>/dev/null)" ] || return 0
+  g="$(find "$x" -name .git -print -quit 2>/dev/null)" || { k_unobs=$((k_unobs + 1)); return 0; }
+  if [ ! -d "$x/src/launcher_tui" ] || [ -L "$x/src" ] || [ -L "$x/src/launcher_tui" ] || [ -n "$g" ]; then
+    k_refused=$((k_refused + 1)); k_refused_kb=$((k_refused_kb + $(_kb "$x"))); return 0
+  fi
+  recent="$(find "$x" -newerct "@$_cache_cutoff" -print -quit 2>/dev/null)" \
+    || { k_unobs=$((k_unobs + 1)); return 0; }
+  [ -n "$recent" ] && return 0
+  if _in_use "$x"; then k_live=$((k_live + 1)); return 0; fi
+  # A dir rm cannot empty is checked BEFORE any rm (Fable r2 I1): a partial rm
+  # strips src/launcher_tui, the remnant stops being repo-shaped and every
+  # later run said OK over it. Refuse whole — it FAILs every run until cleared.
+  # An EMPTY read-only dir does not block rm (r3 N-b), so it does not count.
+  if [ -n "$(find "$x" -type d \( ! -readable -o ! -executable -o \( ! -writable ! -empty \) \) -print -quit 2>/dev/null)" ]; then
+    c_failed=$((c_failed + 1)); _note_stuck "$x"; return 0
+  fi
+  kb=$(_kb "$x")
+  if rm -rf -- "$x" 2>/dev/null; then
+    k_pruned=$((k_pruned + 1)); k_freed_kb=$((k_freed_kb + kb))
+  else
+    c_failed=$((c_failed + 1)); _note_stuck "$x"
+  fi
+}
+k_note="cache copies: skipped (no cache base)"
+_idle_h="$(_uint "$CACHE_EXPORT_IDLE_H" 6)" || _idle_h=""
+_now_s="$(_uint "${PRUNE_NOW_S:-$(date +%s)}" 12)" || _now_s=""   # PRUNE_NOW_S = test clock
+if [ -z "$_idle_h" ]; then
+  k_note="cache copies: skipped (bad CACHE_EXPORT_IDLE_H '${CACHE_EXPORT_IDLE_H//[^0-9A-Za-z.+-]/?}' — whole hours, at most 6 digits)"
+elif [ -z "$_now_s" ]; then
+  _pn="${PRUNE_NOW_S:-date}"; k_note="cache copies: skipped (unreadable clock '${_pn//[^0-9A-Za-z.+-]/?}')"
+else
+  _cache_cutoff=$(( _now_s - _idle_h * 3600 ))
+  # ONE spelling of the base (Fable r3 I1, r4 I1): physical (cd -P), with a
+  # run of leading slashes collapsed — bash keeps `//` through pwd -P while
+  # /proc cwd links never carry it. Every refusal below reads THIS value.
+  _cb=""
+  case "$CACHE_EXPORT_BASE" in *$'\n'*) CACHE_EXPORT_BASE="" ;; esac   # never judged (r5 I1)
+  [ -n "$CACHE_EXPORT_BASE" ] && _cb="$(CDPATH='' cd -P -- "$CACHE_EXPORT_BASE" >/dev/null 2>&1 && pwd -P)" || _cb=""
+  while [ "${_cb#//}" != "$_cb" ]; do _cb="${_cb#/}"; done
+  if [ -z "$_cb" ] && [ -d "$CACHE_EXPORT_BASE" ]; then
+    k_note="cache copies: skipped (cache base unlistable — unobservable)"   # exists, cannot enter (r5 N2)
+  fi
+  case "$_cb" in
+    ""|/|/.cache) ;;                                   # unset / unreachable / root / HOME=/: never
+    *)
+      if [ ! -r "$_cb" ] || [ ! -x "$_cb" ]; then
+        k_note="cache copies: skipped (cache base $_cb unlistable — unobservable)"
+      else
+          for x in "$_cb"/*/; do
+            x="${x%/}"
+            [ -L "$x" ] && continue                    # a symlinked container/copy: never followed
+            case " $CACHE_CONTAINERS " in
+              *" $(basename -- "$x") "*) for y in "$x"/*/; do _prune_cache_copy "${y%/}"; done ;;
+              *) _prune_cache_copy "$x" ;;
+            esac
+          done
+          k_note="cache copies: pruned $k_pruned bare idle > ${_idle_h}h, freed $((k_freed_kb / 1024)) MB; $k_refused kept (git/wrapper, not provably regenerable: $((k_refused_kb / 1024)) MB); $k_unobs unobservable kept; $k_live in use by a process"
+      fi ;;
+  esac
+fi
+
+c_detail="claude scratch: pruned $c_pruned of $c_total session dir(s) idle > ${CLAUDE_IDLE_DAYS}d, freed $((c_freed_kb / 1024)) MB; tree exports: pruned $e_pruned idle > ${CLAUDE_EXPORT_IDLE_H}h, freed $((e_freed_kb / 1024)) MB; $k_note"
 # The failure count is appended ONCE, where the verdict is spoken — appending
 # it here too printed it twice on the full path (2026-10-18).
 
