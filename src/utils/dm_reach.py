@@ -305,7 +305,10 @@ def dm_line(s: Optional[Dict[str, Any]], *, listening: bool, why: str = "",
                  "encryption is off, so DMs to it are on its MQTT broker as plain text")
         # r5 #2: the absence is said too (no leg files a decoded PKI envelope)
         if plain_missing is None:
-            line += " (in this inbox or not: unknown)"
+            # r6 N2: the reason rides this clause too -- a plain-only box has
+            # no unpaired clause to carry it
+            line += (" (in this inbox or not: unknown — "
+                     f"{store_why or 'the store could not say'})")
         elif plain_missing:
             line += f"; {plain_missing} of them with no row in this inbox"
     if s["readable_only"]:

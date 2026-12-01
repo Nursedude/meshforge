@@ -771,7 +771,7 @@ class TestR5Folds:
         s = r.summary(ME, mono=100)
         assert (s["plain"], s["plain_ids"]) == (1, [(PID, P5)])
 
-    @pytest.mark.parametrize("pm,want", [(None, "(in this inbox or not: unknown)"),
+    @pytest.mark.parametrize("pm,want", [(None, "(in this inbox or not: unknown — "),
                                           (1, "1 of them with no row in this inbox")])
     def test_plain_rows_are_said(self, pm, want):
         line = dm_line(_s(0, 0, plain=1), listening=True, envelopes=9, plain_missing=pm)
@@ -797,6 +797,45 @@ class TestConsumerPathR5:
         assert "plain text" in line and "1 of them with no row in this inbox" in line
         inbox.store.store_incoming(P5_ID, "hi", "meshtastic", to_id=ME_ID, packet_id=PID)
         assert "no row" not in inbox.read()["dm_line"]
+
+
+def _store_fault(inbox, monkeypatch):
+    monkeypatch.setattr(inbox.store, "rows_with_packet_ids",
+                        lambda p: (_ for _ in ()).throw(OSError("x")))
+
+
+class TestStoreFaultR6Nits:
+    """Slice 2 r6 N1 + N2: a store that cannot be read is UNKNOWN for the
+    plain clause too, with the reason -- never a count, never a bare unknown."""
+
+    def test_n1_plain_only_store_fault_is_unknown_never_a_count(self, inbox, monkeypatch):
+        # N1 (mutant survived r6): plain_missing must stay None on a store error
+        inbox.reach.note_plain(PID, P5, ME, ME)
+        _store_fault(inbox, monkeypatch)
+        line = inbox.read()["dm_line"]
+        assert "plain text" in line and "in this inbox or not: unknown" in line
+        assert "no row in this inbox" not in line
+
+    def test_n2_plain_only_store_fault_says_why(self, inbox, monkeypatch):
+        # N2: the plain-only path had no other clause to carry the reason
+        inbox.reach.note_plain(PID, P5, ME, ME)
+        _store_fault(inbox, monkeypatch)
+        assert "the inbox store could not be read (OSError)" in inbox.read()["dm_line"]
+
+    def test_n2_line_says_the_reason_or_its_absence(self):
+        line = dm_line(_s(0, 0, plain=1), listening=True, envelopes=9,
+                       plain_missing=None, store_why="the inbox store could not be read (OSError)")
+        assert "(in this inbox or not: unknown — the inbox store could not be read (OSError))" in line
+        line = dm_line(_s(0, 0, plain=1), listening=True, envelopes=9, plain_missing=None)
+        assert "(in this inbox or not: unknown — the store could not say)" in line
+
+    def test_sealed_and_plain_store_fault_both_unknown(self, inbox, monkeypatch):
+        inbox.reach.note_sealed(PID, P5, ME, ME, mono=time.monotonic() - GRACE_S - 5)
+        inbox.reach.note_plain(PID + 1, P5, ME, ME)
+        _store_fault(inbox, monkeypatch)
+        line = inbox.read()["dm_line"]
+        assert line.count("in this inbox or not: unknown") == 2
+        assert "no row in this inbox" not in line and KNOB not in line
 
 
 class TestConsumerPathR4:
