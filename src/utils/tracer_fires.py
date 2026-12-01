@@ -13,8 +13,11 @@ the corresponding direction → expand a table of the recent fires.
 """
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
 import os
+import re
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -81,6 +84,100 @@ def _parse_fire_file(path: Path) -> Optional[Dict[str, Any]]:
         return None
     return data
 
+
+
+# ---------------------------------------------------------------------------
+# Trust split for the path-at-timeout witness (2026-12-01). rnsd's
+# str(interface) carries addresses for every IP interface (RNS
+# TCPInterface.py:456, TCPServerInterface, BackboneInterface, UDPInterface,
+# AutoInterfacePeer) and I2PInterfacePeer names its peer. The journal (local,
+# trust-gated /fleet/logs) keeps it raw; everything here -- the state JSON
+# and the un-gated /fleet/tracer-fires -- carries only the RNS TYPE (from
+# this closed list; anything else is "?") plus a tag keyed by a per-box
+# secret, so legs stay distinguishable and no name or address leaves.
+# ---------------------------------------------------------------------------
+
+RNS_IFACE_TYPES = frozenset({
+    "TCPInterface", "TCPServerInterface", "BackboneInterface", "UDPInterface",
+    "AutoInterface", "AutoInterfacePeer", "I2PInterface", "I2PInterfacePeer",
+    "KISSInterface", "AX25KISSInterface", "SerialInterface", "RNodeInterface",
+    "RNodeMultiInterface", "PipeInterface", "LocalInterface", "Shared Instance",
+    "WeaveInterface", "WeaveInterfacePeer",
+})
+IFACE_TAG_HEX = 6
+_TAG = re.compile(r"[0-9a-f]{%d}|\?" % IFACE_TAG_HEX)
+# The writer's own field shapes (lab.lxmf_tracer.describe_path). The reader
+# REBUILDS a fragment from these alone -- anything else is replaced, never
+# passed (review r1: a character-class "already public" test dropped digit-
+# bearing types and let non-RNS names through).
+_HOPS = re.compile(r"\d+|\?")
+_VIA = re.compile(r"[0-9a-f]{1,8}|\?")
+_LEARNED = re.compile(r"\d+|\?|clock\?")
+_EXPIRES = re.compile(r"\d+|\?|expired:\d+s_ago")
+_UNKNOWN = re.compile(r"path=UNKNOWN \((?:answer )?[A-Za-z_][A-Za-z0-9_]*\)")
+
+
+def _iface_type(raw: str) -> str:
+    i = raw.find("[")
+    kind = raw[:i] if i > 0 else ""
+    return kind if kind in RNS_IFACE_TYPES else "?"
+
+
+def public_iface(raw: Any, key: Optional[bytes]) -> str:
+    """``Type#tag`` for rnsd's ``str(interface)`` -- never its name or address.
+
+    The tag is HMAC-SHA256 under THIS box's secret: same leg, same tag; no
+    key, no tag (``#?``) -- never an unkeyed hash, which an IPv4 interface
+    string would make brute-forceable."""
+    if not isinstance(raw, str):
+        return "?"
+    kind = _iface_type(raw)
+    if not key:
+        return "%s#?" % kind
+    tag = hmac.new(key, raw.encode("utf-8", "surrogatepass"),
+                   hashlib.sha256).hexdigest()[:IFACE_TAG_HEX]
+    return "%s#%s" % (kind, tag)
+
+
+def _vouched_iface(value: str) -> str:
+    """An iface value this reader can vouch for: an allowlisted RNS type (or
+    ``?``) + a well-formed tag. Anything else -> ``Type#?``."""
+    kind, sep, tag = value.rpartition("#")
+    if sep and (kind in RNS_IFACE_TYPES or kind == "?") and _TAG.fullmatch(tag):
+        return value
+    return "%s#?" % _iface_type(value)
+
+
+def relabel_fragment(fragment: Any) -> Optional[str]:
+    """The witness fragment as this un-gated reader may serve it -- REBUILT
+    from the writer's known fields, each matched whole; nothing passes raw.
+
+    ``path=absent`` and ``path=UNKNOWN (<ExceptionName>)`` pass as is. A path
+    entry is ``hops= via= iface= learned_s_ago= expires_in_s=``: the iface
+    value runs from the FIRST `` iface=`` to the LAST `` learned_s_ago=`` (a
+    name can embed either token) and is vouched for or relabelled (records
+    written before 2026-12-01 carry the raw string); any other field that is
+    not its known shape reads ``?``. Anything else, or a non-string: dropped."""
+    if not isinstance(fragment, str):
+        return None
+    if fragment == "path=absent" or _UNKNOWN.fullmatch(fragment):
+        return fragment
+    head, sep, rest = fragment.partition(" iface=")
+    if not sep:
+        return None
+    m = re.fullmatch(r"hops=(\S*) via=(\S*)", head)
+    hops, via = (m.group(1), m.group(2)) if m else ("?", "?")
+    hops = hops if _HOPS.fullmatch(hops) else "?"
+    via = via if _VIA.fullmatch(via) else "?"
+    value, sep2, tail = rest.rpartition(" learned_s_ago=")
+    if not sep2:
+        return "hops=%s via=%s iface=%s" % (hops, via, _vouched_iface(rest))
+    m = re.fullmatch(r"(\S*) expires_in_s=(\S*)", tail)
+    learned, expires = (m.group(1), m.group(2)) if m else ("?", "?")
+    learned = learned if _LEARNED.fullmatch(learned) else "?"
+    expires = expires if _EXPIRES.fullmatch(expires) else "?"
+    return "hops=%s via=%s iface=%s learned_s_ago=%s expires_in_s=%s" % (
+        hops, via, _vouched_iface(value), learned, expires)
 
 def get_recent_fires(
     *,
@@ -157,7 +254,8 @@ def get_recent_fires(
                 "path_retries_used": r.get("path_retries_used"),
                 # rnsd's path entry when this fire timed out (None on ok /
                 # on fires written before 2026-11-30) — names the stale leg.
-                "path_at_timeout": r.get("path_at_timeout"),
+                # relabelled: this endpoint is not trust-gated (2026-12-01)
+                "path_at_timeout": relabel_fragment(r.get("path_at_timeout")),
             })
 
     fires.sort(key=lambda e: e["fire_at_unix"], reverse=True)

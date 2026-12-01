@@ -726,7 +726,9 @@ def test_witness_rides_the_state_file_and_the_fires_reader(monkeypatch, tmp_path
     from utils import tracer_fires
     monkeypatch.setattr(tracer_fires, "_tracer_dir", lambda: tmp_path)
     fires = tracer_fires.get_recent_fires(peer="p1", since_unix=time.time() - 3600)["fires"]
-    assert fires and fires[0]["path_at_timeout"] == "hops=2 via=ab iface=X"
+    # the un-gated reader never serves a name/address it cannot vouch for:
+    # "X" is no RNS interface type and carries no tag -> relabelled
+    assert fires and fires[0]["path_at_timeout"] == "hops=2 via=ab iface=?#?"
 
 
 def test_witness_names_EACH_timed_out_peer_own_leg_and_skips_ok(monkeypatch, tmp_path):
@@ -756,9 +758,13 @@ def test_witness_names_EACH_timed_out_peer_own_leg_and_skips_ok(monkeypatch, tmp
     results = t.run_trace(peers, path_timeout_s=0.01, ack_timeout_s=0.05, path_retries=1)
     by = {r.peer: r for r in results}
     assert by["p0"].result == "ok" and by["p0"].path_at_timeout == ""
-    assert by["p1"].result == "timeout" and "iface=IFACE-ONE" in by["p1"].path_at_timeout
+    # stored (off-box) form: type + tag only, and each peer's OWN leg
+    assert by["p1"].result == "timeout" and "iface=?#" in by["p1"].path_at_timeout
     assert "hops=1" in by["p1"].path_at_timeout and "via=aaaaaaaa" in by["p1"].path_at_timeout
-    assert by["p2"].result == "timeout" and "iface=IFACE-TWO" in by["p2"].path_at_timeout
+    assert by["p2"].result == "timeout" and "hops=4" in by["p2"].path_at_timeout
+    assert "IFACE" not in by["p1"].path_at_timeout + by["p2"].path_at_timeout
+    tag = lambda s: s.split("iface=")[1].split()[0]  # noqa: E731
+    assert tag(by["p1"].path_at_timeout) != tag(by["p2"].path_at_timeout)
     assert ret.calls == 1
 
 
@@ -1005,3 +1011,257 @@ class TestBackstopWarning:
         from lab import lxmf_tracer as t
         w = t.backstop_warning(1.0, 1, {t.UNIT_TIMEOUT_ENV: raw}, 1)
         assert w and "unreadable" in w
+
+
+
+# ------------- trust split: raw iface to the journal, Type#tag off-box (item 2, 11-30/12-01)
+# rnsd's str(interface) carries addresses (RNS TCPInterface.py:456 and the
+# other IP interfaces; I2PInterfacePeer names its peer). The journal (local,
+# trust-gated /fleet/logs) keeps it raw; the state JSON and the un-gated
+# /fleet/tracer-fires carry only the RNS TYPE + a per-box keyed tag.
+
+_RAW_IFACES = [
+    "TCPInterface[Client on moc hub/203.0.113.9:51234]",
+    "TCPInterface[hub6/[2001:db8::5]:4242]",
+    "TCPServerInterface[srv/0.0.0.0:4242]",
+    "BackboneInterface[bb/198.51.100.1:4242]",
+    "UDPInterface[udp/10.1.2.3:4242]",
+    "AutoInterfacePeer[wlan0/fe80::1234:5678%wlan0]",
+    "I2PInterfacePeer[i2p to ukeu3k5oabcdefghij.b32.i2p]",
+    "WeaveInterfacePeer[aa:bb:cc:dd:ee:ff]",
+    "RNodeInterface[wan_203.0.113.9]",
+]
+_KEY = b"k" * 32
+
+
+@pytest.mark.parametrize("raw", _RAW_IFACES)
+def test_public_iface_is_type_and_tag_only(raw):
+    import re
+    from utils.tracer_fires import public_iface
+    out = public_iface(raw, _KEY)
+    kind = raw[:raw.index("[")]
+    assert re.fullmatch(re.escape(kind) + r"#[0-9a-f]{6}", out), out
+    inner = raw[raw.index("[") + 1:-1]
+    for piece in re.split(r"[/ :\[\]%]+", inner):
+        if len(piece) >= 3:
+            assert piece not in out, (piece, out)
+
+
+def test_the_tag_tells_legs_apart_and_is_stable_per_key():
+    from utils.tracer_fires import public_iface
+    a = "TCPInterface[Client on hub/203.0.113.9:1]"
+    b = "TCPInterface[Client on hub/203.0.113.10:1]"
+    assert public_iface(a, _KEY) == public_iface(a, _KEY)
+    assert public_iface(a, _KEY) != public_iface(b, _KEY)      # same name, other leg
+    assert public_iface(a, _KEY) != public_iface(a, b"j" * 32)  # keyed: not a bare hash
+
+
+@pytest.mark.parametrize("raw", ["203.0.113.9[sub0]", "parent.name[x]", "Shared Instance",
+                                 "", "WDCL over /dev/ttyACM0", "Evil[x"])
+def test_an_unknown_type_never_names_itself(raw):
+    import re
+    from utils.tracer_fires import public_iface
+    out = public_iface(raw, _KEY)
+    assert re.fullmatch(r"\?#[0-9a-f]{6}", out), out
+
+
+@pytest.mark.parametrize("raw", [None, 7, b"TCPInterface[x/1.2.3.4:1]"])
+def test_a_non_string_is_a_question_mark(raw):
+    from utils.tracer_fires import public_iface
+    assert public_iface(raw, _KEY) == "?"
+
+
+def test_no_key_means_no_tag_never_an_unkeyed_hash():
+    """An unkeyed hash of an IPv4 interface string is brute-forceable."""
+    from utils.tracer_fires import public_iface
+    assert public_iface("TCPInterface[x/203.0.113.9:1]", None) == "TCPInterface#?"
+
+
+@pytest.mark.parametrize("frag,want", [
+    ("hops=2 via=ab iface=AutoInterfacePeer[wlan0/fe80::1] learned_s_ago=4 expires_in_s=9",
+     "hops=2 via=ab iface=AutoInterfacePeer#? learned_s_ago=4 expires_in_s=9"),
+    ("hops=2 via=ab iface=TCPInterface#0a1b2c learned_s_ago=4 expires_in_s=9",
+     "hops=2 via=ab iface=TCPInterface#0a1b2c learned_s_ago=4 expires_in_s=9"),
+    ("hops=2 via=ab iface=TCPInterface[n learned_s_ago=1/203.0.113.9:1] learned_s_ago=4 expires_in_s=9",
+     "hops=2 via=ab iface=TCPInterface#? learned_s_ago=4 expires_in_s=9"),
+    ("hops=2 via=ab iface=TCPInterface[x/203.0.113.9:1]", "hops=2 via=ab iface=TCPInterface#?"),
+    ("path=absent", "path=absent"),
+    ("path=UNKNOWN (TimeoutError)", "path=UNKNOWN (TimeoutError)"),
+    (None, None),
+])
+def test_the_reader_relabels_what_it_cannot_vouch_for(frag, want):
+    """Records written before this change (one exists on the lab Pi, 11-30
+    21:00) carry the raw string: the fires reader relabels at read time."""
+    from utils.tracer_fires import relabel_fragment
+    assert relabel_fragment(frag) == want
+
+
+def test_a_non_string_fragment_is_dropped():
+    from utils.tracer_fires import relabel_fragment
+    assert relabel_fragment(["iface=TCPInterface[x/203.0.113.9:1]"]) is None
+
+
+class TestIfaceKey:
+    def _at(self, monkeypatch, tmp_path):
+        from lab import lxmf_tracer as t
+        p = tmp_path / "cfg" / "tracer_iface_key"
+        monkeypatch.setattr(t, "_iface_key_path", lambda: p)
+        return t, p
+
+    def test_created_once_private_and_reused(self, monkeypatch, tmp_path):
+        t, p = self._at(monkeypatch, tmp_path)
+        k1 = t._iface_key()
+        assert isinstance(k1, bytes) and len(k1) == 32
+        assert (p.stat().st_mode & 0o777) == 0o600
+        assert t._iface_key() == k1
+
+    def test_a_wrong_length_key_is_refused_never_overwritten(self, monkeypatch, tmp_path, caplog):
+        import logging
+        t, p = self._at(monkeypatch, tmp_path)
+        p.parent.mkdir()
+        p.write_bytes(b"short")
+        with caplog.at_level(logging.WARNING, logger="lab.tracer"):
+            assert t._iface_key() is None
+        assert p.read_bytes() == b"short"
+        assert [r for r in caplog.records if "tracer_iface_key" in r.getMessage()]
+
+    def test_an_unwritable_home_is_no_key_and_said(self, monkeypatch, tmp_path, caplog):
+        import logging
+        t, p = self._at(monkeypatch, tmp_path)
+        p.parent.write_text("a FILE where the config dir should be")  # fails as root too
+        with caplog.at_level(logging.WARNING, logger="lab.tracer"):
+            assert t._iface_key() is None
+        assert [r for r in caplog.records if "tracer_iface_key" in r.getMessage()]
+
+
+def test_the_journal_gets_raw_and_the_state_gets_type_and_tag(monkeypatch, tmp_path, caplog):
+    """End to end: the trusted journal line keeps the leg in full; the
+    TraceResult that rides the state JSON and /fleet/tracer-fires does not."""
+    import logging
+    import re
+    raw = "TCPInterface[Client on moc hub/203.0.113.9:51234]"
+    ret = _PathRet([{"hash": _DEST, "via": b"\xaa" * 16, "hops": 2, "interface": raw,
+                     "timestamp": time.time() - 4, "expires": time.time() + 600}])
+    t, _lxmf, _ = _trace_harness(monkeypatch, tmp_path, ret, n_peers=1)
+    monkeypatch.setattr(t, "_iface_key", lambda: _KEY)
+    peers = [t.Peer(name="peer-a", hash_hex=_DEST.hex())]
+    with caplog.at_level(logging.INFO, logger="lab.tracer"):
+        results = t.run_trace(peers, path_timeout_s=0.01, ack_timeout_s=0.05, path_retries=1)
+    lines = [r.getMessage() for r in caplog.records if "path-at-timeout" in r.getMessage()]
+    assert len(lines) == 1 and ("iface=%s " % raw) in lines[0]
+    stored = results[0].path_at_timeout
+    assert re.search(r"iface=TCPInterface#[0-9a-f]{6} learned_s_ago=", stored), stored
+    assert "203.0.113.9" not in stored and "moc hub" not in stored
+    assert "hops=2" in stored and "via=aaaaaaaa" in stored
+    from utils.tracer_fires import relabel_fragment
+    assert relabel_fragment(stored) == stored   # the reader vouches for its own form
+
+
+
+# ------------- trust split r1 folds (12-01)
+
+def _all_types():
+    from utils.tracer_fires import RNS_IFACE_TYPES
+    return sorted(RNS_IFACE_TYPES)
+
+
+@pytest.mark.parametrize("kind", _all_types())
+def test_every_allowlisted_type_round_trips_writer_to_reader(kind):
+    """Review r1 I1: the reader vouches for EVERY type the writer can emit
+    (I2PInterface, I2PInterfacePeer, AX25KISSInterface carry digits)."""
+    from lab.lxmf_tracer import describe_path
+    from utils.tracer_fires import public_iface, relabel_fragment
+    ret = _PathRet([{"hash": _DEST, "via": b"\xaa" * 16, "hops": 2,
+                     "interface": "%s[leg/203.0.113.9:1]" % kind,
+                     "timestamp": 1000.0, "expires": 2000.0}])
+    stored = describe_path(ret, _DEST, now=1500.0, iface_render=lambda v: public_iface(v, _KEY))
+    assert relabel_fragment(stored) == stored
+    assert ("iface=%s#" % kind) in stored and "#?" not in stored
+
+
+@pytest.mark.parametrize("frag,want", [
+    # N1: a tag after a NON-RNS name is not vouched for
+    ("hops=2 via=ab iface=Kitchen Tablet At Elm Street#abcdef learned_s_ago=1 expires_in_s=2",
+     "hops=2 via=ab iface=?#? learned_s_ago=1 expires_in_s=2"),
+    ("hops=2 via=ab iface=My Home Name#? learned_s_ago=1 expires_in_s=2",
+     "hops=2 via=ab iface=?#? learned_s_ago=1 expires_in_s=2"),
+    # N2: every field is rebuilt from its known shape, never passed
+    ("hops=10.0.0.1 via=ab iface=TCPInterface#abcdef learned_s_ago=1 expires_in_s=2",
+     "hops=? via=ab iface=TCPInterface#abcdef learned_s_ago=1 expires_in_s=2"),
+    ("hops=1 iface=x learned_s_ago=1 learned_s_ago=10.0.0.1 secret",
+     "hops=? via=? iface=?#? learned_s_ago=? expires_in_s=?"),
+    ("hops=2 via=ab iface=TCPInterface#abcdef learned_s_ago=clock? expires_in_s=expired:5s_ago",
+     "hops=2 via=ab iface=TCPInterface#abcdef learned_s_ago=clock? expires_in_s=expired:5s_ago"),
+    ("iface=10.0.0.1 learned_s_ago=1", None),
+    ("hops=1\tiface=10.0.0.1", None),
+    ("10.0.0.1", None),
+    ("path=UNKNOWN (answer dict)", "path=UNKNOWN (answer dict)"),
+    ("path=UNKNOWN (203.0.113.9)", None),
+    # N3: a trailing newline is not "already public"
+    ("hops=1 via=ab iface=TCPInterface#abcdef\n", "hops=1 via=ab iface=?#?"),
+])
+def test_the_reader_rebuilds_from_known_fields(frag, want):
+    from utils.tracer_fires import relabel_fragment
+    assert relabel_fragment(frag) == want
+
+
+class TestIfaceKeyR1:
+    def _at(self, monkeypatch, tmp_path):
+        from lab import lxmf_tracer as t
+        p = tmp_path / "cfg" / "tracer_iface_key"
+        monkeypatch.setattr(t, "_iface_key_path", lambda: p)
+        return t, p
+
+    def test_creation_leaves_no_temp_and_a_full_key(self, monkeypatch, tmp_path):
+        t, p = self._at(monkeypatch, tmp_path)
+        assert len(t._iface_key()) == 32
+        assert sorted(x.name for x in p.parent.iterdir()) == ["tracer_iface_key"]
+
+    def test_a_racing_writer_wins_and_its_key_is_read(self, monkeypatch, tmp_path):
+        """N4: another fire links first -- this one reads THEIR key, whole."""
+        t, p = self._at(monkeypatch, tmp_path)
+        theirs = b"t" * 32
+        real_link = os.link
+
+        def _lose(src, dst):
+            p.write_bytes(theirs)
+            return real_link(src, dst)
+        monkeypatch.setattr(os, "link", _lose)
+        assert t._iface_key() == theirs
+        assert sorted(x.name for x in p.parent.iterdir()) == ["tracer_iface_key"]
+
+    def test_a_zero_byte_key_is_refused_and_said(self, monkeypatch, tmp_path, caplog):
+        import logging
+        t, p = self._at(monkeypatch, tmp_path)
+        p.parent.mkdir()
+        p.write_bytes(b"")
+        with caplog.at_level(logging.WARNING, logger="lab.tracer"):
+            assert t._iface_key() is None
+        assert p.read_bytes() == b""
+
+    def test_a_dangling_symlink_is_not_followed_into_creation(self, monkeypatch, tmp_path):
+        t, p = self._at(monkeypatch, tmp_path)
+        p.parent.mkdir()
+        target = tmp_path / "elsewhere"
+        p.symlink_to(target)
+        assert t._iface_key() is None and not target.exists()
+
+    def test_an_open_mode_is_said(self, monkeypatch, tmp_path, caplog):
+        """N5"""
+        import logging
+        t, p = self._at(monkeypatch, tmp_path)
+        p.parent.mkdir()
+        p.write_bytes(b"k" * 32)
+        p.chmod(0o644)
+        with caplog.at_level(logging.WARNING, logger="lab.tracer"):
+            assert t._iface_key() == b"k" * 32
+        assert [r for r in caplog.records if "mode 644" in r.getMessage()]
+
+
+def test_the_suite_never_resolves_the_real_key():
+    """N6: the conftest gate is load-bearing -- if it goes, this fails before
+    any test can write the operator's real key."""
+    from lab import lxmf_tracer as t
+    from utils.paths import get_real_user_home
+    real = get_real_user_home() / ".config" / "meshforge" / "tracer_iface_key"
+    assert t._iface_key_path() != real

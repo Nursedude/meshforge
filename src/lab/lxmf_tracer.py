@@ -407,7 +407,53 @@ def backstop_warning(worst_s: float, n_peers: int, env: Dict[str, str],
     return None
 
 
-def describe_path(reticulum, dest_hash: bytes, now: Optional[float] = None) -> str:
+def _iface_key_path() -> Path:
+    from utils.paths import get_real_user_home
+    return get_real_user_home() / ".config" / "meshforge" / "tracer_iface_key"
+
+
+IFACE_KEY_BYTES = 32
+
+
+def _iface_key() -> Optional[bytes]:
+    """THIS box's secret for the off-box interface tag (utils.tracer_fires.
+    public_iface). Created ONCE and atomically: a full 32-byte 0600 temp file
+    is hard-linked into place, so a racing fire or a kill mid-write can never
+    leave a short key (review r1 N4). Wrong length or unreadable: None -- the
+    tag reads ``#?`` and that is SAID; never overwritten, never unkeyed."""
+    import tempfile
+    p = _iface_key_path()
+    try:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        if not p.exists() and not p.is_symlink():
+            fd, tmp = tempfile.mkstemp(dir=str(p.parent), prefix=".tracer_iface_key.")
+            try:
+                with os.fdopen(fd, "wb") as f:      # mkstemp: 0600
+                    f.write(os.urandom(IFACE_KEY_BYTES))
+                try:
+                    os.link(tmp, str(p))
+                except FileExistsError:
+                    pass                            # another fire won: read theirs
+            finally:
+                os.unlink(tmp)
+        key = p.read_bytes()
+        mode = p.stat().st_mode & 0o777
+    except OSError as exc:
+        logger.warning("tracer: tracer_iface_key unusable (%s) -- off-box "
+                       "interface tags read #? this fire", type(exc).__name__)
+        return None
+    if len(key) != IFACE_KEY_BYTES:
+        logger.warning("tracer: tracer_iface_key at %s is %d bytes, not %d -- left "
+                       "as is; off-box interface tags read #?", p, len(key), IFACE_KEY_BYTES)
+        return None
+    if mode & 0o077:
+        logger.warning("tracer: tracer_iface_key at %s is mode %o -- readable beyond "
+                       "its owner; `chmod 600` it", p, mode)
+    return key
+
+
+def describe_path(reticulum, dest_hash: bytes, now: Optional[float] = None,
+                  *, iface_render=None) -> str:
     """rnsd's OWN path entry for ``dest_hash``, as a one-line log fragment.
 
     Why (2026-11-30): the hub's probes to the lab Pi timed out for ~40 min with a
@@ -466,7 +512,9 @@ def describe_path(reticulum, dest_hash: bytes, now: Optional[float] = None) -> s
     via = entry.get("via")
     via_s = via.hex()[:8] if isinstance(via, (bytes, bytearray)) else "?"
     return "hops=%s via=%s iface=%s learned_s_ago=%s expires_in_s=%s" % (
-        entry.get("hops", "?"), via_s, entry.get("interface", "?"),
+        entry.get("hops", "?"), via_s,
+        entry.get("interface", "?") if iface_render is None
+        else iface_render(entry.get("interface")),
         learned_s, expires_s,
     )
 
@@ -748,11 +796,18 @@ def run_trace(
             timed_out = [r for r in results if r.result == "timeout"]
             if timed_out:
                 path_rpc = _PathTableOnce(reticulum, PATH_WITNESS_JOIN_S)
+                from utils.tracer_fires import public_iface
+                key = _iface_key()
                 for r in timed_out:
+                    h = peer_hash_by_seq[r.seq]
+                    # TRUST SPLIT (2026-12-01): the journal (local, trust-gated
+                    # /fleet/logs) gets rnsd's raw interface string; the state
+                    # JSON and the un-gated /fleet/tracer-fires get Type#tag.
+                    # One cached table, so both renders read the same entry.
                     r.path_at_timeout = describe_path(
-                        path_rpc, peer_hash_by_seq[r.seq])
+                        path_rpc, h, iface_render=lambda v: public_iface(v, key))
                     logger.info("tracer: path-at-timeout seq=%d peer=%s %s",
-                                r.seq, r.peer, r.path_at_timeout)
+                                r.seq, r.peer, describe_path(path_rpc, h))
 
             # Close our links BEFORE exiting so the echoes drop their cached
             # link to this (about to be dead) process — see teardown_active_links.

@@ -859,6 +859,18 @@ def _isolate_operator_data_stores(tmp_path_factory):
                 patched.append(alias)
             except (ImportError, AttributeError, ModuleNotFoundError):
                 continue
+        # tracer_iface_key -- the per-box secret behind the off-box interface
+        # tag (lab.lxmf_tracer, 2026-12-01). lxmf_tracer imports the home
+        # LAZILY, so the module-attribute patch below cannot reach it: gate the
+        # one chokepoint. A red-first run wrote the live key on the lab Pi.
+        for alias in ("lab.lxmf_tracer", "src.lab.lxmf_tracer"):
+            try:
+                stack.enter_context(patch(
+                    f"{alias}._iface_key_path",
+                    return_value=root / ".config" / "meshforge" / "tracer_iface_key"))
+                patched.append(alias)
+            except (ImportError, AttributeError, ModuleNotFoundError):
+                continue
         for mod in _OPERATOR_STORE_MODULES:
             for alias in (mod, f"src.{mod}"):
                 try:

@@ -85,6 +85,7 @@ _FAKES = textwrap.dedent("""
 
 _TRACER = _FAKES + textwrap.dedent("""
     from lab import lxmf_tracer as t
+    t._iface_key = lambda: None   # a CHILD: the conftest gate cannot reach it
     t.assert_rns_tx_allowed = lambda **kw: None
     t.run_trace([t.Peer(name="peer-a", hash_hex="0" * 32)],
                 path_timeout_s=0.05, ack_timeout_s=0.05,
@@ -93,6 +94,7 @@ _TRACER = _FAKES + textwrap.dedent("""
 
 _TRACER_TX_REFUSED = _FAKES + textwrap.dedent("""
     from lab import lxmf_tracer as t
+    t._iface_key = lambda: None   # a CHILD: the conftest gate cannot reach it
     def _refuse(**kw):
         raise RuntimeError("tx guard: refused")
     t.assert_rns_tx_allowed = _refuse

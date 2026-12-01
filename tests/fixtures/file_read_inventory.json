@@ -419,6 +419,16 @@
   "class": "other",
   "count": 1
  },
+ "src/lab/lxmf_tracer.py::_iface_key::fdopen": {
+  "audited": "2026-12-01 line-audited: WRITES the tracer's own tracer_iface_key (mkstemp temp, mode wb), not the RNS config",
+  "class": "other",
+  "count": 1
+ },
+ "src/lab/lxmf_tracer.py::_iface_key::read_bytes": {
+  "audited": "2026-12-01 line-audited: reads ~/.config/meshforge/tracer_iface_key (the per-box tag secret), not the RNS config",
+  "class": "other",
+  "count": 1
+ },
  "src/lab/lxmf_tracer.py::load_peers::read_text": {
   "audited": "r12 2026-11-22 line-audited: not the RNS config",
   "class": "other",
