@@ -22,6 +22,7 @@ import json
 import logging
 import os
 import sys
+import math
 import threading
 import time
 from dataclasses import dataclass, field
@@ -83,6 +84,9 @@ class TraceResult:
     # Phase-1 watchdog reads this from /fleet/tracer-fires to surface
     # cold-start vs persistent unreachable in /api/status.watchdog.
     path_retries_used: int = 1
+    # rnsd's own path entry for this peer, taken AFTER the run's results were
+    # decided (describe_path); set only on result == "timeout", "" otherwise.
+    path_at_timeout: str = ""
 
 
 @dataclass
@@ -239,6 +243,132 @@ def _resolve_path(
     return RNS.Transport.has_path(dest_hash), retries
 
 
+class _WitnessAborted(Exception):
+    """The ask thread ended on a non-Exception (SystemExit, ...). Carried to
+    the MAIN thread as a plain Exception — re-raising the original there
+    would kill the fire — named after the original for the log line."""
+
+
+class _PathTableOnce:
+    """Ask rnsd for its path table at most ONCE per run, in a daemon thread.
+
+    The ask is a shared-instance RPC whose CONNECT can block uninterruptibly
+    on a wedged rnsd (the unix_wait_for_peer case bounded_block exists for),
+    and bounded_block's answer to an overrun is os._exit — losing the whole
+    fire. So the witness never blocks the run: a daemon thread does the ask,
+    we join it for PATH_WITNESS_JOIN_S, and an ask still running reads
+    UNKNOWN. A thread stuck in connect dies with the process. Failures are
+    cached too: one ask, one bounded cost, however many peers timed out —
+    and ONE answer per fire: an ask still running at the join is cached as
+    UNKNOWN even if it answers later, so a fire never mixes UNKNOWN and found
+    rows for one table.
+    """
+
+    def __init__(self, reticulum, join_s: float):
+        self._reticulum = reticulum
+        self._join_s = join_s
+        self._thread: Optional[threading.Thread] = None
+        self._box: Dict[str, object] = {}
+
+    def _ask(self) -> None:
+        try:
+            self._box["table"] = self._reticulum.get_path_table()
+        except Exception as exc:  # recorded, re-raised to every caller
+            self._box["exc"] = exc
+        except BaseException as exc:  # never re-raise SystemExit & co. in main
+            self._box["exc"] = _WitnessAborted(type(exc).__name__)
+
+    def get_path_table(self, max_hops=None):
+        if self._thread is None:
+            # daemon=True is LOAD-BEARING: an ask stuck in the RPC connect/auth
+            # handshake (unbounded — the fork bounds only the response) must
+            # not hold process exit. Pinned by a test.
+            thread = threading.Thread(
+                target=self._ask, name="tracer-path-witness", daemon=True)
+            self._thread = thread
+            try:
+                thread.start()
+            except RuntimeError as exc:  # can't start: blind, same reason for all
+                self._box["exc"] = exc
+            else:
+                thread.join(self._join_s)
+                if thread.is_alive():  # still asking: UNKNOWN for the whole fire
+                    self._box["exc"] = TimeoutError(
+                        "witness rpc still running after %.0fs" % self._join_s)
+        if "exc" in self._box:
+            raise self._box["exc"]  # type: ignore[misc]
+        return self._box["table"]
+
+
+# Upper bound the path-at-timeout witness adds to a fire (one joined ask),
+# added to the post-init bound so it never eats the 20 s buffer.
+PATH_WITNESS_JOIN_S = 5.0
+
+
+def describe_path(reticulum, dest_hash: bytes, now: Optional[float] = None) -> str:
+    """rnsd's OWN path entry for ``dest_hash``, as a one-line log fragment.
+
+    Why (2026-11-30): the hub's probes to the lab Pi timed out for ~40 min with a
+    path PRESENT (timeout, never no-route) and healed at the next echo
+    re-announce, which overwrote the entry — so which leg had gone stale was
+    unrecoverable. Logged on every timeout so the next event names the leg.
+
+    The tracer is a shared-instance client: its own Transport.path_table only
+    ever says "via the local instance", so this asks rnsd over its RPC (the
+    fork bounds the RESPONSE; the connect/auth handshake is not bounded —
+    hence _PathTableOnce's daemon thread).
+
+    Tri-state, never collapsed: a found entry · ``path=absent``
+    (rnsd answered, holds none) · ``path=UNKNOWN (...)`` (the ask failed —
+    blind is not absent, honest_failure_modes #1/#2).
+    """
+    try:
+        table = reticulum.get_path_table()
+    except Exception as exc:  # RPC wedge/refusal: blind, never "absent"
+        reason = str(exc) if isinstance(exc, _WitnessAborted) else type(exc).__name__
+        return "path=UNKNOWN (%s)" % reason
+    if not isinstance(table, list):
+        return "path=UNKNOWN (answer %s)" % type(table).__name__
+    entry = next((e for e in table
+                  if isinstance(e, dict) and e.get("hash") == dest_hash), None)
+    if entry is None:
+        return "path=absent"
+    now = time.time() if now is None else now
+
+    def _secs(ts):
+        try:
+            v = float(ts)
+        except (TypeError, ValueError, OverflowError):
+            return None
+        return v if math.isfinite(v) else None  # inf/NaN: not a time
+
+    learned = _secs(entry.get("timestamp"))
+    if learned is None:
+        learned_s = "?"
+    elif now < learned:
+        # rnsd's stamp is in OUR future: a clock step (RTC-less Pi, NTP), not
+        # a fact (honest_failure_modes #6) — say so, never a negative age.
+        learned_s = "clock?"
+    else:
+        learned_s = "%d" % (now - learned)
+    expires = _secs(entry.get("expires"))
+    if expires is None:
+        expires_s = "?"
+    elif expires < now:
+        # rnsd culls expired paths only periodically: an expired entry can
+        # still be in the table — exactly the stale case this witness hunts.
+        expires_s = "expired:%ds_ago" % (now - expires)
+    else:
+        expires_s = "%d" % (expires - now)
+
+    via = entry.get("via")
+    via_s = via.hex()[:8] if isinstance(via, (bytes, bytearray)) else "?"
+    return "hops=%s via=%s iface=%s learned_s_ago=%s expires_in_s=%s" % (
+        entry.get("hops", "?"), via_s, entry.get("interface", "?"),
+        learned_s, expires_s,
+    )
+
+
 def parse_peer_timeout_overrides(
     raw: List[str],
 ) -> Dict[str, float]:
@@ -320,6 +450,7 @@ def run_trace(
 
     self_short = short_name()
     pending: Dict[int, _PendingPing] = {}
+    peer_hash_by_seq: Dict[int, bytes] = {}
 
     # exit_scoped_tmpdir, not TemporaryDirectory: the dir outlived every run
     # (1,553 leaked, 2026-11-17) — see its docstring for the exit order.
@@ -364,6 +495,7 @@ def run_trace(
             per_peer_max_s = max(per_peer_max_s, override_max)
         post_init_timeout_s = (
             len(peers) * per_peer_max_s + ack_timeout_s + 20.0
+            + PATH_WITNESS_JOIN_S
         )
         # The flush rides every exit from this region (TX-guard refusal, a
         # raise mid-send) INSIDE the bound: LXMF must persist while the dir
@@ -461,6 +593,7 @@ def run_trace(
                     path_retries_used=attempts_used,
                 )
                 pending[seq] = ping
+                peer_hash_by_seq[seq] = peer.dest_hash
                 try:
                     assert_rns_tx_allowed(kind="lxmf_outbound", detail="lab tracer PING")
                     router.handle_outbound(lxm)
@@ -506,6 +639,18 @@ def run_trace(
                         "tracer: rtt seq=%d peer=%s result=timeout ms=0 retries=%d",
                         ping.seq, ping.peer_name, ping.path_retries_used,
                     )
+
+            # Path-at-timeout witness — a SECOND pass, after every ok/timeout
+            # above is final, so the ask's latency can never turn a late ACK
+            # into "ok". Bounded by PATH_WITNESS_JOIN_S, never blocking.
+            timed_out = [r for r in results if r.result == "timeout"]
+            if timed_out:
+                path_rpc = _PathTableOnce(reticulum, PATH_WITNESS_JOIN_S)
+                for r in timed_out:
+                    r.path_at_timeout = describe_path(
+                        path_rpc, peer_hash_by_seq[r.seq])
+                    logger.info("tracer: path-at-timeout seq=%d peer=%s %s",
+                                r.seq, r.peer, r.path_at_timeout)
 
             # Close our links BEFORE exiting so the echoes drop their cached
             # link to this (about to be dead) process — see teardown_active_links.
@@ -601,6 +746,10 @@ def write_state_file(
                 "result": r.result,
                 "rtt_ms": r.rtt_ms,
                 "path_retries_used": r.path_retries_used,
+                # Only on a timeout: rnsd's path entry at that moment, so the
+                # leg survives journal rotation on the small boxes.
+                **({"path_at_timeout": r.path_at_timeout}
+                   if r.path_at_timeout else {}),
             }
             for r in results
         ],

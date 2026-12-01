@@ -155,6 +155,9 @@ def get_recent_fires(
                 "result": r.get("result"),
                 "rtt_ms": r.get("rtt_ms"),
                 "path_retries_used": r.get("path_retries_used"),
+                # rnsd's path entry when this fire timed out (None on ok /
+                # on fires written before 2026-11-30) — names the stale leg.
+                "path_at_timeout": r.get("path_at_timeout"),
             })
 
     fires.sort(key=lambda e: e["fire_at_unix"], reverse=True)

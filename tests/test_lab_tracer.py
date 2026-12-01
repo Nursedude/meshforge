@@ -478,3 +478,360 @@ def test_run_trace_labels_rns_init_failure_as_observer_side(monkeypatch, tmp_pat
     results = t.run_trace(peers)
     assert [r.result for r in results] == [t.RESULT_RNS_INIT_ERROR] * 2
     assert t.RESULT_RNS_INIT_ERROR != "send-error"
+
+
+# --------------------------------- path-at-timeout witness (2026-11-30)
+# the hub's probes to the lab Pi timed out 15:41-16:10 with a path PRESENT
+# (timeout, never no-route) and healed at the 16:15 echo re-announce; which
+# leg the stale path used was unrecoverable because the announce overwrote
+# it. On every timeout the tracer now logs what rnsd ITSELF holds for that
+# destination, so the next event names the leg. Tri-state: found / absent /
+# UNKNOWN — a failed RPC must never read as "no path".
+
+_DEST = bytes.fromhex("57a7f1400c1015d8907ff177daf89081")
+
+
+class _PathRet:
+    def __init__(self, table=None, exc=None):
+        self._table, self._exc, self.calls = table, exc, 0
+
+    def get_path_table(self, max_hops=None):
+        self.calls += 1
+        if self._exc is not None:
+            raise self._exc
+        return self._table
+
+
+def test_describe_path_found_names_hops_via_iface_and_ages():
+    from lab.lxmf_tracer import describe_path
+    ret = _PathRet([
+        {"hash": b"\x01" * 16, "via": b"\x02" * 16, "hops": 4,
+         "interface": "WRONG", "timestamp": 0, "expires": 0},
+        {"hash": _DEST, "via": bytes.fromhex("a5010dc43044000457bb811c2c5dcf19"),
+         "hops": 1, "interface": "AutoInterfacePeer[eth0/fe80::1]",
+         "timestamp": 1000.0, "expires": 1000.0 + 7 * 86400},
+    ])
+    s = describe_path(ret, _DEST, now=1600.0)
+    assert "expires_in_s=604200" in s
+    assert "hops=1" in s
+    assert "via=a5010dc4" in s
+    assert "iface=AutoInterfacePeer[eth0/fe80::1]" in s
+    assert "learned_s_ago=600" in s
+    assert "WRONG" not in s
+
+
+def test_describe_path_absent_is_not_unknown():
+    from lab.lxmf_tracer import describe_path
+    s = describe_path(_PathRet([]), _DEST, now=1.0)
+    assert s == "path=absent"
+
+
+def test_describe_path_rpc_failure_is_unknown_never_absent():
+    from lab.lxmf_tracer import describe_path
+    s = describe_path(_PathRet(exc=OSError("rpc wedged")), _DEST, now=1.0)
+    assert s.startswith("path=UNKNOWN")
+    assert "OSError" in s
+    assert "absent" not in s
+
+
+def test_describe_path_non_list_answer_is_unknown():
+    from lab.lxmf_tracer import describe_path
+    assert describe_path(_PathRet(None), _DEST, now=1.0).startswith("path=UNKNOWN")
+
+
+def test_describe_path_clock_skew_is_flagged_not_negative():
+    """rnsd's timestamp newer than our clock (NTP step, RTC-less Pi):
+    say so, never print a negative age (honest_failure_modes #6)."""
+    from lab.lxmf_tracer import describe_path
+    ret = _PathRet([{"hash": _DEST, "via": _DEST, "hops": 2, "interface": "X",
+                     "timestamp": 5000.0, "expires": 9000.0}])
+    s = describe_path(ret, _DEST, now=1000.0)
+    assert "learned_s_ago=clock?" in s
+    assert "learned_s_ago=-" not in s
+
+
+def test_run_trace_logs_path_at_timeout(monkeypatch, tmp_path, caplog):
+    """Wiring: a PING that never ACKs logs ONE path-at-timeout line carrying
+    rnsd's own view of that peer's path."""
+    import logging
+    import tempfile
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    import lab._lab_common as common
+    from lab import lxmf_tracer as t
+    monkeypatch.setitem(sys.modules, "RNS", MagicMock())
+    monkeypatch.setitem(sys.modules, "LXMF", MagicMock())
+    ret = _PathRet([{"hash": _DEST, "via": _DEST, "hops": 3,
+                     "interface": "TCPInterface[Client on X]",
+                     "timestamp": time.time() - 60, "expires": time.time() + 60}])
+    monkeypatch.setattr(common, "init_reticulum_with_watchdog", lambda configdir, **kw: ret)
+    monkeypatch.setattr(common, "load_or_create_identity", lambda name: (MagicMock(), None))
+    monkeypatch.setattr(t, "assert_rns_tx_allowed", lambda **kw: None, raising=False)
+    monkeypatch.setattr(t, "teardown_active_links", lambda rns: 0)
+    peers = [t.Peer(name="peer-a", hash_hex=_DEST.hex())]
+    with caplog.at_level(logging.INFO, logger="lab.tracer"):
+        results = t.run_trace(peers, path_timeout_s=0.01, ack_timeout_s=0.05,
+                              path_retries=1)
+    assert [r.result for r in results] == ["timeout"]
+    lines = [r.getMessage() for r in caplog.records if "path-at-timeout" in r.getMessage()]
+    assert len(lines) == 1, lines
+    assert "peer=peer-a" in lines[0]
+    assert "hops=3" in lines[0] and "iface=TCPInterface[Client on X]" in lines[0]
+    assert ret.calls == 1
+
+
+def test_run_trace_asks_rnsd_once_however_many_peers_time_out(monkeypatch, tmp_path, caplog):
+    """A wedged rnsd costs RPC_TIMEOUT per ask; N timeouts must cost ONE
+    ask (inside the bounded post-init region), and a failed ask reads
+    UNKNOWN on every line — never absent."""
+    import logging
+    import tempfile
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    import lab._lab_common as common
+    from lab import lxmf_tracer as t
+    monkeypatch.setitem(sys.modules, "RNS", MagicMock())
+    monkeypatch.setitem(sys.modules, "LXMF", MagicMock())
+    ret = _PathRet(exc=TimeoutError("rnsd wedged"))
+    monkeypatch.setattr(common, "init_reticulum_with_watchdog", lambda configdir, **kw: ret)
+    monkeypatch.setattr(common, "load_or_create_identity", lambda name: (MagicMock(), None))
+    monkeypatch.setattr(t, "assert_rns_tx_allowed", lambda **kw: None, raising=False)
+    monkeypatch.setattr(t, "teardown_active_links", lambda rns: 0)
+    peers = [t.Peer(name="p%d" % i, hash_hex=("%02x" % i) * 16) for i in range(3)]
+    with caplog.at_level(logging.INFO, logger="lab.tracer"):
+        results = t.run_trace(peers, path_timeout_s=0.01, ack_timeout_s=0.05,
+                              path_retries=1)
+    assert [r.result for r in results] == ["timeout"] * 3
+    lines = [r.getMessage() for r in caplog.records if "path-at-timeout" in r.getMessage()]
+    assert len(lines) == 3
+    assert all("path=UNKNOWN (TimeoutError)" in ln for ln in lines), lines
+    assert ret.calls == 1
+
+
+# --------------------------------- path witness: review r1 folds (2026-11-30)
+
+
+def _trace_harness(monkeypatch, tmp_path, ret, n_peers=2):
+    import tempfile
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    import lab._lab_common as common
+    from lab import lxmf_tracer as t
+    lxmf = MagicMock()
+    monkeypatch.setitem(sys.modules, "RNS", MagicMock())
+    monkeypatch.setitem(sys.modules, "LXMF", lxmf)
+    monkeypatch.setattr(common, "init_reticulum_with_watchdog", lambda configdir, **kw: ret)
+    monkeypatch.setattr(common, "load_or_create_identity", lambda name: (MagicMock(), None))
+    monkeypatch.setattr(common, "short_name", lambda: "me")
+    monkeypatch.setattr(t, "assert_rns_tx_allowed", lambda **kw: None, raising=False)
+    monkeypatch.setattr(t, "teardown_active_links", lambda rns: 0)
+    # The real bound os._exit()s the whole pytest process on overrun: a
+    # regression must FAIL a named test, never kill the session.
+    import contextlib
+    bounds = []
+
+    @contextlib.contextmanager
+    def _record_bound(timeout_s, *, label):
+        bounds.append(timeout_s)
+        yield
+    monkeypatch.setattr(common, "bounded_block", _record_bound)
+    monkeypatch.setattr(t, "_test_bounds", bounds, raising=False)
+    peers = [t.Peer(name="p%d" % i, hash_hex=("%02x" % (i + 1)) * 16) for i in range(n_peers)]
+    return t, lxmf, peers
+
+
+def test_witness_never_turns_a_late_ack_into_ok(monkeypatch, tmp_path):
+    """ACKs landing WHILE the witness asks rnsd are late: every result is
+    decided before the witness runs, so both pings stay timeouts."""
+    from lab._lab_common import make_ack_body
+    holder = {}
+
+    class _AckDuringAsk(_PathRet):
+        def get_path_table(self, max_hops=None):
+            self.calls += 1
+            cb = holder["lxmf"].LXMRouter.return_value.register_delivery_callback.call_args[0][0]
+            for seq in range(0, 20):
+                cb(MagicMock(content=make_ack_body(seq, "me")))
+            return []
+
+    ret = _AckDuringAsk()
+    t, lxmf, peers = _trace_harness(monkeypatch, tmp_path, ret)
+    holder["lxmf"] = lxmf
+    results = t.run_trace(peers, path_timeout_s=0.01, ack_timeout_s=0.05, path_retries=1)
+    assert [r.result for r in results] == ["timeout", "timeout"]
+    assert ret.calls == 1
+
+
+def test_witness_on_a_wedged_rnsd_is_bounded_and_unknown(monkeypatch, tmp_path):
+    """An ask that never returns must not hold the fire (bounded_block's
+    overrun is os._exit — the whole fire lost): bounded join, UNKNOWN."""
+    import threading as _th
+    release = _th.Event()
+
+    class _Wedged(_PathRet):
+        def get_path_table(self, max_hops=None):
+            self.calls += 1
+            # Well under CI's --timeout=30 (thread method): a regression that
+            # blocks on this must FAIL by name, never kill the CI session.
+            release.wait(3)
+            return []
+
+    ret = _Wedged()
+    t, _lxmf, peers = _trace_harness(monkeypatch, tmp_path, ret)
+    monkeypatch.setattr(t, "PATH_WITNESS_JOIN_S", 0.2, raising=False)
+    t0 = time.monotonic()
+    try:
+        results = t.run_trace(peers, path_timeout_s=0.01, ack_timeout_s=0.05, path_retries=1)
+        witness = [th for th in __import__("threading").enumerate()
+                   if th.name == "tracer-path-witness" and th.is_alive()]
+        # still blocked in the ask -> must be a daemon, or process exit hangs
+        assert witness and all(th.daemon for th in witness)
+    finally:
+        release.set()
+    assert time.monotonic() - t0 < 5
+    assert [r.result for r in results] == ["timeout", "timeout"]
+    assert all(r.path_at_timeout.startswith("path=UNKNOWN") for r in results)
+    assert ret.calls == 1
+
+
+def test_describe_path_non_finite_times_degrade_never_raise():
+    from lab.lxmf_tracer import describe_path
+    for bad in (float("inf"), float("-inf"), float("nan")):
+        ret = _PathRet([{"hash": _DEST, "via": _DEST, "hops": 1, "interface": "X",
+                         "timestamp": bad, "expires": bad}])
+        s = describe_path(ret, _DEST, now=1000.0)
+        assert "learned_s_ago=?" in s and "expires_in_s=?" in s
+
+
+def test_describe_path_expired_entry_says_expired_not_clock():
+    from lab.lxmf_tracer import describe_path
+    ret = _PathRet([{"hash": _DEST, "via": _DEST, "hops": 1, "interface": "X",
+                     "timestamp": 100.0, "expires": 970.0}])
+    s = describe_path(ret, _DEST, now=1000.0)
+    assert "expires_in_s=expired:30s_ago" in s
+    assert "clock?" not in s
+
+
+def test_witness_rides_the_state_file_and_the_fires_reader(monkeypatch, tmp_path):
+    """The journal rotates on small boxes: the witness must survive in the
+    per-fire JSON and reach /fleet/tracer-fires."""
+    import json as _json
+    from lab import lxmf_tracer as t
+    rows = [t.TraceResult(seq=1, peer="p1", result="timeout", rtt_ms=0,
+                          path_at_timeout="hops=2 via=ab iface=X"),
+            t.TraceResult(seq=2, peer="p2", result="ok", rtt_ms=40)]
+    path = t.write_state_file(rows, time.time(), "me", state_dir=tmp_path)
+    data = _json.loads(Path(path).read_text())
+    by = {r["peer"]: r for r in data["results"]}
+    assert by["p1"]["path_at_timeout"] == "hops=2 via=ab iface=X"
+    assert "path_at_timeout" not in by["p2"]
+    # ...and the fleet reader (/fleet/tracer-fires) carries it per fire.
+    from utils import tracer_fires
+    monkeypatch.setattr(tracer_fires, "_tracer_dir", lambda: tmp_path)
+    fires = tracer_fires.get_recent_fires(peer="p1", since_unix=time.time() - 3600)["fires"]
+    assert fires and fires[0]["path_at_timeout"] == "hops=2 via=ab iface=X"
+
+
+def test_witness_names_EACH_timed_out_peer_own_leg_and_skips_ok(monkeypatch, tmp_path):
+    """3 peers: p0 ACKs in time, p1/p2 time out with DIFFERENT path entries.
+    Each timeout carries its OWN leg (never a neighbour's — the exact
+    misattribution this witness exists to prevent); the ok row carries none."""
+    from lab._lab_common import make_ack_body
+    h1, h2 = bytes([2]) * 16, bytes([3]) * 16
+    now = time.time()
+    ret = _PathRet([
+        {"hash": h2, "via": b"\xbb" * 16, "hops": 4, "interface": "IFACE-TWO",
+         "timestamp": now - 10, "expires": now + 100},
+        {"hash": h1, "via": b"\xaa" * 16, "hops": 1, "interface": "IFACE-ONE",
+         "timestamp": now - 10, "expires": now + 100},
+    ])
+    t, lxmf, peers = _trace_harness(monkeypatch, tmp_path, ret, n_peers=3)
+    router = lxmf.LXMRouter.return_value
+    acked = []
+
+    def _ack_first(_lxm):
+        if not acked:  # only p0 is pending at its own send
+            cb = router.register_delivery_callback.call_args[0][0]
+            for seq in range(0, 20):
+                cb(MagicMock(content=make_ack_body(seq, "me")))
+            acked.append(True)
+    router.handle_outbound.side_effect = _ack_first
+    results = t.run_trace(peers, path_timeout_s=0.01, ack_timeout_s=0.05, path_retries=1)
+    by = {r.peer: r for r in results}
+    assert by["p0"].result == "ok" and by["p0"].path_at_timeout == ""
+    assert by["p1"].result == "timeout" and "iface=IFACE-ONE" in by["p1"].path_at_timeout
+    assert "hops=1" in by["p1"].path_at_timeout and "via=aaaaaaaa" in by["p1"].path_at_timeout
+    assert by["p2"].result == "timeout" and "iface=IFACE-TWO" in by["p2"].path_at_timeout
+    assert ret.calls == 1
+
+
+def test_post_init_bound_budgets_the_witness_join(monkeypatch, tmp_path):
+    """The witness's bounded join is ADDED to the post-init bound, never
+    taken out of the 20 s buffer."""
+    t, _lxmf, peers = _trace_harness(monkeypatch, tmp_path, _PathRet([]))
+    monkeypatch.setattr(t, "PATH_WITNESS_JOIN_S", 0.0)
+    t.run_trace(peers, path_timeout_s=0.01, ack_timeout_s=0.05, path_retries=1)
+    monkeypatch.setattr(t, "PATH_WITNESS_JOIN_S", 100.0)
+    t.run_trace(peers, path_timeout_s=0.01, ack_timeout_s=0.05, path_retries=1)
+    b0, b100 = t._test_bounds[-2], t._test_bounds[-1]
+    assert abs((b100 - b0) - 100.0) < 1e-6
+
+
+def test_thread_start_failure_reads_unknown_same_reason_for_all(monkeypatch, tmp_path):
+    """Can't start the witness thread: blind -> UNKNOWN with the SAME reason on
+    every row, no RPC, never path=absent. (Test design: Fable review r3.)"""
+    import threading as _th
+    ret = _PathRet([])
+    t, _l, peers = _trace_harness(monkeypatch, tmp_path, ret, n_peers=3)
+    orig = _th.Thread.start
+
+    def boom(self):
+        if self.name == "tracer-path-witness":
+            raise RuntimeError("can't start new thread")
+        return orig(self)
+    monkeypatch.setattr(_th.Thread, "start", boom)
+    results = t.run_trace(peers, path_timeout_s=0.01, ack_timeout_s=0.05, path_retries=1)
+    assert [r.path_at_timeout for r in results] == ["path=UNKNOWN (RuntimeError)"] * 3
+    assert ret.calls == 0
+
+
+def test_send_error_row_carries_no_witness(monkeypatch, tmp_path):
+    """Only a TIMEOUT is witnessed; a send-error row is about the sender.
+    (Test design: Fable review r3.)"""
+    ret = _PathRet([])
+    t, lxmf, peers = _trace_harness(monkeypatch, tmp_path, ret, n_peers=2)
+    n = []
+
+    def first_fails(_lxm):
+        n.append(1)
+        if len(n) == 1:
+            raise OSError("send")
+    lxmf.LXMRouter.return_value.handle_outbound.side_effect = first_fails
+    results = t.run_trace(peers, path_timeout_s=0.01, ack_timeout_s=0.05, path_retries=1)
+    by = {r.peer: r for r in results}
+    assert by["p0"].result == "send-error" and by["p0"].path_at_timeout == ""
+    assert by["p1"].result == "timeout" and by["p1"].path_at_timeout == "path=absent"
+
+
+def test_late_answer_never_mixes_unknown_and_found_in_one_fire():
+    """An ask that answers AFTER the join is still UNKNOWN for every later
+    row of that fire — one table, one answer."""
+    import threading as _th
+    from lab.lxmf_tracer import _PathTableOnce, describe_path
+    go = _th.Event()
+
+    class _Slow(_PathRet):
+        def get_path_table(self, max_hops=None):
+            self.calls += 1
+            go.wait(2)
+            return [{"hash": _DEST, "via": _DEST, "hops": 1, "interface": "X",
+                     "timestamp": 1.0, "expires": 9e9}]
+    once = _PathTableOnce(_Slow(), join_s=0.05)
+    first = describe_path(once, _DEST, now=10.0)
+    go.set()
+    once._thread.join(2)
+    second = describe_path(once, _DEST, now=10.0)
+    assert first.startswith("path=UNKNOWN") and second == first
+
+
+def test_base_exception_in_the_ask_is_unknown_with_its_own_reason():
+    from lab.lxmf_tracer import _PathTableOnce, describe_path
+    s = describe_path(_PathTableOnce(_PathRet(exc=SystemExit(3)), join_s=1.0), _DEST, now=1.0)
+    assert s == "path=UNKNOWN (SystemExit)"
