@@ -138,13 +138,24 @@ class AREDNHandler(BaseHandler):
             client = AREDNClient(node_ip)
             neighbors = client.get_neighbors()
 
-            if neighbors:
+            if neighbors is None:
+                # A failed read is not "no neighbours" (MAP-H H5).
+                why = getattr(client, "last_error", None) or "unknown error"
+                print(f"Could not read neighbors from {node_ip} ({why}).")
+                if why in ("timeout", "unreachable"):
+                    print("The node's sysinfo API did not answer; links are UNKNOWN, not zero.")
+                else:
+                    print("The node answered, but not with readable sysinfo; links are UNKNOWN, not zero.")
+            elif neighbors:
+                def _v(x):
+                    return "?" if x is None else x
                 print(f"Found {len(neighbors)} neighbor(s):\n")
                 for link in neighbors:
-                    snr_str = f"SNR:{link.snr}dB" if link.snr else ""
-                    print(f"  {link.link_type.value:4s} {link.hostname:<30s} {snr_str}")
-                    if link.signal:
-                        print(f"       Signal:{link.signal} Noise:{link.noise} Rate:{link.tx_rate}Mbps")
+                    snr_str = f"SNR:{link.snr}dB" if link.snr is not None else "SNR:?"
+                    print(f"  {link.link_type.value:4s} {(link.hostname or '?'):<30s} {snr_str}")
+                    if any(v is not None for v in (link.signal, link.noise, link.tx_rate)):
+                        print(f"       Signal:{_v(link.signal)} Noise:{_v(link.noise)} "
+                              f"Rate:{_v(link.tx_rate)}Mbps")
             else:
                 print("No neighbors found.")
                 print("Check that your AREDN node has active RF links.")
@@ -279,7 +290,12 @@ class AREDNHandler(BaseHandler):
                 print("\n  Note: Configure location on your AREDN node")
                 print("  to see it on the map (Setup > Basic Setup > Location)")
 
-            print(f"\n  Neighbors:  {len(node.links)}")
+            if node.links_complete:
+                print(f"\n  Neighbors:  {len(node.links)}")
+            else:
+                # A partial table is a floor, never a count (H5 r3 G2).
+                print(f"\n  Neighbors:  UNKNOWN ({node.links_gap}); "
+                      f"{len(node.links)} readable")
 
             neighbors_with_loc = 0
             print("\n  Checking neighbor locations...")
@@ -296,7 +312,8 @@ class AREDNHandler(BaseHandler):
             if len(node.links) > 5:
                 print(f"    ... and {len(node.links) - 5} more neighbors")
 
-            print(f"\n  AREDN nodes on map: {1 if node.has_location() else 0} + {neighbors_with_loc} neighbors")
+            print(f"\n  AREDN nodes on map: {1 if node.has_location() else 0} + {neighbors_with_loc} neighbors"
+                  + ("" if node.links_complete else " (neighbor table incomplete)"))
 
             print("\n" + "=" * 50)
             print("\nAREDN nodes are included in the unified MeshForge map.")

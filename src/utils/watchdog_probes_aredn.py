@@ -45,6 +45,13 @@ DEFAULT_AREDN_SOURCE_DEBOUNCE_PATH = "/var/lib/meshforge/aredn_source_debounce.j
 # "unreachable" = AREDN node / LAN path dark; "not_configured" = the RUNNING
 # service predates the config file (settings load at startup — restart loads).
 _AREDN_DARK_REASONS = ("unreachable", "not_configured")
+# Reasons the collector writes only AFTER the node answered the gate probe:
+# alive, so never "dark" (the map still draws them warn). no_positions = no
+# GPS; slow_sysinfo = detail call timed out; sysinfo_error = detail call
+# failed another way (HTTP / parse / refused / empty, named in the notes);
+# neighbors_unread = local node read, but neighbours unread (MAP-H H5).
+_AREDN_REACHABLE_REASONS = ("no_positions", "slow_sysinfo",
+                            "sysinfo_error", "neighbors_unread")
 
 
 def _read_configured_aredn_ips_state(service_user):
@@ -298,10 +305,10 @@ def probe_aredn_source_dark(
         note_disposition("aredn_source_dark", "clean")
         _save_parity_streak(sp, 0)
         return None  # organ alive
-    if reason in ("no_positions", "slow_sysinfo"):
+    if reason in _AREDN_REACHABLE_REASONS:
         note_disposition("aredn_source_dark", "clean")
         _save_parity_streak(sp, 0)
-        return None  # reachable (no GPS, or sysinfo slow) — alive, NOT dark
+        return None  # the node answered the gate — alive, NOT dark
     if reason not in _AREDN_DARK_REASONS:
         note_disposition(
             "aredn_source_dark", "indeterminate",

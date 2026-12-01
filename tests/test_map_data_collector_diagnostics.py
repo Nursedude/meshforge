@@ -312,6 +312,7 @@ class TestArednReasonIfZero:
         read as 'alive, no GPS' and mask a degrading detail call forever."""
         collector._settings.set("aredn_node_ips", ["192.0.2.65"])
         mock_client_cls.return_value.get_node_info.return_value = None
+        mock_client_cls.return_value.last_error = "timeout"  # what it swallowed
         features = collector._collect_aredn()
         assert features == []
         d = collector.get_source_diagnostics()

@@ -5604,7 +5604,7 @@
     // SOURCE_REASON_STATE, pinned equal by tests/test_map_source_honesty.py.
     // Keep it strict JSON (the test parses it). A reason NOT listed here is
     // 'unobservable': we do not know what it means, so we never draw healthy.
-    const SOURCE_REASON_STATE = {"ok": "ok", "no_positions": "ok", "no_data": "ok", "not_configured": "inactive", "source_disabled": "inactive", "deferred_to_gateway": "inactive", "stale_cached": "stale", "unreachable": "warn", "collect_timeout": "warn", "lock_contended": "warn", "slow_sysinfo": "warn"};
+    const SOURCE_REASON_STATE = {"ok": "ok", "no_positions": "ok", "no_data": "ok", "not_configured": "inactive", "source_disabled": "inactive", "deferred_to_gateway": "inactive", "stale_cached": "stale", "unreachable": "warn", "collect_timeout": "warn", "lock_contended": "warn", "slow_sysinfo": "warn", "sysinfo_error": "warn", "neighbors_unread": "warn"};
 
     function reasonState(reason) {
         if (!reason || !Object.prototype.hasOwnProperty.call(SOURCE_REASON_STATE, reason)) {

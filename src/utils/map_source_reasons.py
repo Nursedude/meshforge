@@ -43,6 +43,8 @@ SOURCE_REASON_STATE: Dict[str, str] = {
     "collect_timeout": "warn",
     "lock_contended": "warn",
     "slow_sysinfo": "warn",
+    "sysinfo_error": "warn",
+    "neighbors_unread": "warn",
 }
 
 

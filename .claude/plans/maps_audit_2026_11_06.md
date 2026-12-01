@@ -311,3 +311,22 @@ red marker — never online. → **H4 live harm MEASURED ≈ nil** (3 / 226 loca
 not-heard, which is true). PROPOSED (operator decides): `or 0` → None becomes a later cleanup, H4 leaves NOW, H5 next. Side finding (not
 H4): the payload is **29.7 MB**, 49,490 of the federated features are meshcore — a performance-phase
 item, not recorded elsewhere at write (grep of this doc + deferred ledger).
+
+## H5 — AREDN tri-state + bounded neighbour walk (2026-12-01, BUILT; deploy row below)
+
+**MEASURED 2026-12-01 10:0x HST, lab hAP (api 2.0), key/type only:** `link_info` is a DICT, len 0 (no
+links today) — so `{}` = "answered, no links"; no per-link field set has been observed live (UNKNOWN —
+capture one when the hAP has an RF/DtD link, then replace the contract tests' invented entries).
+Built red-first (`tests/test_aredn_h5_tristate.py`, 12 red on the old code): link fields None-not-0;
+`AREDNNode.links_complete` = the ONE completeness answer (guard test, planted red); `last_error` names
+why a read failed; walk = 4 daemon workers, 2 x `AREDN_SYSINFO_READ` budget, counted in notes; new
+reasons `sysinfo_error` + `neighbors_unread` (map warn, probe alive — no new page).
+**r4 nits, NOT folded (next AREDN slice):** neighbours screen lists none on a partial table while the
+map screen says "N readable" (pick one); seam guard is string-based (`getattr(node, "links_reported")`
+and a bare `len(node.links)` reader slip past); whitespace-only link key counts as an IP; out-of-range
+values pass (linkQuality -5 / 9e9, lat nan / 999 — measure the firmware ranges first); a top-level
+non-dict reply raises out of `get_node_info` with `last_error=None` (outer except → `unreachable`).
+**Operational note:** a box that reaches its hAP but cannot route to neighbour mesh IPs reads
+`neighbors_unread` (warn badge) every collect — true blindness, by design; Fable r4 found no pager or
+cron consumer of that reason in-repo (out-of-repo alert rules UNVERIFIED).
+

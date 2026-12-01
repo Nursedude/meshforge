@@ -12,16 +12,40 @@ Expects on the host class:
 """
 
 import logging
+import queue
 import socket
+import threading
 import time
 import urllib.error
 import urllib.request
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from utils.aredn import AREDNClient
 from utils.timeouts import AREDN_SYSINFO_CONNECT, AREDN_SYSINFO_READ
 
 logger = logging.getLogger(__name__)
+
+# MAP-H H5: the neighbour walk used to be SERIAL with a hardcoded 3 s per
+# neighbour (the 06-16 moc5 flap class) inside the collect's aredn budget, so
+# N slow neighbours spent N x 3 s and one past the collect deadline blinded the
+# whole aredn source. Now: at most AREDN_NEIGHBOR_WORKERS in flight, each on
+# the shared AREDN_SYSINFO_READ, and the walk stops WAITING after
+# AREDN_NEIGHBOR_WALK_BUDGET (< the 45 s collect deadline). Neighbours still
+# running are abandoned (their socket timeout ends them) and COUNTED in the
+# diagnostic notes — a witness, never a silent drop (honest_failure_modes #9).
+AREDN_NEIGHBOR_WORKERS = 4
+AREDN_NEIGHBOR_WALK_BUDGET = 2 * AREDN_SYSINFO_READ
+# Workers are DAEMON threads (never joined at exit — a stop is never held by
+# a dribbling neighbour). urllib's timeout is per socket op, so a neighbour
+# that trickles bytes can outlive the walk; the next walk counts the
+# survivors and, at this many, does not start more (no pile-up).
+AREDN_NEIGHBOR_MAX_LINGERING = 2 * AREDN_NEIGHBOR_WORKERS
+_WORKER_NAME = "aredn-neighbor"
+
+
+def _lingering_neighbor_workers() -> int:
+    return sum(1 for t in threading.enumerate()
+               if t.name.startswith(_WORKER_NAME) and t.is_alive())
 
 
 def _looks_like_timeout(exc: BaseException) -> bool:
@@ -115,6 +139,7 @@ class ARENDataCollectorMixin:
             return []
 
         neighbors_tried = 0
+        walk = None
         try:
             client = AREDNClient(local_node_ip, timeout=AREDN_SYSINFO_READ)
             local_node = client.get_node_info()
@@ -124,22 +149,31 @@ class ARENDataCollectorMixin:
                 if feature:
                     features.append(feature)
 
-                # Walk neighbor links
-                for link in local_node.links:
-                    if link.ip:
-                        neighbors_tried += 1
-                        try:
-                            neighbor_client = AREDNClient(link.ip, timeout=3)
-                            neighbor_node = neighbor_client.get_node_info()
-                            if neighbor_node:
-                                neighbor_feature = self._aredn_node_to_feature(neighbor_node)
-                                if neighbor_feature:
-                                    neighbor_feature["properties"]["link_type"] = link.link_type.value
-                                    neighbor_feature["properties"]["link_quality"] = link.link_quality
-                                    neighbor_feature["properties"]["snr"] = link.snr if link.snr else None
-                                    features.append(neighbor_feature)
-                        except Exception as e:
-                            logger.debug(f"Error fetching AREDN neighbor {link.ip}: {e}")
+                links = [lk for lk in local_node.links if lk.ip]
+                neighbors_tried = len(links)
+                walk = self._walk_aredn_neighbors(links)
+                # The node's one completeness answer (H5 r3 seam); strict so
+                # only an explicit False speaks.
+                if getattr(local_node, "links_complete", True) is False:
+                    walk["links_gap"] = str(getattr(local_node, "links_gap", "")
+                                            or "link table incomplete")
+                for link, neighbor_node in list(walk["read"]):
+                    # Per-neighbour isolation (H5 r2 F6): one bad neighbour
+                    # is counted unconvertible, never the whole source lost.
+                    try:
+                        neighbor_feature = self._aredn_node_to_feature(neighbor_node)
+                    except Exception as e:
+                        logger.debug(f"AREDN neighbor {link.ip} unconvertible: {e}")
+                        walk["read"].remove((link, neighbor_node))
+                        walk["unread"].append(link)
+                        continue
+                    if neighbor_feature:
+                        props = neighbor_feature["properties"]
+                        props["link_type"] = link.link_type.value
+                        # None = the node did not report it (H5), never 0.
+                        props["link_quality"] = link.link_quality
+                        props["snr"] = link.snr
+                        features.append(neighbor_feature)
 
             if features:
                 logger.debug(f"AREDN: {len(features)} nodes with position")
@@ -148,7 +182,7 @@ class ARENDataCollectorMixin:
             logger.debug(f"AREDN collection error: {e}")
             self._record_diagnostic(
                 "aredn",
-                attempted=1 + neighbors_tried,
+                attempted=1 + (walk["contacted"] if walk is not None else 0),
                 yielded=len(features),
                 reason_if_zero="unreachable" if not features else None,
                 notes=f"{local_node_ip}: {str(e)[:120]}",
@@ -165,21 +199,140 @@ class ARENDataCollectorMixin:
         #     detail call forever (honest_failure_modes #1). Label it slow.
         #   - local_node present but no feature: genuinely reached, no GPS set.
         notes = f"local node {local_node_ip}"
-        reason = None
+        if walk is not None and (neighbors_tried or walk.get("links_gap")):
+            notes += f"; {self._aredn_walk_note(walk, neighbors_tried)}"
+        # Neighbour blindness is its own reason EVEN WHEN the local node drew
+        # (H5 r2 F1): the GPS-bearing lab hAP with every neighbour unread
+        # must not read "ok" — the map draws warn; the probe reads alive.
+        blind = walk is not None and bool(
+            walk["unread"] or walk["pending"] or walk["skipped"]
+            or walk.get("links_gap"))
+        reason = "neighbors_unread" if blind else None
         if not features:
             if local_node is None:
-                reason = "slow_sysinfo"
-                notes = f"{local_node_ip}: detail sysinfo returned nothing (reachable, slow)"
+                # The gate answered seconds ago; name what the detail call hit
+                # (AREDNClient.last_error, H5 review): a timeout is slow, any
+                # other failure is an error — never "slow" for an HTTP 500.
+                why = getattr(client, "last_error", None) or "unknown"
+                reason = "slow_sysinfo" if why == "timeout" else "sysinfo_error"
+                notes = (f"{local_node_ip}: detail sysinfo failed ({why}); "
+                         "node answered the gate")
+            elif blind:
+                # No GPS here AND neighbours we could not see: that is not
+                # "alive, just no GPS" (H5 review).
+                reason = "neighbors_unread"
             else:
                 reason = "no_positions"
         self._record_diagnostic(
             "aredn",
-            attempted=1 + neighbors_tried,
+            attempted=1 + (walk["contacted"] if walk is not None else 0),
             yielded=len(features),
             reason_if_zero=reason,
             notes=notes,
         )
         return features
+
+    def _walk_aredn_neighbors(self, links) -> Dict[str, Any]:
+        """Read each neighbour's sysinfo, bounded in workers AND wall time.
+
+        Workers only FETCH into a walk-local list (they write nothing to
+        ``self`` — the collect deadline's per-thread sink does not reach
+        threads a source spawns, see ``_map_collector_deadline``); features
+        are built by the caller. Returns lists of links by outcome —
+        ``read`` [(link, node)], ``unread`` (answered nothing / raised),
+        ``pending`` (still running at the budget), ``skipped`` (never
+        contacted: queued at the budget, or the lingering cap) — plus
+        ``contacted`` (a fetch was started) and ``lingering`` (workers from
+        earlier walks still alive when this one began).
+        """
+        out: Dict[str, Any] = {"read": [], "unread": [], "pending": [],
+                               "skipped": [], "contacted": 0, "lingering": 0}
+        if not links:
+            return out
+        out["lingering"] = _lingering_neighbor_workers()
+        if out["lingering"] >= AREDN_NEIGHBOR_MAX_LINGERING:
+            out["skipped"] = list(links)
+            return out
+
+        todo: "queue.Queue" = queue.Queue()
+        for i, lk in enumerate(links):
+            todo.put((i, lk))
+        lock = threading.Lock()
+        started: Dict[int, bool] = {}
+        results: Dict[int, Any] = {}
+        stop = threading.Event()
+
+        def worker():
+            while True:
+                # stop-check, dequeue and the started-mark under ONE lock, so
+                # the walk's snapshot never calls a link "not contacted" that
+                # a worker is about to fetch (H5 r2 F3).
+                with lock:
+                    if stop.is_set():
+                        return
+                    try:
+                        i, lk = todo.get_nowait()
+                    except queue.Empty:
+                        return
+                    started[i] = True
+                try:
+                    node = AREDNClient(lk.ip, timeout=AREDN_SYSINFO_READ).get_node_info()
+                except Exception as e:
+                    logger.debug(f"Error fetching AREDN neighbor {lk.ip}: {e}")
+                    node = None
+                with lock:
+                    results[i] = node
+
+        n = min(AREDN_NEIGHBOR_WORKERS, len(links))
+        threads = []
+        deadline = time.monotonic() + AREDN_NEIGHBOR_WALK_BUDGET
+        try:
+            for k in range(n):
+                t = threading.Thread(target=worker, daemon=True,
+                                     name=f"{_WORKER_NAME}-{k}")
+                try:
+                    t.start()
+                except RuntimeError as e:  # can't start new thread
+                    # Walk with the workers we have, inside the same budget;
+                    # the note says so (H5 r2 F4) — never a whole-source loss.
+                    out["start_failed"] = str(e)[:80]
+                    break
+                threads.append(t)
+            for t in threads:
+                t.join(max(0.0, deadline - time.monotonic()))
+        finally:
+            with lock:
+                stop.set()  # queued, never-started links stay uncontacted
+                started_now, results_now = dict(started), dict(results)
+        for i, lk in enumerate(links):  # keep the node's link order
+            if i in results_now:
+                node = results_now[i]
+                (out["read"].append((lk, node)) if node
+                 else out["unread"].append(lk))
+            elif i in started_now:
+                out["pending"].append(lk)
+            else:
+                out["skipped"].append(lk)
+        out["contacted"] = len(started_now)
+        return out
+
+    @staticmethod
+    def _aredn_walk_note(walk: Dict[str, Any], tried: int) -> str:
+        note = f"neighbors {len(walk['read'])}/{tried} read"
+        if walk["unread"]:
+            note += f", {len(walk['unread'])} unread"
+        if walk["pending"]:
+            note += (f", {len(walk['pending'])} past the "
+                     f"{AREDN_NEIGHBOR_WALK_BUDGET:g}s walk budget")
+        if walk["skipped"]:
+            note += f", {len(walk['skipped'])} not contacted"
+        if walk["lingering"]:
+            note += f", {walk['lingering']} earlier read(s) still running"
+        if walk.get("start_failed"):
+            note += f", worker start failed ({walk['start_failed']})"
+        if walk.get("links_gap"):
+            note += f", {walk['links_gap']} (neighbors UNKNOWN)"
+        return note
 
     def _collect_aredn_worldmap(self) -> List[Dict]:
         """Fetch AREDN worldmap nodes (geographic context).
