@@ -243,15 +243,19 @@ class DaemonHandler(BaseHandler):
                  f" (port {config.config_api_port})"),
                 ("Map Server", config.map_server_enabled,
                  f" (port {config.map_server_port})"),
-                ("Telemetry", config.telemetry_enabled,
-                 f" (every {config.telemetry_poll_interval_minutes}min)"),
                 ("Node Tracker", config.node_tracker_enabled, ""),
             ]
+            if config.telemetry_enabled:
+                # retired 2026-12-01 (MAP-H H9) — a saved ON never falls silent
+                services.append(("Telemetry", None,
+                                 " RETIRED 2026-12-01 — 'telemetry' in daemon.yaml "
+                                 "is ignored; use MQTT > Request Telemetry"))
 
             lines = [f"Config: {config_source}", ""]
             lines.append("Services:")
             for name, enabled, detail in services:
-                marker = "[ON] " if enabled else "[OFF]"
+                marker = "[--] " if enabled is None else (
+                    "[ON] " if enabled else "[OFF]")
                 lines.append(f"  {marker} {name}{detail}")
 
             lines.append("")

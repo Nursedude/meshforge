@@ -41,7 +41,7 @@ View Only screen.
 | Broker / Port / Root Topic / Channel | Edit one field; saved by **Save & Exit**. |
 | TLS | Opens the TLS menu: **Auto** (on for port 8883, off otherwise), **On**, **Off**. Your current choice is marked `(current)`. |
 | Authentication | Username, then the password menu (below). The row shows `user / (saved)`, `(none)` or `(new, unsaved)`. |
-| Auto-Start / Auto Telemetry | Toggles; saved by **Save & Exit**. |
+| Auto-Start | Toggle; saved by **Save & Exit**. (Auto Telemetry was retired 2026-12-01: ask one node from MQTT > Request Telemetry.) |
 | Save & Exit | Writes your edits and shows what the subscriber will subscribe to. |
 | Cancel | Leaves without writing. Says `(discard unsaved changes)` when you have some. |
 

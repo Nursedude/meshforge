@@ -4,7 +4,7 @@ Source: claude.ai doc "MeshForge Maps (:5000) — Deep Research, Audit & Plan" (
 
 ## Phase 1 — MAP-H: stop the map lying
 
-H1 demo nodes on a failed fetch + H2 unknown reason → ok: BUILT 11-06 (`tests/test_map_source_honesty.py`, red-first). Still open, each red-first: H3 `/` answers JSON 503 while warming (serve HTML that polls `/api/status`) + handlers never wait on `_collect_lock` (serve the last snapshot with its age) + ONE collect deadline → `collect_timeout`; H4 `last_heard or 0` (MF `map_data_collector.py:1217`, MA same) → `None` = "never"; H5 AREDN request errors → `None` and link fields default 0 (`aredn.py:234-248, 390-395`) → tri-state, missing = unknown; AREDN neighbour walk serial `timeout=3` under `_collect_lock` (`_map_collector_aredn.py:132`) → bounded pool on the `AREDN_SYSINFO_*` timeouts; H6 maps `isinstance(lqm, list)` (`aredn_collector.py:202`) — **MEASURED 11-06 on hap + moc5 (4.26.10.0, api 2.0): `lqm` is a DICT `{enabled, config, info}`** → read `lqm.info.trackers`, replace the invented fixture with a real capture; H7 maps worldmap nodes "online" by presence (`aredn_collector.py:392-394`); H8 MA records 0 nodes at DEBUG when meshforge-maps is down (MA `map_data_collector.py:1262-1279`) → up / empty / unobservable at WARNING; H9 `telemetry_poller` counts "CLI exit 0" (request SENT) as success (`telemetry_poller.py:394-400`); drop the `/json/nodes` "Strategy 1" probe (#76). Gate: on a live box, stop each collector in turn → the map says blind, never healthy or empty.
+H1 demo nodes on a failed fetch + H2 unknown reason → ok: BUILT 11-06 (`tests/test_map_source_honesty.py`, red-first). Still open, each red-first: H3 `/` answers JSON 503 while warming (serve HTML that polls `/api/status`) + handlers never wait on `_collect_lock` (serve the last snapshot with its age) + ONE collect deadline → `collect_timeout`; H4 `last_heard or 0` (MF `map_data_collector.py:1217`, MA same) → `None` = "never"; H5 AREDN request errors → `None` and link fields default 0 (`aredn.py:234-248, 390-395`) → tri-state, missing = unknown; AREDN neighbour walk serial `timeout=3` under `_collect_lock` (`_map_collector_aredn.py:132`) → bounded pool on the `AREDN_SYSINFO_*` timeouts; H6 maps `isinstance(lqm, list)` (`aredn_collector.py:202`) — **MEASURED 11-06 on hap + moc5 (4.26.10.0, api 2.0): `lqm` is a DICT `{enabled, config, info}`** → read `lqm.info.trackers`, replace the invented fixture with a real capture; H7 maps worldmap nodes "online" by presence (`aredn_collector.py:392-394`); H8 MA records 0 nodes at DEBUG when meshforge-maps is down (MA `map_data_collector.py:1262-1279`) → up / empty / unobservable at WARNING; H9 `telemetry_poller` counts "CLI exit 0" (request SENT) as success (`telemetry_poller.py:394-400`) — **REFUTED + re-scoped 12-01, poller RETIRED (§H9 below)**; drop the `/json/nodes` "Strategy 1" probe (#76). Gate: on a live box, stop each collector in turn → the map says blind, never healthy or empty.
 
 ## Phase 2 — one source of truth (was MAP-SOT)
 `utils/map_legend.py` → `status_legend.json` / `/api/legend` (colours, freshness tiers, offline colours, glyphs) read by `node_map.html`, topology, `coverage_map.py`, `fleet.html`, TUI `emoji.py` (MEASURED: RNS is `#26c6da` in `getNodeColor` and `#ab47bc` in topology/legend, and `#ab47bc` is also MQTT; gateways have no offline colour); `node_feature.py` (sibling of `canonical_message.py`, byte-identical in 3 repos via `parity_check.py`) owns key names (`rns` vs maps `reticulum`, `channel_utilization` vs `channel_util`) + per-value `{value, ts, source}`; per-value telemetry age (battery/env age today = node `lastHeard`); freshness tiers live/quiet/stale/gone + unobservable; maps' three thresholds derived from one table. Frontier-class review of the contract before it lands. MA ports: #17 gateway guard, reason diagnostics.
@@ -330,3 +330,36 @@ non-dict reply raises out of `get_node_info` with `last_error=None` (outer excep
 `neighbors_unread` (warn badge) every collect — true blindness, by design; Fable r4 found no pager or
 cron consumer of that reason in-repo (out-of-repo alert rules UNVERIFIED).
 
+## H9 — telemetry poller: claim refuted, poller RETIRED (2026-12-01, operator "retire it")
+
+**From pinned source (meshtastic 2.7.11, the pipx CLI the poller found first):** `--request-telemetry`
+sends `wantResponse=True` and blocks in `waitForTelemetry()`; no reply → "Timed out waiting for
+telemetry" → `sys.exit(1)` (`mesh_interface.py:740-800`, `__main__.py:1204-1207`). So exit 0 = a
+REPLY; the H9 line above was wrong as written. ⚠️ **Self-correction (Fable r3):** I first wrote the
+wait as "20 s, MEASURED" — that is only `util.Timeout`'s class default; the CLI passes `--timeout`
+(default **300 s**, `__main__.py:2452` → `mesh_interface.py:123`). Now passed explicitly (30 s),
+deadline derived (2×30+15). The real defects were elsewhere: (1) each poll = `meshtastic --host
+localhost`, a second PhoneAPI client on :4403 (#17), on a 30-min timer; (2) a missing node tracker
+read "No silent nodes found"; (3) the TUI fed `last_seen` as telemetry age; (4) daemon `is_alive`
+read `_thread` (poller's is `_poll_thread`) → always dead; (5) CLI errors are on STDOUT, the poller
+read stderr. Not a map consumer at all.
+**Live use MEASURED on VolcanoAI only:** no daemon.yaml, `meshforge.service` disabled, MQTT
+`auto_start: false` → dormant; fleet UNKNOWN (ssh sweep permission-denied).
+**Built red-first** (`tests/test_telemetry_request.py`): `utils/telemetry_request.py` = ONE manual
+request → reply / no_reply / unconfirmed / refused / error; holds `MESHTASTIC_CONNECTION_LOCK`
+(non-blocking) and reads the :4403 slot from /proc + gateway state WITHOUT connecting (held/unknown
+refuses). `telemetry_heard_screen()` = the ONE decider of the TUI "No Telemetry Heard" words, three
+states incl. CANNOT TELL (subscriber decoded device telemetry from no node). Poller, daemon service,
+TUI auto-start, batch/stats screens, Auto Telemetry toggle REMOVED; `auto_start_telemetry` stays a
+known key (parity file; unknown keys are refused); daemon WARNs + TUI daemon row `[--] RETIRED`.
+**Pre-existing decoder bug fixed on the way (Fable r3 #2):** firmware JSON telemetry is FLAT
+(`MeshPacketSerializer.cpp` v2.7.26, no `device_metrics` key); the decoder read only the nested
+shape, so JSON uplink never filled node battery/voltage/ch-util. Device = presence of
+`channel_utilization`/`air_util_tx` (unconditional on the device variant, never on environment).
+**Queued finding (NOT built):** the same nested-only read drops flat ENVIRONMENT metrics
+(`_mqtt_message_decoder.py` environment branch) — temperature/humidity from JSON uplink never land.
+**Review:** code-review r1 + Fable r2/r3 NOT CLEAN, folded (r2: NO_RESPONSE two-line shape, untested
+consumers, deaf-subscriber listing → screen seam; r3: CLI wait 300 not 20, flat firmware shape).
+**Residual (named):** an out-of-process client between its connections when we read (reconnecting
+gateway, the map's TCP fallback) that connects during our ≤75 s run still contends (#17).
+**Not done:** the `/json/nodes` "Strategy 1" probe drop (#76) stays open, separate from H9.

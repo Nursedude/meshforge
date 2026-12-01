@@ -55,6 +55,9 @@ class MQTTNode:
     voltage: Optional[float] = None
     channel_utilization: Optional[float] = None
     air_util_tx: Optional[float] = None
+    # When a device_metrics payload last ARRIVED (any fields) — the measured
+    # "telemetry heard", not inferred from which metric values are set.
+    device_metrics_at: Optional[datetime] = None
     snr: Optional[float] = None
     rssi: Optional[int] = None
     last_seen: datetime = field(default_factory=datetime.now)

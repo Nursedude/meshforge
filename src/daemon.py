@@ -22,7 +22,7 @@ Services managed (each toggleable via daemon.yaml):
     - MQTT subscriber (nodeless monitoring)
     - Config API server (REST on localhost)
     - Map server (coverage HTTP server)
-    - Telemetry poller (silent node detection)
+    (The telemetry poller was retired 2026-12-01 — see warn_retired_settings.)
     - Node tracker (discovery and monitoring)
 """
 
@@ -432,42 +432,18 @@ class MapServerService(DaemonService):
         }
 
 
-class TelemetryPollerService(DaemonService):
-    """Wraps TelemetryPoller for silent node polling."""
+def warn_retired_settings(cfg) -> None:
+    """Say, at startup, which saved settings no longer do anything.
 
-    name = "telemetry_poller"
-
-    def __init__(self, poll_interval_minutes: int = 30):
-        self._interval = poll_interval_minutes
-        self._poller = None
-
-    def start(self) -> bool:
-        try:
-            from utils.telemetry_poller import TelemetryPoller
-            self._poller = TelemetryPoller(
-                poll_interval_minutes=self._interval
-            )
-            self._poller.start()
-            return True
-        except Exception as e:
-            logger.error(f"Telemetry poller start failed: {e}")
-            return False
-
-    def stop(self, timeout: float = 5.0) -> None:
-        if self._poller:
-            try:
-                self._poller.stop()
-            except Exception as e:
-                logger.error(f"Telemetry poller stop error: {e}")
-
-    def is_alive(self) -> bool:
-        if not self._poller:
-            return False
-        thread = getattr(self._poller, '_thread', None)
-        return thread is not None and thread.is_alive()
-
-    def get_status(self) -> dict:
-        return {"name": self.name, "alive": self.is_alive()}
+    The background telemetry poller was retired 2026-12-01 (MAP-H H9): it ran
+    a second meshtasticd PhoneAPI client (#17) on a timer. A ``telemetry:
+    true`` left in daemon.yaml must not fall silent — it is named here."""
+    if getattr(cfg, "telemetry_enabled", False):
+        logger.warning(
+            "daemon.yaml 'telemetry' is set but the background telemetry "
+            "poller was retired 2026-12-01 (it opened a second client on "
+            "meshtasticd :4403) — the setting is ignored. Request telemetry "
+            "from one node in the TUI: MQTT > Request Telemetry.")
 
 
 class NodeTrackerService(DaemonService):
@@ -997,12 +973,7 @@ class DaemonController:
                 MapServerService(port=cfg.map_server_port)
             )
 
-        if cfg.telemetry_enabled:
-            self._registry.register(
-                TelemetryPollerService(
-                    poll_interval_minutes=cfg.telemetry_poll_interval_minutes
-                )
-            )
+        warn_retired_settings(cfg)
 
     def _setup_logging(self) -> None:
         """Configure logging for daemon mode."""

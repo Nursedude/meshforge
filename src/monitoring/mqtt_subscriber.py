@@ -159,6 +159,8 @@ class MQTTNodelessSubscriber(MQTTMessageDecoderMixin):
             "messages_rejected": 0,
             "processing_errors": 0,   # witnessed _on_message swallows
             "nodes_rejected": 0,      # implausible node keys refused
+            "telemetry_not_reports": 0,  # device-telemetry REQUESTS (no values) not stored
+            "telemetry_malformed": 0,    # telemetry with a non-dict payload, dropped
             "nodes_discovered": 0,
             "nodes_discovered_via_relay": 0,  # Nodes found through relay_node field
             "relay_nodes_merged": 0,  # Partial relay nodes matched to full IDs

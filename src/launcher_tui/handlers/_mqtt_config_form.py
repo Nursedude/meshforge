@@ -179,8 +179,7 @@ def save_with_prompts(ctx, lease, intent: Dict[str, Any], title: str, body: str,
                     f"  Account: {_who(shown)}\n"
                     f"  Password: {_password_state(lease, intent)}\n"
                     f"  Channel key: {_key_kind(lease, shown)}\n"
-                    f"  Auto-start: MQTT {'on' if intent.get('auto_start') else 'off'}"
-                    f", telemetry {'on' if intent.get('auto_start_telemetry') else 'off'}\n"
+                    f"  Auto-start: MQTT {'on' if intent.get('auto_start') else 'off'}\n"
                     "  Will subscribe:\n"
                     + "\n".join(f"    {t}" for t in mqtt_settings.subscriptions(cfg)))
             return SAVED
@@ -299,7 +298,6 @@ class MQTTConfigFormMixin:
             tls_txt = {True: "on", False: "off"}.get(tls) or (
                 f"auto -> {'on' if mqtt_settings.effective_tls(config) else 'off'}")
             auto_status = "ON" if config['auto_start'] else "OFF"
-            telem_status = "ON" if config['auto_start_telemetry'] else "OFF"
             user = config['username'] or "(anonymous)"
 
             choices = [
@@ -314,7 +312,6 @@ class MQTTConfigFormMixin:
                 ("auth", f"Authentication      {user} / "
                  f"{self._password_label(lease, config['password'])}"),
                 ("autostart", f"Auto-Start          [{auto_status}] Start on TUI launch"),
-                ("autotelem", f"Auto Telemetry      [{telem_status}] Poll silent nodes"),
                 ("save", "Save & Exit"),
                 ("cancel", "Cancel              (discard unsaved changes)"
                  if dirty else "Cancel"),
@@ -333,7 +330,8 @@ class MQTTConfigFormMixin:
                 break
 
             # V15 (r3 #1): a preset keeps the channel key — no row shows it,
-            # so replacing it would be a write nobody was shown
+            # so replacing it would be a write nobody was shown (the retired
+            # auto_start_telemetry likewise: no row, so the file's value stays)
             keep = {k: config[k] for k in ("auto_start", "auto_start_telemetry",
                                            "key")}
             if choice in ("local", "public"):
@@ -406,19 +404,6 @@ class MQTTConfigFormMixin:
                     "('Save & Exit', or a Local/Public preset).\n\n"
                     "When enabled, MQTT subscriber will start\n"
                     "automatically when the TUI launches.\n\n"
-                    "Nothing is written yet — 'Cancel' discards this change."
-                )
-
-            elif choice == "autotelem":
-                config['auto_start_telemetry'] = not config['auto_start_telemetry']
-                new_state = "ENABLED" if config['auto_start_telemetry'] else "DISABLED"
-                self.ctx.dialog.msgbox(
-                    "Auto Telemetry",
-                    f"TelemetryPoller auto-start will be {new_state} on the next save\n"
-                    "('Save & Exit', or a Local/Public preset).\n\n"
-                    "When enabled (and MQTT auto-start is on),\n"
-                    "the TelemetryPoller will poll silent 2.7+\n"
-                    "nodes in the background.\n\n"
                     "Nothing is written yet — 'Cancel' discards this change."
                 )
 

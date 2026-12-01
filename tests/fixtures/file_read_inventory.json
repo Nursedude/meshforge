@@ -2144,6 +2144,11 @@
   "class": "other",
   "count": 2
  },
+ "src/utils/telemetry_request.py::phoneapi_slot::open": {
+  "audited": "2026-12-01 line-audited: /proc/net/tcp{,6} kernel socket table, not the RNS config",
+  "class": "other",
+  "count": 1
+ },
  "src/utils/terrain.py::SRTMProvider._atomic_write::open": {
   "audited": "r12 2026-11-22 module never names the RNS config (marker scan) \u2014 not line-audited",
   "class": "other",

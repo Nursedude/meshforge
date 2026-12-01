@@ -128,7 +128,7 @@ Full codebase audit (285 Python files) using automated linter (`scripts/lint.py 
 - `src/launcher_tui/handlers/rns_diagnostics.py` (4 instances)
 - `src/launcher_tui/handlers/rns_monitor.py` (1 instance)
 - `src/utils/message_listener.py` (1 instance)
-- `src/utils/telemetry_poller.py` (1 instance)
+- `src/utils/telemetry_poller.py` (1 instance; module retired 2026-12-01)
 
 ### v0.5.4-beta (2026-02-21) - Comprehensive Security Review
 

@@ -531,13 +531,6 @@ class TestServiceWrappers:
         assert hasattr(svc, 'start')
         assert not svc.is_alive()
 
-    def test_telemetry_service_interface(self):
-        """TelemetryPollerService has required methods."""
-        from daemon import TelemetryPollerService
-        svc = TelemetryPollerService(poll_interval_minutes=30)
-        assert svc.name == "telemetry_poller"
-        assert not svc.is_alive()
-
     def test_node_tracker_service_interface(self):
         """NodeTrackerService has required methods."""
         from daemon import NodeTrackerService

@@ -137,7 +137,7 @@ def test_private_broker_write_success_shows_configured():
 
 
 # ---------------------------------------------------------------------------
-# Site: the toggles (autostart / autotelem) and the Cancel row.
+# Site: the autostart toggle and the Cancel row (autotelem retired 2026-12-01).
 # Edits live in memory until "Save & Exit"; the form must SAY so at the
 # moment it matters — on the popup (pending tense) and on the menu the
 # user is about to Cancel out of (2026-09-18, cancel-label review F1 follow-up).
@@ -187,9 +187,9 @@ def test_toggle_twice_is_clean_again():
 
     The key must exist on disk for the round trip to be a no-op — a key the
     file never had is a real (if harmless) change, and the form says so."""
-    with real_settings({'broker': 'localhost', 'auto_start_telemetry': True}) as (mock_save, _cfg):
+    with real_settings({'broker': 'localhost', 'auto_start': False}) as (mock_save, _cfg):
         handler, ctx = _make_handler()
-        ctx.dialog._menu_returns = ["autotelem", "autotelem", "cancel"]
+        ctx.dialog._menu_returns = ["autostart", "autostart", "cancel"]
 
         handler._configure_mqtt()
 

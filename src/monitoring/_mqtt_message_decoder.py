@@ -71,6 +71,47 @@ def _clean_label(value: Any, max_len: int) -> Optional[str]:
 #: radio's JSON leg far busier than this on a quiet channel.
 JSON_LEG_LIVE_S = 900
 
+#: Firmware JSON telemetry is FLAT (no ``device_metrics`` key): the device
+#: variant writes these two UNCONDITIONALLY, the environment variant never
+#: does (MeshPacketSerializer.cpp v2.7.26, TELEMETRY_APP case) — so their
+#: presence is the wire fact that a flat payload is device metrics.
+_FLAT_DEVICE_KEYS = ("channel_utilization", "air_util_tx")
+_DEVICE_VALUE_KEYS = ("battery_level", "voltage", "channel_utilization",
+                      "air_util_tx", "uptime_seconds")
+
+
+def device_report(payload) -> Optional[Dict]:
+    """The device-metrics REPORT in a telemetry payload, or None — the ONE
+    place deciding what counts as one (Fable r3 #2 shape, r4 #2 request).
+
+    * shape: nested ``device_metrics: {...}`` or the firmware's FLAT uplink
+      (device variant = ``channel_utilization``/``air_util_tx`` present);
+    * report vs request: the serializer writes voltage/ch-util/air-tx/uptime
+      UNCONDITIONALLY (MeshPacketSerializer.cpp v2.7.26 :69-72), so a
+      telemetry REQUEST (empty metrics) uplinks as zeros. A running node's
+      uptime is never 0, so a REPORT carries at least one non-zero value;
+      all-zero/absent = a request — never stored, never "heard".
+    """
+    if not _is_device_shape(payload):
+        return None
+    device = payload.get("device_metrics")
+    if not isinstance(device, dict):
+        device = payload
+    for k in _DEVICE_VALUE_KEYS:
+        v = device.get(k)
+        if isinstance(v, (int, float)) and not isinstance(v, bool) and v != 0:
+            return device
+    return None
+
+
+def _is_device_shape(payload) -> bool:
+    """Nested ``device_metrics`` dict, or a flat firmware device payload."""
+    if not isinstance(payload, dict):
+        return False
+    if "device_metrics" in payload:
+        return isinstance(payload["device_metrics"], dict)
+    return any(k in payload for k in _FLAT_DEVICE_KEYS)
+
 
 class MQTTMessageDecoderMixin:
     """Mixin providing MQTT message decoding and node update methods."""
@@ -605,14 +646,24 @@ class MQTTMessageDecoderMixin:
         node_id = data.get("from")
         if not node_id:
             return
+        if not isinstance(payload, dict):
+            with self._stats_lock:
+                self._stats["telemetry_malformed"] = \
+                    self._stats.get("telemetry_malformed", 0) + 1
+            return
 
         node = self._ensure_node(node_id)
         if node is None:
             return
 
-        # Device metrics
-        device = payload.get("device_metrics", {})
-        if isinstance(device, dict) and device:
+        # Device metrics — device_report() alone decides what is a report
+        device = device_report(payload)
+        if device is None and _is_device_shape(payload):
+            with self._stats_lock:   # a request (no values): counted, not stored
+                self._stats["telemetry_not_reports"] = \
+                    self._stats.get("telemetry_not_reports", 0) + 1
+        if device is not None:
+            node.device_metrics_at = datetime.now()
             battery = self._safe_int(device.get("battery_level"), 0, 101)
             if battery is not None:
                 node.battery_level = battery

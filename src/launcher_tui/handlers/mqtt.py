@@ -33,21 +33,11 @@ MQTTNodelessSubscriber, _HAS_MQTT = safe_import(
     'monitoring.mqtt_subscriber', 'MQTTNodelessSubscriber'
 )
 
-# Telemetry poller for silent node detection & batch polling
-_get_telemetry_poller, _TelemetryPoller, _HAS_TELEMETRY_POLLER = safe_import(
-    'utils.telemetry_poller', 'get_telemetry_poller', 'TelemetryPoller'
-)
-
 # Try to import the MQTT-WebSocket bridge
 MQTTWebSocketBridge, is_bridge_available, _HAS_WS_BRIDGE_MOD = safe_import(
     'utils.mqtt_websocket_bridge', 'MQTTWebSocketBridge', 'is_bridge_available'
 )
 _HAS_WS_BRIDGE = is_bridge_available() if _HAS_WS_BRIDGE_MOD and is_bridge_available else False
-
-# Try to import TelemetryPoller for auto-start and telemetry requests
-TelemetryPoller, get_telemetry_poller, _HAS_TELEMETRY_POLLER = safe_import(
-    'utils.telemetry_poller', 'TelemetryPoller', 'get_telemetry_poller'
-)
 
 
 # ---------------------------------------------------------------------------
@@ -172,7 +162,7 @@ class MQTTHandler(MQTTConfigFormMixin, BaseHandler):
     # -- Lifecycle hooks (LifecycleHandler protocol) --
 
     def on_startup(self):
-        """Auto-start MQTT subscriber and TelemetryPoller if configured.
+        """Auto-start the MQTT subscriber if configured.
 
         Called at TUI startup via registry.startup_all().
         Silent operation — no dialogs, all errors suppressed.
@@ -214,15 +204,10 @@ class MQTTHandler(MQTTConfigFormMixin, BaseHandler):
             logger.debug("MQTT auto-start failed (non-fatal): %s", e)
             self._mqtt_subscriber = None
 
-        # Auto-start TelemetryPoller if configured
-        try:
-            config = load_mqtt_config()
-            if (config.get('auto_start', False) and
-                    config.get('auto_start_telemetry', True) and
-                    _HAS_TELEMETRY_POLLER and get_telemetry_poller):
-                get_telemetry_poller(auto_start=True)
-        except Exception as e:
-            logger.debug("TelemetryPoller auto-start failed (non-fatal): %s", e)
+        # The background telemetry poller was retired 2026-12-01 (MAP-H H9:
+        # a second meshtasticd PhoneAPI client on a timer, #17). The saved
+        # key stays in the settings schema so existing files load; nothing
+        # here reads it. Telemetry is requested per node from the menu.
 
     def on_shutdown(self):
         """Stop MQTT subscriber and WebSocket bridge on TUI exit."""
@@ -278,7 +263,7 @@ class MQTTHandler(MQTTConfigFormMixin, BaseHandler):
                 ("config", "Configure           Advanced settings"),
                 ("nodes", "View Nodes          Show discovered nodes"),
                 ("stats", "Statistics          Node counts, activity"),
-                ("telemetry", "Request Telemetry   Poll silent 2.7+ nodes"),
+                ("telemetry", "Request Telemetry   Ask one node for its metrics"),
                 ("export", "Export Data         Save nodes to file"),
             ]
 
@@ -905,26 +890,24 @@ class MQTTHandler(MQTTConfigFormMixin, BaseHandler):
                 if loaded.legacy else "Saved settings: ok")
 
     def _request_telemetry_menu(self):
-        """Request telemetry from silent Meshtastic 2.7+ nodes."""
+        """Request telemetry from ONE node, on the operator's word.
+
+        The background poller was retired 2026-12-01 (MAP-H H9): it opened a
+        second meshtasticd PhoneAPI client on a timer (#17). A request here
+        reads the :4403 slot first and refuses while it is held or unknown.
+        """
         choices = [
             ("single", "Request from Node    Enter node ID manually"),
-            ("silent", "Find Silent Nodes    Nodes with stale telemetry"),
-            ("batch", "Poll Silent Nodes    Request from all silent"),
+            ("silent", "No Telemetry Heard   Online nodes, no device metrics"),
+            ("back", "Back"),
         ]
-
-        if _HAS_TELEMETRY_POLLER:
-            poller = get_telemetry_poller()
-            stats = poller.get_stats()
-            choices.append(("stats", f"Poller Statistics    {stats.get('total_requests', 0)} requests"))
-
-        choices.append(("back", "Back"))
 
         while True:
             choice = self.ctx.dialog.menu(
                 "Telemetry Requests",
-                "Request telemetry from silent Meshtastic 2.7+ nodes.\n\n"
-                "These nodes don't broadcast telemetry by default to reduce\n"
-                "mesh congestion. Use this to poll them explicitly.",
+                "Meshtastic 2.7.13+ nodes no longer broadcast telemetry by\n"
+                "default. Ask one node for its device metrics; the answer\n"
+                "comes back here (reply / no reply / refused / error).",
                 choices
             )
 
@@ -933,9 +916,7 @@ class MQTTHandler(MQTTConfigFormMixin, BaseHandler):
 
             dispatch = {
                 "single": ("Request Single Telemetry", self._request_single_telemetry),
-                "silent": ("Show Silent Nodes", self._show_silent_nodes),
-                "batch": ("Batch Telemetry Request", self._batch_telemetry_request),
-                "stats": ("Poller Statistics", self._show_poller_stats),
+                "silent": ("No Telemetry Heard", self._show_silent_nodes),
             }
             entry = dispatch.get(choice)
             if entry:
@@ -944,87 +925,35 @@ class MQTTHandler(MQTTConfigFormMixin, BaseHandler):
                 self.ctx.notify_unwired(choice, "MQTTHandler._request_telemetry_menu")
 
     def _request_single_telemetry(self):
-        """Request telemetry from a single node by ID."""
+        """Request telemetry from a single node by ID and show the outcome."""
+        from utils.telemetry_request import request_telemetry, CLI_DEADLINE_S
+
         node_id = self.ctx.dialog.inputbox(
             "Request Telemetry",
             "Enter the Meshtastic node ID (e.g., !ba4bf9d0):",
             init="!"
         )
-
         if not node_id or node_id == "!":
             return
 
-        if not node_id.startswith('!'):
-            node_id = f"!{node_id}"
+        self.ctx.dialog.infobox(
+            "Requesting",
+            f"Asking {node_id} for telemetry (up to {CLI_DEADLINE_S} s)...")
+        result = request_telemetry(node_id)
 
-        self.ctx.dialog.infobox("Requesting", f"Sending telemetry request to {node_id}...")
-
-        if _HAS_TELEMETRY_POLLER:
-            poller = _get_telemetry_poller()
-            success = poller.poll_node_now(node_id)
-
-            if success:
-                self.ctx.dialog.msgbox(
-                    "Request Sent",
-                    f"Telemetry request sent to {node_id}.\n\n"
-                    "The node should respond within a few seconds.\n"
-                    "Check MQTT Nodes view for updated data."
-                )
-            else:
-                self.ctx.dialog.msgbox(
-                    "Request Failed",
-                    f"Failed to send telemetry request to {node_id}.\n\n"
-                    "Possible reasons:\n"
-                    "- meshtastic CLI not found\n"
-                    "- Rate limited (max 4 requests/minute)\n"
-                    "- meshtasticd not running"
-                )
-        else:
-            self._fallback_telemetry_request(node_id)
-
-    def _fallback_telemetry_request(self, node_id: str):
-        """Fallback telemetry request using direct CLI call."""
-        cli = shutil.which('meshtastic')
-        if not cli:
-            self.ctx.dialog.msgbox(
-                "CLI Not Found",
-                "meshtastic CLI not found.\n\n"
-                "Install it in-app from Radio > Install/Reinstall CLI."
-            )
-            return
-
-        # RF egress chokepoint — a telemetry request is an on-air packet.
-        # OUTSIDE the try, so the refusal cannot be absorbed below.
-        from utils.tx_guard import assert_cli_args_allowed
-        assert_cli_args_allowed(
-            ["--request-telemetry"], "localhost",
-            detail=f"handlers.mqtt fallback telemetry dest={node_id}",
-        )
-
-        try:
-            result = subprocess.run(
-                [cli, '--host', 'localhost', '--request-telemetry', '--dest', node_id],
-                capture_output=True, text=True, timeout=30
-            )
-
-            if result.returncode == 0:
-                self.ctx.dialog.msgbox(
-                    "Request Sent",
-                    f"Telemetry request sent to {node_id}.\n\n"
-                    f"Output:\n{result.stdout[:500] if result.stdout else 'No output'}"
-                )
-            else:
-                self.ctx.dialog.msgbox(
-                    "Request Failed",
-                    f"Failed to request telemetry:\n{result.stderr[:500] if result.stderr else 'Unknown error'}"
-                )
-        except subprocess.TimeoutExpired:
-            self.ctx.dialog.msgbox("Timeout", "Telemetry request timed out after 30 seconds.")
-        except Exception as e:
-            self.ctx.dialog.msgbox("Error", f"Failed to request telemetry:\n{e}")
+        title = {"reply": "Telemetry Received", "no_reply": "No Reply",
+                 "unconfirmed": "Reply Not Confirmed", "refused": "Not Sent",
+                 "error": "Request Failed"}[result.outcome]
+        body = result.line()
+        if result.reply_lines:
+            body += "\n\n" + "\n".join(f"  {l}" for l in result.reply_lines)
+        self.ctx.dialog.msgbox(title, body)
 
     def _show_silent_nodes(self):
-        """Show nodes with stale or missing telemetry."""
+        """Online nodes with no device telemetry heard — the words come from
+        utils.telemetry_request.telemetry_heard_screen (one place decides)."""
+        from utils.telemetry_request import telemetry_heard_screen
+
         if not self._mqtt_subscriber:
             self.ctx.dialog.msgbox(
                 "MQTT Not Running",
@@ -1037,129 +966,4 @@ class MQTTHandler(MQTTConfigFormMixin, BaseHandler):
             self.ctx.dialog.msgbox("No Nodes", "No nodes discovered yet.")
             return
 
-        if not _HAS_TELEMETRY_POLLER:
-            self.ctx.dialog.msgbox("Module Not Found", "TelemetryPoller module not available.")
-            return
-
-        poller = _TelemetryPoller()
-
-        node_list = []
-        for node in nodes:
-            node_list.append({
-                'id': node.node_id,
-                'is_online': node.is_online(),
-                'telemetry_timestamp': node.last_seen
-            })
-
-        silent = poller.identify_silent_nodes(node_list, telemetry_age_threshold=1800)
-
-        if not silent:
-            self.ctx.dialog.msgbox(
-                "No Silent Nodes",
-                "All online nodes have recent telemetry.\n\nThreshold: 30 minutes"
-            )
-            return
-
-        lines = ["SILENT NODES (>30 min without telemetry)", "=" * 50, ""]
-
-        for node_id in silent[:20]:
-            for node in nodes:
-                if node.node_id == node_id:
-                    name = node.long_name or node.short_name or node_id
-                    age = node.get_age_string()
-                    lines.append(f"  {node_id}  {name[:15]:<15} ({age})")
-                    break
-            else:
-                lines.append(f"  {node_id}")
-
-        if len(silent) > 20:
-            lines.append(f"\n  ... and {len(silent) - 20} more")
-
-        lines.append("")
-        lines.append("Use 'Poll Silent Nodes' to request telemetry from all.")
-
-        self.ctx.dialog.msgbox("Silent Nodes", "\n".join(lines))
-
-    def _batch_telemetry_request(self):
-        """Request telemetry from all silent nodes."""
-        if not self._mqtt_subscriber:
-            self.ctx.dialog.msgbox(
-                "MQTT Not Running",
-                "Start the MQTT subscriber first to discover nodes."
-            )
-            return
-
-        if not self.ctx.dialog.yesno(
-            "Confirm Batch Request",
-            "This will send telemetry requests to all silent nodes.\n\n"
-            "Requests are rate-limited to 4/minute to avoid\n"
-            "congesting the mesh.\n\nContinue?"
-        ):
-            return
-
-        nodes = self._mqtt_subscriber.get_nodes()
-        if not nodes:
-            self.ctx.dialog.msgbox("No Nodes", "No nodes discovered yet.")
-            return
-
-        if not _HAS_TELEMETRY_POLLER:
-            self.ctx.dialog.msgbox("Module Not Found", "TelemetryPoller module not available.")
-            return
-
-        poller = _get_telemetry_poller()
-
-        node_list = []
-        for node in nodes:
-            node_list.append({
-                'id': node.node_id,
-                'is_online': node.is_online(),
-                'telemetry_timestamp': node.last_seen
-            })
-
-        silent = poller.identify_silent_nodes(node_list, telemetry_age_threshold=1800)
-
-        if not silent:
-            self.ctx.dialog.msgbox("No Silent Nodes", "No silent nodes to poll.")
-            return
-
-        self.ctx.dialog.infobox("Polling", f"Sending requests to {min(5, len(silent))} nodes...")
-
-        success_count = 0
-        for node_id in silent[:5]:
-            if poller.poll_node_now(node_id):
-                success_count += 1
-            time.sleep(0.5)
-
-        self.ctx.dialog.msgbox(
-            "Batch Complete",
-            f"Telemetry requests sent: {success_count}/{min(5, len(silent))}\n\n"
-            f"Total silent nodes: {len(silent)}\n"
-            f"Rate limit: 4 requests/minute\n\n"
-            "Run again to poll more nodes."
-        )
-
-    def _show_poller_stats(self):
-        """Show telemetry poller statistics."""
-        if not _HAS_TELEMETRY_POLLER:
-            self.ctx.dialog.msgbox("Module Not Found", "TelemetryPoller module not available.")
-            return
-
-        poller = _get_telemetry_poller()
-        stats = poller.get_stats()
-
-        lines = [
-            "TELEMETRY POLLER STATISTICS",
-            "=" * 40,
-            "",
-            f"Total requests:      {stats.get('total_requests', 0)}",
-            f"Successful:          {stats.get('successful_requests', 0)}",
-            f"Failed:              {stats.get('failed_requests', 0)}",
-            f"Rate limited:        {stats.get('rate_limited', 0)}",
-            "",
-            f"Nodes polled:        {stats.get('nodes_polled', 0)}",
-        ]
-
-        if stats.get('last_poll_cycle'):
-            lines.append(f"Last poll cycle:     {stats['last_poll_cycle']}")
-
-        self.ctx.dialog.msgbox("Poller Statistics", "\n".join(lines))
+        self.ctx.dialog.msgbox(*telemetry_heard_screen(nodes))
