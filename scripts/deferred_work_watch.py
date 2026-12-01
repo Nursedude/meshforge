@@ -44,6 +44,7 @@ of sending.
 import os
 import sys
 import json
+import signal
 import subprocess
 from datetime import date, datetime
 
@@ -57,6 +58,11 @@ LOG = os.path.join(HOME, "deferred_work_watch.log")
 # silently killed 68 pages (2026-06-14..29) is structurally impossible here.
 # Resolve the SSOT relative to __file__ so cron's absolute invocation finds it.
 FLEET_NTFY_PUSH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fleet_ntfy_push.sh")
+# Must cover the SSOT's own worst case: curl --max-time 12 + flock -w 5 + ONE
+# python record step. 20 s killed a slow-but-healthy page on 2026-11-29 ->
+# FAIL(2) + a re-page. Pinned against the script's literals by
+# tests/test_ntfy_push_caller_budget.py (honest_failure_modes #5).
+NTFY_PUSH_TIMEOUT_S = 30
 # Only a TERMINAL status leaves the watch; every other value — blocked, ready,
 # open, pending, deferred, a typo — is watched. Until 2026-09-30 only "blocked"
 # was, and seven ready/open/pending/deferred tasks sat overdue up to 98 days
@@ -109,9 +115,23 @@ def ntfy(title, body, priority="default", tags="alarm_clock"):
         log("ntfy: no topic configured (set MESHFORGE_NTFY_TOPIC or ~/.config/fleet_push_topic)")
         return False
     try:
-        # argv list, no shell (MF002); bounded (MF004). title/priority/tags/message.
-        subprocess.run([FLEET_NTFY_PUSH, title, priority, tags, body],
-                       timeout=20, capture_output=True, text=True, check=False)
+        # argv list, no shell (MF002); bounded by communicate(timeout=) (MF004).
+        # Own process GROUP: on timeout the whole group dies, curl included —
+        # run() killed only bash, so an orphaned curl could still deliver a
+        # page this function reported as failed (-> a duplicate next run) and
+        # the SSOT's send record was never written. title/priority/tags/message.
+        proc = subprocess.Popen([FLEET_NTFY_PUSH, title, priority, tags, body],
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                start_new_session=True)
+        try:
+            proc.communicate(timeout=NTFY_PUSH_TIMEOUT_S)
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except OSError:
+                pass  # group already gone
+            proc.wait()
+            raise
         return True
     except (subprocess.TimeoutExpired, OSError) as e:
         # could not even DISPATCH (SSOT missing / hung) — witness it, do not mark
