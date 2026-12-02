@@ -163,6 +163,10 @@ Not in scope: changing what the background refresher collects. Review: contextle
 
 **Tier:** novel cross-twin export field + new map layer = frontier-class design (model_advisor upshift). Next: frontier session + operator grilling on P1's source; then red-first slices P1 → P2 → page.
 
+**Re-read 2026-12-02 03:08 HST (`date`) — STATIC, BELIEVED; the live geojson read was classifier-denied, so nothing below was observed live.** BIC-2 slice 2 (11-27/28) changed both prerequisites:
+- **P1 now has a measured SOURCE, still no fleet EXPORT.** `utils/own_radio.resolve_own()` = each box's own radio id from its map process's existing connection (`num` only from a connection read; config alone never rules). Each box's `/api/inbox` already publishes it as `dm_witness.own_id` (`inbox_api.py:782`, + `own_id_source`/`own_id_note`). The truth spool still carries no own-id field (`box_truth*.py`, `fleet_truth*.py`: no match). So the open question for the grilling has narrowed: let `fleet_truth_collector` read each peer's `/api/inbox` `own_id`, or add one spool field written from `resolve_own` (one writer, MF/MA twin). It is no longer "where does the id come from".
+- **P2 = the radio's own POSITION, not its id.** The collector tags `is_self` on this radio's nodedb row (`_map_collector_meshtastic.py:298-348`) for BOTH positioned features and position-less entries, but only a positioned one becomes a geojson feature. On 11-24 VolcanoAI's geojson had no `is_self` feature. The likely reason is that its radio reports no position (BELIEVED; a PHYSICAL/radio-config fact, so ask the operator). If so, the fan's origin needs either a fixed position set on the sending radio or the box's declared location, and the latter would be ASSERTED, so it must be labelled as such. Check (the operator's screen, or a read the classifier allows): does the center map show a self marker?
+
 ## H4a — this radio's GPS-less records lost to federation (2026-11-20, MEASURED; design REVERSED after r3)
 
 MEASURED 15:28 HST on the lab map (read-only): radio `num_online_nodes=37`, `num_total_nodes=400`;
