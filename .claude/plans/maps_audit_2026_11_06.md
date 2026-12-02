@@ -362,4 +362,12 @@ shape, so JSON uplink never filled node battery/voltage/ch-util. Device = presen
 consumers, deaf-subscriber listing → screen seam; r3: CLI wait 300 not 20, flat firmware shape).
 **Residual (named):** an out-of-process client between its connections when we read (reconnecting
 gateway, the map's TCP fallback) that connects during our ≤75 s run still contends (#17).
-**Not done:** the `/json/nodes` "Strategy 1" probe drop (#76) stays open, separate from H9.
+**#76 "drop the Strategy 1 probe" — RE-SCOPED, NOT dropped (2026-12-01):** the #76 fix (06-07) already
+made the leg honest (404 → sticky `json_api_absent`, `is_available=False`, hourly recheck;
+`TestJsonApiAbsentIssue76` 8 pass) and it is the ONLY path for an ESP32-over-WiFi host, so dropping it
+would break that host. MEASURED on the lab manager 12-01: `/json/nodes` + `/json/report` 404; live
+/api/status meshtasticd `notes: via tcp` (226/226); map collects ~every 4.5–5 min, meshtasticd leg
+~0.36 s. The real residue was PROSE: the collector said HTTP was "preferred — doesn't conflict with
+gateway bridge", which misled me into understating H9's residual ("the map's TCP fallback, only when
+HTTP fails" — it is the normal path). Both texts corrected with the measured size. MAP-H MF scope:
+H3/H4/H5/H9 + #76 closed.

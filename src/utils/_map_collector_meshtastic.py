@@ -40,8 +40,15 @@ class MeshtasticDataCollectorMixin:
     """Mixin providing meshtasticd / direct-radio collection methods.
 
     Strategy ordering for `_collect_meshtasticd`:
-      1. HTTP API (preferred — no TCP lock, doesn't conflict with gateway bridge)
-      2. TCP interface via connection manager — needs exclusive lock
+      1. HTTP ``/json/nodes`` — served ONLY by ESP32 firmware over WiFi
+         (#76). meshtasticd never serves it (404 → the client sticks at
+         ``json_api_absent``, rechecked hourly), so on a Pi this leg yields
+         nothing and is kept only for an ESP32 host.
+      2. TCP interface via connection manager — needs exclusive lock. On a
+         meshtasticd box this is the NORMAL path (MEASURED 2026-12-01 on
+         the lab manager: ``/json/nodes`` 404, /api/status meshtasticd notes "via
+         tcp", ~0.36 s per collect every ~4.5-5 min), except where
+         meshforge-gateway owns :4403 (deferred, nodes via MQTT).
       3. CLI parsing — fallback when Python module unavailable
     """
 
@@ -101,7 +108,8 @@ class MeshtasticDataCollectorMixin:
         """
         host = self.get_meshtasticd_host()
 
-        # Strategy 1: HTTP API (preferred — doesn't conflict with gateway bridge)
+        # Strategy 1: HTTP /json/nodes — ESP32-over-WiFi hosts only (#76);
+        # meshtasticd 404s it, so on a Pi the TCP leg below is the real path.
         features = self._collect_via_http(host)
         if features:
             self._record_diagnostic(
@@ -171,11 +179,11 @@ class MeshtasticDataCollectorMixin:
         return features
 
     def _collect_via_http(self, host: str) -> List[Dict]:
-        """Collect nodes via meshtasticd's HTTP JSON API.
+        """Collect nodes via the firmware's HTTP JSON API (``/json/nodes``).
 
-        Uses GET /json/nodes which returns all known mesh nodes without
-        needing the TCP connection lock. Preferred — doesn't conflict
-        with the gateway bridge.
+        Served only by ESP32 firmware over WiFi (#76) — meshtasticd never
+        serves it, and the client reports ``is_available=False`` after the
+        first 404 (rechecked hourly). Where it IS served it needs no TCP lock.
         """
         try:
             client = get_http_client(host=host)

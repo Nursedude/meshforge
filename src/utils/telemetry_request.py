@@ -24,9 +24,12 @@ either unreadable = unknown; both refuse. For the whole CLI run this process
 also holds ``MESHTASTIC_CONNECTION_LOCK`` (busy = refused), so no in-process
 MeshForge client can connect alongside it. Residual (named, not closed): an
 OUT-of-process client between its connections when we read — a reconnecting
-gateway (systemd unit or the daemon's gateway service), the map's TCP fallback
-(only when meshtasticd's HTTP API fails) — that connects during our run
-session still contends with us (#17 force-close, read as error / no reply).
+gateway (systemd unit or the daemon's gateway service), or the MAP's own
+:4403 collect — its NORMAL path on a meshtasticd box (meshtasticd never
+serves /json/nodes, #76) — that connects during our run still contends with
+us (#17 force-close, read as error / no reply). Size, MEASURED 2026-12-01 on
+the lab manager: the map connects ~0.36 s every ~4.5-5 min, so the overlap chance
+is ~1 % for a reply in ~2 s and up to ~25 % for a full no-reply run.
 Run length is bounded by ``CLI_DEADLINE_S`` (75 s).
 """
 
