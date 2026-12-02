@@ -1,5 +1,10 @@
 # MeshForge Release Management
 
+> **Superseded (2026-12-01).** The alpha/beta/main channels below are gone
+> (trunk only; alpha = tag `alpha-archived`). How a release is cut today —
+> a soaked commit tagged as it ran, plus a known-issues list, no
+> cherry-picks — is in [`docs/compatibility.md`](docs/compatibility.md).
+
 ## Release Channels
 
 MeshForge uses a three-channel release system to ensure stability:

@@ -13,9 +13,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## No release — 2026-11
 
-There is no November release. A release tags code that ran on the fleet for
-a week with nothing in it needing a fix (`docs/compatibility.md`). In
-November, every commit old enough to tag had a fix for a defect it already
+There is no November release. The rule then (changed 2026-12-01, see
+`docs/compatibility.md`) was that a release tags code that ran on the fleet
+for a week with nothing in it needing a fix. In November, every commit old enough to tag had a fix for a defect it already
 carried land inside its week:
 
 - 11-25: a fresh install left `~/.config` owned by root, so the new user got

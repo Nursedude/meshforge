@@ -19,19 +19,28 @@ ancestor*:
 1. **Pick X** on `main`, at least 7 days old, with CI green for that exact SHA.
 2. **Soak:** for the 7 days after X reached the fleet, every deploy carried X
    (X or later commits), and `scripts/honest_status.sh` exited 0 on them.
-3. **Carry the fixes (operator 2026-11-28):** list every `fix:` commit in
-   those 7 days that repairs a defect already present in X — call them F.
-   X still qualifies if **each fix in F has itself run 7 days on the fleet**
-   with `scripts/honest_status.sh` exit 0 on every deploy since it landed.
-   A fix in F that has not had its own 7 days → wait, or pick a later X.
-   A fix in F that does not apply cleanly on X (it needs other later
-   commits) → pick a later X; never hand-edit a fix to make it fit.
-4. **Build the release commit:** X, then each fix in F cherry-picked in
-   order (`git cherry-pick -x`, so each names its source on `main`), then
-   one commit that changes only `src/__version__.py` and the changelog.
-   The changelog lists F by name. CI must be green for that exact SHA.
-   This combination never ran on the fleet as such (the fleet ran X, F and
-   everything else together); CI plus step 5 are what check it.
+3. **List the known issues (operator 2026-12-01):** every `fix:` or
+   `security:` commit on `main` after X, up to the day the release is cut,
+   that rewrites shipped lines X already had (`git blame` on the fix's
+   parent) — call them K. Shipped means everything except tests, harness
+   config and prose Markdown (`ships()` in the script is the rule). K is NOT
+   cherry-picked: X ships as it ran. Each entry names the `main` commit
+   that fixes it and **how many of that fix's own lines are still on
+   `main`** ("k of N of its lines remain") — the measurement only, never
+   the word "fixed". Half or fewer → "check"; none → "STILL OPEN?"
+   (reverted or rewritten since). "Remain" measures the fix's text, not
+   that it still guards the same code: a block moved within its file can
+   still read as remaining.
+   `scripts/release_known_issues.py <X>` prints the list; a human reads it,
+   settles every "check", and may drop an entry only with a written reason
+   (e.g. the old line was moved, not wrong). Fixes that only insert lines
+   (a missing guard), and reverts, have nothing to blame; the script lists
+   them under "judge by hand", and a human decides whether X carried that
+   defect.
+4. **Build the release commit:** X, then one commit that changes only
+   `src/__version__.py` and the changelog. The changelog's **"Known issues
+   in this release"** section lists K. CI must be green for that exact SHA.
+   Apart from the version string, this is the code the fleet ran.
 5. **Stranger drill:** the virtual install drill (1.0 gate 5) passes on the
    release commit. The drill installs the commit it is dispatched on, and the
    release commit is on no branch, so push a candidate tag first and run
@@ -43,9 +52,17 @@ ancestor*:
 7. **Nothing qualifies → no release that month**, and the changelog says so.
    A skipped month is an honest result; a forced tag is not.
 
-A release says "this code ran for a week on real radios, and every defect
-found in that week is fixed by a change that has also run for a week" — not
-"bug-free". 1.0 has no date; its gates are separate.
+A release says "this exact code ran for a week on real radios, and here is
+every later fix on `main` that touched its shipped code, and whether that
+fix is still in place" — not "bug-free", and not every defect: one fixed
+under another commit type, or not fixed yet, is not on the list. If a known issue matters to you, run `main` or wait for the next
+release. 1.0 has no date; its gates are separate.
+
+*Why not cherry-pick the fixes onto X (the 2026-11-28 rule)?* Measured
+2026-12-01: for X on 11-14 and 11-17, 9 and 20 of the shipped fixes to X's
+own code conflicted in code when cherry-picked, because each sat on later
+feature commits. At 10–19 fixes a day no X could qualify, and the cherry-picked
+combination would never have run anywhere. November shipped nothing under it.
 
 | Repo | Tag | Commit | Date |
 |---|---|---|---|

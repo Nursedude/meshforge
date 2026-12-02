@@ -103,8 +103,8 @@ by its check. This table is the record. Status is measured, never carried: re-ru
 the check before changing a cell.
 
 **Release cadence (operator 2026-10-29):** monthly, tag X once the fleet
-ran X + later commits 7 days green; X's fixes ride once run 7
-days (11-28) — never HEAD; none → no release. Steps: `docs/compatibility.md`.
+ran X + later commits 7 days green; X ships as it ran + a "known
+issues" list (12-01; 11-28 cherry-picks measured infeasible) — never HEAD; none → no release. Steps: `docs/compatibility.md`.
 
 | # | Gate | Passes when | Check | Status (re-checked 11-14: 0 of 10) |
 |---|---|---|---|---|
@@ -167,9 +167,8 @@ product, `--days 7` logged in each handoff (a measure, not a gate; operator 11-1
   public: For every message, MeshForge will say which network legs it crossed and whether each one delivered, failed, or cannot be seen.
   status: planned
 - **REL-1** [MF] S — a release every month: tag + a changelog a ham can read; each runs the gate-5 virtual drill (brief 42fbS7, 10-27)
-  v0.8.0-beta = first GitHub Release (rule 3). 11-28: NO Nov release, CHANGELOG says so (`86c7f05d` 11-25 + `ba6caed2` 11-28 fix every X ≤11-21). Gate-5 drill to END (README only, a message crosses mesh↔RNS).
+  v0.8.0-beta = first GitHub Release (rule 3). 12-01: known-issues release, no cherry-picks (`compatibility.md`); next = gate-5 drill END leg (a message crosses MQTT↔RNS in the container), then X + soak evidence.
 - **MAP-H** [MF] S+F — map never draws healthy when blind; H16+H12 11-20; H4a 11-21 (`e8c82d8d`); H4 measured 11-27; H5, H9-retired 12-01; next CoreScope. `plans/maps_audit_2026_11_06.md`
-  After H12 (red-first) → NEXT with H4 first (operator 11-14).
 - **EVAL-PF** [MF][MA] F — planted-fault benchmark per model, END-graded: the evidence for the harness's second purpose (README "How it's built")
   Grilled 11-13 (30 Q): `plans/eval_pf_grilling_2026_11_13.md`; cases + keys OFF-repo. Grades a fresh session, harness ON vs OFF; +1/0/−1. ACCEPT slice 1: one model, both arms, n=3, case 1 + null = 12 scored rows; every plant pre-checked + restore verified; wrapper log only allowlisted; refusal test in CI; a hand-fed wrong answer scores −1. Order Q29; Fable review by running before the first score. ⚠️ RNS AI-dataset clause.
   CAPPED at slice 1 (operator 11-14): leaves NOW once scored + Fable-reviewed; slice 2 needs operator words.
