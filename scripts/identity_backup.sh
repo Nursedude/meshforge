@@ -1,0 +1,93 @@
+#!/bin/bash
+# Encrypt the fleet's RNS/LXMF identity PRIVATE KEYS (+ a small allowlist of
+# operator-sensitive EnvironmentFile env config) into the memory backup so a box
+# rebuild keeps its destination hashes — no fleet-wide path/fan-out churn.
+#
+# These are SECRETS. They ride the two memory tiers (GitHub private repo + moc1
+# rsync) ONLY as gpg-AES256 ciphertext. The passphrase lives in a chmod-600
+# on-box file (for this script) AND the operator's password manager (for restore
+# after SD death) — it is NEVER in $MEM, never in any backup, never echoed.
+#
+# Hash-gated: re-encrypts only when an identity actually changes, so gpg's
+# non-deterministic output doesn't churn git/rsync on every 6h run.
+# Auto-discovers identities (RNS identity = a 64-byte file named *identity*) under
+# the known roots, so a newly-added identity can't be silently missed.
+# Restore: gpg -d identities.tar.gz.gpg | sudo tar xz -C /   (paths preserved)
+#
+# In the repo since 2026-12-02 (was ~/identity_backup.sh, a backup writer no test
+# or deploy could see). utils.state_inventory parses ROOTS and EXTRA_FILES to
+# check every spec that claims layer `identity_backup`: keep both one-per-line.
+# Scope (operator 2026-12-02): DOMAIN keys only (RNS/LXMF identities, PKI, RNode
+# signing keys). Personal credentials (SSH, passkeys, app passwords) NEVER go here.
+set -u
+MEM="$HOME/.claude/projects/-opt-meshforge/memory"
+OUT="$MEM/identity_backup"
+PASS_FILE="$HOME/.config/meshforge/.rns_backup_passphrase"   # NO 'identity' in the name → never self-captured by the find below
+# 2026-12-02 restore drill: MeshChatX identities (its LXMF address + its isolated rnsd's
+# transport identity) were in NO backup layer — added.
+ROOTS=(
+  "$HOME/.config/meshforge"
+  "$HOME/.config/meshanchor"
+  "$HOME/.reticulum"
+  "/etc/reticulum"
+  "$HOME/.nomadnetwork"
+  "$HOME/.local/share/meshchatx"
+  "$HOME/.local/share/meshchatx-rns"
+)
+umask 077
+
+[ -r "$PASS_FILE" ] || { echo "identity_backup: no passphrase file ($PASS_FILE) — skipping" >&2; exit 3; }
+mkdir -p "$OUT" || exit 1
+
+# Discover identity private keys (raw RNS identity is exactly 64 bytes).
+mapfile -d '' FILES < <(find "${ROOTS[@]}" -maxdepth 4 -type f -name '*identity*' -size 64c -print0 2>/dev/null | sort -z)
+[ "${#FILES[@]}" -gt 0 ] || { echo "identity_backup: no identity files found" >&2; exit 4; }
+
+# Plus operator-sensitive CONFIG the units need at restore — EnvironmentFile=
+# env files. Scanned 2026-06-13: no hard credentials, but MINI_DUDEAI_NTFY_TOPIC
+# is a publish/subscribe capability and the *_URL values may carry LAN IPs, so
+# they ride this ENCRYPTED blob rather than plaintext-to-GitHub. Explicit
+# allowlist (NOT globbed) — review any new file before adding it here.
+# 2026-12-02: + the RNode provisioning keys (rnodeconf EEPROM signing key, RSA;
+# device signing identity). In NO layer until then; losing them means hand
+# re-provisioning every RNode this box signed.
+EXTRA_FILES=(
+  "$HOME/.config/meshforge/mini_dudeai.env"
+  "$HOME/.config/meshanchor/chat_pane.env"
+  "$HOME/.config/rnodeconf/firmware/signing.key"
+  "$HOME/.config/rnodeconf/firmware/device.key"
+)
+for e in "${EXTRA_FILES[@]}"; do
+  [ -f "$e" ] && FILES+=("$e")
+done
+
+# Change-gate: combined sha256 over (path + content) of all identities. Skip the
+# (non-deterministic) re-encrypt when nothing changed and a ciphertext exists.
+cur_sha=$(sha256sum "${FILES[@]}" | sha256sum | awk '{print $1}')
+prev_sha=$(cat "$OUT/.source_sha256" 2>/dev/null || true)
+if [ "$cur_sha" = "$prev_sha" ] && [ -f "$OUT/identities.tar.gz.gpg" ]; then
+  exit 0
+fi
+
+# Stage tarball OUTSIDE $MEM (plaintext must never land in the backup dir) with
+# root-relative paths so restore is a clean `tar xz -C /`.
+TMP=$(mktemp -d) || exit 1
+trap 'rm -rf "$TMP"' EXIT
+rel=(); for f in "${FILES[@]}"; do rel+=("${f#/}"); done
+tar -czf "$TMP/identities.tar.gz" -C / "${rel[@]}" || exit 1
+
+# Manifest = paths only (NOT secret), for the restore doc / audit.
+{ echo "# RNS/LXMF identity keys + operator env config — ${#FILES[@]} files, gpg AES256."
+  echo "# Restore: gpg -d identities.tar.gz.gpg | sudo tar xz -C /"
+  echo "# (passphrase from your password manager; sudo only needed for /etc paths)"
+  echo "# generated $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  printf '%s\n' "${FILES[@]}"; } > "$OUT/MANIFEST.txt"
+
+# Encrypt. Plaintext tarball stays in $TMP (trap-cleaned); only ciphertext to $MEM.
+gpg --batch --yes --quiet --pinentry-mode loopback \
+    --passphrase-file "$PASS_FILE" --cipher-algo AES256 \
+    -o "$OUT/identities.tar.gz.gpg" -c "$TMP/identities.tar.gz" || exit 1
+
+echo "$cur_sha" > "$OUT/.source_sha256"
+echo "identity_backup: encrypted ${#FILES[@]} identities (sha ${cur_sha:0:12})" >&2
+exit 0

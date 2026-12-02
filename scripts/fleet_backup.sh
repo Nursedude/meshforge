@@ -315,6 +315,31 @@ do_local_backup() {
         fi
     fi
 
+    # --- /etc/meshforge (noc.yaml, waivers) + /etc/mosquitto (broker) ---
+    # 2026-12-02 state inventory (utils.state_inventory): /etc/mosquitto was in
+    # NO backup layer (conf.d/01-meshanchor.conf is hand-made); /etc/meshforge
+    # only in the monthly fleet-vault capture. Small text trees, copied whole.
+    # Literal staging paths (not a loop variable): test_backup_restore_pair
+    # reads `$staging/<path>` to pair every category with a restore leg.
+    if [[ -d /etc/meshforge ]]; then
+        mkdir -p "$staging/etc/meshforge"
+        if cp -a /etc/meshforge/. "$staging/etc/meshforge/" 2>/dev/null; then
+            log_info "/etc/meshforge/"
+            backed_up=$((backed_up + 1))
+        else
+            log_warn "/etc/meshforge/ present but NOT captured"
+        fi
+    fi
+    if [[ -d /etc/mosquitto ]]; then
+        mkdir -p "$staging/etc/mosquitto"
+        if cp -a /etc/mosquitto/. "$staging/etc/mosquitto/" 2>/dev/null; then
+            log_info "/etc/mosquitto/"
+            backed_up=$((backed_up + 1))
+        else
+            log_warn "/etc/mosquitto/ present but NOT captured"
+        fi
+    fi
+
     # --- meshtasticd NODE STATE (the identity, not the config) ---
     #
     # WHY (2026-09-12, measured, and it cost a real identity): the block above

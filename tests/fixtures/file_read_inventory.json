@@ -2129,6 +2129,11 @@
   "class": "other",
   "count": 2
  },
+ "src/utils/state_inventory.py::_code_text::read_text": {
+  "audited": "2026-12-02 state inventory: reads the backup WRITER scripts (fleet_backup.sh, identity_backup.sh, box_config_capture.sh) as text to check layer claims \u2014 never an RNS config",
+  "class": "other",
+  "count": 1
+ },
  "src/utils/system.py::get_available_memory::open": {
   "audited": "r12 2026-11-22 line-audited: not the RNS config",
   "class": "other",

@@ -1,0 +1,46 @@
+#!/usr/bin/env python3
+"""state_audit.py — is every persistent path on THIS box in a backup layer?
+
+Box-side half of utils.state_inventory (the repo half is
+tests/test_state_inventory.py). Scans the live roots and prints PATHS ONLY —
+never file contents (the scan touches key files; it stats them, never reads).
+
+Exit: 0 clean · 1 findings (unlisted path / identity no layer captures)
+      2 UNKNOWN (a root or writer could not be read — never a pass)
+
+Fix a finding by adding a StateSpec (with a layer, or a written reason) to
+src/utils/state_inventory.py — or by teaching a layer's writer to capture it.
+
+Usage: scripts/state_audit.py [--home DIR] [--etc DIR]
+"""
+import argparse
+import os
+import sys
+from pathlib import Path
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src"))
+
+from utils.paths import get_real_user_home  # noqa: E402
+from utils.state_inventory import INVENTORY, audit  # noqa: E402
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[1])
+    ap.add_argument("--home", type=Path, default=None)
+    ap.add_argument("--etc", type=Path, default=Path("/etc"))
+    a = ap.parse_args(argv)
+    home = a.home or get_real_user_home()
+    r = audit(home=home, etc=a.etc)
+    verdict = {0: "CLEAN", 1: "FINDINGS", 2: "UNKNOWN"}[r.exit_code]
+    print(f"state_audit: {verdict} — {len(r.findings)} finding(s), "
+          f"{len(r.unreadable)} unreadable, {r.scanned_files} files stat'd, "
+          f"{len(r.opaque)} opaque-by-spec, {len(INVENTORY)} specs")
+    for kind, path in r.findings:
+        print(f"  ✗ {kind:<19} {path}")
+    for path in r.unreadable:
+        print(f"  ? unreadable          {path}")
+    return r.exit_code
+
+
+if __name__ == "__main__":
+    sys.exit(main())

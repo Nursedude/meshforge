@@ -327,6 +327,8 @@ echo -e "${CYAN}Will restore:${NC}"
 
 [[ -d "$EXTRACT_DIR/etc/reticulum" ]] && echo -e "  ${GREEN}+${NC} /etc/reticulum/ (RNS config + identity)"
 [[ -d "$EXTRACT_DIR/etc/meshtasticd" ]] && echo -e "  ${GREEN}+${NC} /etc/meshtasticd/ (radio config)"
+[[ -d "$EXTRACT_DIR/etc/meshforge" ]] && echo -e "  ${GREEN}+${NC} /etc/meshforge/ (noc.yaml, waivers)"
+[[ -d "$EXTRACT_DIR/etc/mosquitto" ]] && echo -e "  ${GREEN}+${NC} /etc/mosquitto/ (MQTT broker config)"
 [[ -d "$EXTRACT_DIR/home/config/meshforge" ]] && echo -e "  ${GREEN}+${NC} ~/.config/meshforge/ (MeshForge settings)"
 [[ -d "$EXTRACT_DIR/home/claude" ]] && echo -e "  ${GREEN}+${NC} ~/.claude/ (AI memory + settings)"
 [[ -f "$EXTRACT_DIR/opt/meshforge/.claude.json" ]] && echo -e "  ${GREEN}+${NC} /opt/meshforge/.claude.json (project config)"
@@ -538,6 +540,22 @@ if [[ -d "$EXTRACT_DIR/etc/meshtasticd" ]]; then
         echo -e "  ${GREEN}+${NC} /etc/meshtasticd/config.d/ (${local_count} HAT configs)"
         RESTORED=$((RESTORED + 1))
     fi
+fi
+
+# --- /etc/meshforge + /etc/mosquitto (pairs with fleet_backup.sh, 2026-12-02) ---
+# Restored as whole trees. mosquitto is NOT restarted here: the operator
+# restarts services after reviewing the restore (same as meshtasticd above).
+if [[ -d "$EXTRACT_DIR/etc/meshforge" ]]; then
+    mkdir -p /etc/meshforge
+    cp -a "$EXTRACT_DIR/etc/meshforge/." /etc/meshforge/
+    echo -e "  ${GREEN}+${NC} /etc/meshforge/"
+    RESTORED=$((RESTORED + 1))
+fi
+if [[ -d "$EXTRACT_DIR/etc/mosquitto" ]]; then
+    mkdir -p /etc/mosquitto
+    cp -a "$EXTRACT_DIR/etc/mosquitto/." /etc/mosquitto/
+    echo -e "  ${GREEN}+${NC} /etc/mosquitto/ (restart mosquitto to apply)"
+    RESTORED=$((RESTORED + 1))
 fi
 
 # --- meshtasticd NODE STATE (identity — restore BEFORE meshtasticd starts) ---
