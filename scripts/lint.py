@@ -563,7 +563,8 @@ def get_staged_files_all_types() -> List[str]:
 # them, and the .claude/ subtree (operator-private context, intentionally
 # non-portable per project_repo_portability_scrub.md).
 MF014_PATTERNS = [
-    (re.compile(r'shawnmfarley@gmail\.com'),
+    # generic (2026-12-02): no operator's literal address in a public repo
+    (re.compile(r'[A-Za-z0-9._%+-]+@(?:gmail|googlemail|yahoo|hotmail|outlook|live|icloud|aol|proton|protonmail)\.(?:com|me)\b', re.I),
      "personal email — use noreply form 177804819+Nursedude@users.noreply.github.com"),
     (re.compile(r'wh6gxz\s+nurse\s+dude', re.IGNORECASE),
      "old git author 'wh6gxz nurse dude' — use Nursedude"),

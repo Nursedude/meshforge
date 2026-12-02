@@ -899,7 +899,7 @@ class TestOperatorValueContract:
 
         # Each pattern must match its canonical leak example
         canon = [
-            ('shawnmfarley@gmail.com', 'personal email'),
+            ('ham.operator@gmail.com', 'personal email'),
             ('volcanoai', 'fleet hostname'),
             ('meshforge-moc1', 'fleet hostname'),
             ('hawaiinet', 'regional name'),
