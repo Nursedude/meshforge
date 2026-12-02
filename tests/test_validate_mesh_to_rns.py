@@ -247,6 +247,7 @@ def test_the_service_installer_refuses_before_installing_without_a_config():
 
 
 def test_nomadnet_presentation_is_what_nomadnet_announces(tmp_path):
+    pytest.importorskip("RNS")  # CI minimal profile: no RNS (the probe needs it)
     from RNS.vendor import umsgpack
     mod = _load()
     storage = tmp_path / "storage"
@@ -266,6 +267,7 @@ def test_nomadnet_presentation_is_what_nomadnet_announces(tmp_path):
 
 
 def test_unreadable_presentation_is_never_substituted(tmp_path):
+    pytest.importorskip("RNS")
     mod = _load()
     shown, why = mod.nomadnet_presentation(tmp_path, tmp_path / "config", "ab" * 16)
     assert shown is None and "display name" in why
@@ -305,8 +307,8 @@ def test_missing_paho_is_a_reason_not_an_exception(monkeypatch):
 def _probe_world(tmp_path, monkeypatch, *, switch=True, on_publish=None, router_init=None):
     """main() against mocked RNS/LXMF/broker, real config + identity files."""
     import tempfile
+    RNS = pytest.importorskip("RNS")  # first: CI's minimal profile has no RNS
     from RNS.vendor import umsgpack
-    RNS = pytest.importorskip("RNS")
     mod = _load()
     ident = RNS.Identity()
     storage = tmp_path / "storage"
@@ -405,6 +407,7 @@ def test_help_is_not_a_failure():
 
 def test_stamp_cost_is_read_the_way_nomadnet_reads_it(tmp_path):
     # r2: ConfigObj, NomadNet's parser — quoted values are values
+    pytest.importorskip("RNS")
     from RNS.vendor import umsgpack
     mod = _load()
     (tmp_path / "peersettings").write_bytes(umsgpack.packb({"display_name": "x"}))
