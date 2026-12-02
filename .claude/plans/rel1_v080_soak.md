@@ -1,0 +1,36 @@
+# REL-1 v0.8.0-beta — soak record for X = `3fb0ddb0`
+
+Rule: `docs/compatibility.md` § "How a release is cut", steps 1–2.
+Operator 2026-12-02 ~00:15 (answered just before `date` read 00:15:48): **wait for X = `3fb0ddb0`** (not an X from 11-25 or earlier). Why:
+the release commit is X plus a version and changelog change only. Any X from 11-25 or earlier
+lacks the README gateway steps and the drill's `gateway` input (`f3c60b1f`, 12-01), so its release
+could not pass the gate-5 "text ARRIVES" leg.
+
+- **X** = `3fb0ddb020d54aa59bbe92f22884d6524fb6a5d8` (committed 2026-12-01 23:11 HST)
+- **CI for X's full SHA:** run 46849011309 `CI` completed **success** (re-read 2026-12-02 00:15)
+- **X reached the fleet:** `fleet_pull` rc 0, 10/10 @ `3fb0ddb0`, t0 2026-12-01 23:35:10 HST
+- **Soak ends:** 2026-12-08 23:35 HST. Earliest cut: **2026-12-09**.
+
+## Every deploy in the window — one row each, written the SAME session as the deploy
+
+Step 2 says every deploy in the window carries X (X or later) and `scripts/honest_status.sh`
+exited 0 on it. A row with no exit-0 run is a gap: X fails the soak unless the operator rules on it
+in writing below. Do not fill a row from memory: quote the run's time, HEAD, and captured rc.
+
+| Deploy (fleet_pull time, HST) | Fleet HEAD | Carries X? | honest_status (FULL) run · rc | Note |
+|---|---|---|---|---|
+| 12-01 23:35 | `3fb0ddb0` | = X | 12-02 00:08 · exit 0 (previous session's notes; not re-run by this author) | the X deploy |
+| — (no deploy, day-0 re-check) | `3fb0ddb0` | = X | 12-02 00:15→00:46 · **exit 0**, 9/9 PASS, suite 32699 passed (this author, rc from file) | fleet 10/10 @ X, twin 1/1 |
+
+## Rulings on gaps (operator words only)
+
+_None yet._
+
+## On cut day (12-09 or later)
+
+1. Re-read CI for X; confirm every row above is exit 0 or ruled.
+2. `python3 scripts/release_known_issues.py 3fb0ddb0` → settle every "check" / "judge by hand".
+3. Extend `rel1_changelog_v0.8.0_draft.md` from `94ee48f2` (11-24) to X; add "Known issues in this release".
+4. Release commit = X + `src/__version__.py` + changelog → CI green for that SHA → candidate tag →
+   `gh workflow run stranger_drill.yml --ref <candidate> -f gateway=yes -f installer_args=--force-native`.
+5. Tag + GitHub Release = **ASK THE OPERATOR FIRST**.
