@@ -193,6 +193,9 @@ Not in scope: changing what the background refresher collects. Review: contextle
   - (2) the primary channel's `position_precision` = 0, so nothing goes out on air (which fits no peer having it).
   - (3) it broadcasts on a preset/channel no other fleet box decodes.
 
+  - **Operator 12-02: "i see it on the meshtastic phone app … volcanoai sent wx out on hawaiinet."** So the node is on air on HawaiiNet. Whether the APP holds a POSITION for it (and how old) is not yet established.
+  - **Suspect refuted by running (12-02, scratch probe, not committed):** I suspected `_merge_onto_local` drops a peer fix for the own row (no `radio_last_heard` → "row 4" KEPT at equal trust). Wrong: the own row (`is_self=True`, unstamped) ADOPTS a peer `local_radio` fix exactly like the control (both → `federated:meshtastic:<id>`, `position_adopted=1`). So the live "0 features with the own id" MEASURES that **no peer box offers a fix either**.
+
   Not checked with `meshtastic --info`: that's a PhoneAPI client and has force-closed the map before. **Ask the operator where they see it** (phone app? which channel?). The scratch probe (2/2 pass) shows `is_self` survives collect → snapshot when the own row HAS a position, so no code defect has been shown downstream of the drain.
 
 ## H4a — this radio's GPS-less records lost to federation (2026-11-20, MEASURED; design REVERSED after r3)
