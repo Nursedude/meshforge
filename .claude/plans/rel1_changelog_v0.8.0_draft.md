@@ -1,7 +1,11 @@
-# v0.8.0-beta — DRAFT (not tagged; REL-1 rule 3 clock restarted by the 11-24 `fix:`/`security:` commits → earliest ≈12-01)
+# v0.8.0-beta — DRAFT (not tagged; X = `3fb0ddb0`, soak to 12-08 23:35 HST, cut ≥ 12-09 — `rel1_v080_soak.md`)
 
-Source: `git log v0.7.0-beta..HEAD` feat/fix/security on product paths = 221 commits
-(10-15 → 11-16; extended 11-25 through `94ee48f2`, 11-16 → 11-24). Every line below names its commit so the release page can be re-derived.
+Source: `git log v0.7.0-beta..3fb0ddb0` feat/fix/security on product paths = 221 commits
+(10-15 → 11-16; extended 11-25 through `94ee48f2`, 11-16 → 11-24; extended 12-02 through
+X = `3fb0ddb0`, 11-25 → 12-01: 110 commits, 73 feat/fix/security, test/harness-only ones left out).
+Every line below names its commit so the release page can be re-derived.
+"Known issues in this release" is NOT hand-written: cut day runs
+`scripts/release_known_issues.py 3fb0ddb0` and pastes its output (5ecbd557).
 ⚠️ Draft for the operator's edit — wording is mine, facts are from commit subjects only
 (BELIEVED until each is re-checked against the shipped behaviour).
 
@@ -42,6 +46,41 @@ Source: `git log v0.7.0-beta..HEAD` feat/fix/security on product paths = 221 com
 - **RNS diagnostics show filtered traffic.** Per interface: packets accepted vs
   FILTERED, and a Down interface is listed as an issue. (14e6e9ac, 6b8eb5f4)
 
+- **Every DM you send says what happened to it.** Each direct message row in the
+  inbox (web and TUI → Messaging → DM Delivery) shows one state: delivered,
+  failed (with the reason and who refused it), left unconfirmed, waiting, or no
+  acknowledgement seen (and why). Only a real acknowledgement reads "delivered";
+  a DM to your own radio never does. A settled answer survives a restart.
+  (68e8c421, f9a23a48, d01fafa2 … 044db71c)
+- **Tell MeshForge your radio's id.** TUI → Messaging → Own Radio ID. MeshForge
+  also reads the id from the live radio connection. If the two disagree (for
+  example after a radio swap), it says so and judges the DM from the packet alone.
+  (7a8b185a, da1e1109, 0e2899dc, fc391341)
+- **Your own channels open in the inbox.** Channel texts on a channel your radio
+  holds under its own key are now opened with that key — kept in memory only,
+  never logged or exported — with MQTT JSON on or off. Each message shows once.
+  (7bd1c95d, 0fc04d66)
+- **DMs sent TO your radio are accounted for.** One line per box says how many
+  arrived and how many it could read. It names the MQTT JSON setting (and its
+  privacy cost) only when that setting is measured to be the cause.
+  (93936c02, 05351bc1)
+- **"Key not held" only when it's true.** A channel the inbox could not open says
+  whether your key was actually tried and failed, or whether this box simply
+  can't judge it. (35dcbd79 … 00f978e4, f9ffaba0)
+- **Bridge your mesh to Reticulum from the README.** A new README section walks
+  through setting up the gateway (NomadNet, your own channel, the service). A test
+  on fresh Debian (bookworm + trixie) follows those exact steps and checks that a
+  text actually ARRIVES at NomadNet. (f3c60b1f)
+- **TUI sends no longer duplicate in the inbox.** A message sent from TUI →
+  Messaging → Send now folds with the radio's echo, every chunk of a long message
+  is marked sent, and nothing about what goes on the air changed. (e92c3a12)
+- **AREDN: "unknown" is not "no neighbours."** A failed or partial node read says
+  "Could not read neighbors (why)"; a field the node didn't send prints "?", never 0.
+  (f1072283)
+- **RNS traceroute timeouts name the leg.** When a probe times out, the record shows
+  what rnsd itself held for that destination (hops, next hop, interface, age) at
+  that moment. (beab6fce, 77519774, 1eb6acb0)
+
 ## Reliability
 
 - Gateway queue: during an outage, messages wait (up to 24 h) instead of being
@@ -59,6 +98,25 @@ Source: `git log v0.7.0-beta..HEAD` feat/fix/security on product paths = 221 com
 - Bridged messages name the sender from the packet itself, never from its text. (bbae6ee8)
 - rnsd config checks read the config file the way rnsd does — one reader, as
   rnsd's user; "can't tell" is reported as unknown, not as broken. (918d1412 … 5e662c30)
+
+- Gateway notices a dead radio link. A link the meshtastic library gave up on was
+  previously still treated as connected; now it is detected after 30 s. (ba6caed2)
+- Fresh installs: a new user account no longer hits "Permission denied" on
+  `~/.config/meshforge` after the README install. (86c7f05d)
+- In-app config edits keep the file's owner, mode and symlink. (4ae612a9)
+- Watchdog: a setting it ignored is shown on every surface (status, fleet view)
+  until corrected. (ac7b25cd … c716f159)
+- Fleet/peer status: an unreadable or future-dated timestamp from another box
+  reads "unobservable", never "all quiet". (083b3deb, 953cd717, d4b2cc3a … 75e2f897)
+- Un-acknowledged fleet alerts are re-sent daily, so the ack button is still
+  there on the ntfy page. (649b400e)
+
+## Changed
+
+- **Background telemetry polling is retired.** It opened a second client on
+  meshtasticd every 30 min. Telemetry is now a manual request that reports what
+  came back: reply, no reply, or refused. `telemetry: true` in daemon.yaml logs a
+  warning and shows as RETIRED in the TUI. (bb14b40e)
 
 ## Security
 
@@ -81,8 +139,11 @@ Source: `git log v0.7.0-beta..HEAD` feat/fix/security on product paths = 221 com
 
 ## Known limits (say them)
 
-- "Heard by" covers broadcasts heard by YOUR fleet's radios. DMs and bridged legs
-  (mesh ↔ RNS) do not yet show per-leg delivery.
+- "Heard by" covers broadcasts heard by YOUR fleet's radios. DMs show one delivery
+  state (above); bridged legs (mesh ↔ RNS) do not yet show per-leg delivery.
+- A DM's "waiting" window (60 s) is an assumption, not a measured value; a late
+  acknowledgement still flips it. (68e8c421)
+- The gateway's 30 s dead-link grace is assumed, not measured. (ba6caed2)
 - On a one-box install, "heard by" says it cannot see hearings — it needs other
   fleet boxes listening.
 - "Heard by" says WHEN each box heard a send, not how well (no SNR or hops recorded).
