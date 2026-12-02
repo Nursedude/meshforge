@@ -1093,6 +1093,8 @@ class TestSaveCacheRoundTripQA20260705:
                  "properties": {"id": "!abc", "name": "n"}}
             ],
         }
+        # the map service's collector is the one owner (2026-12-02)
+        collector._last_known.persist = True
         collector._save_cache(geojson)  # must actually persist, not NameError
         assert collector._cache_file.exists()
         loaded = collector._load_cache()

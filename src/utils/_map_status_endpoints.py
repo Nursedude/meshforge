@@ -262,6 +262,15 @@ class StatusEndpointsMixin:
             except Exception as e:
                 logger.debug(f"bbox_filter stats lookup failed: {e}")
 
+        # Last-known-cache write cadence (map SD writes, 2026-12-02): the
+        # 30 MB map_nodes.geojson is written at most once per interval;
+        # saves/skipped/errors make that observable without strace.
+        try:
+            if hasattr(self.collector, "get_cache_persist_stats"):
+                status["cache_persist"] = self.collector.get_cache_persist_stats()
+        except Exception as e:
+            logger.debug(f"cache_persist stats lookup failed: {e}")
+
         # /api/nodes/geojson response cache (Issue #71). Same shape as
         # the directory cache block above. Surfaced under its own top-
         # level key because geojson has no parent stats block to attach

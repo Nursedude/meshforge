@@ -13,10 +13,8 @@ Usage:
     geojson = collector.collect()
 """
 
-import json
 import logging
 import math
-import os
 import threading
 import time
 from datetime import datetime
@@ -48,6 +46,9 @@ _msgpack, _HAS_MSGPACK = safe_import('msgpack')
 #: counted them online (operator 2026-11-08). Map-only: the gateway tracker
 #: keeps its own window for every network (named divergence).
 FIRMWARE_ONLINE_WINDOW_S = 60 * 60 * 2
+
+# Last-known cache (single owner, throttled save, witness): _map_last_known_cache.
+from utils._map_last_known_cache import LastKnownCache  # noqa: E402
 
 
 from utils._map_collector_rns import RNSDataCollectorMixin
@@ -162,7 +163,11 @@ class MapDataCollector(
     def __init__(self,
                  cache_dir: Optional[Path] = None,
                  enable_history: bool = True,
-                 config_dir: Optional[Path] = None):
+                 config_dir: Optional[Path] = None,
+                 persist_cache: bool = False):
+        """``persist_cache``: True ONLY for the map service, the one writer of
+        ``map_nodes.geojson``; every other collector reads it (refuse by
+        default — see _map_last_known_cache)."""
         if cache_dir:
             self._cache_dir = cache_dir
         else:
@@ -172,6 +177,7 @@ class MapDataCollector(
         # Override settings location for tests (None = global CONFIG_DIR).
         self._config_dir_override = config_dir
         self._cache_file = self._cache_dir / "map_nodes.geojson"
+        self._last_known = LastKnownCache(self._cache_file, persist=persist_cache)
         self._last_collect: Optional[float] = None
         self._cached_geojson: Optional[Dict] = None
 
@@ -1431,48 +1437,20 @@ class MapDataCollector(
                     ex_props[key] = value
 
     def _load_cache(self) -> List[Dict]:
-        """Load last-known node state from disk cache."""
-        if self._cache_file.exists():
-            try:
-                age = time.time() - self._cache_file.stat().st_mtime
-                if age < 86400:  # Less than 24 hours old
-                    with open(self._cache_file) as f:
-                        data = json.load(f)
-                    if data.get("type") == "FeatureCollection":
-                        # Mark all cached nodes as potentially offline
-                        for feature in data.get("features", []):
-                            if age > 900:  # 15 minutes
-                                feature["properties"]["is_online"] = False
-                                feature["properties"]["last_seen"] = "cached"
-                        return data.get("features", [])
-            except Exception as e:
-                # The exists() guard above means this is a read/parse failure on
-                # a present file — torn/corrupt cache, not routine absence. Say
-                # so loudly; the atomic _save_cache should prevent it.
-                logger.warning(f"Node cache unreadable (corrupt?), ignoring: {e}")
-        return []
+        """Last-known node state from disk (Source 7) — LastKnownCache.load."""
+        return self._last_known.load()
 
     def _save_cache(self, geojson: Dict) -> None:
-        """Persist current node state to disk atomically.
+        """Throttled, atomic persist — LastKnownCache.save."""
+        self._last_known.save(geojson)
 
-        Write to a temp file + os.replace so a crash / power-cut mid-write
-        (RTC-less Pi) can never leave torn JSON — _load_cache would silently map
-        that to `[]` at DEBUG, and the last-known-cache fallback (Source 7) would
-        cold-start empty (honest_failure_modes #8: durability)."""
-        tmp = self._cache_file.with_suffix(self._cache_file.suffix + '.tmp')
-        try:
-            with open(tmp, 'w') as f:
-                json.dump(geojson, f)
-                f.flush()
-                os.fsync(f.fileno())
-            os.replace(tmp, self._cache_file)
-        except Exception as e:
-            logger.debug(f"Cache save error: {e}")
-            try:
-                if tmp.exists():
-                    tmp.unlink()
-            except OSError:
-                pass
+    def flush_cache(self) -> bool:
+        """Write the latest snapshot now (service stop) — LastKnownCache.flush."""
+        return self._last_known.flush()
+
+    def get_cache_persist_stats(self) -> Dict[str, Any]:
+        """Last-known-cache write cadence → /api/status.cache_persist."""
+        return self._last_known.stats()
 
     def _get_source_summary(
         self, tcp: List, mqtt: List, tracker: List, aredn: List = None,

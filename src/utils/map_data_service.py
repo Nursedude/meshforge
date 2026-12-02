@@ -233,7 +233,8 @@ class MapServer:
             collector_kwargs["cache_dir"] = cache_dir
         if config_dir is not None:
             collector_kwargs["config_dir"] = config_dir
-        self.collector = MapDataCollector(**collector_kwargs)
+        # The map service is the ONE writer of map_nodes.geojson (2026-12-02).
+        self.collector = MapDataCollector(persist_cache=True, **collector_kwargs)
         self._server: Optional[MapHTTPServer] = None  # only via _make_http_server()
         self._terrain_warm_started = False
         self._thread: Optional[threading.Thread] = None
@@ -420,6 +421,13 @@ class MapServer:
             self.collector.stop_periodic_refresh()
         except Exception as e:
             logger.debug(f"Error stopping periodic refresh: {e}")
+        # Last-known cache is written at most every 30 min; flush the latest
+        # snapshot once on stop so a clean restart replays current state.
+        try:
+            if not self.collector.flush_cache():
+                logger.warning("Last-known cache flush on stop failed")
+        except Exception as e:
+            logger.warning(f"Last-known cache flush on stop failed: {e}")
 
     def _prewarm_collector(self):
         """Run one collect() on the main thread before starting threaded HTTP.

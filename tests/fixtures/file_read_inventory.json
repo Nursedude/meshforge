@@ -1474,6 +1474,16 @@
   "class": "other",
   "count": 1
  },
+ "src/utils/_map_last_known_cache.py::LastKnownCache._write::fdopen": {
+  "audited": "2026-12-02 map last-known cache (map_nodes.geojson) only; moved from MapDataCollector._load_cache/_save_cache",
+  "class": "other",
+  "count": 1
+ },
+ "src/utils/_map_last_known_cache.py::LastKnownCache.load::open": {
+  "audited": "2026-12-02 map last-known cache (map_nodes.geojson) only; moved from MapDataCollector._load_cache/_save_cache",
+  "class": "other",
+  "count": 1
+ },
  "src/utils/_map_radio_endpoints.py::RadioEndpointsMixin._serve_mesh_web_client::read_bytes": {
   "audited": "r12 2026-11-22 module never names the RNS config (marker scan) \u2014 not line-audited",
   "class": "other",
@@ -1890,16 +1900,6 @@
   "count": 1
  },
  "src/utils/intercept.py::InterceptBridge.scan_frequencies::open": {
-  "audited": "r12 2026-11-22 module never names the RNS config (marker scan) \u2014 not line-audited",
-  "class": "other",
-  "count": 1
- },
- "src/utils/map_data_collector.py::MapDataCollector._load_cache::open": {
-  "audited": "r12 2026-11-22 module never names the RNS config (marker scan) \u2014 not line-audited",
-  "class": "other",
-  "count": 1
- },
- "src/utils/map_data_collector.py::MapDataCollector._save_cache::open": {
   "audited": "r12 2026-11-22 module never names the RNS config (marker scan) \u2014 not line-audited",
   "class": "other",
   "count": 1
