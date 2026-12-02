@@ -179,6 +179,21 @@ Not in scope: changing what the background refresher collects. Review: contextle
   - (c) the 11-24 read itself.
 
   **Next: one live read of `/api/nodes/geojson` printing only `is_self` count, network and has-geometry** (classifier-denied 12-02; needs the operator's allow or their screen). Do not design P2 until it is measured.
+- **MEASURED 12-02 ~03:40 HST (operator ran 4 allowlisted reads; output = counts/booleans only):**
+  - `/api/nodes/geojson`: 49,903 features, **`is_self` 0**.
+  - `source_diagnostics.meshtasticd` = `via tcp`, 226/226 ok; 223 local features carry the drain's `radio_last_heard`. So the drain RUNS.
+  - `/api/inbox` `dm_witness.own_id` KNOWN, source `map collector connection (my_node_num)`.
+  - **0 features mention the own id** (id / alt_ids / protocol_meta), federated ones included. Collapse hypothesis REFUTED.
+  - `/api/nodes/directory`: own id is in **`nodes_without_position`** (origin `local_radio`, not federated, no lat, `radio_heard` unset = correct F6).
+
+  **Root of the absence:** this radio's OWN nodedb entry, as the map's TCP drain reads it, has no valid position, so `_parse_tcp_node` returns None (`_map_collector_meshtastic.py:533-548`) and the row goes position-less. No peer box offers a federated fix for it either. By H4a r4 a peer fix would appear as a federated feature with that id (BELIEVED from code).
+
+  **Contradiction with the operator's fact ("broadcasts a fixed position") — OPEN.** Candidates, none measured:
+  - (1) the fixed position is set but firmware leaves it out of the own NodeInfo it sends a PhoneAPI client, or puts it in a shape the parser rejects (latI 0/0). That's an upstream fact, so research against the pinned firmware source.
+  - (2) the primary channel's `position_precision` = 0, so nothing goes out on air (which fits no peer having it).
+  - (3) it broadcasts on a preset/channel no other fleet box decodes.
+
+  Not checked with `meshtastic --info`: that's a PhoneAPI client and has force-closed the map before. **Ask the operator where they see it** (phone app? which channel?). The scratch probe (2/2 pass) shows `is_self` survives collect → snapshot when the own row HAS a position, so no code defect has been shown downstream of the drain.
 
 ## H4a — this radio's GPS-less records lost to federation (2026-11-20, MEASURED; design REVERSED after r3)
 
