@@ -31,6 +31,10 @@ on:
         description: "1.0 gate 7: after install, run `launcher.py --daemon --profile <this>` for 60 s and record what started (empty = skip). e.g. monitor"
         required: false
         default: ""
+      gateway:
+        description: "REL-1 step 2 / gate 5 END: run the README's gateway commands, then prove a mesh text ARRIVES over LXMF (yes = run)"
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -148,6 +152,87 @@ jobs:
             echo
             echo '```'; cat units.log; echo '```'
             echo '```'; cat owners.log; echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Gateway leg — the README's "Bridge your mesh to Reticulum", then mesh→RNS END
+        # REL-1 step 2 (observe mode, like the rest of this drill). The box has
+        # no radio, so it stands in for one with meshtasticd's SIMULATED radio
+        # (the real firmware; nothing transmits — drill 46822809424: without a
+        # listening meshtasticd the gateway's pre-flight refuses to start).
+        # That needs the native package: dispatch with
+        # installer_args=--force-native (the installer's own flag). Every
+        # command below is the README's own line — tests/test_validate_mesh_
+        # to_rns.py pins that each README gateway command appears here.
+        # END = scripts/validate_mesh_to_rns.py exit 0: a meshtasticd-shaped
+        # text published to the box's mosquitto ARRIVES over LXMF at the
+        # NomadNet identity's address. A clean gateway log is not the pass.
+        if: always() && inputs.gateway == 'yes'
+        run: |
+          set +e
+          # A ham's SSH or desktop login gets a user manager and
+          # XDG_RUNTIME_DIR from pam_systemd; `docker exec` gets neither
+          # (drill 46821821539: install_nomadnet.sh "Failed to connect to
+          # bus"). Stand in for that login — a drill artifact like udev and
+          # policy-rc.d above, never a README step.
+          HAM_UID=$(docker exec box id -u ham)
+          docker exec box loginctl enable-linger ham
+          for i in $(seq 1 30); do docker exec box test -S /run/user/$HAM_UID/bus && break; sleep 1; done
+          SESSION=$(docker exec box test -S /run/user/$HAM_UID/bus && echo "user bus up" || echo "NO user bus")
+          gx() { docker exec -u ham -e XDG_RUNTIME_DIR=/run/user/$HAM_UID -w /home/ham/meshforge box bash -lc "$1" > "$2" 2>&1; echo $?; }
+          listening() { docker exec box timeout 2 bash -c "</dev/tcp/127.0.0.1/$1" >/dev/null 2>&1; }
+          # Radio stand-in (drill-only, like the login stand-in): the real
+          # meshtasticd binary with a SIMULATED radio, run as its own transient
+          # unit — the emulated tier's recipe (scripts/emu_bridge_drill.py) plus
+          # the web server the gateway's HTTP TX path uses. Not the installer's
+          # meshtasticd.service: with no radio that stays a placeholder (drill
+          # 46823810729: restarting it only echoed again).
+          if docker exec box test -x /usr/bin/meshtasticd; then
+            docker exec box bash -c 'systemctl stop meshtasticd; mkdir -p /etc/mf-drill-sim /var/lib/mf-drill-sim && printf -- "---\nLora:\n  Module: sim\nWebserver:\n  Port: 9443\nLogging:\n  LogLevel: info\nGeneral:\n  MaxNodes: 50\n  MaxMessageQueue: 100\n" > /etc/mf-drill-sim/config.yaml && systemd-run --unit=mf-drill-sim-radio /usr/bin/meshtasticd -s -c /etc/mf-drill-sim/config.yaml -d /var/lib/mf-drill-sim' > gw_simradio.log 2>&1
+            for i in $(seq 1 60); do listening 4403 && break; sleep 1; done
+            RADIO=$(listening 4403 && echo "sim radio listening on :4403" || echo "sim meshtasticd did NOT listen on :4403")
+          else
+            RADIO="no /usr/bin/meshtasticd — dispatch with installer_args=--force-native"
+          fi
+          docker exec box bash -c 'dpkg -l meshtasticd 2>&1 | tail -1; systemctl status mf-drill-sim-radio --no-pager; journalctl -u mf-drill-sim-radio --no-pager -n 60' >> gw_simradio.log 2>&1
+          NN_RC=$(gx 'bash scripts/install_nomadnet.sh' gw_nomadnet.log)
+          # README step 2: the channel. N is read back from the node, as a
+          # human would read it from --ch-add's report.
+          CHADD_RC=$(gx 'meshtastic --host localhost --ch-add meshforge' gw_chadd.log)
+          gx 'meshtastic --host localhost --info' gw_info.log >/dev/null
+          CH=$(grep -o 'Index [0-9]*: SECONDARY[^}]*"name": "meshforge"' gw_info.log | head -1 | grep -o 'Index [0-9]*' | grep -o '[0-9]*')
+          CHPSK_RC=$(gx "meshtastic --host localhost --ch-index ${CH:-N} --ch-set psk random" gw_chpsk.log)
+          ID_RC=$(gx 'for i in $(seq 1 90); do [ -s ~/.nomadnetwork/storage/identity ] && exit 0; sleep 1; done; exit 1' gw_identity.log)
+          # rns_rpc_key_pin.py: 0 = already pinned, 10 = freshly pinned (both fine)
+          PIN_RC=$(gx 'sudo python3 scripts/rns_rpc_key_pin.py "$(python3 scripts/rns_rpc_key_pin.py --rnsd-config --home "$HOME")"' gw_rpckey.log)
+          RNSD_RC=$(gx 'sudo systemctl restart rnsd' gw_rnsd.log)
+          CFG_RC=$(gx 'sudo scripts/configure_gateway.sh' gw_configure.log)
+          SVC_RC=$(gx 'sudo scripts/install_gateway_service.sh' gw_service.log)
+          sleep 30
+          GW_ACTIVE=$(docker exec box systemctl is-active meshforge-gateway 2>&1)
+          docker exec box journalctl -u meshforge-gateway --no-pager -n 300 > gw_journal_before.log 2>&1
+          # the probe receives AS the NomadNet identity and refuses while it runs
+          STOP_RC=$(gx 'XDG_RUNTIME_DIR=/run/user/$(id -u) systemctl --user stop nomadnet' gw_nn_stop.log)
+          PROBE_RC=$(gx 'timeout 240 python3 scripts/validate_mesh_to_rns.py --timeout 120' gw_probe.log)
+          echo "$PROBE_RC" > gw_probe_rc.log  # the shell exit code itself, kept as evidence
+          docker exec box journalctl -u meshforge-gateway --no-pager -n 300 > gw_journal_after.log 2>&1
+          {
+            echo
+            echo "### Gateway leg (REL-1 step 2) — README commands, then mesh→RNS END"
+            echo "_OBSERVE MODE. Radio stand-in: $RADIO. Login stand-in: $SESSION._"
+            echo
+            echo "| README step | result |"
+            echo "|---|---|"
+            echo "| 1 install_nomadnet.sh | rc=$NN_RC |"
+            echo "| 2 --ch-add meshforge | rc=$CHADD_RC — index read back: ${CH:-none} |"
+            echo "| 2 --ch-set psk random | rc=$CHPSK_RC |"
+            echo "| 1 NomadNet identity appeared (≤90 s) | rc=$ID_RC (0 = yes) |"
+            echo "| 3 rns_rpc_key_pin.py | rc=$PIN_RC (0 already / 10 pinned) |"
+            echo "| 3 restart rnsd | rc=$RNSD_RC |"
+            echo "| 4 configure_gateway.sh | rc=$CFG_RC |"
+            echo "| 4 install_gateway_service.sh | rc=$SVC_RC — unit: $GW_ACTIVE |"
+            echo "| stop NomadNet for the probe | rc=$STOP_RC |"
+            echo "| **END: validate_mesh_to_rns.py** | **rc=$PROBE_RC** (0 ARRIVED · 1 NOT ARRIVED · 2 UNKNOWN · 3 REFUSED · 124 timeout) — $(grep -m1 -E '^(ARRIVED|NOT ARRIVED|UNKNOWN|REFUSED)' gw_probe.log) |"
+            echo "| gateway 'Message bridged' lines | $(grep -c 'Message bridged' gw_journal_after.log) |"
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Keep the evidence

@@ -135,14 +135,21 @@ The configure script checks these and tells you what's missing.
 | Channel `uplinkEnabled=true` + `downlinkEnabled=true` | MQTT traffic in both directions | `configure_gateway.sh` sets these |
 | NomadNet identity file present | LXMF destination derives from it | Run NomadNet once to generate `~/.nomadnetwork/storage/identity` |
 | `rpc_key` pinned in rnsd's config | Prevents Issue #37/#41 auth failures | Below |
-| LXMF + RNS + paho-mqtt + meshtastic in system Python | Gateway unit runs as `User=wh6gxz` with `/usr/bin/python3` | `configure_gateway.sh` pip-installs them |
+| LXMF + RNS + paho-mqtt + meshtastic in system Python | Gateway unit runs as the user you install it for, with `/usr/bin/python3` | `configure_gateway.sh` pip-installs them |
 
 ### The `meshforge` channel
 
-All fleet boxes share a `meshforge` PSK so messages bridge cleanly across
-gateways. Read the existing fleet PSK from any fleet box —
-`meshtastic --host localhost --info | grep meshforge` — and use the same PSK
-on new boxes. (Never write the key itself into a doc: this repo is public.)
+**Your first gateway:** create the channel with your own key —
+`meshtastic --host localhost --ch-add meshforge`, then
+`meshtastic --host localhost --ch-index N --ch-set psk random` (N = the index
+`--ch-add` reports). Every radio that should hear the bridge needs the same
+channel name and key.
+
+**Adding a gateway to an existing set:** every box shares one `meshforge` PSK
+so messages bridge cleanly across gateways. Read it from a box that already
+has it — `meshtastic --host localhost --info | grep meshforge` — and use the
+same PSK on the new box. (Never write the key itself into a doc: this repo is
+public.)
 
 Then enable MQTT flags (`configure_gateway.sh` does this automatically, but
 by hand it is):
@@ -475,6 +482,14 @@ mosquitto_pub -h 127.0.0.1 -t 'msh/US/2/json/meshforge/!deadbeef' \
 If the gateway logs the received text, the M→R (mesh→RNS) leg is live. If it
 sees nothing, the channel index / topic shape / uplink flags are wrong — walk
 the knob map above.
+
+To measure arrival instead of a log line, stop NomadNet and run
+`python3 scripts/validate_mesh_to_rns.py`: it publishes one such text with a
+fresh nonce and exits 0 only when it ARRIVES over LXMF at NomadNet's address
+(1 not arrived, 2 unknown, 3 refused). It receives as NomadNet's identity and
+announces exactly as NomadNet would (name, stamp cost, its own ratchets).
+Start NomadNet again afterwards. The fresh-install stranger drill runs it:
+`gh workflow run stranger_drill.yml -f gateway=yes -f installer_args=--force-native`.
 
 **Trap #40 — R→M bytes + wrong downlink topic.** The RNS→Mesh leg was silently
 dead because LXMF `message.content` arrives as **bytes** (crashed the str path)

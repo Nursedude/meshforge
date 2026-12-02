@@ -157,6 +157,41 @@ Zero-dependency RF tools, no install required:
 python3 src/standalone.py
 ```
 
+### Bridge your mesh to Reticulum (gateway)
+
+After the install above, on a box with a Meshtastic radio running under
+`meshtasticd`. Steps 1, 3 and 4 are safe to re-run; step 2's `psk random`
+makes a NEW key — run it once, on your first gateway only (re-running it
+cuts off every radio already sharing the old key).
+
+```bash
+# 1. NomadNet — the gateway delivers mesh messages to its LXMF address
+bash scripts/install_nomadnet.sh
+
+# 2. A `meshforge` channel on your radio, with your own key
+#    (N = the index --ch-add reports)
+meshtastic --host localhost --ch-add meshforge
+meshtastic --host localhost --ch-index N --ch-set psk random
+
+# 3. Pin rnsd's rpc_key once, then restart rnsd
+#    (exit 10 = a key was just pinned; 0 = one already was — both fine)
+sudo python3 scripts/rns_rpc_key_pin.py \
+    "$(python3 scripts/rns_rpc_key_pin.py --rnsd-config --home "$HOME")"
+sudo systemctl restart rnsd
+
+# 4. Configure the gateway, then install its service
+sudo scripts/configure_gateway.sh
+sudo scripts/install_gateway_service.sh
+```
+
+It works when a message crosses: send a text on the `meshforge` channel and
+it arrives in NomadNet; reply from NomadNet and it reaches the mesh. A clean
+log is not proof. To check the gateway's mesh→RNS half without a second
+radio, stop NomadNet and run `python3 scripts/validate_mesh_to_rns.py`
+(exit 0 = a test text arrived over LXMF; it does not test your radio's
+uplink or the reply direction). Gotchas and multi-radio setups:
+[docs/GATEWAY_DEPLOYMENT.md](docs/GATEWAY_DEPLOYMENT.md).
+
 **Full instructions — hardware, install, first run, upgrades: [docs/install.md](docs/install.md)**
 
 ---

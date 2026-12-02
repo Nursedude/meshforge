@@ -167,6 +167,9 @@ def test_a_load_that_raises_is_not_reported_as_loaded(home, capsys):
     class _Stop(Exception):
         pass
 
+    # a file is present (load() raising is about reading one); a MISSING
+    # file is refused before load() — test_..._without_a_config
+    home.write_text(json.dumps({"schema_version": 1}))
     with patch.object(bridge_cli, "assert_writable_or_exit"), \
          patch.object(bridge_cli.GatewayConfig, "load", side_effect=OSError("boom")), \
          patch.object(bridge_cli, "resolve_bridges", side_effect=_Stop):
@@ -176,3 +179,29 @@ def test_a_load_that_raises_is_not_reported_as_loaded(home, capsys):
     out = capsys.readouterr().out
     assert "Could not load config" in out
     assert "Config loaded" not in out
+
+
+def test_the_gateway_service_refuses_to_start_without_a_config(home, capsys):
+    # REL-1 stranger drill 46821821539 (12-02): configure_gateway.sh failed,
+    # install_gateway_service.sh started the unit anyway, and with NO
+    # gateway.json load() returned DEFAULTS (no load_error) — the journal said
+    # "Config loaded from: …/gateway.json" for a file that did not exist and
+    # the unit restarted every 5 s. A missing file is the same class as a
+    # refused one: a bridge the operator never configured.
+    from unittest.mock import MagicMock
+    from gateway import bridge_cli
+
+    assert not home.exists()
+    resolve = MagicMock(return_value=[])
+    with patch.object(bridge_cli, "assert_writable_or_exit"), \
+         patch.object(bridge_cli, "resolve_bridges", resolve):
+        with pytest.raises(SystemExit) as exc:
+            bridge_cli.main()
+
+    assert exc.value.code == bridge_cli.EXIT_CONFIG_REFUSED  # the unit won't loop
+    out = capsys.readouterr().out
+    assert "REFUSING" in out and str(home) in out
+    assert "configure_gateway.sh" in out
+    assert "Config loaded" not in out
+    resolve.assert_not_called()
+    assert not home.exists()  # never written behind the operator's back

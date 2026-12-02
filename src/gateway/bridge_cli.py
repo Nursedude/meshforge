@@ -498,6 +498,21 @@ def main():
     assert_writable_or_exit(
         "meshforge-gateway", meshforge_writable_paths(rns_client=True))
 
+    # No gateway.json at all is the same class as a refused one: load() would
+    # hand back DEFAULTS (no load_error) and this unit would run a bridge the
+    # operator never configured. REL-1 stranger drill 46821821539 (12-02):
+    # configure_gateway.sh had failed, the unit started anyway, the journal
+    # said "Config loaded from" a file that did not exist, and systemd
+    # restarted it every 5 s. EXIT_CONFIG_REFUSED stops that loop.
+    config_path = GatewayConfig.get_config_path()
+    if not config_path.exists():
+        msg = (f"REFUSING to start: no gateway config at {config_path}. "
+               f"Run: sudo scripts/configure_gateway.sh (or the TUI: Gateway "
+               f"Bridge > Save Configuration), then restart meshforge-gateway.")
+        logger.error(msg)
+        print(f"\nCONFIG ERROR — gateway will not start:\n  {msg}")
+        sys.exit(EXIT_CONFIG_REFUSED)
+
     # Load config
     loaded = False
     try:

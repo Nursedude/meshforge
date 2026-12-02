@@ -42,6 +42,18 @@ if [[ -z "$TARGET_HOME" || ! -d "$TARGET_HOME" ]]; then
     exit 1
 fi
 
+# Configure first. Without gateway.json the unit would start on DEFAULTS — a
+# bridge nobody configured (REL-1 stranger drill 46821821539, 12-02: the
+# configure step had failed and this script started the unit anyway). The
+# gateway itself also refuses (bridge_cli, EXIT_CONFIG_REFUSED); this says so
+# BEFORE anything is installed.
+GATEWAY_CONFIG="$TARGET_HOME/.config/meshforge/gateway.json"
+if [[ ! -f "$GATEWAY_CONFIG" ]]; then
+    echo "error: no gateway config at $GATEWAY_CONFIG" >&2
+    echo "       run first: sudo scripts/configure_gateway.sh" >&2
+    exit 1
+fi
+
 echo "Installing meshforge-gateway.service"
 echo "  User: $TARGET_USER"
 echo "  Home: $TARGET_HOME"
