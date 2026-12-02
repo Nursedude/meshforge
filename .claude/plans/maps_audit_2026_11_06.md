@@ -166,6 +166,19 @@ Not in scope: changing what the background refresher collects. Review: contextle
 **Re-read 2026-12-02 03:08 HST (`date`) — STATIC, BELIEVED; the live geojson read was classifier-denied, so nothing below was observed live.** BIC-2 slice 2 (11-27/28) changed both prerequisites:
 - **P1 now has a measured SOURCE, still no fleet EXPORT.** `utils/own_radio.resolve_own()` = each box's own radio id from its map process's existing connection (`num` only from a connection read; config alone never rules). Each box's `/api/inbox` already publishes it as `dm_witness.own_id` (`inbox_api.py:782`, + `own_id_source`/`own_id_note`). The truth spool still carries no own-id field (`box_truth*.py`, `fleet_truth*.py`: no match). So the open question for the grilling has narrowed: let `fleet_truth_collector` read each peer's `/api/inbox` `own_id`, or add one spool field written from `resolve_own` (one writer, MF/MA twin). It is no longer "where does the id come from".
 - **P2 = the radio's own POSITION, not its id.** The collector tags `is_self` on this radio's nodedb row (`_map_collector_meshtastic.py:298-348`) for BOTH positioned features and position-less entries, but only a positioned one becomes a geojson feature. On 11-24 VolcanoAI's geojson had no `is_self` feature. The likely reason is that its radio reports no position (BELIEVED; a PHYSICAL/radio-config fact, so ask the operator). If so, the fan's origin needs either a fixed position set on the sending radio or the box's declared location, and the latter would be ASSERTED, so it must be labelled as such. Check (the operator's screen, or a read the classifier allows): does the center map show a self marker?
+- **Operator 12-02: "volcanoai broadcasts a fixed position."** So the "no position" explanation is REFUTED, and the 11-24 absence is UNEXPLAINED. Static trace (BELIEVED) of every step keeps `is_self` on VolcanoAI:
+  - `meshforge-gateway` is inactive there, so the TCP drain is not deferred.
+  - The drain tags the own row (`_own_node_id`: myInfo, else localNode).
+  - TCP features overwrite the unified-tracker copies (`map_data_collector.py:887-897`).
+  - The MQTT `_merge_feature` only fills missing keys, and no source writes `is_self=False`.
+  - The cross-protocol collapse keeps the top-rank primary, and `local_radio` = 100.
+
+  Remaining live suspects, none measured:
+  - (a) the drain was lock-contended or failing that cycle; `lock_contended` returns `[]`, and its skip log is DEBUG, so it leaves no journal witness at INFO;
+  - (b) the radio's own nodedb row has no position, even though the radio broadcasts one;
+  - (c) the 11-24 read itself.
+
+  **Next: one live read of `/api/nodes/geojson` printing only `is_self` count, network and has-geometry** (classifier-denied 12-02; needs the operator's allow or their screen). Do not design P2 until it is measured.
 
 ## H4a — this radio's GPS-less records lost to federation (2026-11-20, MEASURED; design REVERSED after r3)
 
