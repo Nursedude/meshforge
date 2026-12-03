@@ -101,7 +101,8 @@ def _stub(tmp_path, rc, out="", err=""):
 ])
 def test_the_exit_code_is_the_verdict(tmp_path, env, rc, status, word):
     out = "/s/hostA/hostA-20261202-030500" + ("-gap" if rc == 2 else "") + ".tar.gz\n"
-    with mock.patch.object(fb, "FLEET_BACKUP_SH", _stub(tmp_path, rc, out, "\x1b[0;33m!\x1b[0m warn")):
+    err = "\x1b[0;33m!\x1b[0m warn" + (" INCOMPLETE: 1 identity category(ies)" if rc == 2 else "")
+    with mock.patch.object(fb, "FLEET_BACKUP_SH", _stub(tmp_path, rc, out, err)):
         r = fb.run_backup()
     assert r.status == status and r.success == (rc == 0)
     assert word in r.message and "\x1b[" not in r.message
@@ -132,3 +133,104 @@ def test_the_tui_title_follows_the_status(status, ok, title):
          mock.patch.object(h, "clear_screen", lambda: None):
         handler._backup_local()
     assert shown == [(title, "the script's words")]
+
+
+# ── Fable r4 ──────────────────────────────────────────────────────────────────
+
+def test_rc2_without_the_scripts_gap_words_is_a_failure_not_a_gap(tmp_path, env):
+    """bash usage errors / a set -e death are rc 2 too: no archive facts."""
+    with mock.patch.object(fb, "FLEET_BACKUP_SH", _stub(tmp_path, 2)):
+        r = fb.run_backup()
+    assert r.status == ResultStatus.ERROR and "-gap" not in r.message
+
+
+@pytest.mark.parametrize("err,status", [
+    ("push: pushed 0 failed 2", ResultStatus.WARNING),
+    ("push: pushed 0 failed 0 (skipped: no ssh key)", ResultStatus.WARNING),
+    ("", ResultStatus.WARNING),                       # never said = unobservable
+    ("push: pushed 1 failed 1", ResultStatus.SUCCESS),
+])
+def test_a_push_that_reached_no_peer_is_not_complete(tmp_path, env, err, status):
+    """r4: zero peers reached exited 0 and the TUI said 'Backup & Push Complete'."""
+    with mock.patch.object(fb, "FLEET_BACKUP_SH", _stub(tmp_path, 0, "", err)):
+        r = fb.run_backup(push=True)
+    assert r.status == status, r.message
+    if status == ResultStatus.WARNING:
+        assert "off-box" in r.message
+
+
+def test_non_utf8_output_never_crashes_the_tui(tmp_path, env):
+    s = tmp_path / "stub.sh"
+    s.write_text("#!/bin/bash\nprintf 'caf\\xe9\\n' >&2\nexit 0\n")
+    with mock.patch.object(fb, "FLEET_BACKUP_SH", s):
+        r = fb.run_backup()
+    assert r.success
+
+
+def test_banner_rows_never_reach_a_dialog():
+    text = "╔════╗\n║  MeshForge Fleet Backup — Push  ║\n╚════╝\n  ! real line\n"
+    assert fb._readable(text) == "! real line"
+
+
+def _plant(d, name, data=b"x"):
+    p = d / name
+    p.write_bytes(data)
+    return p
+
+
+def test_list_marks_gap_and_survives_a_dangling_latest(tmp_path, env):
+    d = tmp_path / "store" / "hostA"
+    d.mkdir(parents=True)
+    _plant(d, "hostA-20261201-030500.tar.gz")
+    _plant(d, "hostA-20261202-030500-gap.tar.gz")
+    (d / "latest.tar.gz").symlink_to("hostA-20261130-030500.tar.gz")   # dangling
+    r = fb.list_backups()
+    got = {a["name"]: a["incomplete"] for a in r.data["hosts"]["hostA"]}
+    assert got == {"hostA-20261201-030500.tar.gz": False,
+                   "hostA-20261202-030500-gap.tar.gz": True}
+
+
+def test_verify_says_a_gap_archive_is_incomplete(tmp_path):
+    import tarfile
+    stage = tmp_path / "hostA-20261202-030500"
+    stage.mkdir()
+    (stage / "manifest.json").write_text("{}")
+    a = tmp_path / "hostA-20261202-030500-gap.tar.gz"
+    with tarfile.open(a, "w:gz") as t:
+        t.add(stage, arcname=stage.name)
+    r = fb.verify_backup(str(a))
+    assert r.success and r.status == ResultStatus.WARNING and "INCOMPLETE" in r.message
+
+
+def _handler(shown, yes=True):
+    sys.path.insert(0, str(REPO / "src" / "launcher_tui"))
+    from handlers import fleet_backup as h
+    handler = object.__new__(h.FleetBackupHandler)
+    handler.ctx = SimpleNamespace(dialog=SimpleNamespace(
+        msgbox=lambda t, m: shown.append((t, m)), yesno=lambda *a, **k: yes))
+    return h, handler
+
+
+def test_the_rotation_title_follows_the_status():
+    shown = []
+    h, handler = _handler(shown)
+    res = fb.CommandResult(success=False, status=ResultStatus.WARNING, message="m")
+    with mock.patch.object(h, "rotate_backups", return_value=res), \
+         mock.patch.object(h, "load_fleet_config", return_value=None):
+        handler._rotate_backups()
+    assert shown and shown[0][0] == "Rotation INCOMPLETE"
+
+
+def test_fleet_status_names_the_last_complete_archive():
+    shown = []
+    h, handler = _handler(shown)
+    hosts = {"hostA": [
+        {"name": "hostA-20261202-030500-gap.tar.gz", "size": 1, "is_latest": False,
+         "modified": "2026-12-02T03:05:00", "incomplete": True},
+        {"name": "hostA-20261201-030500.tar.gz", "size": 1, "is_latest": True,
+         "modified": "2026-12-01T03:05:00", "incomplete": False}]}
+    res = fb.CommandResult(success=True, status=ResultStatus.SUCCESS, message="", data={"hosts": hosts})
+    with mock.patch.object(h, "list_backups", return_value=res):
+        handler._fleet_status()
+    body = shown[0][1]
+    assert "INCOMPLETE" in body and "last COMPLETE: 2026-12-01T03:05:00" in body

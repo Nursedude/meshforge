@@ -48,7 +48,12 @@ BACKUP_DIR_NAME = ".meshforge-fleet-backups"
 FLEET_BACKUP_SH = Path(__file__).resolve().parents[2] / "scripts" / "fleet_backup.sh"
 GAP_SUFFIX = "-gap.tar.gz"
 _ANSI = re.compile(r"\x1b\[[0-9;]*m")
-_BOX = re.compile(r"^[\s═║╔╗╚╝─]*$")
+_BOX = re.compile(r"^\s*[═║╔╗╚╝─]")          # banner boxes, incl. their text rows
+# fleet_backup_exit_status's own words for an identity gap — rc 2 alone is not
+# proof (bash usage errors are 2 too; Fable r4)
+_GAP_SAID = "identity category"
+_PUSH = re.compile(r"^push: pushed (\d+) failed (\d+)", re.M)
+_ARCHIVE = re.compile(r"^(/\S+\.tar\.gz)$", re.M)
 
 
 # ============================================================================
@@ -91,8 +96,11 @@ def _run_script(action: str, timeout: int) -> subprocess.CompletedProcess:
     env = {**os.environ,
            "MF_FLEET_BACKUP_BASE": str(get_backup_base()),
            "MF_FLEET_CONFIG": str(MeshForgePaths.get_config_dir() / "fleet.json")}
+    # errors="replace": one non-UTF-8 byte in a filename or a peer's output
+    # raised UnicodeDecodeError out of the TUI after the backup had run (r4)
     return subprocess.run(["bash", str(FLEET_BACKUP_SH), action],
-                          capture_output=True, text=True, timeout=timeout, env=env)
+                          capture_output=True, text=True, errors="replace",
+                          timeout=timeout, env=env)
 
 
 def _readable(text: str) -> str:
@@ -105,19 +113,29 @@ def _readable(text: str) -> str:
     return "\n".join(lines[-30:]) or "(no output)"
 
 
-def _result(r: subprocess.CompletedProcess, what: str) -> CommandResult:
+def _result(r: subprocess.CompletedProcess, what: str, push: bool = False) -> CommandResult:
     detail = _readable(r.stdout + "\n" + r.stderr)
-    archives = re.findall(r"\S+\.tar\.gz", r.stdout)
+    archives = _ARCHIVE.findall(r.stdout)
     data = {"rc": r.returncode, "archive_path": archives[-1] if archives else ""}
+    if push:
+        m = _PUSH.search(_ANSI.sub("", r.stderr))
+        data["pushed"] = int(m.group(1)) if m else None
+        if r.returncode in (0, 3) and not data["pushed"]:
+            # zero peers reached is not a push (r4: "Backup & Push Complete"
+            # with no off-box copy); no summary line at all = unobservable
+            why = "NO peer received the archive" if m else "the push result was not reported"
+            return CommandResult(
+                success=False, status=ResultStatus.WARNING, data=data,
+                message=f"{what} INCOMPLETE: {why} — there is no off-box copy.\n\n{detail}")
     if r.returncode == 0:
         return CommandResult(success=True, status=ResultStatus.SUCCESS,
                              message=f"{what} done.\n\n{detail}", data=data)
-    if r.returncode == 2:
+    if r.returncode == 2 and _GAP_SAID in r.stderr:
         return CommandResult(
             success=False, status=ResultStatus.WARNING, data=data,
             message=(f"{what} INCOMPLETE: an identity could not be read and is NOT in "
                      "the archive (named -gap; latest not moved). As root it is "
-                     f"captured: sudo bash {FLEET_BACKUP_SH} --local\n\n{detail}"))
+                     f"captured: {_root_rerun()}\n\n{detail}"))
     if r.returncode == 3:
         return CommandResult(
             success=False, status=ResultStatus.WARNING, data=data,
@@ -126,16 +144,29 @@ def _result(r: subprocess.CompletedProcess, what: str) -> CommandResult:
                          message=f"{what} FAILED (rc {r.returncode}).\n\n{detail}")
 
 
+def _root_rerun() -> str:
+    """The rerun that writes to the SAME store this TUI lists (a fleet.json
+    backup_dir is passed through; sudo drops the env otherwise — r4)."""
+    base = get_backup_base()
+    if base == get_real_user_home() / BACKUP_DIR_NAME:
+        return f"sudo bash {FLEET_BACKUP_SH} --local"
+    return f"sudo env MF_FLEET_BACKUP_BASE='{base}' bash {FLEET_BACKUP_SH} --local"
+
+
 def run_backup(push: bool = False) -> CommandResult:
     """Back up this node (fleet_backup.sh --local), or back up AND push to the
     fleet.json backup targets (--push). Rotation runs after either."""
     what = "Backup + push" if push else "Backup"
     try:
         r = _run_script("--push" if push else "--local", timeout=900)
-    except (OSError, subprocess.TimeoutExpired) as e:
+    except subprocess.TimeoutExpired:
+        return CommandResult(success=False, status=ResultStatus.ERROR,
+                             message=(f"{what} did not FINISH within 900 s — it may have "
+                                      "run partially (check List Backups)"))
+    except OSError as e:
         return CommandResult(success=False, status=ResultStatus.ERROR,
                              message=f"{what} did not run: {e}")
-    return _result(r, what)
+    return _result(r, what, push=push)
 
 
 def rotate_backups() -> CommandResult:
@@ -180,9 +211,9 @@ def list_backups(hostname: Optional[str] = None) -> CommandResult:
         if hostname and host_name != hostname:
             continue
 
-        archives = sorted(host_dir.glob("*.tar.gz"), key=lambda p: p.stat().st_mtime, reverse=True)
-        # Exclude the "latest" symlink from the list
-        archives = [a for a in archives if not a.is_symlink()]
+        # symlinks out FIRST: stat() of a dangling latest raised (Fable r4)
+        archives = sorted((a for a in host_dir.glob("*.tar.gz") if not a.is_symlink()),
+                          key=lambda p: p.stat().st_mtime, reverse=True)
 
         if not archives:
             continue

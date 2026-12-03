@@ -878,3 +878,49 @@ def test_do_local_backup_stops_on_a_failed_archive_write():
     src = _src()
     body = src[src.index("do_local_backup() {"):src.index("\n}\n\n# ───", src.index("do_local_backup() {"))]
     assert 'archive_path=$(write_archive "$tmpdir" "$archive_name") || return 1' in body
+
+
+
+@pytest.mark.parametrize("fail", ["mkdir", "chmod", "ln"])
+def test_every_write_archive_failure_is_rc1_said_and_latest_kept(tmp_path, fail):
+    """Fable r4: mkdir/chmod/ln failures returned a bare rc 1 (and the
+    mutants that dropped them survived)."""
+    (tmp_path / "gap").write_text("")
+    stage = tmp_path / "stage" / "hostA-20261202-030500"
+    stage.mkdir(parents=True)
+    (stage / "m").write_text("x")
+    store = tmp_path / "store" / "hostA"
+    store.mkdir(parents=True)
+    _archive(store, "hostA", "20261201-030500")
+    (store / "latest.tar.gz").symlink_to("hostA-20261201-030500.tar.gz")
+    body = ('HOSTNAME_SHORT=hostA\nIDENTITY_GAP_FLAG="$T/gap"\n'
+            f'{fail}() {{ return 1; }}\n'
+            'if p=$(write_archive "$T/stage" hostA-20261202-030500); then echo "RC=0"; '
+            'else echo "RC=$?"; fi\n')
+    r = _sourced(tmp_path, body)
+    assert "RC=1" in r.stdout, (r.stdout, r.stderr)
+    assert (store / "latest.tar.gz").resolve().name == "hostA-20261201-030500.tar.gz"
+    assert ("FAILED" in r.stderr) or ("could NOT be moved" in r.stderr)
+    if fail == "chmod":
+        assert not (store / "hostA-20261202-030500.tar.gz").exists()
+
+
+def test_push_always_says_its_count(tmp_path):
+    peer_dir, arch, cfg = _peer_setup(tmp_path)
+    r = _sourced(tmp_path, PUSH_STUBS + f'do_push "{arch}"\n', cfg)
+    assert "push: pushed 1 failed 0" in r.stderr, r.stderr
+
+
+def test_push_without_a_fleet_config_says_zero(tmp_path):
+    arch = tmp_path / "hostA-20261115-030000.tar.gz"
+    arch.write_bytes(b"x")
+    r = _sourced(tmp_path, PUSH_STUBS + f'do_push "{arch}"\n')
+    assert "push: pushed 0 failed 0 (skipped: no fleet config)" in r.stderr, r.stderr
+
+
+def test_an_empty_memory_dir_cannot_kill_local():
+    """Fable r4: `ls *.md | wc -l` under pipefail + set -e ended --local at
+    rc 2 with no words on a box whose ~/.claude/memory holds no .md."""
+    src = _src()
+    assert 'mem_count=$(ls "$claude_dir/memory/"*.md' not in src
+    assert "mem_count=$(find \"$claude_dir/memory\" -maxdepth 1 -name '*.md'" in src

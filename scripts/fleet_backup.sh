@@ -608,7 +608,7 @@ do_local_backup() {
             mkdir -p "$staging/home/claude/memory"
             cp -a "$claude_dir/memory/"*.md "$staging/home/claude/memory/" 2>/dev/null || true
             local mem_count
-            mem_count=$(ls "$claude_dir/memory/"*.md 2>/dev/null | wc -l)
+            mem_count=$(find "$claude_dir/memory" -maxdepth 1 -name '*.md' 2>/dev/null | wc -l)
             log_info "~/.claude/memory/ (${mem_count} global memory files)"
             backed_up=$((backed_up + 1))
         fi
@@ -781,26 +781,30 @@ this_run_incomplete() {
 # that matters returns explicitly, and a partial archive is removed.
 write_archive() {
     local tmpdir="$1" archive_name="$2"
-    mkdir -p "$BACKUP_BASE/${HOSTNAME_SHORT}" || return 1
+    mkdir -p "$BACKUP_BASE/${HOSTNAME_SHORT}" \
+        || { log_warn "archive write FAILED: cannot create $BACKUP_BASE/${HOSTNAME_SHORT}"; return 1; }
     local archive_file="${archive_name}"
     if this_run_incomplete; then archive_file="${archive_name}-gap"; fi
     local archive_path="${BACKUP_BASE}/${HOSTNAME_SHORT}/${archive_file}.tar.gz"
 
-    if ! tar -czf "$archive_path" -C "$tmpdir" "$archive_name" 2>/dev/null; then
+    local tar_err
+    if ! tar_err=$(tar -czf "$archive_path" -C "$tmpdir" "$archive_name" 2>&1); then
         rm -f -- "$archive_path"
-        log_warn "archive write FAILED (${archive_file}.tar.gz) — latest NOT moved"
+        log_warn "archive write FAILED (${archive_file}.tar.gz): ${tar_err:-tar failed} — latest NOT moved"
         return 1
     fi
 
     # Set restrictive permissions (contains identity keys)
-    chmod 600 "$archive_path" || { rm -f -- "$archive_path"; return 1; }
+    chmod 600 "$archive_path" \
+        || { rm -f -- "$archive_path"; log_warn "archive write FAILED: chmod 600 refused — archive removed"; return 1; }
 
     # Update 'latest' symlink — never onto an archive missing an identity
     local latest_link="${BACKUP_BASE}/${HOSTNAME_SHORT}/latest.tar.gz"
     if this_run_incomplete; then
         log_warn "latest.tar.gz NOT moved: this archive is INCOMPLETE ($(basename "$archive_path"))"
     else
-        ln -sf "$(basename "$archive_path")" "$latest_link" || return 1
+        ln -sf "$(basename "$archive_path")" "$latest_link" \
+            || { log_warn "latest.tar.gz could NOT be moved onto $(basename "$archive_path")"; return 1; }
     fi
     echo "$archive_path"
 }
@@ -810,6 +814,7 @@ do_push() {
 
     if [[ ! -f "$FLEET_CONFIG" ]]; then
         log_warn "No fleet config at $FLEET_CONFIG — skipping push"
+        echo "push: pushed 0 failed 0 (skipped: no fleet config)" >&2
         log_warn "Create fleet.json to enable cross-Pi backup replication"
         return 0
     fi
@@ -820,6 +825,7 @@ do_push() {
 
     if [[ -z "$ssh_key" || ! -f "$ssh_key" ]]; then
         log_warn "SSH key not found at $ssh_key — skipping push"
+        echo "push: pushed 0 failed 0 (skipped: no ssh key)" >&2
         return 0
     fi
 
@@ -916,6 +922,8 @@ do_push() {
     if [[ $push_fail -gt 0 ]]; then
         log_warn "${push_fail} peer(s) unreachable (will retry next backup)"
     fi
+    # machine-readable, even under --quiet (commands/fleet_backup.py reads it)
+    echo "push: pushed ${push_ok} failed ${push_fail}" >&2
 }
 
 # ─────────────────────────────────────────────────────────────────
