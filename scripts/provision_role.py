@@ -247,10 +247,13 @@ def _honored_override_state(ov) -> Optional[str]:
     """
     if not isinstance(ov, dict):
         return None
-    if not (ov.get("reason") or "").strip():
+    reason = ov.get("reason")
+    # a non-string reason/state RAISED here (timer review r5: reason=5 or a
+    # list crashed plan() and --arm-decision alike) — it is simply not honored
+    if not isinstance(reason, str) or not reason.strip():
         return None
     state = ov.get("state")
-    return state if state in VALID_UNIT_STATES else None
+    return state if isinstance(state, str) and state in VALID_UNIT_STATES else None
 
 
 def effective_unit_state(services: dict, overrides: dict, unit: str) -> Optional[str]:
@@ -265,7 +268,7 @@ def effective_unit_state(services: dict, overrides: dict, unit: str) -> Optional
     return _honored_override_state(ov)
 
 
-def arm_decision(catalog: dict, role: str, role_def: dict,
+def arm_decision(catalog: dict, role: Optional[str], role_def: Optional[dict],
                  overrides: Dict[str, dict], unit: str) -> str:
     """ONE verdict for an installer that may ARM ``unit`` here (the nightly
     backup timer, 2026-12-03). The installer used to re-interpret
@@ -280,19 +283,70 @@ def arm_decision(catalog: dict, role: str, role_def: dict,
                                     honored waiver prints waived:<state>)
       arm:external-role             the role is provisioned_by another repo
                                     (operator 2026-12-03: backup fleet-wide)
+      arm:no-role                   deployment.json readable, no role assigned
       arm:waived-enabled | arm:role-enabled | arm:role-silent
+      refuse:<why>                  anything else it cannot vouch for:
+                                    role-value-invalid, override for a
+                                    sibling unit (the operator named the
+                                    service, not the timer)
+    The CALLER handles unreadable inputs (refuse:deployment-unreadable,
+    refuse:unknown-role) before this runs — see main().
     """
+    # a waiver keyed on the SERVICE or the bare stem names the same backup
+    # (r5: such a waiver was absorbed and the timer armed with no word)
+    stem = unit.rsplit(".", 1)[0]
+    for sib in (stem, stem + ".service"):
+        if sib != unit and sib in (overrides or {}):
+            return f"refuse:override-names-{sib}-not-{unit}"
+    present = unit in (overrides or {})
     ov = (overrides or {}).get(unit)
-    if ov is not None and _honored_override_state(ov) is None:
+    if present and _honored_override_state(ov) is None:
         return "refuse:override-not-honored"
+    if role_def is None:
+        if present:
+            return f"keep-off:waived:{_honored_override_state(ov)}" \
+                if _honored_override_state(ov) in ("disabled", "absent") else "arm:waived-enabled"
+        return "arm:no-role"
+    declared = role_def.get("services", {}).get(unit)
+    if not present and declared not in (None, "enabled", "disabled", "absent"):
+        return "refuse:role-value-invalid"      # r5: `off`/False read as silent
     state = effective_unit_state(role_def.get("services", {}), overrides, unit)
     if state in ("disabled", "absent"):
-        return f"keep-off:{'waived:' if ov is not None else ''}{state}"
-    if ov is not None:
+        return f"keep-off:{'waived:' if present else ''}{state}"
+    if present:
         return "arm:waived-enabled"
     if (catalog.get("roles", {}).get(role) or {}).get("provisioned_by"):
         return "arm:external-role"
     return "arm:role-enabled" if state == "enabled" else "arm:role-silent"
+
+
+def arm_decision_main(catalog: dict, role_arg: Optional[str], unit: str) -> str:
+    """--arm-decision reads deployment.json STRICTLY: the installer arms only on
+    an explicit arm:* line, so every unreadable input must still ANSWER (r5:
+    a torn file / a failed query read as 'no role' and armed)."""
+    raw: dict = {}
+    if DEPLOYMENT_JSON.exists():
+        try:
+            raw = json.loads(DEPLOYMENT_JSON.read_text())
+        except (json.JSONDecodeError, OSError, UnicodeDecodeError):
+            return "refuse:deployment-unreadable"
+        if not isinstance(raw, dict):
+            return "refuse:deployment-unreadable"
+    ov = raw.get("service_overrides")
+    if ov is None:
+        ov = {}
+    if not isinstance(ov, dict):
+        return "refuse:service-overrides-not-a-map"
+    role = role_arg or raw.get("role")
+    if role is not None and not isinstance(role, str):
+        return "refuse:deployment-unreadable"
+    if not role:
+        return arm_decision(catalog, None, None, ov, unit)
+    try:
+        role_def = resolve_role(catalog, role)
+    except KeyError:
+        return f"refuse:unknown-role-{role}"
+    return arm_decision(catalog, role, role_def, ov, unit)
 
 
 def _override_action(unit: str, ov) -> Action:
@@ -1263,6 +1317,10 @@ def main(argv: Optional[List[str]] = None) -> int:
         print(f"ERROR loading {args.roles_file}: {e}", file=sys.stderr)
         return 2
 
+    if args.arm_decision:
+        print(arm_decision_main(catalog, args.role, args.arm_decision))
+        return 0
+
     if args.fleet_check:
         from utils.fleet_hosts import (FleetHostsUnreadable,
                                        resolve_fleet_hosts_file)
@@ -1328,10 +1386,6 @@ def main(argv: Optional[List[str]] = None) -> int:
             print(f"waived:{honored}")
         else:
             print(services_decl.get(unit, timers_decl.get(unit, "unspecified")))
-        return 0
-
-    if args.arm_decision:
-        print(arm_decision(catalog, role, role_def, read_overrides(), args.arm_decision))
         return 0
 
     if args.enroll_user_timers:

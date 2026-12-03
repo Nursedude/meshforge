@@ -95,8 +95,11 @@ def box(tmp_path):
         'if [[ "$1" == is-enabled ]]; then echo "${STUB_ENABLED:-disabled}"; exit 0; fi\n'
         'if [[ "$1" == show ]]; then echo "${STUB_NEED_RELOAD:-no}"; exit 0; fi\n'
         'if [[ "$1" == daemon-reload && -n "${STUB_RELOAD_FAIL:-}" ]]; then exit 1; fi\n'
-        'if [[ "$1" == is-active ]]; then echo "${STUB_ACTIVE:-active}"; '
-        '[[ "${STUB_ACTIVE:-active}" == active ]]; exit; fi\n'
+        # active only once something enabled it (a realistic default: a box
+        # that never armed the timer does not have it running), unless forced
+        'if [[ "$1" == is-active ]]; then st="${STUB_ACTIVE:-}"; '
+        f'if [[ -z "$st" ]]; then grep -q "^enable --now" "{calls}" && st=active || st=inactive; fi; '
+        'echo "$st"; [[ "$st" == active ]]; exit; fi\n'
         'if [[ "$1" == enable && -n "${STUB_ENABLE_FAIL:-}" ]]; then exit 1; fi\n'
         "exit 0\n")
     sc.chmod(0o755)
@@ -310,14 +313,14 @@ def test_keep_off_while_the_timer_is_live_is_a_conflict_said(box):
 def test_an_unhonored_override_refuses(box):
     units, _, run = box
     r = run(MF_ARM_DECISION="refuse:override-not-honored")
-    assert r.returncode == 1 and "NOT honored" in r.stderr
+    assert r.returncode == 1 and "override-not-honored" in r.stderr
     assert list(units.iterdir()) == []
 
 
 @pytest.mark.parametrize("decision,note", [
     ("arm:role-enabled", None), ("arm:role-silent", None),
     ("arm:waived-enabled", "waiver"), ("arm:external-role", "external role"),
-    ("", "no role verdict")])
+    ("arm:no-role", "no role assigned")])
 def test_every_arm_verdict_arms_and_notes_the_unusual(box, decision, note):
     _, calls, run = box
     r = run(MF_ARM_DECISION=decision)
@@ -383,7 +386,7 @@ def test_the_checkout_check_compares_resolved_paths(tmp_path):
 def _home(tmp_path, deployment):
     import json
     h = tmp_path / "opshome"
-    (h / ".config" / "meshforge").mkdir(parents=True)
+    (h / ".config" / "meshforge").mkdir(parents=True, exist_ok=True)
     if deployment is not None:
         (h / ".config" / "meshforge" / "deployment.json").write_text(json.dumps(deployment))
     return h
@@ -421,13 +424,13 @@ def test_real_query_an_unhonored_override_refuses(box, tmp_path, ov):
     """r4: it printed the ROLE's line and armed with no word."""
     r, units, _ = _real(box, tmp_path, {"role": "collector",
                                         "service_overrides": {"meshforge-backup.timer": ov}})
-    assert r.returncode == 1 and "NOT honored" in r.stderr
+    assert r.returncode == 1 and "override-not-honored" in r.stderr
     assert list(units.iterdir()) == []
 
 
 def test_real_query_no_role_arms_by_the_default_and_says_so(box, tmp_path):
-    r, _, calls = _real(box, tmp_path, None)
-    assert r.returncode == 0 and "no role verdict" in r.stdout
+    r, _, calls = _real(box, tmp_path, {})
+    assert r.returncode == 0 and "no role assigned" in r.stdout
     assert "enable --now meshforge-backup.timer" in calls.read_text()
 
 
@@ -441,3 +444,63 @@ def test_a_bare_root_query_finds_the_operators_home():
     src = INSTALLER.read_text()
     assert "awk -F: '$3 >= 1000 && $3 < 60000 {print $1; exit}'" in src
     assert 'SUDO_USER="$q_user" PYTHONDONTWRITEBYTECODE=1' in src
+
+
+
+# ── Fable r5: the decision FAILS CLOSED ──────────────────────────────────────
+
+@pytest.mark.parametrize("decision", ["", "garbage", "query-failed:rc1: Traceback"])
+def test_anything_but_an_explicit_arm_verdict_never_arms(box, decision):
+    """r5: a failed query read as 'no role' and ARMED over a valid waiver."""
+    units, _, run = box
+    r = run(MF_ARM_DECISION=decision)
+    assert r.returncode == 1 and "NOT armed" in r.stderr and "memory cap" in r.stderr
+    assert list(units.iterdir()) == []
+
+
+def test_a_failing_query_process_never_arms(box, tmp_path):
+    units, calls, _ = box
+    stub = tmp_path / "bin" / "python3"
+    stub.write_text("#!/bin/bash\necho 'ModuleNotFoundError: yaml' >&2\nexit 1\n")
+    stub.chmod(0o755)
+    r, units, _ = _real(box, tmp_path, {"role": "collector"})
+    assert r.returncode == 1 and "NOT armed" in r.stderr and "yaml" in r.stderr
+    assert list(units.iterdir()) == []
+
+
+@pytest.mark.parametrize("deployment", [
+    "{broken",                                                    # torn JSON
+    {"role": "colector", "service_overrides": {}},                # unknown role
+    {"role": "collector", "service_overrides": []},               # not a map
+    {"role": "collector", "service_overrides": {"meshforge-backup.service":
+        {"state": "disabled", "reason": "x"}}},                   # sibling unit
+    {"role": "collector", "service_overrides": {"meshforge-backup.timer":
+        {"state": "disabled", "reason": ["tiny SD"]}}},           # non-str reason
+    {"role": "collector", "service_overrides": {"meshforge-backup.timer":
+        {"state": "disabled", "reason": 5}}},
+    {"role": "collector", "service_overrides": {"meshforge-backup.timer": None}},
+])
+def test_real_query_every_unreadable_or_odd_input_refuses(box, tmp_path, deployment):
+    """r5: each of these armed (crash -> exit 1 -> 'no role' -> arm, or absorbed)."""
+    if isinstance(deployment, str):
+        h = _home(tmp_path, None)
+        (h / ".config" / "meshforge" / "deployment.json").write_text(deployment)
+        r, units, _ = _real(box, tmp_path, None)
+    else:
+        r, units, _ = _real(box, tmp_path, deployment)
+    assert r.returncode == 1, r.stdout
+    assert "refuses to vouch" in r.stderr and list(units.iterdir()) == []
+
+
+@pytest.mark.parametrize("enabled,active", [("enabled-runtime", "active"), ("alias", "inactive"),
+                                            ("static", "inactive"), ("disabled", "active")])
+def test_any_live_timer_under_keep_off_is_a_conflict(box, enabled, active):
+    """r5: only the literal 'enabled' was caught."""
+    _, _, run = box
+    r = run(MF_ARM_DECISION="keep-off:waived:disabled", STUB_ENABLED=enabled, STUB_ACTIVE=active)
+    assert r.returncode == 1 and "CONFLICT" in r.stderr
+
+
+def test_sudo_user_root_counts_as_unset():
+    src = INSTALLER.read_text()
+    assert '[[ "$q_user" == "root" ]] && q_user=""' in src

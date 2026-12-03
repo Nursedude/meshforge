@@ -18,11 +18,13 @@
 #                                     here that is a CONFLICT (exit 1, said) —
 #                                     this installer never disables anything
 #     refuse:override-not-honored  -> exit 1: fix the deployment.json override
-#     (no verdict: no role / unreadable) -> operator 12-03 fleet-wide default
-#                                     applies, and is SAID
+#     arm:no-role                  -> operator 12-03 fleet-wide default, SAID
+#   ANYTHING ELSE (the query failed, timed out, printed no verdict) -> NOT
+#   armed, exit 1 with its stderr (r5: a failed query read as "no role" and
+#   armed over a valid waiver). The installer arms ONLY on an explicit arm:*.
 # Under bare root (cron / a unit) provision_role would look for deployment.json
 # in /root: the query runs with SUDO_USER = the operator (first UID >= 1000,
-# the same rule as fleet_backup.sh) when it is unset (r4).
+# the same rule as fleet_backup.sh) when SUDO_USER is unset OR root (r4/r5).
 #
 # State machine (Fable r2: "never armed" and "disarmed on purpose" looked the
 # same, so a FAILED first arm was never retried, and a mask was overwritten):
@@ -95,34 +97,44 @@ if [[ -n "${MF_ARM_DECISION+x}" ]]; then
     decision="$MF_ARM_DECISION"
 else
     q_user="${SUDO_USER:-}"
+    [[ "$q_user" == "root" ]] && q_user=""      # fleet_backup.sh's rule (r5)
     if [[ -z "$q_user" && "$(id -u)" -eq 0 ]]; then
         q_user=$(getent passwd | awk -F: '$3 >= 1000 && $3 < 60000 {print $1; exit}')
     fi
     # no pipe: the query's OWN exit status decides; no bytecode written as root
+    q_err=$(mktemp) || fail "mktemp"
     if q_out=$(cd "$INSTALL_DIR" && SUDO_USER="$q_user" PYTHONDONTWRITEBYTECODE=1 \
-               timeout 30 python3 scripts/provision_role.py --arm-decision "$TIMER" 2>/dev/null); then
+               timeout 30 python3 scripts/provision_role.py --arm-decision "$TIMER" 2>"$q_err"); then
         decision=${q_out##*$'\n'}
     else
-        decision=""
+        decision="query-failed:rc$?: $(tail -n 2 "$q_err" | tr '\n' ' ')"
     fi
+    rm -f -- "$q_err"
 fi
 role_note=""
 case "$decision" in
     keep-off:*)
         now=$(systemctl is-enabled "$TIMER" 2>/dev/null)
-        if [[ "$now" == "enabled" ]]; then
+        act=$(systemctl is-active "$TIMER" 2>/dev/null)
+        # anything but off is live: enabled-runtime/alias/linked/static/... or
+        # started without enable (r5: only the literal "enabled" was caught)
+        if [[ "$act" == "active" || ! "$now" =~ ^(disabled|masked|not-found|)$ ]]; then
             fail "CONFLICT: this box's role says $TIMER '${decision#keep-off:}' but the timer" \
-                 "IS enabled here — this installer never disables (disarm: sudo systemctl disable --now $TIMER)"
+                 "is '${now:-?}'/'${act:-?}' here — this installer never disables" \
+                 "(disarm: sudo systemctl disable --now $TIMER)"
         fi
         say "this box's role says $TIMER '${decision#keep-off:}' — not armed (timer is '${now:-not installed}'); $memcap"
         exit 0 ;;
     refuse:*)
-        fail "deployment.json service_overrides for $TIMER is NOT honored (it needs a 'reason' and a" \
-             "state of enabled|disabled|absent) — fix it; nothing armed" ;;
+        fail "the role SSOT refuses to vouch: '${decision#refuse:}' — fix deployment.json" \
+             "(a waiver needs a string 'reason' and a state of enabled|disabled|absent, keyed" \
+             "$TIMER); nothing armed" ;;
     arm:role-enabled|arm:role-silent) ;;
     arm:waived-enabled) role_note=" (armed by a deployment.json waiver)" ;;
     arm:external-role)  role_note=" (external role — operator 2026-12-03 fleet-wide default applied)" ;;
-    *) role_note=" (no role verdict: '${decision}' — operator 2026-12-03 fleet-wide default applied)" ;;
+    arm:no-role)        role_note=" (no role assigned — operator 2026-12-03 fleet-wide default applied)" ;;
+    *)
+        fail "no arm verdict from provision_role (${decision:-empty}) — NOT armed; re-run to retry" ;;
 esac
 
 changed=0
