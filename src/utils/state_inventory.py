@@ -93,9 +93,14 @@ IDENTITY_SIZE = 64
 IDENTITY_BACKUP_OUT = ".claude/projects/-opt-meshforge/memory/identity_backup"
 IDENTITY_BACKUP_MANIFEST = "MANIFEST.txt"   # human-readable listing
 IDENTITY_BACKUP_SEAL = "MANIFEST.sha256"    # host + sha256 per file: the audit's ONLY source
-# The writer's own REFUSAL witness (review r8): present while identity_backup.sh
-# refuses to reseal (exit 6). Home-relative; pinned to the script by test.
-IDENTITY_BACKUP_REFUSED = ".local/state/meshforge/ib-writer.refused"
+# The writer's RUN WITNESS (reviews r8/r9): FAILED is present iff its last run
+# did not succeed (any rc but 0/75; a refusal lists its paths); OK is touched on
+# every success and aged here. Home-relative; pinned to the script by test.
+IDENTITY_BACKUP_REFUSED = ".local/state/meshforge/ib-writer.failed"
+IDENTITY_BACKUP_OK = ".local/state/meshforge/ib-writer.ok"
+# The writer runs every 6 h; a live layer whose last success is older than
+# this is a writer that stopped (hung on its lock, cron gone, failing early).
+IDENTITY_BACKUP_STALE_S = 24 * 3600
 IDENTITY_BACKUP_BLOB = "identities.tar.gz.gpg"
 
 # Secret-shaped names fleet_backup.sh must NOT copy into its plaintext tar
@@ -592,7 +597,27 @@ def _read_refusal(res: AuditResult, home: Path) -> None:
         res.findings.append(("backup_writer_refuses",
                              "~/" + ln[len(prefix):] if ln.startswith(prefix) else ln))
     if not paths:
-        res.findings.append(("backup_writer_refuses", "~/" + IDENTITY_BACKUP_REFUSED))
+        res.findings.append(("backup_writer_failed", "~/" + IDENTITY_BACKUP_REFUSED))
+
+
+def _age_ok_stamp(res: AuditResult, home: Path) -> None:
+    """A live layer must have a RECENT writer success (review r9: exits 1/3/75
+    left nothing, so a writer that never succeeded sat beside CLEAN)."""
+    import time
+    d = "~/" + IDENTITY_BACKUP_OK
+    try:
+        mtime = (home / IDENTITY_BACKUP_OK).stat().st_mtime
+    except FileNotFoundError:
+        res.findings.append(("backup_writer_stale", d + " (no success recorded)"))
+        return
+    except OSError:
+        res.unreadable.append(d)
+        return
+    age = time.time() - mtime
+    if age < -3600:
+        res.unreadable.append(d + " (in the future: clock?)")  # never 'fresh'
+    elif age > IDENTITY_BACKUP_STALE_S:
+        res.findings.append(("backup_writer_stale", f"{d} ({int(age // 3600)} h old)"))
 
 
 def _is_dir(p: Path) -> Optional[bool]:
@@ -718,8 +743,10 @@ def audit(home: Path, etc: Path = Path("/etc"),
         res.unreadable.append("~")
     # 4. every sealed key: still on the box, same bytes (reviews r4/r5)
     _verify_sealed(seal, res, home, etc)
-    # 5. the writer's own word: while it refuses to reseal, never CLEAN (r8)
+    # 5. the writer's own word: while it is not succeeding, never CLEAN (r8/r9)
     _read_refusal(res, home)
+    if res.identity_layer == "live":
+        _age_ok_stamp(res, home)
     for r in identity_roots:
         isd = _is_dir(r)
         if isd is None:

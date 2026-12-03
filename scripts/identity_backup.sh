@@ -24,6 +24,42 @@
 # Scope (operator 2026-12-02): DOMAIN keys only (RNS/LXMF identities, PKI, RNode
 # signing keys). Personal credentials (SSH, passkeys, app passwords) NEVER go here.
 set -u
+# Byte semantics for every grep/sed/sort/case on the seal: under a UTF-8 locale
+# grep called a seal line with a non-UTF-8 name "binary" and SKIPPED it, so the
+# drop guard could not see that key go (review r9). Cron runs C; the operator's
+# shell does not.
+export LC_ALL=C
+
+# RUN WITNESS (reviews r8/r9) — ONE rule for every exit, so the audit can never
+# read CLEAN beside a writer that is not working:
+#   rc 0  -> $FAILED removed, $OK_STAMP touched (utils.state_inventory ages it:
+#            a run hung on the lock, or never run, goes stale)
+#   rc 75 -> another run holds the lock: not a result, witness untouched
+#   other -> $FAILED written (rc, reason, and the paths a refusal names)
+# Both live OUTSIDE $MEM (which is mirrored to every peer). Paths pinned by test.
+FAILED="$HOME/.local/state/meshforge/ib-writer.failed"
+OK_STAMP="$HOME/.local/state/meshforge/ib-writer.ok"
+TMP=""
+OUT=""
+FAIL_REASON=""
+FAIL_PATHS=()
+on_exit() {
+  local rc=$?
+  [ -n "$TMP" ] && rm -rf "$TMP"
+  [ -n "$OUT" ] && rm -f "$OUT/.blob.new" "$OUT/.seal.new"
+  case "$rc" in
+    0)  rm -f "$FAILED"; mkdir -p "${OK_STAMP%/*}" && touch "$OK_STAMP" ;;
+    75) ;;
+    *)  if mkdir -p "${FAILED%/*}"; then
+          {
+            echo "# identity_backup rc=$rc $(date -u +%Y-%m-%dT%H:%M:%SZ): ${FAIL_REASON:-failed (see the cron_verdict / stderr)}"
+            if [ "${#FAIL_PATHS[@]}" -gt 0 ]; then printf '%s\n' "${FAIL_PATHS[@]}"; fi
+          } > "$FAILED.new" && mv -fT "$FAILED.new" "$FAILED"
+        fi ;;
+  esac
+  exit "$rc"
+}
+trap on_exit EXIT
 MEM="$HOME/.claude/projects/-opt-meshforge/memory"
 OUT="$MEM/identity_backup"
 PASS_FILE="$HOME/.config/meshforge/.rns_backup_passphrase"   # NO 'identity' in the name → never self-captured by the find below
@@ -40,7 +76,7 @@ ROOTS=(
 )
 umask 077
 
-[ -r "$PASS_FILE" ] || { echo "identity_backup: no passphrase file ($PASS_FILE) — skipping" >&2; exit 3; }
+[ -r "$PASS_FILE" ] || { FAIL_REASON="no passphrase file"; echo "identity_backup: no passphrase file ($PASS_FILE) — skipping" >&2; exit 3; }
 mkdir -p "$OUT" || exit 1
 
 # SEALABLE (review r7 — ONE definition; the drop guard below is "a sealed
@@ -126,19 +162,16 @@ flock -n 9 || { echo "identity_backup: another run holds $LOCK" >&2; exit 75; }
 # file) would leave the blob at the next reseal — and with it the only good
 # copy. Refuse (exit 6). A key retired ON PURPOSE:
 #   IDENTITY_BACKUP_ALLOW_DROP=1 /opt/meshforge/scripts/identity_backup.sh
-# A same-size REPLACEMENT (new 64 bytes at the same path) is NOT refused: it
-# is indistinguishable from a deliberate regeneration; the audit says
+# A CHANGED but still-sealable key is NOT refused: a new 64-byte identity at the
+# same path, or ANY non-empty change to an EXTRA key (signing.key) — it is
+# indistinguishable from a deliberate regeneration. The audit says
 # identity_differs_from_backup until the next run reseals (operator call open,
 # 12-02). Git history of the memory repo keeps the prior blob.
 #
-# REFUSAL WITNESS (review r8): every refusal writes $REFUSED (paths + reason);
-# utils.state_inventory reads it, so a refusing writer can NEVER sit beside a
-# CLEAN audit, whatever rule made it refuse. A good seal (or gate pass) clears it.
-REFUSED="$HOME/.local/state/meshforge/ib-writer.refused"   # NOT in $MEM (mirrored)
+# A refusal names its paths in the run witness (on_exit writes it).
 refuse() {   # refuse REASON PATH...
-  local reason="$1"; shift
-  { echo "# identity_backup REFUSED $(date -u +%Y-%m-%dT%H:%M:%SZ): $reason"
-    printf '%s\n' "$@"; } > "$REFUSED.new" && mv -fT "$REFUSED.new" "$REFUSED"
+  FAIL_REASON="REFUSED: $1"; shift
+  FAIL_PATHS=("$@")
   exit 6
 }
 SEAL="$OUT/MANIFEST.sha256"
@@ -159,9 +192,9 @@ fi
 if [ -e "$guard_seal" ] && [ "$sealed_host" = "$HOST" ]; then
   dropped=()
   while IFS= read -r sealed_path; do
-    found=0
-    for f in "${FILES[@]}"; do [ "$f" = "$sealed_path" ] && { found=1; break; }; done
-    [ "$found" -eq 1 ] || dropped+=("$sealed_path")
+    hit=0
+    for f in "${FILES[@]}"; do [ "$f" = "$sealed_path" ] && { hit=1; break; }; done
+    [ "$hit" -eq 1 ] || dropped+=("$sealed_path")
   done < <(grep -E '^[0-9a-f]{64}  ' "$guard_seal" | cut -c67-)
   if [ "${#dropped[@]}" -gt 0 ] && [ "${IDENTITY_BACKUP_ALLOW_DROP:-}" != "1" ]; then
     echo "identity_backup: REFUSED to reseal — ${#dropped[@]} sealed file(s) are no longer sealable" \
@@ -193,14 +226,13 @@ expected_seal() {
   echo "blob $1"
   printf '%s\n' "$seal_lines"
 }
-done_rc() { [ "$SKIPPED" -eq 0 ] && return 0; return 5; }
+done_rc() { [ "$SKIPPED" -eq 0 ] && return 0; FAIL_REASON="$SKIPPED file(s) with unsafe names left out"; return 5; }
 
 cur_blob=$( { sha256sum < "$BLOB" | awk '{print $1}'; } 2>/dev/null )
 # BYTE compare (cmp), not $(cat): command substitution drops NULs and trailing
 # newlines, so a damaged seal could pass the gate and never heal (review r5).
 if [ "${IDENTITY_BACKUP_FORCE_RESEAL:-}" != "1" ] && [ -n "$cur_blob" ] && [ -s "$BLOB" ] \
    && expected_seal "$cur_blob" | cmp -s - "$SEAL"; then
-  rm -f "$REFUSED"
   done_rc; exit $?
 fi
 # No LIVE seal while the blob is being replaced: a failed run leaves none (the
@@ -212,7 +244,6 @@ if [ -e "$SEAL" ]; then mv -fT "$SEAL" "$PREV" || exit 1; fi
 # root-relative paths so restore is a clean `tar xz -C /`. -h: archive the
 # bytes the seal hashed, never a bare symlink (review r4).
 TMP=$(mktemp -d) || exit 1
-trap 'rm -rf "$TMP"; rm -f "$OUT/.blob.new" "$OUT/.seal.new"' EXIT
 rel=(); for f in "${FILES[@]}"; do rel+=("${f#/}"); done
 tar -czhf "$TMP/identities.tar.gz" -C / -- "${rel[@]}" || exit 1
 # a key that changed while it was being archived: the seal would lie — retry next run
@@ -235,7 +266,7 @@ new_blob=$(sha256sum < "$BLOB" | awk '{print $1}')
 [[ "$new_blob" =~ ^[0-9a-f]{64}$ ]] || { echo "identity_backup: cannot hash the new blob — not sealed" >&2; exit 1; }
 expected_seal "$new_blob" > "$OUT/.seal.new" && mv -fT "$OUT/.seal.new" "$SEAL" || exit 1
 mv -fT "$TMP/MANIFEST.txt" "$OUT/MANIFEST.txt" || exit 1
-rm -f "$OUT/.source_sha256" "$PREV" "$REFUSED"   # pre-r4 gate file; set-aside seal; refusal
+rm -f "$OUT/.source_sha256" "$PREV"   # pre-r4 gate file; set-aside seal
 
 echo "identity_backup: encrypted ${#FILES[@]} identities (blob ${new_blob:0:12})" >&2
 done_rc; exit $?

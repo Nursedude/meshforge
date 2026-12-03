@@ -95,9 +95,11 @@ class TestLayerClaimsAreReal:
         assert si.IDENTITY_BACKUP_SEAL in text and si.IDENTITY_BACKUP_BLOB in text
         assert "hostname -s" in text  # the host the seal binds to == local_host()
 
-    def test_refusal_witness_path_pinned_to_the_script(self):
+    def test_run_witness_paths_pinned_to_the_script(self):
         text = (REPO / LAYERS["identity_backup"]).read_text()
-        assert f'REFUSED="$HOME/{si.IDENTITY_BACKUP_REFUSED}"' in text
+        assert f'FAILED="$HOME/{si.IDENTITY_BACKUP_REFUSED}"' in text
+        assert f'OK_STAMP="$HOME/{si.IDENTITY_BACKUP_OK}"' in text
+        assert "export LC_ALL=C" in text
 
     def test_plaintext_tar_excludes_pinned_to_the_writer(self):
         assert si.fleet_backup_tar_excludes() == si.PLAINTEXT_TAR_EXCLUDES
@@ -169,6 +171,9 @@ def _manifest(home: Path, abs_paths, host=None) -> Path:
     lines = [f"{hashlib.sha256(Path(x).read_bytes()).hexdigest()}  {x}"
              for x in abs_paths]
     blob.write_bytes(b"gpg")
+    ok = home / si.IDENTITY_BACKUP_OK          # the writer's last success: now
+    ok.parent.mkdir(parents=True, exist_ok=True)
+    ok.touch()
     seal.write_text("# seal\nhost " + (host or si.local_host()) + "\n"
                     + "blob " + hashlib.sha256(b"gpg").hexdigest() + "\n"
                     + "".join(ln + "\n" for ln in lines))
@@ -830,12 +835,12 @@ class TestWriterReaderPair:
         (fake / "gpg").write_text("#!/bin/sh\nexit 2\n")
         (fake / "gpg").chmod(0o755)
 
-        def run(fail_gpg=False):
+        def run(fail_gpg=False, **extra_env):
             path = (f"{fake}:" if fail_gpg else "") + os.environ["PATH"]
             return subprocess.run(
                 ["bash", str(script)], capture_output=True, text=True, timeout=60,
                 env={"HOME": str(home), "PATH": path,
-                     "GNUPGHOME": str(tmp_path / "gnupg")})
+                     "GNUPGHOME": str(tmp_path / "gnupg"), **extra_env})
         yield home, tmp_path / "etc", run
         # one gpg-agent per scratch GNUPGHOME otherwise lingers (review r5 N7)
         subprocess.run(["gpgconf", "--kill", "gpg-agent"], capture_output=True,
@@ -1150,6 +1155,70 @@ class TestWriterReaderPair:
         assert run().returncode == 0
         assert not (out / ".seal.prev").exists()
 
+    @pytest.mark.parametrize("lang", ["en_US.UTF-8", "C.UTF-8"])
+    def test_the_guard_sees_a_non_utf8_name_in_a_utf8_locale(self, writer, lang):
+        """review r9 I1: grep called the seal binary and skipped that line."""
+        home, etc, run = writer
+        etc.mkdir()
+        _plant(home, ".config/meshforge/gateway_identity")
+        d = home / ".nomadnetwork" / "storage"
+        d.mkdir(parents=True)
+        odd = os.path.join(os.fsencode(d), b"identity_caf\xe9")
+        with open(odd, "wb") as f:
+            f.write(b"\4" * 64)
+        assert run(LANG=lang, LC_ALL=lang).returncode == 0
+        os.unlink(odd)
+        r = run(LANG=lang, LC_ALL=lang)
+        assert r.returncode == 6, r.stderr
+        assert audit(home=home, etc=etc).exit_code == 1
+
+    @pytest.mark.parametrize("how", ["exit1_unreadable_extra", "exit3_no_passphrase"])
+    def test_any_failing_exit_leaves_a_witness(self, writer, how):
+        """review r9 I2: exits 1/3 left nothing; the audit read CLEAN."""
+        home, etc, run = writer
+        etc.mkdir()
+        _plant(home, ".config/meshforge/gateway_identity")
+        assert run().returncode == 0
+        if how == "exit3_no_passphrase":
+            (home / ".config/meshforge/.rns_backup_passphrase").unlink()
+            want = 3
+        else:
+            env = home / ".config/meshanchor/chat_pane.env"
+            env.parent.mkdir(parents=True, exist_ok=True)
+            env.write_text("x")
+            env.chmod(0)
+            want = 1
+        try:
+            r = run()
+        finally:
+            for f in (home / ".config/meshanchor/chat_pane.env",):
+                if f.exists():
+                    f.chmod(0o600)
+        assert r.returncode == want, r.stderr
+        res = audit(home=home, etc=etc)
+        assert ("backup_writer_failed", "~/" + si.IDENTITY_BACKUP_REFUSED) in res.findings
+        if how == "exit3_no_passphrase":
+            (home / ".config/meshforge/.rns_backup_passphrase").write_text("test-pass\n")
+        assert run().returncode == 0
+        assert audit(home=home, etc=etc).findings == []
+
+    def test_a_held_lock_leaves_the_witness_alone_and_the_stamp_ages(self, writer):
+        import fcntl
+        home, etc, run = writer
+        etc.mkdir()
+        _plant(home, ".config/meshforge/gateway_identity")
+        assert run().returncode == 0
+        ok = home / si.IDENTITY_BACKUP_OK
+        m = ok.stat().st_mtime_ns
+        lock = home / ".local/state/meshforge/ib-writer.lock"
+        with open(lock, "w") as f:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            assert run().returncode == 75
+        assert not (home / si.IDENTITY_BACKUP_REFUSED).exists()
+        assert ok.stat().st_mtime_ns == m            # not a success
+        os.utime(ok, (1_000_000, 1_000_000))         # ... and a forever-hung run
+        assert any(k == "backup_writer_stale" for k, _ in audit(home=home, etc=etc).findings)
+
     def test_a_retired_key_drops_only_on_purpose(self, writer, tmp_path):
         home, etc, run = writer
         etc.mkdir()
@@ -1245,8 +1314,10 @@ class TestWriterReaderPair:
         _plant(home, f".config/meshforge/{bad}")
         r = run()
         assert r.returncode == 5 and "unsafe file name" in r.stderr
-        assert audit(home=home, etc=etc).findings == [
-            ("identity_uncovered", f"~/.config/meshforge/{bad}")]
+        assert sorted(audit(home=home, etc=etc).findings) == sorted([
+            ("identity_uncovered", f"~/.config/meshforge/{bad}"),
+            ("backup_writer_failed", "~/" + si.IDENTITY_BACKUP_REFUSED),
+            ("backup_writer_stale", "~/" + si.IDENTITY_BACKUP_OK + " (no success recorded)")])
 
     def test_exit_5_holds_on_the_unchanged_steady_state(self, writer):
         """review r5: the no-change gate path must keep saying 5."""
@@ -1297,8 +1368,11 @@ class TestWriterReaderPair:
         assert r.returncode == 5 and "unsafe file name" in r.stderr
         res = audit(home=home, etc=etc)
         assert res.identity_layer == "live"
-        assert res.findings == [("identity_uncovered",
-                                 "~/.config/meshforge/back\\slash_identity")]
+        # exit 5 is not a success: the run witness says so too (review r9)
+        assert sorted(res.findings) == sorted([
+            ("identity_uncovered", "~/.config/meshforge/back\\slash_identity"),
+            ("backup_writer_failed", "~/" + si.IDENTITY_BACKUP_REFUSED),
+            ("backup_writer_stale", "~/" + si.IDENTITY_BACKUP_OK + " (no success recorded)")])
 
     def test_sealed_keys_audit_clean_and_a_rerun_does_not_reseal(self, writer):
         home, etc, run = writer
@@ -1336,3 +1410,44 @@ class TestWriterReaderPair:
         assert r.returncode != 0
         assert not (out / si.IDENTITY_BACKUP_SEAL).exists()
         assert audit(home=home, etc=etc).identity_layer == "absent"
+
+
+class TestRunWitness:
+    """review r9: ONE witness for every writer exit + an aged success stamp."""
+
+    def test_empty_witness_is_a_failure_finding(self, tree):
+        home, etc = tree
+        w = home / si.IDENTITY_BACKUP_REFUSED
+        w.parent.mkdir(parents=True, exist_ok=True)
+        w.write_text("# identity_backup rc=3 x: no passphrase file\n")
+        assert ("backup_writer_failed", "~/" + si.IDENTITY_BACKUP_REFUSED) in \
+            audit(home=home, etc=etc).findings
+
+    def test_witness_paths_become_findings(self, tree):
+        home, etc = tree
+        w = home / si.IDENTITY_BACKUP_REFUSED
+        w.parent.mkdir(parents=True, exist_ok=True)
+        w.write_text(f"# rc=6\n{home}/.reticulum/storage/transport_identity\n")
+        assert ("backup_writer_refuses", "~/.reticulum/storage/transport_identity") in \
+            audit(home=home, etc=etc).findings
+
+    @pytest.mark.parametrize("age_h,kind", [(None, "stale"), (30, "stale"),
+                                           (-5, "unknown"), (2, "ok")])
+    def test_the_success_stamp_is_aged(self, tree, age_h, kind):
+        import time
+        home, etc = tree
+        _manifest(home, [])
+        ok = home / si.IDENTITY_BACKUP_OK
+        if age_h is None:
+            ok.unlink()
+        else:
+            t = time.time() - age_h * 3600
+            os.utime(ok, (t, t))
+        r = audit(home=home, etc=etc)
+        stale = [f for f in r.findings if f[0] == "backup_writer_stale"]
+        if kind == "stale":
+            assert stale and r.exit_code == 1
+        elif kind == "unknown":
+            assert not stale and r.exit_code == 2
+        else:
+            assert r.findings == [] and r.exit_code == 0
