@@ -34,11 +34,22 @@
 #   sudo bash fleet_backup.sh --local       # Backup this node only
 #   sudo bash fleet_backup.sh --push        # Backup + push to peer Pis
 #   sudo bash fleet_backup.sh --list        # List available backups
-#   sudo bash fleet_backup.sh --rotate      # Remove old backups (keep N)
+#   sudo bash fleet_backup.sh --rotate      # Prune old backups (newest N + newest of N days; also runs after every backup)
 #   sudo bash fleet_backup.sh --help        # Show help
 #
 
 set -euo pipefail
+
+# ONE rotation implementation, shared with the peers via `declare -f` (do_push).
+_MF_BACKUP_LIB_DIR="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/lib"
+if [[ ! -r "${_MF_BACKUP_LIB_DIR}/backup_rotate.sh" ]]; then
+    echo "fleet_backup: missing ${_MF_BACKUP_LIB_DIR}/backup_rotate.sh — refusing to run without rotation" >&2
+    exit 1
+fi
+# shellcheck source=lib/backup_rotate.sh
+source "${_MF_BACKUP_LIB_DIR}/backup_rotate.sh"
+# Set by do_rotate / do_push when a rotation could not finish; exits 3 at the end.
+ROTATE_FAILED=false
 
 # Colors (matching reinstall.sh)
 RED='\033[0;31m'
@@ -771,6 +782,8 @@ do_push() {
 
     local archive_name
     archive_name=$(basename "$archive_path")
+    local keep
+    keep=$(fleet_config_get "keep_backups" "7")
     local push_ok=0
     local push_fail=0
 
@@ -818,6 +831,24 @@ do_push() {
 
                 log_info "${peer_name} (${peer_ip}) — pushed"
                 push_ok=$((push_ok + 1))
+
+                # Prune THIS host's copies on the peer with the same function
+                # that prunes them here (was never done: ~201 archives/peer).
+                local remote_rotate remote_out remote_rc=0
+                remote_rotate=$(printf 'bash -c %q _ %q %q %q' \
+                    "$(declare -f mf_rotate_dir); mf_rotate_dir \"\$@\"" \
+                    "${remote_dir}" "$keep" "$HOSTNAME_SHORT")
+                remote_out=$(ssh -n -i "$ssh_key" \
+                    -o ConnectTimeout=10 \
+                    -o BatchMode=yes \
+                    -o StrictHostKeyChecking=no \
+                    "$REAL_USER@$peer_ip" "$remote_rotate" 2>&1) || remote_rc=$?
+                if [[ $remote_rc -eq 0 ]]; then
+                    log_info "${peer_name} — ${remote_out}"
+                else
+                    log_warn "${peer_name} — remote rotation rc=${remote_rc}: ${remote_out}"
+                    ROTATE_FAILED=true
+                fi
             else
                 log_warn "${peer_name} (${peer_ip}) — SCP failed"
                 push_fail=$((push_fail + 1))
@@ -912,42 +943,27 @@ do_rotate() {
     keep=$(fleet_config_get "keep_backups" "7")
 
     if [[ ! -d "$BACKUP_BASE" ]]; then
-        echo -e "${YELLOW}No backups to rotate${NC}"
+        log_info "No backups to rotate"
         return 0
     fi
 
     log_header "Rotating backups (keeping ${keep} per host)..."
 
-    local removed_total=0
-
+    # Every host dir here: this box's own archives AND what peers pushed in.
+    # The dir name IS the archive prefix (archives are <host>-<stamp>.tar.gz).
+    local host_dir host_name out rc
     for host_dir in "$BACKUP_BASE"/*/; do
-        if [[ ! -d "$host_dir" ]]; then
-            continue
-        fi
-
-        local host_name
+        [[ -d "$host_dir" ]] || continue
         host_name=$(basename "$host_dir")
-
-        # List archives newest first, skip the first $keep
-        local to_remove
-        to_remove=$(ls -t "$host_dir"/*.tar.gz 2>/dev/null | tail -n "+$((keep + 1))")
-
-        if [[ -n "$to_remove" ]]; then
-            local count
-            count=$(echo "$to_remove" | wc -l)
-            echo "$to_remove" | while read -r old_archive; do
-                rm -f "$old_archive"
-            done
-            log_info "${host_name}: removed ${count} old backup(s)"
-            removed_total=$((removed_total + count))
+        rc=0
+        out=$(mf_rotate_dir "${host_dir%/}" "$keep" "$host_name" 2>&1) || rc=$?
+        if [[ $rc -eq 0 ]]; then
+            log_info "${host_name}: ${out}"
+        else
+            log_warn "${host_name}: rotation rc=${rc}: ${out}"
+            ROTATE_FAILED=true
         fi
     done
-
-    if [[ $removed_total -eq 0 ]]; then
-        log_info "Nothing to rotate"
-    else
-        log_info "Removed ${removed_total} old backup(s) total"
-    fi
 }
 
 # ─────────────────────────────────────────────────────────────────
@@ -962,7 +978,9 @@ show_help() {
     echo "  --local          Backup this node only (local archive)"
     echo "  --push           Backup + push to peer Pis (requires fleet.json)"
     echo "  --list           List all available backups"
-    echo "  --rotate         Remove old backups (keep N per host)"
+    echo "  --rotate         Prune old backups per host: newest N + newest of each of N days"
+    echo "                   (N = keep_backups, default 7; also runs after every --local/--push,
+                   and prunes this host's copies on each peer after a push)"
     echo ""
     echo "Options:"
     echo "  --quiet, -q      Suppress progress output"
@@ -1043,6 +1061,7 @@ case "$ACTION" in
         $QUIET || echo -e "  Host: ${BOLD}${HOSTNAME_SHORT}${NC}"
         $QUIET || echo ""
         do_local_backup
+        do_rotate
         ;;
     push)
         $QUIET || echo -e "${CYAN}"
@@ -1055,6 +1074,7 @@ case "$ACTION" in
         archive_path=$(do_local_backup)
         echo ""
         do_push "$archive_path"
+        do_rotate
         ;;
     list)
         do_list
@@ -1070,5 +1090,10 @@ if [[ -s "${IDENTITY_GAP_FLAG:-/nonexistent}" ]]; then
             "could not be read and are NOT in this archive:" \
             "$(tr '\n' ' ' < "$IDENTITY_GAP_FLAG")" >&2
     exit 2
+fi
+if $ROTATE_FAILED; then
+    echo -e "${RED}ROTATION INCOMPLETE:${NC} old archives could not all be pruned" \
+            "(local or on a peer) — the store will grow; see the warnings above." >&2
+    exit 3
 fi
 exit 0
