@@ -40,14 +40,19 @@
 
 set -euo pipefail
 
-# ONE rotation implementation, shared with the peers via `declare -f` (do_push).
+# ONE rotation implementation (shipped to the peers by mf_remote_rotate_cmd)
+# and ONE secret-exclude list (pinned to utils.state_inventory by test).
 _MF_BACKUP_LIB_DIR="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/lib"
-if [[ ! -r "${_MF_BACKUP_LIB_DIR}/backup_rotate.sh" ]]; then
-    echo "fleet_backup: missing ${_MF_BACKUP_LIB_DIR}/backup_rotate.sh — refusing to run without rotation" >&2
-    exit 1
-fi
+for _mf_lib in backup_rotate.sh backup_secrets.sh; do
+    if [[ ! -r "${_MF_BACKUP_LIB_DIR}/${_mf_lib}" ]]; then
+        echo "fleet_backup: missing ${_MF_BACKUP_LIB_DIR}/${_mf_lib} — refusing to run" >&2
+        exit 1
+    fi
+done
 # shellcheck source=lib/backup_rotate.sh
 source "${_MF_BACKUP_LIB_DIR}/backup_rotate.sh"
+# shellcheck source=lib/backup_secrets.sh
+source "${_MF_BACKUP_LIB_DIR}/backup_secrets.sh"
 # Set by do_rotate / do_push when a rotation could not finish; exits 3 at the end.
 ROTATE_FAILED=false
 
@@ -93,8 +98,10 @@ if [[ -z "$REAL_HOME" ]]; then
     exit 1
 fi
 
-BACKUP_BASE="${REAL_HOME}/.meshforge-fleet-backups"
-FLEET_CONFIG="${REAL_HOME}/.config/meshforge/fleet.json"
+# MF_FLEET_BACKUP_BASE / MF_FLEET_CONFIG: test seams (tests/test_backup_rotate.py
+# runs --rotate against a planted store). Unset under systemd and sudo.
+BACKUP_BASE="${MF_FLEET_BACKUP_BASE:-${REAL_HOME}/.meshforge-fleet-backups}"
+FLEET_CONFIG="${MF_FLEET_CONFIG:-${REAL_HOME}/.config/meshforge/fleet.json}"
 HOSTNAME_SHORT=$(hostname -s)
 
 # ─────────────────────────────────────────────────────────────────
@@ -330,19 +337,14 @@ do_local_backup() {
     # 2026-12-02 state inventory (utils.state_inventory): /etc/mosquitto was in
     # NO backup layer (conf.d/01-meshanchor.conf is hand-made); /etc/meshforge
     # only in the monthly fleet-vault capture. Small text trees, copied whole
-    # MINUS secret-shaped names (SECRET_EXCLUDES): this tar is plaintext and
-    # scp'd to every peer, so a broker password_file / psk / TLS key must not
-    # ride it. A key there belongs in identity_backup (encrypted) — the state
-    # audit flags it until it is. Pinned to PLAINTEXT_TAR_EXCLUDES by test.
+    # MINUS secret-shaped names (lib/backup_secrets.sh): this tar is plaintext
+    # and scp'd to every peer, so a broker password_file / psk / TLS key must
+    # not ride it. A key there belongs in identity_backup (encrypted) — the
+    # state audit flags it until it is. A failed copy leaves NO partial tree.
     # Literal staging paths (not a loop variable): test_backup_restore_pair
     # reads `$staging/<path>` to pair every category with a restore leg.
-    local SECRET_EXCLUDES=("*.key" "*.pem" "*.p12" "*.pfx" "*passw*" "*pwfile*" "*psk*" "*identity*")
-    local tar_ex=() pat
-    for pat in "${SECRET_EXCLUDES[@]}"; do tar_ex+=(--exclude="$pat"); done
     if [[ -d /etc/meshforge ]]; then
-        mkdir -p "$staging/etc/meshforge"
-        if tar -C /etc/meshforge "${tar_ex[@]}" -cf - . 2>/dev/null \
-                | tar -C "$staging/etc/meshforge" -xpf - 2>/dev/null; then
+        if mf_copy_tree_no_secrets /etc/meshforge "$staging/etc/meshforge"; then
             log_info "/etc/meshforge/ (secret-shaped names excluded)"
             backed_up=$((backed_up + 1))
         else
@@ -350,9 +352,7 @@ do_local_backup() {
         fi
     fi
     if [[ -d /etc/mosquitto ]]; then
-        mkdir -p "$staging/etc/mosquitto"
-        if tar -C /etc/mosquitto "${tar_ex[@]}" -cf - . 2>/dev/null \
-                | tar -C "$staging/etc/mosquitto" -xpf - 2>/dev/null; then
+        if mf_copy_tree_no_secrets /etc/mosquitto "$staging/etc/mosquitto"; then
             log_info "/etc/mosquitto/ (secret-shaped names excluded)"
             backed_up=$((backed_up + 1))
         else
@@ -783,7 +783,11 @@ do_push() {
     local archive_name
     archive_name=$(basename "$archive_path")
     local keep
-    keep=$(fleet_config_get "keep_backups" "7")
+    if ! keep=$(fleet_keep_backups); then
+        log_warn "fleet.json unreadable — peer rotation SKIPPED (never guess keep)"
+        ROTATE_FAILED=true
+        keep=""
+    fi
     local push_ok=0
     local push_fail=0
 
@@ -835,9 +839,11 @@ do_push() {
                 # Prune THIS host's copies on the peer with the same function
                 # that prunes them here (was never done: ~201 archives/peer).
                 local remote_rotate remote_out remote_rc=0
-                remote_rotate=$(printf 'bash -c %q _ %q %q %q' \
-                    "$(declare -f mf_rotate_dir); mf_rotate_dir \"\$@\"" \
-                    "${remote_dir}" "$keep" "$HOSTNAME_SHORT")
+                if ! remote_rotate=$(mf_remote_rotate_cmd "${remote_dir}" "$keep" "$HOSTNAME_SHORT"); then
+                    log_warn "${peer_name} — remote rotation refused (bad keep/host/dir)"
+                    ROTATE_FAILED=true
+                    continue
+                fi
                 remote_out=$(ssh -n -i "$ssh_key" \
                     -o ConnectTimeout=10 \
                     -o BatchMode=yes \
@@ -938,9 +944,32 @@ do_list() {
 # ─────────────────────────────────────────────────────────────────
 # Rotate old backups
 # ─────────────────────────────────────────────────────────────────
+# keep_backups from fleet.json; default 7 ONLY when the file is absent. A file
+# that exists but does not parse is NOT "no setting" (review r2: a JSON typo
+# silently became keep=7 and deleted archives an operator meant to keep).
+fleet_keep_backups() {
+    if [[ ! -f "$FLEET_CONFIG" ]]; then
+        echo 7
+        return 0
+    fi
+    python3 - "$FLEET_CONFIG" <<'PYEOF' 2>/dev/null
+import json, sys
+with open(sys.argv[1]) as f:
+    cfg = json.load(f)
+v = cfg.get("keep_backups", 7) if isinstance(cfg, dict) else None
+if v is None:
+    sys.exit(1)
+print(v)
+PYEOF
+}
+
 do_rotate() {
     local keep
-    keep=$(fleet_config_get "keep_backups" "7")
+    if ! keep=$(fleet_keep_backups); then
+        log_warn "fleet.json present but unreadable — rotation SKIPPED (never guess keep)"
+        ROTATE_FAILED=true
+        return 0
+    fi
 
     if [[ ! -d "$BACKUP_BASE" ]]; then
         log_info "No backups to rotate"
@@ -955,6 +984,11 @@ do_rotate() {
     for host_dir in "$BACKUP_BASE"/*/; do
         [[ -d "$host_dir" ]] || continue
         host_name=$(basename "$host_dir")
+        if [[ ! "$host_name" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
+            # cannot hold <host>-<stamp>.tar.gz archives; nothing to prune
+            log_warn "${host_name}: not a host dir name — skipped"
+            continue
+        fi
         rc=0
         out=$(mf_rotate_dir "${host_dir%/}" "$keep" "$host_name" 2>&1) || rc=$?
         if [[ $rc -eq 0 ]]; then
@@ -1085,6 +1119,10 @@ case "$ACTION" in
 esac
 
 # ── exit honestly ────────────────────────────────────────────────────────────
+if $ROTATE_FAILED; then
+    echo -e "${RED}ROTATION INCOMPLETE:${NC} old archives could not all be pruned" \
+            "(local or on a peer) — the store will grow; see the warnings above." >&2
+fi
 if [[ -s "${IDENTITY_GAP_FLAG:-/nonexistent}" ]]; then
     echo -e "${RED}INCOMPLETE:${NC} $(wc -l < "$IDENTITY_GAP_FLAG") identity category(ies)" \
             "could not be read and are NOT in this archive:" \
@@ -1092,8 +1130,6 @@ if [[ -s "${IDENTITY_GAP_FLAG:-/nonexistent}" ]]; then
     exit 2
 fi
 if $ROTATE_FAILED; then
-    echo -e "${RED}ROTATION INCOMPLETE:${NC} old archives could not all be pruned" \
-            "(local or on a peer) — the store will grow; see the warnings above." >&2
     exit 3
 fi
 exit 0

@@ -52,8 +52,13 @@ mf_rotate_dir() {
 
     local -a names=()
     local f
+    local stamp
     for f in "$dir"/"$prefix"-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9].tar.gz; do
         [[ -f "$f" && ! -L "$f" ]] || continue
+        # calendar-valid stamps only (review r2: "99999999-999999" took a
+        # newest slot AND a day slot forever); anything else is left alone
+        stamp=${f: -22:15}
+        [[ "$stamp" =~ ^(19|20)[0-9][0-9](0[1-9]|1[0-2])(0[1-9]|[12][0-9]|3[01])-([01][0-9]|2[0-3])[0-5][0-9][0-5][0-9]$ ]] || continue
         names+=("$(basename "$f")")
     done
 
@@ -91,4 +96,21 @@ mf_rotate_dir() {
     echo "rotate: kept ${kept} removed ${removed} failed ${failed}"
     (( failed == 0 )) || return 1
     return 0
+}
+
+# mf_remote_rotate_cmd DIR KEEP PREFIX
+#   Prints ONE command string that runs mf_rotate_dir DIR KEEP PREFIX on a
+#   peer over ssh. The function body travels base64-encoded, so the peer's
+#   LOGIN shell only parses plain words (review r2: printf %q emitted $'...',
+#   which dash rejects). DIR is relative to the peer user's home (ssh's cwd).
+#   Args are validated here too — the same refusals as mf_rotate_dir, before
+#   anything leaves the box.
+mf_remote_rotate_cmd() {
+    local dir="${1:-}" keep="${2:-}" prefix="${3:-}" payload
+    [[ "$keep" =~ ^[0-9]+$ ]] || { echo "rotate: REFUSED keep='${keep}'" >&2; return 2; }
+    [[ "$prefix" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || { echo "rotate: REFUSED prefix='${prefix}'" >&2; return 2; }
+    [[ "$dir" =~ ^[A-Za-z0-9._/-]+$ && "$dir" != /* && "$dir" != *..* ]] \
+        || { echo "rotate: REFUSED dir='${dir}'" >&2; return 2; }
+    payload=$( { declare -f mf_rotate_dir; echo 'mf_rotate_dir "$@"'; } | base64 -w0)
+    printf 'bash -c "$(echo %s | base64 -d)" _ %s %s %s\n' "$payload" "$dir" "$keep" "$prefix"
 }

@@ -160,8 +160,10 @@ def _manifest(home: Path, abs_paths, blob_newer=True) -> Path:
     man, blob = out / si.IDENTITY_BACKUP_MANIFEST, out / si.IDENTITY_BACKUP_BLOB
     man.write_text("# header\n" + "".join(f"{x}\n" for x in abs_paths))
     blob.write_bytes(b"gpg")
-    os.utime(man, (1_000_000, 1_000_000))
-    t = 1_000_100 if blob_newer else 999_000
+    import time
+    now = time.time()
+    os.utime(man, (now, now))
+    t = now + 100 if blob_newer else now - 1000
     os.utime(blob, (t, t))
     return man
 
@@ -335,18 +337,20 @@ class TestOpaque:
         # either way never UNKNOWN
         assert r.unreadable == [] and r.exit_code == 0
 
-    def test_unreadable_exactly_specced_config_dir_is_opaque(self, tree, monkeypatch):
+    @pytest.mark.parametrize("name", ["meshanchor", "reticulum"])
+    def test_unreadable_exactly_specced_dir_is_unknown(self, tree, monkeypatch, name):
+        """review r2 #2: 'opaque by spec' read an unreadable identity dir CLEAN."""
         home, etc = tree
-        (etc / "meshanchor").mkdir()
+        (etc / name).mkdir()
         real = si._listdir
 
         def boom(p):
-            if p.name == "meshanchor":
+            if p.name == name:
                 raise PermissionError(p)
             return real(p)
         monkeypatch.setattr(si, "_listdir", boom)
         r = audit(home=home, etc=etc)
-        assert r.opaque == ["/etc/meshanchor"] and r.unreadable == []
+        assert f"/etc/{name}" in r.unreadable and r.exit_code == 2
 
     def test_unreadable_unspecced_subdir_stays_unknown(self, tree, monkeypatch):
         home, etc = tree
@@ -360,6 +364,72 @@ class TestOpaque:
         monkeypatch.setattr(si, "_listdir", boom)
         r = audit(home=home, etc=etc)
         assert r.unreadable == ["/etc/meshtasticd/private"] and r.exit_code == 2
+
+
+class TestReviewR2:
+    """Fable r2 reproductions, each CLEAN before the fold."""
+
+    @pytest.mark.parametrize("rel", ["passwd", "pwfile", "psk_file",
+                                     "certs/server.pem", "certs/client.p12",
+                                     "certs/SERVER.KEY", "Broker.PEM",
+                                     "api_token", "smtp_credentials"])
+    def test_every_excluded_shape_is_audited(self, tree, rel):
+        home, etc = tree
+        _plant(etc, f"mosquitto/{rel}", size=10)
+        r = audit(home=home, etc=etc)
+        assert ("identity_uncovered", f"/etc/mosquitto/{rel}") in r.findings
+
+    @pytest.mark.parametrize("rel", ["pwfile.example", "pskfile.example",
+                                     "credits.html", "psk_guard.py",
+                                     "x-password.patch", "Identity.md"])
+    def test_source_doc_and_example_names_are_not_keys(self, tree, rel):
+        home, etc = tree
+        _plant(etc, f"mosquitto/{rel}", size=64)
+        assert audit(home=home, etc=etc).findings == []
+
+    def test_identity_behind_a_symlinked_root_is_seen(self, tree, tmp_path):
+        home, etc = tree
+        real = tmp_path / "elsewhere"
+        _plant(real, "identity")
+        (home / ".reticulum").symlink_to(real)
+        _manifest(home, [])
+        r = audit(home=home, etc=etc)
+        assert ("identity_uncovered", "~/.reticulum/identity") in r.findings
+
+    def test_symlinked_key_file_is_seen(self, tree, tmp_path):
+        home, etc = tree
+        target = _plant(tmp_path, "real.key", size=10)
+        (etc / "meshforge").mkdir()
+        (etc / "meshforge" / "a.key").symlink_to(target)
+        r = audit(home=home, etc=etc)
+        assert ("identity_uncovered", "/etc/meshforge/a.key") in r.findings
+
+    def test_symlink_loop_terminates(self, tree):
+        home, etc = tree
+        d = home / ".config" / "meshforge" / "loop"
+        d.mkdir()
+        (d / "back").symlink_to(d)
+        assert audit(home=home, etc=etc).exit_code == 0
+
+    def test_key_rewritten_after_the_blob_is_a_finding(self, tree):
+        home, etc = tree
+        p = _plant(home, ".config/meshforge/some_new_identity")
+        _manifest(home, [str(p)])
+        blob = home / si.IDENTITY_BACKUP_OUT / si.IDENTITY_BACKUP_BLOB
+        man = home / si.IDENTITY_BACKUP_OUT / si.IDENTITY_BACKUP_MANIFEST
+        os.utime(man, (1_000_000, 1_000_000))
+        os.utime(blob, (1_000_100, 1_000_100))
+        r = audit(home=home, etc=etc)
+        assert ("identity_newer_than_backup",
+                "~/.config/meshforge/some_new_identity") in r.findings
+
+    def test_empty_blob_is_stale(self, tree):
+        home, etc = tree
+        p = _plant(home, ".config/meshforge/some_new_identity")
+        _manifest(home, [str(p)])
+        (home / si.IDENTITY_BACKUP_OUT / si.IDENTITY_BACKUP_BLOB).write_bytes(b"")
+        r = audit(home=home, etc=etc)
+        assert r.identity_layer == "stale" and r.exit_code == 1
 
 
 class TestDecidedKeys:

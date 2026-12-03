@@ -174,6 +174,204 @@ def test_local_and_push_rotate_after_backup():
 
 
 def test_push_ships_the_same_function_to_peers():
+    # the builder ships THIS function's body (the remote-run tests execute it)
+    assert "declare -f mf_rotate_dir" in LIB.read_text()
+
+
+# ── review r2 (Fable, by running): each block kills a mutant that survived ──
+
+SECRETS_LIB = REPO / "scripts" / "lib" / "backup_secrets.sh"
+
+
+def test_symlinked_archive_name_is_never_counted_or_deleted(tmp_path):
+    for s in STAMPS[:3]:
+        _archive(tmp_path, "Box", s)
+    (tmp_path / f"Box-{STAMPS[5]}.tar.gz").symlink_to(f"Box-{STAMPS[0]}.tar.gz")
+    r = _rotate(tmp_path, 1, "Box")
+    assert r.stdout.strip() == "rotate: kept 1 removed 2 failed 0"
+    assert (tmp_path / f"Box-{STAMPS[5]}.tar.gz").is_symlink()
+
+
+@pytest.mark.parametrize("bogus", ["99999999-999999", "20261332-000000",
+                                   "20261201-246000"])
+def test_calendar_invalid_stamp_takes_no_slot_and_is_left_alone(tmp_path, bogus):
+    for s in STAMPS[-3:]:
+        _archive(tmp_path, "Box", s)
+    _archive(tmp_path, "Box", bogus)
+    r = _rotate(tmp_path, 2, "Box")
+    assert r.stdout.strip() == "rotate: kept 2 removed 1 failed 0"
+    assert (tmp_path / f"Box-{bogus}.tar.gz").exists()
+
+
+def _remote(cmd_args, home, shell="bash"):
+    built = subprocess.run(
+        ["bash", "-c", 'source "$1"; shift; mf_remote_rotate_cmd "$@"', "_",
+         str(LIB), *cmd_args], capture_output=True, text=True, timeout=30)
+    if built.returncode != 0:
+        return built
+    # what the peer's LOGIN shell does with the string, from the peer's home
+    return subprocess.run([shell, "-c", built.stdout.strip()], cwd=home,
+                          env={"HOME": str(home), "PATH": os.environ["PATH"]},
+                          capture_output=True, text=True, timeout=30)
+
+
+@pytest.mark.parametrize("shell", ["bash", "dash", "sh"])
+def test_remote_command_prunes_the_right_dir_from_the_peer_home(tmp_path, shell):
+    import shutil
+    if not shutil.which(shell):
+        pytest.skip(f"{shell} not installed")
+    home = tmp_path / "peer"
+    mine = home / ".meshforge-fleet-backups" / "mesh-box-a"
+    sibling = home / ".meshforge-fleet-backups" / "mesh-box"
+    mine.mkdir(parents=True)
+    sibling.mkdir()
+    for s in STAMPS:
+        _archive(mine, "mesh-box-a", s)
+        _archive(sibling, "mesh-box", s)
+    r = _remote([".meshforge-fleet-backups/mesh-box-a", "3", "mesh-box-a"], home, shell)
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.strip() == "rotate: kept 3 removed 7 failed 0"
+    assert len(list(mine.iterdir())) == 3
+    assert len(list(sibling.iterdir())) == len(STAMPS)
+
+
+@pytest.mark.parametrize("args", [
+    ["/abs/dir", "3", "Box"], ["../up", "3", "Box"], ["d", "3;touch PWNED", "Box"],
+    ["d", "3", "$(touch PWNED)"], ["d", "", "Box"], ["d e", "3", "Box"]])
+def test_remote_command_refuses_before_anything_leaves(tmp_path, args):
+    r = _remote(args, tmp_path)
+    assert r.returncode == 2 and "REFUSED" in r.stderr
+    assert not (tmp_path / "PWNED").exists()
+
+
+def _copy(src, dst):
+    return subprocess.run(
+        ["bash", "-c", 'source "$1"; mf_copy_tree_no_secrets "$2" "$3"', "_",
+         str(SECRETS_LIB), str(src), str(dst)],
+        capture_output=True, text=True, timeout=30)
+
+
+def test_secret_copy_drops_every_secret_shape_case_insensitively(tmp_path):
+    src = tmp_path / "mosquitto"
+    keep = ["mosquitto.conf", "conf.d/01-x.conf", "certs/ca.crt", "aclfile"]
+    drop = ["passwd", "pwfile", "PSKFILE", "certs/SERVER.KEY", "Broker.PEM",
+            "a.p12", "b.pfx", "api_token", "my_secret", "smtp_credentials",
+            "transport_identity"]
+    for rel in keep + drop:
+        _archive_path = src / rel
+        _archive_path.parent.mkdir(parents=True, exist_ok=True)
+        _archive_path.write_text("x")
+    r = _copy(src, tmp_path / "out")
+    assert r.returncode == 0, r.stderr
+    got = sorted(str(p.relative_to(tmp_path / "out"))
+                 for p in (tmp_path / "out").rglob("*") if p.is_file())
+    assert got == sorted(keep)
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads mode-000 files")
+def test_secret_copy_failure_leaves_no_partial_tree(tmp_path):
+    src = tmp_path / "mosquitto"
+    src.mkdir()
+    (src / "ok.conf").write_text("x")
+    locked = src / "locked.conf"
+    locked.write_text("x")
+    locked.chmod(0)
+    try:
+        r = _copy(src, tmp_path / "out")
+    finally:
+        locked.chmod(0o644)
+    assert r.returncode == 1
+    assert not (tmp_path / "out").exists()
+
+
+def test_both_etc_legs_use_the_secret_copy_and_no_raw_cp():
+    src = _src()
+    for d in ("meshforge", "mosquitto"):
+        assert f'mf_copy_tree_no_secrets /etc/{d} "$staging/etc/{d}"' in src
+        assert f"cp -a /etc/{d}" not in src
+        assert f"tar -C /etc/{d}" not in src
+
+
+def test_push_rotation_uses_the_builder_and_flags_failure():
     src = _src()
     push = src[src.index("do_push()"):src.index("\n}\n", src.index("do_push()"))]
-    assert "declare -f mf_rotate_dir" in push
+    assert 'mf_remote_rotate_cmd "${remote_dir}" "$keep" "$HOSTNAME_SHORT"' in push
+    assert push.count("ROTATE_FAILED=true") >= 2  # refused build + ssh rc != 0
+
+
+# ── fleet_backup.sh --rotate, end to end through its exit code ──
+
+def _run_rotate(tmp_path, cfg_text):
+    cfg = tmp_path / "fleet.json"
+    if cfg_text is not None:
+        cfg.write_text(cfg_text)
+    return subprocess.run(
+        ["bash", str(FLEET_BACKUP), "--rotate"],
+        env={**os.environ, "MF_FLEET_BACKUP_BASE": str(tmp_path / "store"),
+             "MF_FLEET_CONFIG": str(cfg)},
+        capture_output=True, text=True, timeout=60)
+
+
+def _store(tmp_path, host="hostA", n=5):
+    d = tmp_path / "store" / host
+    d.mkdir(parents=True)
+    for s in STAMPS[:n]:
+        _archive(d, host, s)
+    return d
+
+
+def test_rotate_end_to_end_clean_exit_0(tmp_path):
+    d = _store(tmp_path)
+    r = _run_rotate(tmp_path, '{"keep_backups": 2}')
+    assert r.returncode == 0, r.stderr
+    assert len(list(d.iterdir())) == 2
+
+
+def test_rotate_absent_config_defaults_to_7(tmp_path):
+    d = _store(tmp_path, n=9)
+    r = _run_rotate(tmp_path, None)
+    assert r.returncode == 0, r.stderr
+    assert len(list(d.iterdir())) == 7
+
+
+@pytest.mark.parametrize("bad", ["{broken", "[]", '{"keep_backups": null}'])
+def test_rotate_unparseable_config_deletes_nothing_exit_3(tmp_path, bad):
+    """review r2: a JSON typo silently became keep=7 and deleted archives."""
+    d = _store(tmp_path, n=9)
+    r = _run_rotate(tmp_path, bad)
+    assert r.returncode == 3
+    assert len(list(d.iterdir())) == 9
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root ignores dir permissions")
+def test_rotate_failed_delete_exits_3(tmp_path):
+    d = _store(tmp_path)
+    d.chmod(0o555)
+    try:
+        r = _run_rotate(tmp_path, '{"keep_backups": 1}')
+    finally:
+        d.chmod(0o755)
+    assert r.returncode == 3
+    assert "ROTATION INCOMPLETE" in r.stderr
+
+
+def test_rotate_odd_dir_name_is_skipped_not_a_permanent_failure(tmp_path):
+    _store(tmp_path)
+    (tmp_path / "store" / "lost+found").mkdir()
+    r = _run_rotate(tmp_path, '{"keep_backups": 2}')
+    assert r.returncode == 0, r.stderr
+    assert "lost+found" in r.stderr
+
+
+# ── fleet_restore.sh: the /etc legs stay best-effort and honest ──
+
+def test_restore_etc_legs_are_guarded_and_exit_3():
+    src = (REPO / "scripts" / "fleet_restore.sh").read_text()
+    for d in ("meshforge", "mosquitto"):
+        line = next(ln for ln in src.splitlines()
+                    if f'cp -a "$EXTRACT_DIR/etc/{d}/."' in ln)
+        assert line.lstrip().startswith("if "), line
+    assert "ETC_RESTORE_FAILED=$((ETC_RESTORE_FAILED + 1))" in src
+    tail = src[src.index("Exit honestly: an /etc leg"):]
+    assert "exit 3" in tail
+    assert "Restore INCOMPLETE" in src

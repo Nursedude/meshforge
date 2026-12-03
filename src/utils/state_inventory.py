@@ -87,10 +87,20 @@ IDENTITY_BACKUP_MANIFEST = "MANIFEST.txt"
 IDENTITY_BACKUP_BLOB = "identities.tar.gz.gpg"
 
 # Secret-shaped names fleet_backup.sh must NOT copy into its plaintext tar
-# (it is scp'd to every peer). The claim test pins the writer's exclude list
-# to this tuple, and every name the audit treats as a key must match one.
-PLAINTEXT_TAR_EXCLUDES = ("*.key", "*.pem", "*.p12", "*.pfx",
-                          "*passw*", "*pwfile*", "*psk*", "*identity*")
+# (it is scp'd to every peer). ONE list with scripts/lib/backup_secrets.sh
+# SECRET_EXCLUDES (pinned equal by test); both match case-insensitively. The
+# audit treats EVERY name these match as a key (review r2: it used to check
+# only *.key / *identity*, so a pwfile the tar dropped was flagged by nothing).
+PLAINTEXT_TAR_EXCLUDES = ("*.key", "*.pem", "*.p12", "*.pfx", "*passw*",
+                          "*pwfile*", "*psk*", "*secret*", "*token*",
+                          "*credential*", "*identity*")
+SECRETS_LIB = "scripts/lib/backup_secrets.sh"
+# Source/doc/example files are never keys, whatever their name says (measured
+# 12-02: psk_leak_guard.sh, *password*.patch, pskfile.example in review trees
+# and /etc/mosquitto). The TAR still excludes them — harmless there.
+_NOT_A_KEY_SUFFIXES = (".py", ".pyc", ".md", ".rst", ".patch", ".diff",
+                       ".sh", ".html", ".htm", ".js", ".css", ".example",
+                       ".sample")
 
 _OPERATOR_OFFBOX = (
     "decryption/access secret — operator-managed OFF-BOX in their password "
@@ -134,6 +144,11 @@ INVENTORY: List[StateSpec] = [
     _s("nomadnetwork", "~/.nomadnetwork", "identity", (IB,),
        notes="identity via identity_backup; pages/cache regrow"),
     _s("meshchatx", "~/.local/share/meshchatx", "identity", (IB,)),
+    _s("meshchatx_session_secret", "~/.local/share/meshchatx/session_secret",
+       "secret",
+       reason=_REISSUE + " — MeshChatX web-session signing secret; a lost "
+              "one regenerates and browsers log in again (not an RNS "
+              "identity; measured in no layer 2026-12-02)"),
     _s("meshchatx_rns", "~/.local/share/meshchatx-rns", "identity", (IB,)),
     _s("meshchatx_public", "~/.local/share/meshchatx-public", "assets",
        reason="static web assets MeshChatX installs (no identity files, "
@@ -155,6 +170,10 @@ INVENTORY: List[StateSpec] = [
        "fixture",
        reason="stale 65 MB review build tree (2026-10-12) holding test-fixture "
               "identities; candidate for the stale-data pruner, not a backup"),
+    _s("review_exports", "~/.local/share/meshforge/reviews", "fixture",
+       reason="review export trees (whole repo copies for non-author review "
+              "rounds); their key-shaped files are repo templates/fixtures, "
+              "not this box's secrets; candidate for the stale-data pruner"),
     _s("meshforge_state", "~/.local/state/meshforge", "state",
        reason="cron verdicts, spools, logs — regenerate within a cycle"),
     _s("meshanchor_state", "~/.local/state/meshanchor", "state",
@@ -307,7 +326,7 @@ def identity_backup_extra_files() -> Tuple[str, ...]:
 
 def fleet_backup_tar_excludes() -> Tuple[str, ...]:
     """The SECRET_EXCLUDES array fleet_backup.sh hands to tar --exclude."""
-    return tuple(_bash_array(_code_text(FB), "SECRET_EXCLUDES"))
+    return tuple(_bash_array((_REPO / SECRETS_LIB).read_text(), "SECRET_EXCLUDES"))
 
 
 def layer_captures(layer: str, path: str) -> bool:
@@ -334,11 +353,11 @@ def layer_captures(layer: str, path: str) -> bool:
 class AuditResult:
     findings: List[Tuple[str, str]] = field(default_factory=list)
     unreadable: List[str] = field(default_factory=list)
-    opaque: List[str] = field(default_factory=list)  # specced, unreadable
     truncated: List[str] = field(default_factory=list)  # below _SCAN_MAXDEPTH
     scanned_files: int = 0
     # identity_backup on THIS box: "live" | "absent" | "stale" | "unread"
     identity_layer: str = "unread"
+    _seen: set = field(default_factory=set, repr=False)  # realpaths walked
 
     @property
     def exit_code(self) -> int:
@@ -363,23 +382,29 @@ def _display(p: Path, home: Path, etc: Path) -> str:
         return str(p)
 
 
-def read_identity_manifest(home: Path) -> Tuple[str, frozenset]:
+@dataclass(frozen=True)
+class Manifest:
+    paths: frozenset = frozenset()
+    blob_mtime: float = 0.0
+
+
+def read_identity_manifest(home: Path) -> Tuple[str, Manifest]:
     """identity_backup's live state on this box + the paths its blob holds.
 
-    ("live", paths) — manifest present and not newer than the blob
-    ("absent", ∅)   — no manifest or no blob: the layer does not run here
-    ("stale", ∅)    — manifest newer than the blob: gpg failed after the
-                      manifest was written, so the list is not what the blob
-                      holds (UNKNOWN, never vouched)
+    ("live", m)   — manifest present, blob non-empty, manifest not newer
+    ("absent", ∅) — no manifest or no blob: the layer does not run here
+    ("stale", ∅)  — manifest newer than the blob (gpg failed after the
+                    manifest was written) or an EMPTY blob: the list is not
+                    what the blob holds (UNKNOWN, never vouched)
     """
     out = home / IDENTITY_BACKUP_OUT
     man, blob = out / IDENTITY_BACKUP_MANIFEST, out / IDENTITY_BACKUP_BLOB
     try:
-        m_mtime, b_mtime = man.stat().st_mtime, blob.stat().st_mtime
+        m_st, b_st = man.stat(), blob.stat()
     except FileNotFoundError:
-        return "absent", frozenset()
-    if m_mtime > b_mtime + 1:
-        return "stale", frozenset()
+        return "absent", Manifest()
+    if m_st.st_mtime > b_st.st_mtime + 1 or b_st.st_size == 0:
+        return "stale", Manifest()
     prefix = str(home).rstrip("/") + "/"
     paths = set()
     for ln in man.read_text().splitlines():
@@ -387,16 +412,34 @@ def read_identity_manifest(home: Path) -> Tuple[str, frozenset]:
         if not ln or ln.startswith("#"):
             continue
         paths.add("~/" + ln[len(prefix):] if ln.startswith(prefix) else ln)
-    return "live", frozenset(paths)
+    return "live", Manifest(frozenset(paths), b_st.st_mtime)
+
+
+def _name_is_candidate(name: str) -> bool:
+    low = name.lower()
+    if low.endswith(_NOT_A_KEY_SUFFIXES):
+        return False
+    return any(fnmatch.fnmatchcase(low, pat) for pat in PLAINTEXT_TAR_EXCLUDES)
 
 
 def _is_key_name(name: str, size: int) -> bool:
-    return name.endswith(".key") or ("identity" in name and size == IDENTITY_SIZE)
+    """A secret-shaped name. ``*identity*`` additionally needs the 64-byte RNS
+    size (an identity_notes.txt is not a key); every other pattern is a key
+    at any size — the plaintext tar drops it, so some other layer must hold it."""
+    if not _name_is_candidate(name):
+        return False
+    low = name.lower()
+    for pat in PLAINTEXT_TAR_EXCLUDES:
+        if fnmatch.fnmatchcase(low, pat):
+            if pat == "*identity*" and size != IDENTITY_SIZE:
+                continue
+            return True
+    return False
 
 
-def _identity_covered(display: str, manifest: frozenset) -> bool:
+def _identity_covered(display: str, manifest: Manifest) -> bool:
     """Is this key held by a layer on THIS box, or decided by its spec?"""
-    if display in manifest:
+    if display in manifest.paths:
         return True
     spec = _covering_spec(display)
     if spec is None:
@@ -411,26 +454,29 @@ def _identity_covered(display: str, manifest: frozenset) -> bool:
 
 
 def _check_key(p: Path, res: AuditResult, home: Path, etc: Path,
-               manifest: frozenset) -> None:
+               manifest: Manifest) -> None:
     # name first: only candidate key names cost a stat (SD-card wear)
-    if not (p.name.endswith(".key") or "identity" in p.name):
+    if not _name_is_candidate(p.name):
         return
     try:
-        size = p.stat().st_size
+        st = p.stat()
     except OSError:
         res.unreadable.append(_display(p, home, etc))
         return
-    if _is_key_name(p.name, size):
+    if _is_key_name(p.name, st.st_size):
         d = _display(p, home, etc)
         if not _identity_covered(d, manifest):
             res.findings.append(("identity_uncovered", d))
+        elif d in manifest.paths and st.st_mtime > manifest.blob_mtime + 1:
+            # review r2: listed, but rewritten AFTER the blob was sealed —
+            # the backup holds a DIFFERENT key than the box now uses
+            res.findings.append(("identity_newer_than_backup", d))
 
 
 def _is_dir(p: Path) -> Optional[bool]:
-    """is_dir without following links; None = could not stat (EACCES on 3.13)."""
+    """is_dir FOLLOWING links (a key behind a symlinked dir is still on this
+    box — review r2); None = could not stat (EACCES on 3.13)."""
     try:
-        if p.is_symlink():
-            return False
         return p.is_dir()
     except OSError:
         return None
@@ -444,9 +490,17 @@ def _walk_decided(display: str) -> bool:
 
 
 def _walk(root: Path, res: AuditResult, home: Path, etc: Path,
-          manifest: frozenset, depth=0):
+          manifest: Manifest, depth=0):
     if _walk_decided(_display(root, home, etc)):
         return
+    try:
+        real = os.path.realpath(root)
+    except OSError:
+        res.unreadable.append(_display(root, home, etc))
+        return
+    if real in res._seen:  # a symlink loop or a second path to one tree
+        return
+    res._seen.add(real)
     if depth > _SCAN_MAXDEPTH:
         res.truncated.append(_display(root, home, etc))  # a witness, never silent
         return
@@ -455,21 +509,15 @@ def _walk(root: Path, res: AuditResult, home: Path, etc: Path,
     except FileNotFoundError:
         return
     except OSError:
-        d = _display(root, home, etc)
-        spec = _covering_spec(d)
-        # An exactly-specced dir is a WRITTEN decision about an opaque path
-        # (e.g. root-only TLS keys) — not an unknown. Anything else is.
-        if spec is not None and spec.path == d:
-            res.opaque.append(d)
-        else:
-            res.unreadable.append(d)
+        # Unreadable = UNKNOWN, specced or not (review r2: an "opaque by
+        # spec" pass read an unreadable identity dir as CLEAN). Trees whose
+        # keys are DECIDED never reach here — _walk_decided skips them.
+        res.unreadable.append(_display(root, home, etc))
         return
     for n in sorted(names):
         p = root / n
         try:
-            if p.is_symlink():
-                continue
-            is_dir, is_file = p.is_dir(), p.is_file()
+            is_dir, is_file = p.is_dir(), p.is_file()  # links FOLLOWED
         except OSError:
             res.unreadable.append(_display(p, home, etc))
             continue
@@ -485,7 +533,7 @@ def audit(home: Path, etc: Path = Path("/etc")) -> AuditResult:
     try:
         res.identity_layer, manifest = read_identity_manifest(home)
     except OSError:
-        res.identity_layer, manifest = "unread", frozenset()
+        res.identity_layer, manifest = "unread", Manifest()
     if res.identity_layer in ("stale", "unread"):
         res.unreadable.append(f"~/{IDENTITY_BACKUP_OUT}/{IDENTITY_BACKUP_MANIFEST}")
     identity_roots: List[Path] = []

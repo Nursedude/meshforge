@@ -902,7 +902,11 @@ fi
 # ─────────────────────────────────────────────────────────────────
 echo ""
 echo -e "${CYAN}╔════════════════════════════════════════════════════════╗${NC}"
+if [[ $ETC_RESTORE_FAILED -gt 0 ]]; then
+echo -e "${CYAN}║  ${RED}Restore INCOMPLETE${CYAN} (see warnings above)              ║${NC}"
+else
 echo -e "${CYAN}║  ${GREEN}Restore complete!${CYAN}                                     ║${NC}"
+fi
 echo -e "${CYAN}╚════════════════════════════════════════════════════════╝${NC}"
 echo ""
 echo -e "  Node:       ${BOLD}$(hostname -s)${NC}"

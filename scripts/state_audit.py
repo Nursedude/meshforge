@@ -35,7 +35,7 @@ def main(argv=None) -> int:
     verdict = {0: "CLEAN", 1: "FINDINGS", 2: "UNKNOWN"}[r.exit_code]
     print(f"state_audit: {verdict} — {len(r.findings)} finding(s), "
           f"{len(r.unreadable)} unreadable, {len(r.truncated)} too deep, "
-          f"{r.scanned_files} files walked, {len(r.opaque)} opaque-by-spec, "
+          f"{r.scanned_files} files walked, "
           f"{len(INVENTORY)} specs · identity_backup layer: {r.identity_layer}")
     for kind, path in r.findings:
         print(f"  ✗ {kind:<19} {path}")
