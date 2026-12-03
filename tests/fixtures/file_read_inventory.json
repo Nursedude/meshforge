@@ -119,11 +119,6 @@
   "class": "other",
   "count": 4
  },
- "src/commands/fleet_backup.py::create_local_backup::open": {
-  "audited": "r12 2026-11-22 line-audited: not the RNS config",
-  "class": "other",
-  "count": 3
- },
  "src/commands/fleet_backup.py::load_fleet_config::open": {
   "audited": "r12 2026-11-22 line-audited: not the RNS config",
   "class": "other",

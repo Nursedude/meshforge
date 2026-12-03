@@ -1572,6 +1572,20 @@ class TestWriterReaderPair:
         assert run().returncode == 0
         assert prev.read_bytes() == old_bytes
 
+    def test_a_retried_change_is_one_entry(self, writer):
+        """Fable r3: the in-window dedupe line had no test (a mutant survived)."""
+        home, etc, run = writer
+        etc.mkdir()
+        k = _plant(home, ".config/meshforge/gateway_identity")
+        assert run().returncode == 0
+        k.write_bytes(b"\1" * 64)
+        assert run(fail_gpg=True).returncode != 0
+        assert run(fail_gpg=True).returncode != 0
+        assert run().returncode == 0
+        lines = [ln for ln in (home / si.IDENTITY_BACKUP_CHANGED).read_text().splitlines()
+                 if not ln.startswith("#")]
+        assert len(lines) == 1, lines
+
     def test_a_forced_reseal_with_no_change_says_nothing(self, writer):
         home, etc, run = writer
         etc.mkdir()

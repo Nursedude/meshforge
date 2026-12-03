@@ -16,12 +16,12 @@ from pathlib import Path
 
 from backend import clear_screen
 from handler_protocol import BaseHandler
+from commands.base import ResultStatus
 from commands.fleet_backup import (
-    create_local_backup,
     list_backups,
     load_fleet_config,
-    push_to_peers,
     rotate_backups,
+    run_backup,
     verify_backup,
     get_backup_base,
 )
@@ -93,68 +93,28 @@ class FleetBackupHandler(BaseHandler):
             else:
                 self.ctx.notify_unwired(choice, "FleetBackupHandler._fleet_backup_menu")
 
+    def _show_result(self, what: str, result) -> None:
+        """Title from the STATUS, body = the script's own words (Fable r3: an
+        INCOMPLETE backup was shown as 'Backup Complete ... created successfully')."""
+        if result.success:
+            title = f"{what} Complete"
+        elif result.status == ResultStatus.WARNING:
+            title = f"{what} INCOMPLETE"
+        else:
+            title = f"{what} Failed"
+        self.ctx.dialog.msgbox(title, f"{result.message}\n\n{result.error or ''}".rstrip())
+
     def _backup_local(self):
-        """Create a local backup of this node."""
+        """Back up this node with THE writer (scripts/fleet_backup.sh --local)."""
         clear_screen()
         print("Creating fleet backup of this node...\n")
-
-        result = create_local_backup()
-
-        if result.success:
-            archive = result.data.get("archive_path", "")
-            items = result.data.get("items", 0)
-            size = result.data.get("total_size", 0)
-            size_str = _format_size(size)
-
-            self.ctx.dialog.msgbox(
-                "Backup Complete",
-                f"Node backup created successfully.\n\n"
-                f"Archive: {Path(archive).name}\n"
-                f"Items:   {items} categories\n"
-                f"Size:    {size_str}\n\n"
-                f"Location: {archive}",
-            )
-        else:
-            self.ctx.dialog.msgbox(
-                "Backup Failed",
-                f"{result.message}\n\n{result.error or ''}",
-            )
+        self._show_result("Backup", run_backup(push=False))
 
     def _backup_and_push(self):
-        """Create a local backup and push to peer Pis."""
+        """Back up and push to the fleet.json backup targets (--push)."""
         clear_screen()
         print("Creating fleet backup and pushing to peers...\n")
-
-        result = create_local_backup()
-        if not result.success:
-            self.ctx.dialog.msgbox("Backup Failed", f"{result.message}\n\n{result.error or ''}")
-            return
-
-        archive_path = result.data.get("archive_path", "")
-        print(f"\nBackup created: {Path(archive_path).name}\n")
-        print("Pushing to peer Pis...\n")
-
-        push_result = push_to_peers(archive_path)
-
-        pushed = push_result.data.get("pushed", [])
-        failed = push_result.data.get("failed", [])
-
-        msg_parts = [f"Backup: {Path(archive_path).name}\n"]
-
-        if pushed:
-            msg_parts.append("Pushed to:")
-            for p in pushed:
-                msg_parts.append(f"  + {p}")
-
-        if failed:
-            msg_parts.append("\nFailed:")
-            for f in failed:
-                msg_parts.append(f"  ! {f}")
-
-        self.ctx.dialog.msgbox(
-            "Backup & Push Complete" if pushed else "Push Failed",
-            "\n".join(msg_parts),
-        )
+        self._show_result("Backup & Push", run_backup(push=True))
 
     def _list_backups(self):
         """List all available backup archives."""
@@ -171,7 +131,8 @@ class FleetBackupHandler(BaseHandler):
             for a in archives[:5]:  # Show most recent 5
                 size_str = _format_size(a["size"])
                 latest = " (latest)" if a.get("is_latest") else ""
-                lines.append(f"  {a['name']}  {size_str}{latest}")
+                gap = "  INCOMPLETE" if a.get("incomplete") else ""
+                lines.append(f"  {a['name']}  {size_str}{latest}{gap}")
             if len(archives) > 5:
                 lines.append(f"  ... and {len(archives) - 5} more")
             lines.append("")
@@ -210,7 +171,12 @@ class FleetBackupHandler(BaseHandler):
         archive = archives[int(choice)]
         result = verify_backup(str(archive))
 
-        if result.success:
+        if result.success and result.status == ResultStatus.WARNING:
+            self.ctx.dialog.msgbox(
+                "Verification OK — INCOMPLETE archive",
+                f"Archive: {archive.name}\n\n{result.message}",
+            )
+        elif result.success:
             self.ctx.dialog.msgbox(
                 "Verification OK",
                 f"Archive: {archive.name}\n\n{result.message}",
@@ -234,7 +200,13 @@ class FleetBackupHandler(BaseHandler):
         for host_name, archives in sorted(hosts.items()):
             if archives:
                 latest = archives[0]  # Already sorted newest first
-                lines.append(f"  {host_name:15s}  {latest['modified'][:19]}  {_format_size(latest['size'])}")
+                complete = next((a for a in archives if not a.get("incomplete")), None)
+                gap = "  INCOMPLETE" if latest.get("incomplete") else ""
+                lines.append(f"  {host_name:15s}  {latest['modified'][:19]}  "
+                             f"{_format_size(latest['size'])}{gap}")
+                if gap:
+                    lines.append(f"  {'':15s}  last COMPLETE: "
+                                 f"{complete['modified'][:19] if complete else 'NONE'}")
             else:
                 lines.append(f"  {host_name:15s}  (no backups)")
 
@@ -257,8 +229,7 @@ class FleetBackupHandler(BaseHandler):
         if not confirm:
             return
 
-        result = rotate_backups()
-        self.ctx.dialog.msgbox("Rotation Complete", result.message)
+        self._show_result("Rotation", rotate_backups())
 
     def _setup_fleet_config(self):
         """Interactive fleet.json creation wizard."""

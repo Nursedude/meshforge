@@ -851,3 +851,30 @@ def test_do_local_backup_writes_through_write_archive():
     body = src[src.index("do_local_backup() {"):src.index("\n}\n\n# ───", src.index("do_local_backup() {"))]
     assert 'archive_path=$(write_archive "$tmpdir" "$archive_name")' in body
     assert "tar -czf" not in body and "latest.tar.gz" not in body
+
+
+def test_a_failed_tar_fails_write_archive_and_never_moves_latest(tmp_path):
+    """Fable r3: inside $(write_archive) set -e is OFF — a failed tar moved
+    latest onto the truncated archive at rc 0."""
+    (tmp_path / "gap").write_text("")
+    stage = tmp_path / "stage" / "hostA-20261202-030500"
+    stage.mkdir(parents=True)
+    store = tmp_path / "store" / "hostA"
+    store.mkdir(parents=True)
+    _archive(store, "hostA", "20261201-030500")
+    (store / "latest.tar.gz").symlink_to("hostA-20261201-030500.tar.gz")
+    body = ('HOSTNAME_SHORT=hostA\nIDENTITY_GAP_FLAG="$T/gap"\n'
+            'tar() { printf 12345 > "$2"; return 1; }\n'
+            'if p=$(write_archive "$T/stage" hostA-20261202-030500); then echo "RC=0 P=$p"; '
+            'else echo "RC=$?"; fi\n')
+    r = _sourced(tmp_path, body)
+    assert "RC=1" in r.stdout, (r.stdout, r.stderr)
+    assert not (store / "hostA-20261202-030500.tar.gz").exists()
+    assert (store / "latest.tar.gz").resolve().name == "hostA-20261201-030500.tar.gz"
+    assert "FAILED" in r.stderr
+
+
+def test_do_local_backup_stops_on_a_failed_archive_write():
+    src = _src()
+    body = src[src.index("do_local_backup() {"):src.index("\n}\n\n# ───", src.index("do_local_backup() {"))]
+    assert 'archive_path=$(write_archive "$tmpdir" "$archive_name") || return 1' in body

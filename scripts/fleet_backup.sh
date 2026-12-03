@@ -734,7 +734,7 @@ with open(os.path.join(staging, 'manifest.json'), 'w') as f:
     log_header "[3/4] Creating archive..."
 
     local archive_path
-    archive_path=$(write_archive "$tmpdir" "$archive_name")
+    archive_path=$(write_archive "$tmpdir" "$archive_name") || return 1
 
     # Fix ownership if running as sudo. We must chown BACKUP_BASE itself
     # (not only the host subdir); otherwise when a peer SSHs in as
@@ -775,25 +775,32 @@ this_run_incomplete() {
 
 # write_archive TMPDIR NAME — tar TMPDIR/NAME into this host's store as
 # NAME.tar.gz (NAME-gap.tar.gz on a gap run), mode 600, and move latest.tar.gz
-# onto it only when complete. Prints the archive path.
+# onto it only when complete. Prints the archive path; rc 1 on any failure.
+# It runs inside $(...), where bash switches set -e OFF (Fable r3: a failed tar
+# went on to move latest onto the truncated archive at rc 0) — so every step
+# that matters returns explicitly, and a partial archive is removed.
 write_archive() {
     local tmpdir="$1" archive_name="$2"
-    mkdir -p "$BACKUP_BASE/${HOSTNAME_SHORT}"
+    mkdir -p "$BACKUP_BASE/${HOSTNAME_SHORT}" || return 1
     local archive_file="${archive_name}"
-    this_run_incomplete && archive_file="${archive_name}-gap"
+    if this_run_incomplete; then archive_file="${archive_name}-gap"; fi
     local archive_path="${BACKUP_BASE}/${HOSTNAME_SHORT}/${archive_file}.tar.gz"
 
-    tar -czf "$archive_path" -C "$tmpdir" "$archive_name" 2>/dev/null
+    if ! tar -czf "$archive_path" -C "$tmpdir" "$archive_name" 2>/dev/null; then
+        rm -f -- "$archive_path"
+        log_warn "archive write FAILED (${archive_file}.tar.gz) — latest NOT moved"
+        return 1
+    fi
 
     # Set restrictive permissions (contains identity keys)
-    chmod 600 "$archive_path"
+    chmod 600 "$archive_path" || { rm -f -- "$archive_path"; return 1; }
 
     # Update 'latest' symlink — never onto an archive missing an identity
     local latest_link="${BACKUP_BASE}/${HOSTNAME_SHORT}/latest.tar.gz"
     if this_run_incomplete; then
         log_warn "latest.tar.gz NOT moved: this archive is INCOMPLETE ($(basename "$archive_path"))"
     else
-        ln -sf "$(basename "$archive_path")" "$latest_link"
+        ln -sf "$(basename "$archive_path")" "$latest_link" || return 1
     fi
     echo "$archive_path"
 }
