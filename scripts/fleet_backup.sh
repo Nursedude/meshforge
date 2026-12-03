@@ -318,13 +318,21 @@ do_local_backup() {
     # --- /etc/meshforge (noc.yaml, waivers) + /etc/mosquitto (broker) ---
     # 2026-12-02 state inventory (utils.state_inventory): /etc/mosquitto was in
     # NO backup layer (conf.d/01-meshanchor.conf is hand-made); /etc/meshforge
-    # only in the monthly fleet-vault capture. Small text trees, copied whole.
+    # only in the monthly fleet-vault capture. Small text trees, copied whole
+    # MINUS secret-shaped names (SECRET_EXCLUDES): this tar is plaintext and
+    # scp'd to every peer, so a broker password_file / psk / TLS key must not
+    # ride it. A key there belongs in identity_backup (encrypted) — the state
+    # audit flags it until it is. Pinned to PLAINTEXT_TAR_EXCLUDES by test.
     # Literal staging paths (not a loop variable): test_backup_restore_pair
     # reads `$staging/<path>` to pair every category with a restore leg.
+    local SECRET_EXCLUDES=("*.key" "*.pem" "*.p12" "*.pfx" "*passw*" "*pwfile*" "*psk*" "*identity*")
+    local tar_ex=() pat
+    for pat in "${SECRET_EXCLUDES[@]}"; do tar_ex+=(--exclude="$pat"); done
     if [[ -d /etc/meshforge ]]; then
         mkdir -p "$staging/etc/meshforge"
-        if cp -a /etc/meshforge/. "$staging/etc/meshforge/" 2>/dev/null; then
-            log_info "/etc/meshforge/"
+        if tar -C /etc/meshforge "${tar_ex[@]}" -cf - . 2>/dev/null \
+                | tar -C "$staging/etc/meshforge" -xpf - 2>/dev/null; then
+            log_info "/etc/meshforge/ (secret-shaped names excluded)"
             backed_up=$((backed_up + 1))
         else
             log_warn "/etc/meshforge/ present but NOT captured"
@@ -332,8 +340,9 @@ do_local_backup() {
     fi
     if [[ -d /etc/mosquitto ]]; then
         mkdir -p "$staging/etc/mosquitto"
-        if cp -a /etc/mosquitto/. "$staging/etc/mosquitto/" 2>/dev/null; then
-            log_info "/etc/mosquitto/"
+        if tar -C /etc/mosquitto "${tar_ex[@]}" -cf - . 2>/dev/null \
+                | tar -C "$staging/etc/mosquitto" -xpf - 2>/dev/null; then
+            log_info "/etc/mosquitto/ (secret-shaped names excluded)"
             backed_up=$((backed_up + 1))
         else
             log_warn "/etc/mosquitto/ present but NOT captured"

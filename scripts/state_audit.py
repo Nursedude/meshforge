@@ -6,7 +6,8 @@ tests/test_state_inventory.py). Scans the live roots and prints PATHS ONLY —
 never file contents (the scan touches key files; it stats them, never reads).
 
 Exit: 0 clean · 1 findings (unlisted path / identity no layer captures)
-      2 UNKNOWN (a root or writer could not be read — never a pass)
+      2 UNKNOWN (a root, the identity manifest, or a dir below the scan
+        depth could not be read — never a pass)
 
 Fix a finding by adding a StateSpec (with a layer, or a written reason) to
 src/utils/state_inventory.py — or by teaching a layer's writer to capture it.
@@ -33,12 +34,15 @@ def main(argv=None) -> int:
     r = audit(home=home, etc=a.etc)
     verdict = {0: "CLEAN", 1: "FINDINGS", 2: "UNKNOWN"}[r.exit_code]
     print(f"state_audit: {verdict} — {len(r.findings)} finding(s), "
-          f"{len(r.unreadable)} unreadable, {r.scanned_files} files stat'd, "
-          f"{len(r.opaque)} opaque-by-spec, {len(INVENTORY)} specs")
+          f"{len(r.unreadable)} unreadable, {len(r.truncated)} too deep, "
+          f"{r.scanned_files} files walked, {len(r.opaque)} opaque-by-spec, "
+          f"{len(INVENTORY)} specs · identity_backup layer: {r.identity_layer}")
     for kind, path in r.findings:
         print(f"  ✗ {kind:<19} {path}")
     for path in r.unreadable:
         print(f"  ? unreadable          {path}")
+    for path in r.truncated:
+        print(f"  ? too deep (unscanned) {path}")
     return r.exit_code
 
 

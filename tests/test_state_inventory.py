@@ -14,6 +14,9 @@ un-pinned machine state pins nothing):
   * scripts/state_audit.py — the box check that scans the live roots.
 """
 
+import fnmatch
+import os
+import re
 from pathlib import Path
 
 import pytest
@@ -83,6 +86,49 @@ class TestLayerClaimsAreReal:
         roots = si.identity_backup_roots()
         assert "~/.reticulum" in roots and "/etc/reticulum" in roots, roots
 
+    def test_identity_backup_out_dir_pinned_to_the_script(self):
+        text = (REPO / LAYERS["identity_backup"]).read_text()
+        mem = re.search(r'^MEM="\$HOME/([^"]+)"', text, re.M).group(1)
+        out = re.search(r'^OUT="\$MEM/([^"]+)"', text, re.M).group(1)
+        assert f"{mem}/{out}" == si.IDENTITY_BACKUP_OUT
+        assert si.IDENTITY_BACKUP_MANIFEST in text and si.IDENTITY_BACKUP_BLOB in text
+
+    def test_plaintext_tar_excludes_pinned_to_the_writer(self):
+        assert si.fleet_backup_tar_excludes() == si.PLAINTEXT_TAR_EXCLUDES
+
+    @pytest.mark.parametrize("name,size", [("server.key", 1700),
+                                           ("transport_identity", 64)])
+    def test_every_audited_key_shape_is_excluded_from_the_plaintext_tar(self, name, size):
+        assert si._is_key_name(name, size)
+        assert any(fnmatch.fnmatch(name, pat) for pat in si.PLAINTEXT_TAR_EXCLUDES)
+
+
+class TestClaimParserIsStrict:
+    """review r1 nit: a warning string or a prefix is not a capture."""
+
+    @pytest.fixture
+    def fake_writer(self, tmp_path, monkeypatch):
+        def make(body):
+            (tmp_path / "scripts").mkdir(exist_ok=True)
+            (tmp_path / "scripts" / "fleet_backup.sh").write_text(body)
+            monkeypatch.setattr(si, "_REPO", tmp_path)
+            si._code_text.cache_clear()
+        yield make
+        si._code_text.cache_clear()
+
+    def test_log_line_mention_is_not_a_capture(self, fake_writer):
+        fake_writer('log_warn "/etc/mosquitto/ present but NOT captured"\n')
+        assert not si.layer_captures("fleet_backup", "/etc/mosquitto")
+
+    def test_trailing_comment_is_not_a_capture(self, fake_writer):
+        fake_writer('true  # cp -a /etc/mosquitto/. x\n')
+        assert not si.layer_captures("fleet_backup", "/etc/mosquitto")
+
+    def test_prefix_is_not_a_capture(self, fake_writer):
+        fake_writer('cp -a /etc/meshforge/. "$staging"\n')
+        assert not si.layer_captures("fleet_backup", "/etc/mesh")
+        assert si.layer_captures("fleet_backup", "/etc/meshforge")
+
 
 class TestTheFindingsOfRecord:
     """The paths measured uncovered on 2026-12-02 are covered now."""
@@ -105,6 +151,19 @@ def _plant(home: Path, rel: str, size: int = 64) -> Path:
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_bytes(b"\0" * size)
     return p
+
+
+def _manifest(home: Path, abs_paths, blob_newer=True) -> Path:
+    """Plant identity_backup's OUT dir as the live script leaves it."""
+    out = home / si.IDENTITY_BACKUP_OUT
+    out.mkdir(parents=True, exist_ok=True)
+    man, blob = out / si.IDENTITY_BACKUP_MANIFEST, out / si.IDENTITY_BACKUP_BLOB
+    man.write_text("# header\n" + "".join(f"{x}\n" for x in abs_paths))
+    blob.write_bytes(b"gpg")
+    os.utime(man, (1_000_000, 1_000_000))
+    t = 1_000_100 if blob_newer else 999_000
+    os.utime(blob, (t, t))
+    return man
 
 
 @pytest.fixture
@@ -137,10 +196,38 @@ class TestAudit:
         kinds = {k for k, p in r.findings if "brand-new-mesh-app" in p}
         assert kinds == {"unlisted", "identity_uncovered"}
 
-    def test_identity_under_identity_backup_root_is_covered(self, tree):
+    def test_identity_in_the_live_manifest_is_covered(self, tree):
+        home, etc = tree
+        p = _plant(home, ".config/meshforge/some_new_identity")
+        _manifest(home, [str(p)])
+        r = audit(home=home, etc=etc)
+        assert r.findings == [] and r.identity_layer == "live"
+
+    def test_identity_under_a_root_but_not_in_the_manifest_is_uncovered(self, tree):
+        """review r1 #1: the script WOULD capture it; the blob does NOT hold it."""
         home, etc = tree
         _plant(home, ".config/meshforge/some_new_identity")
-        assert audit(home=home, etc=etc).findings == []
+        _manifest(home, [])
+        r = audit(home=home, etc=etc)
+        assert ("identity_uncovered", "~/.config/meshforge/some_new_identity") in r.findings
+
+    def test_no_identity_layer_on_this_box_vouches_for_nothing(self, tree):
+        """review r1 #1: a box with no passphrase/cron has no manifest."""
+        home, etc = tree
+        _plant(home, ".config/meshforge/some_new_identity")
+        r = audit(home=home, etc=etc)
+        assert r.identity_layer == "absent"
+        assert ("identity_uncovered", "~/.config/meshforge/some_new_identity") in r.findings
+
+    def test_manifest_newer_than_blob_is_unknown(self, tree):
+        """gpg failed after MANIFEST was written: the list is not the blob."""
+        home, etc = tree
+        p = _plant(home, ".config/meshforge/some_new_identity")
+        _manifest(home, [str(p)], blob_newer=False)
+        r = audit(home=home, etc=etc)
+        assert r.identity_layer == "stale"
+        assert ("identity_uncovered", "~/.config/meshforge/some_new_identity") in r.findings
+        assert any(si.IDENTITY_BACKUP_MANIFEST in u for u in r.unreadable)
 
     def test_identity_too_deep_for_the_writer_is_uncovered(self, tree):
         """identity_backup runs find -maxdepth 4; deeper is NOT captured."""
@@ -160,10 +247,46 @@ class TestAudit:
         r = audit(home=home, etc=etc)
         assert ("identity_uncovered", "~/.config/rnodeconf/firmware/new_vendor.key") in r.findings
 
-    def test_listed_key_file_is_covered(self, tree):
+    def test_listed_key_file_is_covered_when_the_manifest_holds_it(self, tree):
+        home, etc = tree
+        p = _plant(home, ".config/rnodeconf/firmware/signing.key", size=634)
+        _manifest(home, [str(p)])
+        assert audit(home=home, etc=etc).findings == []
+
+    def test_listed_key_file_without_a_live_layer_is_uncovered(self, tree):
         home, etc = tree
         _plant(home, ".config/rnodeconf/firmware/signing.key", size=634)
-        assert audit(home=home, etc=etc).findings == []
+        r = audit(home=home, etc=etc)
+        assert ("identity_uncovered", "~/.config/rnodeconf/firmware/signing.key") in r.findings
+
+    def test_key_under_whole_tree_etc_copy_is_uncovered(self, tree):
+        """review r1 #3: fleet_backup copies /etc/mosquitto whole MINUS secret
+        names, so a broker TLS key there is truly in no layer -> a finding."""
+        home, etc = tree
+        _plant(etc, "mosquitto/certs/server.key", size=1700)
+        r = audit(home=home, etc=etc)
+        assert ("identity_uncovered", "/etc/mosquitto/certs/server.key") in r.findings
+
+    def test_depth_truncation_is_witnessed_as_unknown(self, tree, monkeypatch):
+        home, etc = tree
+        monkeypatch.setattr(si, "_SCAN_MAXDEPTH", 1)
+        (home / ".config" / "meshforge" / "a" / "b").mkdir(parents=True)
+        r = audit(home=home, etc=etc)
+        assert "~/.config/meshforge/a/b" in r.truncated and r.exit_code == 2
+
+    def test_stat_permission_error_is_unknown_not_a_crash(self, tree, monkeypatch):
+        """review r1 nit: Python 3.13 is_dir() propagates EACCES."""
+        home, etc = tree
+        (home / ".config" / "meshforge" / "locked").mkdir()
+        real = Path.is_dir
+
+        def is_dir(self, *a, **k):
+            if self.name == "locked":
+                raise PermissionError(self)
+            return real(self, *a, **k)
+        monkeypatch.setattr(Path, "is_dir", is_dir)
+        r = audit(home=home, etc=etc)
+        assert "~/.config/meshforge/locked" in r.unreadable and r.exit_code == 2
 
     def test_unlisted_domain_etc_dir_fails(self, tree):
         home, etc = tree
@@ -208,7 +331,22 @@ class TestOpaque:
             return real(p)
         monkeypatch.setattr(si, "_listdir", boom)
         r = audit(home=home, etc=etc)
-        assert r.opaque == ["/etc/meshtasticd/ssl"] and r.unreadable == []
+        # secret-kind spec: DECIDED, never opened (review r1 fold) — and
+        # either way never UNKNOWN
+        assert r.unreadable == [] and r.exit_code == 0
+
+    def test_unreadable_exactly_specced_config_dir_is_opaque(self, tree, monkeypatch):
+        home, etc = tree
+        (etc / "meshanchor").mkdir()
+        real = si._listdir
+
+        def boom(p):
+            if p.name == "meshanchor":
+                raise PermissionError(p)
+            return real(p)
+        monkeypatch.setattr(si, "_listdir", boom)
+        r = audit(home=home, etc=etc)
+        assert r.opaque == ["/etc/meshanchor"] and r.unreadable == []
 
     def test_unreadable_unspecced_subdir_stays_unknown(self, tree, monkeypatch):
         home, etc = tree
@@ -243,6 +381,24 @@ class TestDecidedKeys:
         r = audit(home=home, etc=etc)
         assert ("identity_uncovered",
                 "~/.local/share/meshforge/somewhere/transport_identity") in r.findings
+
+    def test_no_scan_spec_is_not_walked(self, tree, monkeypatch):
+        home, etc = tree
+        monkeypatch.setattr(si, "_SCAN_MAXDEPTH", 1)
+        _plant(home, ".local/share/pipx/venvs/x/lib/site/deep/a.key", size=10)
+        r = audit(home=home, etc=etc)
+        assert r.findings == [] and r.truncated == [] and r.exit_code == 0
+
+    def test_fixture_tree_is_not_walked(self, tree, monkeypatch):
+        home, etc = tree
+        monkeypatch.setattr(si, "_SCAN_MAXDEPTH", 1)
+        _plant(home, ".local/state/meshforge/virtual_fleet/gw/a/b/c/identity")
+        assert audit(home=home, etc=etc).truncated == []
+
+    def test_no_scan_needs_a_reason_and_never_on_identity_kinds(self):
+        for s in INVENTORY:
+            if not s.scan_keys:
+                assert len(s.reason) >= 15 and s.kind not in ("identity", "config"), s
 
     def test_deciding_kinds_carry_a_reason(self):
         for s in INVENTORY:

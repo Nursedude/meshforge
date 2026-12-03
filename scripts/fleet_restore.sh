@@ -452,6 +452,7 @@ fi
 echo -e "${CYAN}[4/6] Restoring backed-up state...${NC}"
 
 RESTORED=0
+ETC_RESTORE_FAILED=0
 
 # --- Stop services before restoring identity files ---
 for svc in rnsd meshtasticd meshforge meshforge-map; do
@@ -545,17 +546,28 @@ fi
 # --- /etc/meshforge + /etc/mosquitto (pairs with fleet_backup.sh, 2026-12-02) ---
 # Restored as whole trees. mosquitto is NOT restarted here: the operator
 # restarts services after reviewing the restore (same as meshtasticd above).
+# Best-effort (review r1): under `set -e` a failed cp here would abort BEFORE
+# the meshtasticd node-identity restore below, and the radio would come back
+# as a NEW node. Warn, count, and keep going.
+# Secret-shaped names were never in this tar (fleet_backup SECRET_EXCLUDES):
+# restore broker passwords/keys from identity_backup or by hand.
 if [[ -d "$EXTRACT_DIR/etc/meshforge" ]]; then
-    mkdir -p /etc/meshforge
-    cp -a "$EXTRACT_DIR/etc/meshforge/." /etc/meshforge/
-    echo -e "  ${GREEN}+${NC} /etc/meshforge/"
-    RESTORED=$((RESTORED + 1))
+    if mkdir -p /etc/meshforge && cp -a "$EXTRACT_DIR/etc/meshforge/." /etc/meshforge/; then
+        echo -e "  ${GREEN}+${NC} /etc/meshforge/"
+        RESTORED=$((RESTORED + 1))
+    else
+        echo -e "  ${YELLOW}!${NC} /etc/meshforge/ NOT restored (cp failed) — continuing"
+        ETC_RESTORE_FAILED=$((ETC_RESTORE_FAILED + 1))
+    fi
 fi
 if [[ -d "$EXTRACT_DIR/etc/mosquitto" ]]; then
-    mkdir -p /etc/mosquitto
-    cp -a "$EXTRACT_DIR/etc/mosquitto/." /etc/mosquitto/
-    echo -e "  ${GREEN}+${NC} /etc/mosquitto/ (restart mosquitto to apply)"
-    RESTORED=$((RESTORED + 1))
+    if mkdir -p /etc/mosquitto && cp -a "$EXTRACT_DIR/etc/mosquitto/." /etc/mosquitto/; then
+        echo -e "  ${GREEN}+${NC} /etc/mosquitto/ (restart mosquitto to apply; secrets not in this archive)"
+        RESTORED=$((RESTORED + 1))
+    else
+        echo -e "  ${YELLOW}!${NC} /etc/mosquitto/ NOT restored (cp failed) — continuing"
+        ETC_RESTORE_FAILED=$((ETC_RESTORE_FAILED + 1))
+    fi
 fi
 
 # --- meshtasticd NODE STATE (identity — restore BEFORE meshtasticd starts) ---
@@ -903,3 +915,9 @@ echo -e "    1. Verify radio at http://localhost:9443"
 echo -e "    2. Check RNS: rnstatus"
 echo -e "    3. Launch TUI: sudo meshforge"
 echo ""
+
+# Exit honestly: an /etc leg that failed must not read as a clean restore.
+if [[ $ETC_RESTORE_FAILED -gt 0 ]]; then
+    echo -e "  ${RED}INCOMPLETE:${NC} ${ETC_RESTORE_FAILED} /etc tree(s) failed to restore (see warnings above)" >&2
+    exit 3
+fi
