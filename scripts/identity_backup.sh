@@ -43,8 +43,18 @@ TMP=""
 OUT=""
 FAIL_REASON=""
 FAIL_PATHS=()
+# Success is EXPLICIT (review r10): bash runs the EXIT trap of a run killed
+# by TERM/HUP/INT/PIPE with $? = the last completed command — usually 0 — so
+# "rc 0" alone recorded a killed run as a success. Only the two real success
+# exits set SUCCEEDED; a 0 without it is an interruption.
+SUCCEEDED=0
+finish() { local rc=$1; [ "$rc" -eq 0 ] && SUCCEEDED=1; exit "$rc"; }
 on_exit() {
   local rc=$?
+  if [ "$rc" -eq 0 ] && [ "$SUCCEEDED" -ne 1 ]; then
+    rc=1
+    FAIL_REASON="interrupted (killed by a signal?) — not a success"
+  fi
   [ -n "$TMP" ] && rm -rf "$TMP"
   [ -n "$OUT" ] && rm -f "$OUT/.blob.new" "$OUT/.seal.new"
   case "$rc" in
@@ -59,6 +69,12 @@ on_exit() {
   esac
   exit "$rc"
 }
+# Make a signal an explicit failure exit too (deferred while a child runs;
+# the SUCCEEDED flag covers that window).
+trap 'FAIL_REASON="killed by SIGTERM"; exit 143' TERM
+trap 'FAIL_REASON="killed by SIGHUP"; exit 129' HUP
+trap 'FAIL_REASON="killed by SIGINT"; exit 130' INT
+trap 'FAIL_REASON="killed by SIGPIPE"; exit 141' PIPE
 trap on_exit EXIT
 MEM="$HOME/.claude/projects/-opt-meshforge/memory"
 OUT="$MEM/identity_backup"
@@ -233,7 +249,7 @@ cur_blob=$( { sha256sum < "$BLOB" | awk '{print $1}'; } 2>/dev/null )
 # newlines, so a damaged seal could pass the gate and never heal (review r5).
 if [ "${IDENTITY_BACKUP_FORCE_RESEAL:-}" != "1" ] && [ -n "$cur_blob" ] && [ -s "$BLOB" ] \
    && expected_seal "$cur_blob" | cmp -s - "$SEAL"; then
-  done_rc; exit $?
+  done_rc; finish $?
 fi
 # No LIVE seal while the blob is being replaced: a failed run leaves none (the
 # audit then reads the layer absent — honest), never an old seal beside a new
@@ -269,4 +285,4 @@ mv -fT "$TMP/MANIFEST.txt" "$OUT/MANIFEST.txt" || exit 1
 rm -f "$OUT/.source_sha256" "$PREV"   # pre-r4 gate file; set-aside seal
 
 echo "identity_backup: encrypted ${#FILES[@]} identities (blob ${new_blob:0:12})" >&2
-done_rc; exit $?
+done_rc; finish $?

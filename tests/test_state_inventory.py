@@ -835,11 +835,14 @@ class TestWriterReaderPair:
         (fake / "gpg").write_text("#!/bin/sh\nexit 2\n")
         (fake / "gpg").chmod(0o755)
 
+        tmpd = tmp_path / "tmpdir"          # the writer's mktemp lands here
+        tmpd.mkdir()
+
         def run(fail_gpg=False, **extra_env):
             path = (f"{fake}:" if fail_gpg else "") + os.environ["PATH"]
             return subprocess.run(
                 ["bash", str(script)], capture_output=True, text=True, timeout=60,
-                env={"HOME": str(home), "PATH": path,
+                env={"HOME": str(home), "PATH": path, "TMPDIR": str(tmpd),
                      "GNUPGHOME": str(tmp_path / "gnupg"), **extra_env})
         yield home, tmp_path / "etc", run
         # one gpg-agent per scratch GNUPGHOME otherwise lingers (review r5 N7)
@@ -1198,6 +1201,7 @@ class TestWriterReaderPair:
         res = audit(home=home, etc=etc)
         assert ("backup_writer_failed", "~/" + si.IDENTITY_BACKUP_REFUSED) in res.findings
         if how == "exit3_no_passphrase":
+            assert "no passphrase file" in (home / si.IDENTITY_BACKUP_REFUSED).read_text()
             (home / ".config/meshforge/.rns_backup_passphrase").write_text("test-pass\n")
         assert run().returncode == 0
         assert audit(home=home, etc=etc).findings == []
@@ -1218,6 +1222,51 @@ class TestWriterReaderPair:
         assert ok.stat().st_mtime_ns == m            # not a success
         os.utime(ok, (1_000_000, 1_000_000))         # ... and a forever-hung run
         assert any(k == "backup_writer_stale" for k, _ in audit(home=home, etc=etc).findings)
+
+    @pytest.mark.parametrize("hang_in", ["hostname", "find"])
+    def test_a_killed_run_is_never_recorded_as_a_success(self, writer, tmp_path, hang_in):
+        """review r10 I1: the EXIT trap of a TERM-killed run saw $? = 0 and
+        touched the success stamp + erased the failure witness."""
+        import signal
+        import time
+        home, etc, run = writer
+        etc.mkdir()
+        _plant(home, ".config/meshforge/gateway_identity")
+        assert run().returncode == 0
+        ok = home / si.IDENTITY_BACKUP_OK
+        os.utime(ok, (time.time() - 30 * 3600,) * 2)       # 30 h: already stale
+        before = ok.stat().st_mtime_ns
+        hang = tmp_path / "hangbin"
+        hang.mkdir()
+        real = subprocess.run(["bash", "-c", f"command -v {hang_in}"],
+                              capture_output=True, text=True).stdout.strip()
+        (hang / hang_in).write_text(f"#!/bin/sh\nsleep 2\nexec {real} \"$@\"\n")
+        (hang / hang_in).chmod(0o755)
+        p = subprocess.Popen(
+            ["bash", str(tmp_path / "identity_backup.sh")], stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            env={"HOME": str(home), "PATH": f"{hang}:" + os.environ["PATH"],
+                 "TMPDIR": str(tmp_path / "tmpdir"), "GNUPGHOME": str(tmp_path / "gnupg")})
+        time.sleep(0.7)
+        p.send_signal(signal.SIGTERM)
+        assert p.wait(timeout=30) != 0
+        assert ok.stat().st_mtime_ns == before                   # NOT refreshed
+        res = audit(home=home, etc=etc)
+        assert ("backup_writer_failed", "~/" + si.IDENTITY_BACKUP_REFUSED) in res.findings
+        assert any(k == "backup_writer_stale" for k, _ in res.findings)
+
+    def test_the_plaintext_tarball_never_outlives_the_run(self, writer, tmp_path):
+        """review r10 N1: the key tarball is staged in $TMP — success or not."""
+        home, etc, run = writer
+        etc.mkdir()
+        _plant(home, ".config/meshforge/gateway_identity")
+        assert run().returncode == 0
+        assert list((tmp_path / "tmpdir").iterdir()) == []
+        (home / ".config/meshforge/mini_dudeai.env").write_text("A=1\n")
+        assert run(fail_gpg=True).returncode != 0
+        assert list((tmp_path / "tmpdir").iterdir()) == []
+        out = home / si.IDENTITY_BACKUP_OUT
+        assert not (out / ".blob.new").exists() and not (out / ".seal.new").exists()
 
     def test_a_retired_key_drops_only_on_purpose(self, writer, tmp_path):
         home, etc, run = writer
@@ -1451,3 +1500,8 @@ class TestRunWitness:
             assert not stale and r.exit_code == 2
         else:
             assert r.findings == [] and r.exit_code == 0
+
+
+def test_stale_threshold_spans_several_missed_runs():
+    """review r10 N2: the writer runs every 6 h; one missed run must not page."""
+    assert 3 * 6 * 3600 <= si.IDENTITY_BACKUP_STALE_S <= 48 * 3600
