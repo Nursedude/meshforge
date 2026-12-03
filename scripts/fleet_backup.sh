@@ -5,8 +5,9 @@
 # Creates a backup archive of critical node state (identity, config, AI memory)
 # and optionally pushes it to peer Pis for redundancy.
 #
-# This script is standalone — it works without Python or MeshForge installed,
-# making it usable during disaster recovery bootstrap.
+# Near-standalone for disaster-recovery bootstrap: needs bash, tar, python3 (to
+# read fleet.json) and its own scripts/lib/ (backup_rotate.sh, backup_secrets.sh —
+# it REFUSES to run without them). No MeshForge install required.
 #
 # What is BACKED UP:
 #   /etc/reticulum/              (RNS config + transport identity + keys)
@@ -858,7 +859,9 @@ do_push() {
                     -o BatchMode=yes \
                     -o StrictHostKeyChecking=no \
                     "$REAL_USER@$peer_ip" "$remote_rotate" 2>&1) || remote_rc=$?
-                if [[ $remote_rc -eq 0 ]]; then
+                if [[ $remote_rc -eq 0 && "$remote_out" == *" ignored "* ]]; then
+                    log_warn "${peer_name} — ${remote_out} (ignored = future/invalid stamps, never pruned)"
+                elif [[ $remote_rc -eq 0 ]]; then
                     log_info "${peer_name} — ${remote_out}"
                 else
                     log_warn "${peer_name} — remote rotation rc=${remote_rc}: ${remote_out}"
@@ -1003,7 +1006,11 @@ do_rotate() {
         fi
         rc=0
         out=$(mf_rotate_dir "${host_dir%/}" "$keep" "$host_name" 2>&1) || rc=$?
-        if [[ $rc -eq 0 ]]; then
+        if [[ $rc -eq 0 && "$out" == *" ignored "* ]]; then
+            # never pruned, store grows (a stale clock or a bogus name) — SAY it,
+            # even under --quiet (review r4)
+            log_warn "${host_name}: ${out} (ignored = future/invalid stamps, never pruned)"
+        elif [[ $rc -eq 0 ]]; then
             log_info "${host_name}: ${out}"
         else
             log_warn "${host_name}: rotation rc=${rc}: ${out}"
@@ -1153,6 +1160,9 @@ esac
 
 local rc=0
 fleet_backup_exit_status || rc=$?
+# do_local_backup's own EXIT trap replaces the flag cleanup — remove it here
+# (pre-existing leak, one temp file per --local run; review r4)
+rm -f "${IDENTITY_GAP_FLAG:-}"
 exit "$rc"
 }
 

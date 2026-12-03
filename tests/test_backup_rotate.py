@@ -576,3 +576,91 @@ def test_restore_final_banner_and_exit_follow_the_failure_count():
     last = src[src.rindex("if [[ $ETC_RESTORE_FAILED -gt 0 ]]; then"):]
     assert "exit 3" in last
     assert "restore_etc_trees\n" in src.replace("restore_etc_trees() {", "")
+
+
+# ── review r4 (Fable, by running) ──
+
+def test_tomorrow_is_the_boundary(tmp_path):
+    """review r4 #43/#44: today and tomorrow count; the day after is ignored."""
+    import datetime as dt
+    today = dt.date.today()
+    names = {}
+    for k in (0, 1, 2):
+        stamp = (today + dt.timedelta(days=k)).strftime("%Y%m%d") + "-010000"
+        names[k] = _archive(tmp_path, "Box", stamp).name
+    r = _rotate(tmp_path, 9, "Box")
+    assert r.stdout.strip() == "rotate: kept 2 removed 0 failed 0 ignored 1"
+
+
+def test_quiet_rotation_still_says_ignored(tmp_path):
+    """review r4 I3: the timer runs --quiet; a never-pruned store must SAY so."""
+    d = tmp_path / "store" / "hostA"
+    d.mkdir(parents=True)
+    for s in ["20991201-000000", "20991202-000000"]:
+        _archive(d, "hostA", s)
+    (tmp_path / "fleet.json").write_text('{"keep_backups": 1}')
+    r = subprocess.run(
+        ["bash", str(FLEET_BACKUP), "--rotate", "--quiet"],
+        env={**os.environ, "MF_FLEET_BACKUP_BASE": str(tmp_path / "store"),
+             "MF_FLEET_CONFIG": str(tmp_path / "fleet.json")},
+        capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0
+    assert "ignored 2" in r.stderr and "never pruned" in r.stderr
+
+
+def test_no_temp_flag_leaks(tmp_path):
+    """review r4 P1: one mf-backup-idgap.* per run used to leak."""
+    _store(tmp_path)
+    tmpd = tmp_path / "tmpdir"
+    tmpd.mkdir()
+    (tmp_path / "fleet.json").write_text('{"keep_backups": 2}')
+    r = subprocess.run(
+        ["bash", str(FLEET_BACKUP), "--rotate"],
+        env={**os.environ, "MF_FLEET_BACKUP_BASE": str(tmp_path / "store"),
+             "MF_FLEET_CONFIG": str(tmp_path / "fleet.json"), "TMPDIR": str(tmpd)},
+        capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0, r.stderr
+    assert list(tmpd.iterdir()) == []
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root ignores dir permissions")
+def test_secret_copy_write_side_failure_is_rc1(tmp_path):
+    """review r4 #59: the EXTRACT side's rc counts too."""
+    src = tmp_path / "src"
+    src.mkdir()
+    (src / "a.conf").write_text("x")
+    dst = tmp_path / "dst"
+    dst.mkdir()
+    dst.chmod(0o555)
+    try:
+        r = _copy(src, dst)
+    finally:
+        if dst.exists():
+            dst.chmod(0o755)
+    assert r.returncode == 1
+
+
+def test_secret_copy_missing_source_is_rc1(tmp_path):
+    r = _copy(tmp_path / "nope", tmp_path / "out")
+    assert r.returncode == 1 and not (tmp_path / "out").exists()
+
+
+@pytest.mark.parametrize("present,count", [(("mosquitto",), "1"),
+                                           (("meshforge", "mosquitto"), "2")])
+def test_etc_tree_count_is_per_captured_tree(tmp_path, present, count):
+    """review r4 #60."""
+    etc = tmp_path / "etc"
+    for d in present:
+        (etc / d).mkdir(parents=True)
+        (etc / d / "x.conf").write_text("x")
+    (tmp_path / "staging").mkdir()
+    r = _sourced(tmp_path, 'backup_etc_trees "$T/staging"\n', None,
+                 {"MF_ETC_ROOT": str(etc)})
+    assert r.stdout.strip() == count, r.stderr
+
+
+def test_do_local_backup_calls_the_etc_legs():
+    """review r4 #76/#77: the tested function's only production call site."""
+    src = _src()
+    body = src[src.index("do_local_backup() {"):src.index("\n}\n", src.index("do_local_backup() {"))]
+    assert 'backed_up=$((backed_up + $(backup_etc_trees "$staging")))' in body

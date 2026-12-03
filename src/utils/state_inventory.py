@@ -404,12 +404,15 @@ def read_identity_seal(home: Path, host: Optional[str] = None) -> Tuple[str, Sea
 
     The seal (MANIFEST.sha256) is written only after gpg succeeded, and
     removed before a reseal starts — so its presence IS the evidence.
-    ("live", s)     — seal for this host + a non-empty blob
+    ("live", s)     — seal for this host whose `blob` line is the sha256 of
+                      the ciphertext on disk (review r4: the seal is BOUND
+                      to the blob — a swapped blob no longer reads live)
     ("absent", ∅)   — no seal or no blob: the layer does not run here
     ("foreign", ∅)  — a seal for ANOTHER host: the memory dir is rsync'd to
                       every peer (review r3); it vouches for nothing here
-    ("stale", ∅)    — seal present, blob empty (UNKNOWN)
-    ("unread", ∅)   — the seal could not be read/decoded (UNKNOWN)
+    ("stale", ∅)    — seal present but the blob is empty or not the one it
+                      names (UNKNOWN)
+    ("unread", ∅)   — the seal could not be read/decoded/parsed (UNKNOWN)
     """
     out = home / IDENTITY_BACKUP_OUT
     seal_p, blob = out / IDENTITY_BACKUP_SEAL, out / IDENTITY_BACKUP_BLOB
@@ -420,22 +423,32 @@ def read_identity_seal(home: Path, host: Optional[str] = None) -> Tuple[str, Sea
         return "absent", Seal()
     except (OSError, UnicodeDecodeError):
         return "unread", Seal()
-    if blob_size == 0:
-        return "stale", Seal()
     prefix = str(home).rstrip("/") + "/"
-    sealed_host, sha = None, {}
-    for ln in text.splitlines():
+    sealed_host, sealed_blob, sha = None, None, {}
+    # split on \n ONLY: str.splitlines() also splits \r, \x0c, U+2028 — the
+    # writer's line format is sha256sum's, which only escapes via a leading \
+    for ln in text.split("\n"):
         if not ln.strip() or ln.startswith("#"):
             continue
         if ln.startswith("host "):
             sealed_host = ln[5:].strip()
             continue
+        if ln.startswith("blob "):
+            sealed_blob = ln[5:].strip()
+            continue
         digest, sep, path = ln.partition("  ")
         if not sep or not re.fullmatch(r"[0-9a-f]{64}", digest):
-            return "unread", Seal()
+            return "unread", Seal()  # incl. sha256sum's \-escaped lines
         sha["~/" + path[len(prefix):] if path.startswith(prefix) else path] = digest
     if sealed_host != (host if host is not None else local_host()):
         return "foreign", Seal()
+    if blob_size == 0 or sealed_blob is None:
+        return "stale", Seal()
+    try:
+        if _sha256(blob) != sealed_blob:
+            return "stale", Seal()
+    except OSError:
+        return "unread", Seal()
     return "live", Seal(sha)
 
 
@@ -649,6 +662,17 @@ def audit(home: Path, etc: Path = Path("/etc"),
                 identity_roots.append(home / n)
     except OSError:
         res.unreadable.append("~")
+    # 4. a key the seal holds must still be on the box (review r4): the next
+    # writer run reseals WITHOUT it, overwriting the only local copy.
+    for d in sorted(seal.sha):
+        actual = (home / d[2:] if d.startswith("~/") else
+                  etc / d[len("/etc/"):] if d.startswith("/etc/") else Path(d))
+        try:
+            present = os.path.lexists(actual)
+        except OSError:
+            present = True
+        if not present:
+            res.findings.append(("sealed_key_missing", d))
     for r in identity_roots:
         isd = _is_dir(r)
         if isd is None:

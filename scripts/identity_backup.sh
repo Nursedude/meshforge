@@ -61,53 +61,85 @@ for e in "${EXTRA_FILES[@]}"; do
   [ -f "$e" ] && FILES+=("$e")
 done
 
-# SEAL (2026-12-02, state-inventory review r3): MANIFEST.sha256 = "host <h>" +
-# one `sha256  path` line per file, written ONLY after gpg succeeded. It is the
-# ONE record of what the blob holds, and utils.state_inventory reads nothing
-# else: content-addressed (a touched key is unchanged, a swapped key is not) and
-# host-bound (this dir is rsync'd to every peer by fleet_sync — a mirrored seal
-# must not vouch for a peer's keys).
-SEAL="$OUT/MANIFEST.sha256"
-HOST=$(hostname -s)
+# A name with a backslash/newline/CR cannot round-trip a line-based seal
+# (sha256sum escapes it): leave it OUT, LOUDLY, and exit 5 — the state audit
+# then names that file as uncovered (review r4). Never blind the whole layer.
+SKIPPED=0
+kept=()
+for f in "${FILES[@]}"; do
+  case "$f" in
+    *\\*|*$'\n'*|*$'\r'*) echo "identity_backup: NOT sealed (unsafe file name): ${f@Q}" >&2
+                          SKIPPED=$((SKIPPED + 1)) ;;
+    *) kept+=("$f") ;;
+  esac
+done
+FILES=("${kept[@]}")
+[ "${#FILES[@]}" -gt 0 ] || { echo "identity_backup: no sealable identity files" >&2; exit 4; }
 
-# Change-gate: combined sha256 over (path + content) of all identities. Skip the
-# (non-deterministic) re-encrypt when nothing changed, a ciphertext exists AND
-# this host's seal exists (a pre-seal blob, or a mirrored one, is resealed).
-seal_lines=$(sha256sum "${FILES[@]}") || exit 1
-cur_sha=$(printf '%s\n' "$seal_lines" | sha256sum | awk '{print $1}')
-prev_sha=$(cat "$OUT/.source_sha256" 2>/dev/null || true)
-if [ "$cur_sha" = "$prev_sha" ] && [ -s "$OUT/identities.tar.gz.gpg" ] \
-   && [ "$(sed -n 's/^host //p' "$SEAL" 2>/dev/null | head -1)" = "$HOST" ]; then
-  exit 0
+# One run at a time (review r4: two runs could pair one's seal with the
+# other's blob).
+LOCK="$HOME/.local/state/meshforge/identity_backup.lock"   # NOT in $MEM (git/rsync'd)
+mkdir -p "${LOCK%/*}" || exit 1
+exec 9>"$LOCK"
+flock -n 9 || { echo "identity_backup: another run holds $LOCK" >&2; exit 75; }
+
+# SEAL (state-inventory reviews r3/r4) — MANIFEST.sha256:
+#   host <hostname -s>        this dir is rsync'd fleet-wide; a mirrored seal
+#                             must not vouch for a peer's keys
+#   blob <sha256 of the ciphertext>   binds the seal to THIS blob
+#   <sha256>  <path>          one per file, content as ARCHIVED (tar -h
+#                             follows symlinks exactly like sha256sum does)
+# Written only after gpg succeeded; the ONE thing utils.state_inventory reads.
+# The change-gate compares the WHOLE expected seal with the file on disk, so a
+# swapped/truncated blob or seal, a mirrored seal, or a changed key reseals.
+SEAL="$OUT/MANIFEST.sha256"
+BLOB="$OUT/identities.tar.gz.gpg"
+HOST=$(hostname -s)
+seal_lines=$(sha256sum -- "${FILES[@]}") || exit 1
+
+expected_seal() {
+  echo "# identity_backup seal — what identities.tar.gz.gpg holds (sha256, path)"
+  echo "host $HOST"
+  echo "blob $1"
+  printf '%s\n' "$seal_lines"
+}
+done_rc() { [ "$SKIPPED" -eq 0 ] && return 0; return 5; }
+
+cur_blob=$(sha256sum < "$BLOB" 2>/dev/null | awk '{print $1}')
+if [ -n "$cur_blob" ] && [ -s "$BLOB" ] \
+   && [ "$(cat "$SEAL" 2>/dev/null)" = "$(expected_seal "$cur_blob")" ]; then
+  done_rc; exit $?
 fi
 # No seal while the blob is being replaced: a failed run leaves NONE (the audit
 # then reads the layer absent — honest), never an old seal beside a new blob.
 rm -f "$SEAL"
 
 # Stage tarball OUTSIDE $MEM (plaintext must never land in the backup dir) with
-# root-relative paths so restore is a clean `tar xz -C /`.
+# root-relative paths so restore is a clean `tar xz -C /`. -h: archive the
+# bytes the seal hashed, never a bare symlink (review r4).
 TMP=$(mktemp -d) || exit 1
-trap 'rm -rf "$TMP"' EXIT
+trap 'rm -rf "$TMP"; rm -f "$OUT/.blob.new" "$OUT/.seal.new"' EXIT
 rel=(); for f in "${FILES[@]}"; do rel+=("${f#/}"); done
-tar -czf "$TMP/identities.tar.gz" -C / "${rel[@]}" || exit 1
+tar -czhf "$TMP/identities.tar.gz" -C / -- "${rel[@]}" || exit 1
 # a key that changed while it was being archived: the seal would lie — retry next run
-[ "$(sha256sum "${FILES[@]}")" = "$seal_lines" ] || { echo "identity_backup: a key changed during the run — not sealed" >&2; exit 1; }
+[ "$(sha256sum -- "${FILES[@]}")" = "$seal_lines" ] || { echo "identity_backup: a key changed during the run — not sealed" >&2; exit 1; }
 
-# Manifest = paths only (NOT secret), for the restore doc / audit.
+# Manifest = paths only (NOT secret), for the restore doc.
 { echo "# RNS/LXMF identity keys + operator env config — ${#FILES[@]} files, gpg AES256."
   echo "# Restore: gpg -d identities.tar.gz.gpg | sudo tar xz -C /"
   echo "# (passphrase from your password manager; sudo only needed for /etc paths)"
   echo "# generated $(date -u +%Y-%m-%dT%H:%M:%SZ)"
   printf '%s\n' "${FILES[@]}"; } > "$OUT/MANIFEST.txt"
 
-# Encrypt. Plaintext tarball stays in $TMP (trap-cleaned); only ciphertext to $MEM.
+# Encrypt into the SAME dir, then rename (atomic): the blob is never half-written.
 gpg --batch --yes --quiet --pinentry-mode loopback \
     --passphrase-file "$PASS_FILE" --cipher-algo AES256 \
-    -o "$OUT/identities.tar.gz.gpg" -c "$TMP/identities.tar.gz" || exit 1
+    -o "$OUT/.blob.new" -c "$TMP/identities.tar.gz" || exit 1
+mv -fT "$OUT/.blob.new" "$BLOB" || exit 1   # -T: never INTO a dir named like the blob
+new_blob=$(sha256sum < "$BLOB" | awk '{print $1}')
+[[ "$new_blob" =~ ^[0-9a-f]{64}$ ]] || { echo "identity_backup: cannot hash the new blob — not sealed" >&2; exit 1; }
+expected_seal "$new_blob" > "$OUT/.seal.new" && mv -fT "$OUT/.seal.new" "$SEAL" || exit 1
+rm -f "$OUT/.source_sha256"   # pre-r4 gate file; the seal is the gate now
 
-{ echo "# identity_backup seal — what identities.tar.gz.gpg holds (sha256, path)"
-  echo "host $HOST"
-  printf '%s\n' "$seal_lines"; } > "$TMP/seal" && mv "$TMP/seal" "$SEAL" || exit 1
-echo "$cur_sha" > "$OUT/.source_sha256"
-echo "identity_backup: encrypted ${#FILES[@]} identities (sha ${cur_sha:0:12})" >&2
-exit 0
+echo "identity_backup: encrypted ${#FILES[@]} identities (blob ${new_blob:0:12})" >&2
+done_rc; exit $?

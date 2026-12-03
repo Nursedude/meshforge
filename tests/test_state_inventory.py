@@ -164,9 +164,10 @@ def _manifest(home: Path, abs_paths, host=None) -> Path:
     seal, blob = out / si.IDENTITY_BACKUP_SEAL, out / si.IDENTITY_BACKUP_BLOB
     lines = [f"{hashlib.sha256(Path(x).read_bytes()).hexdigest()}  {x}"
              for x in abs_paths]
-    seal.write_text("# seal\nhost " + (host or si.local_host()) + "\n"
-                    + "".join(ln + "\n" for ln in lines))
     blob.write_bytes(b"gpg")
+    seal.write_text("# seal\nhost " + (host or si.local_host()) + "\n"
+                    + "blob " + hashlib.sha256(b"gpg").hexdigest() + "\n"
+                    + "".join(ln + "\n" for ln in lines))
     return seal
 
 
@@ -548,6 +549,85 @@ class TestReviewR2:
         r = audit(home=home, etc=etc)
         assert "~/.reticulum" in r.unreadable
 
+    def test_a_swapped_blob_is_stale_unknown(self, tree):
+        """review r4 I2: the seal is bound to THE blob it was written for."""
+        home, etc = tree
+        p = _plant(home, ".config/meshforge/some_new_identity")
+        _manifest(home, [str(p)])
+        (home / si.IDENTITY_BACKUP_OUT / si.IDENTITY_BACKUP_BLOB).write_bytes(b"not a gpg blob")
+        r = audit(home=home, etc=etc)
+        assert r.identity_layer == "stale"
+        assert ("identity_uncovered", "~/.config/meshforge/some_new_identity") in r.findings
+
+    def test_a_stale_seal_alone_is_unknown(self, tree):
+        """review r4 #33: no keys on the box, stale layer -> exit 2, never 0."""
+        home, etc = tree
+        _manifest(home, [])
+        (home / si.IDENTITY_BACKUP_OUT / si.IDENTITY_BACKUP_BLOB).write_bytes(b"other")
+        r = audit(home=home, etc=etc)
+        assert r.identity_layer == "stale" and r.exit_code == 2
+
+    def test_a_seal_without_a_blob_line_is_stale(self, tree):
+        home, etc = tree
+        seal = _manifest(home, [])
+        seal.write_text("\n".join(ln for ln in seal.read_text().split("\n")
+                                  if not ln.startswith("blob ")))
+        assert audit(home=home, etc=etc).identity_layer == "stale"
+
+    def test_an_escaped_sha256sum_line_is_unread(self, tree):
+        home, etc = tree
+        seal = _manifest(home, [])
+        seal.write_text(seal.read_text() + "\\" + "a" * 64 + "  /x\\\\y\n")
+        assert audit(home=home, etc=etc).identity_layer == "unread"
+
+    def test_a_sealed_key_gone_from_the_box_is_a_finding(self, tree):
+        """review r4 N1: the next writer run would drop it from the blob."""
+        home, etc = tree
+        p = _plant(home, ".config/meshforge/gateway_identity")
+        _manifest(home, [str(p)])
+        p.unlink()
+        r = audit(home=home, etc=etc)
+        assert ("sealed_key_missing", "~/.config/meshforge/gateway_identity") in r.findings
+
+    def test_hash_oserror_is_unknown(self, tree, monkeypatch):
+        """review r4 #20."""
+        home, etc = tree
+        p = _plant(home, ".config/meshforge/gateway_identity")
+        _manifest(home, [str(p)])
+        real = si._sha256
+
+        def boom(q):
+            if Path(q).name == "gateway_identity":
+                raise PermissionError(q)
+            return real(q)
+        monkeypatch.setattr(si, "_sha256", boom)
+        r = audit(home=home, etc=etc)
+        assert "~/.config/meshforge/gateway_identity" in r.unreadable
+
+    def test_secret_dir_propagates_through_plain_subdirs(self, tree):
+        """review r4 #24."""
+        home, etc = tree
+        _plant(etc, "mosquitto/secrets/a/b/plain.conf", size=10)
+        r = audit(home=home, etc=etc)
+        assert ("identity_uncovered", "/etc/mosquitto/secrets/a/b/plain.conf") in r.findings
+
+    def test_a_secret_named_root_makes_its_files_keys(self, tree):
+        """review r4 #25/#26: the /etc root itself matches a secret pattern."""
+        home, etc = tree
+        _plant(etc, "mosquitto_secrets/plain.conf", size=10)
+        r = audit(home=home, etc=etc)
+        assert ("identity_uncovered", "/etc/mosquitto_secrets/plain.conf") in r.findings
+
+    def test_local_host_is_the_short_name(self, monkeypatch):
+        """review r4 #12: must equal `hostname -s`."""
+        monkeypatch.setattr(si.socket, "gethostname", lambda: "Box1.lan.example")
+        assert si.local_host() == "Box1"
+
+    def test_root_is_off_box(self):
+        """review r4 #28."""
+        assert si._off_box("/") and si._off_box("/usr/share")
+        assert not si._off_box("/home/x") and not si._off_box("/usrlocal")
+
     def test_empty_blob_is_stale(self, tree):
         home, etc = tree
         p = _plant(home, ".config/meshforge/some_new_identity")
@@ -656,12 +736,113 @@ class TestWriterReaderPair:
         script = tmp_path / "identity_backup.sh"
         script.write_text(src.replace('  "/etc/reticulum"\n', ""))
 
-        def run():
+        fake = tmp_path / "fakebin"
+        fake.mkdir()
+        (fake / "gpg").write_text("#!/bin/sh\nexit 2\n")
+        (fake / "gpg").chmod(0o755)
+
+        def run(fail_gpg=False):
+            path = (f"{fake}:" if fail_gpg else "") + os.environ["PATH"]
             return subprocess.run(
                 ["bash", str(script)], capture_output=True, text=True, timeout=60,
-                env={"HOME": str(home), "PATH": os.environ["PATH"],
+                env={"HOME": str(home), "PATH": path,
                      "GNUPGHOME": str(tmp_path / "gnupg")})
         return home, tmp_path / "etc", run
+
+    @staticmethod
+    def _blob_members(home, tmp_path):
+        """Decrypt the blob with the test passphrase; tar members -> (type, size)."""
+        import tarfile
+        import io
+        out = home / si.IDENTITY_BACKUP_OUT
+        r = subprocess.run(
+            ["gpg", "--batch", "--quiet", "--pinentry-mode", "loopback",
+             "--passphrase-file", str(home / ".config/meshforge/.rns_backup_passphrase"),
+             "-d", str(out / si.IDENTITY_BACKUP_BLOB)],
+            capture_output=True, timeout=60, env={**os.environ, "GNUPGHOME": str(tmp_path / "gnupg")})
+        assert r.returncode == 0, r.stderr
+        with tarfile.open(fileobj=io.BytesIO(r.stdout), mode="r:gz") as t:
+            return {"/" + m.name: (m.type, m.size) for m in t.getmembers()}
+
+    def test_the_blob_holds_every_sealed_file_as_regular_bytes(self, writer, tmp_path):
+        """review r4 #8/#9/#10/I1: decrypt and LIST — seal == blob, no links."""
+        home, etc, run = writer
+        etc.mkdir()
+        a = _plant(home, ".config/meshforge/gateway_identity")
+        b = _plant(home, ".reticulum/storage/transport_identity")
+        real = _plant(tmp_path, "keystore/real_signing.bin", size=200)
+        sk = home / ".config/rnodeconf/firmware/signing.key"
+        sk.parent.mkdir(parents=True)
+        sk.symlink_to(real)
+        _plant(home, ".config/meshforge/short_identity", size=63)   # -size 64c
+        assert run().returncode == 0
+        members = self._blob_members(home, tmp_path)
+        import tarfile
+        assert members == {str(a): (tarfile.REGTYPE, 64), str(b): (tarfile.REGTYPE, 64),
+                           str(sk): (tarfile.REGTYPE, 200)}
+        state, seal = si.read_identity_seal(home)
+        assert state == "live" and len(seal.sha) == 3
+        assert audit(home=home, etc=etc).findings == []
+
+    def test_a_mirrored_seal_is_resealed_for_this_host(self, writer):
+        """review r4 #1: the gate compares the host too."""
+        home, etc, run = writer
+        etc.mkdir()
+        _plant(home, ".config/meshforge/gateway_identity")
+        assert run().returncode == 0
+        seal = home / si.IDENTITY_BACKUP_OUT / si.IDENTITY_BACKUP_SEAL
+        seal.write_text(seal.read_text().replace(f"host {si.local_host()}", "host other-box"))
+        assert si.read_identity_seal(home)[0] == "foreign"
+        assert run().returncode == 0
+        assert si.read_identity_seal(home)[0] == "live"
+
+    def test_a_swapped_blob_is_resealed(self, writer):
+        """review r4 I2 + #2: the gate binds the blob."""
+        home, etc, run = writer
+        etc.mkdir()
+        _plant(home, ".config/meshforge/gateway_identity")
+        assert run().returncode == 0
+        (home / si.IDENTITY_BACKUP_OUT / si.IDENTITY_BACKUP_BLOB).write_text("not a gpg blob")
+        assert si.read_identity_seal(home)[0] == "stale"
+        assert run().returncode == 0
+        assert si.read_identity_seal(home)[0] == "live"
+
+    def test_a_failed_reseal_removes_the_prior_seal(self, writer):
+        """review r4 #3: never an old seal beside a new/failed blob."""
+        home, etc, run = writer
+        etc.mkdir()
+        k = _plant(home, ".config/meshforge/gateway_identity")
+        assert run().returncode == 0
+        k.write_bytes(b"\2" * 64)                       # forces a reseal
+        r = run(fail_gpg=True)                          # dies AFTER the seal is removed
+        assert r.returncode != 0
+        assert not (home / si.IDENTITY_BACKUP_OUT / si.IDENTITY_BACKUP_SEAL).exists()
+
+    def test_an_unreadable_key_seals_nothing(self, writer):
+        """review r4 #5."""
+        home, etc, run = writer
+        etc.mkdir()
+        k = _plant(home, ".config/meshforge/gateway_identity")
+        k.chmod(0)
+        try:
+            r = run()
+        finally:
+            k.chmod(0o600)
+        assert r.returncode != 0
+        assert not (home / si.IDENTITY_BACKUP_OUT / si.IDENTITY_BACKUP_SEAL).exists()
+
+    def test_an_odd_name_is_left_out_loudly_and_named_by_the_audit(self, writer):
+        """review r4 N2: one odd name must not blind the whole layer."""
+        home, etc, run = writer
+        etc.mkdir()
+        _plant(home, ".config/meshforge/gateway_identity")
+        _plant(home, ".config/meshforge/back\\slash_identity")
+        r = run()
+        assert r.returncode == 5 and "unsafe file name" in r.stderr
+        res = audit(home=home, etc=etc)
+        assert res.identity_layer == "live"
+        assert res.findings == [("identity_uncovered",
+                                 "~/.config/meshforge/back\\slash_identity")]
 
     def test_sealed_keys_audit_clean_and_a_rerun_does_not_reseal(self, writer):
         home, etc, run = writer
@@ -694,7 +875,7 @@ class TestWriterReaderPair:
         _plant(home, ".config/meshforge/gateway_identity")
         out = home / si.IDENTITY_BACKUP_OUT
         out.mkdir(parents=True)
-        (out / si.IDENTITY_BACKUP_BLOB).mkdir()   # gpg cannot write -> fails
+        (out / si.IDENTITY_BACKUP_BLOB).mkdir()   # the rename onto it fails
         r = run()
         assert r.returncode != 0
         assert not (out / si.IDENTITY_BACKUP_SEAL).exists()
