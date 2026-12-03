@@ -265,6 +265,36 @@ def effective_unit_state(services: dict, overrides: dict, unit: str) -> Optional
     return _honored_override_state(ov)
 
 
+def arm_decision(catalog: dict, role: str, role_def: dict,
+                 overrides: Dict[str, dict], unit: str) -> str:
+    """ONE verdict for an installer that may ARM ``unit`` here (the nightly
+    backup timer, 2026-12-03). The installer used to re-interpret
+    --print-unit-state's tokens itself and drifted (timer review r4): an
+    unhonored override printed the ROLE's line and armed silently. Built on
+    the same two functions plan() uses, so the rules cannot drift:
+
+      refuse:override-not-honored   an override exists but has no reason or
+                                    an invalid state — the operator meant
+                                    SOMETHING; never guess, never arm
+      keep-off:<state>              effective state disabled|absent (an
+                                    honored waiver prints waived:<state>)
+      arm:external-role             the role is provisioned_by another repo
+                                    (operator 2026-12-03: backup fleet-wide)
+      arm:waived-enabled | arm:role-enabled | arm:role-silent
+    """
+    ov = (overrides or {}).get(unit)
+    if ov is not None and _honored_override_state(ov) is None:
+        return "refuse:override-not-honored"
+    state = effective_unit_state(role_def.get("services", {}), overrides, unit)
+    if state in ("disabled", "absent"):
+        return f"keep-off:{'waived:' if ov is not None else ''}{state}"
+    if ov is not None:
+        return "arm:waived-enabled"
+    if (catalog.get("roles", {}).get(role) or {}).get("provisioned_by"):
+        return "arm:external-role"
+    return "arm:role-enabled" if state == "enabled" else "arm:role-silent"
+
+
 def _override_action(unit: str, ov) -> Action:
     """Render one ``service_overrides`` entry as its single plan Action."""
     reason = (ov.get("reason") or "").strip() if isinstance(ov, dict) else ""
@@ -1198,6 +1228,10 @@ def main(argv: Optional[List[str]] = None) -> int:
                         "box's role (enabled|disabled|absent|unspecified, or "
                         "waived:<state> for a reasoned deployment.json override) "
                         "and exit (machine-readable; combine with --role)")
+    p.add_argument("--arm-decision", metavar="UNIT",
+                   help="print ONE verdict for an installer that may arm UNIT on "
+                        "this box: arm:<why> | keep-off:<state> | "
+                        "refuse:override-not-honored, and exit (machine-readable)")
     p.add_argument("--enroll-user-timers", action="store_true",
                    help="install + enable the `systemd --user` timers this "
                         "box's role declares enabled (run AS THE OPERATOR, no "
@@ -1294,6 +1328,10 @@ def main(argv: Optional[List[str]] = None) -> int:
             print(f"waived:{honored}")
         else:
             print(services_decl.get(unit, timers_decl.get(unit, "unspecified")))
+        return 0
+
+    if args.arm_decision:
+        print(arm_decision(catalog, role, role_def, read_overrides(), args.arm_decision))
         return 0
 
     if args.enroll_user_timers:

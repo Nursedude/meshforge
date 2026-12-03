@@ -9,14 +9,20 @@
 # (`ssh <box> sudo bash /opt/meshforge/scripts/install_backup_timer.sh`).
 # provision_role.py --apply can also install units a role declares.
 #
-# The ROLE SSOT decides whether this box arms it at all (Fable r3: the header
-# promised a deployment.json override would keep it off; nothing read it).
-# `provision_role.py --print-unit-state meshforge-backup.timer` — the same
-# query the gateway wizard gates on — is asked first:
-#   enabled | unspecified | waived:enabled  -> may arm
-#   disabled | absent | waived:<either>     -> NEVER armed here (said)
-#   unreadable (e.g. no role assigned)      -> operator 12-03 "fleet-wide"
-#                                              default applies, and is SAID
+# The ROLE SSOT decides whether this box arms it — and provision_role makes
+# the decision, not this script (timer review r4: re-interpreting its tokens
+# here drifted; an unhonored override armed silently). One query:
+#   provision_role.py --arm-decision meshforge-backup.timer
+#     arm:<why>                    -> arm (external role / waiver noted)
+#     keep-off:<state>             -> never armed; if the timer IS enabled
+#                                     here that is a CONFLICT (exit 1, said) —
+#                                     this installer never disables anything
+#     refuse:override-not-honored  -> exit 1: fix the deployment.json override
+#     (no verdict: no role / unreadable) -> operator 12-03 fleet-wide default
+#                                     applies, and is SAID
+# Under bare root (cron / a unit) provision_role would look for deployment.json
+# in /root: the query runs with SUDO_USER = the operator (first UID >= 1000,
+# the same rule as fleet_backup.sh) when it is unset (r4).
 #
 # State machine (Fable r2: "never armed" and "disarmed on purpose" looked the
 # same, so a FAILED first arm was never retried, and a mask was overwritten):
@@ -42,7 +48,7 @@
 # Exit: 0 armed/current, or left disarmed (said) · 1 failed (said) · 2 not root
 #       · 3 wrong checkout location.
 # Test seams: MF_SYSTEMD_DIR, MF_TEMPLATES_DIR, MF_STATE_DIR, MF_CGROUP_ROOT,
-#             MF_INSTALL_DIR_OK, MF_ROLE_STATE (stands in for the role query).
+#             MF_INSTALL_DIR_OK, MF_ARM_DECISION (stands in for the query).
 set -u
 
 INSTALL_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
@@ -54,8 +60,9 @@ CGROUP_ROOT="${MF_CGROUP_ROOT:-/sys/fs/cgroup}"
 UNITS=(meshforge-backup.service meshforge-backup.timer)
 TIMER=meshforge-backup.timer
 
+memcap=""
 say() { echo "install_backup_timer: $*"; }
-fail() { echo "install_backup_timer: FAILED — $*" >&2; exit 1; }
+fail() { echo "install_backup_timer: FAILED — $*${memcap:+; $memcap}" >&2; exit 1; }
 
 if [[ -z "${MF_SYSTEMD_DIR:-}" && "$(id -u)" -ne 0 ]]; then
     echo "install_backup_timer: needs root (sudo bash $0)" >&2
@@ -67,13 +74,13 @@ if [[ "$INSTALL_DIR" != "$(readlink -f /opt/meshforge 2>/dev/null)" && -z "${MF_
          "but this checkout is $INSTALL_DIR" >&2
     exit 3
 fi
-for u in "${UNITS[@]}"; do
-    [[ -f "$TEMPLATES/$u" ]] || fail "template missing: $TEMPLATES/$u"
-done
 memcap="memory cap ENFORCED"
 if ! grep -qw memory "$CGROUP_ROOT/cgroup.controllers" 2>/dev/null; then
     memcap="memory cap NOT ENFORCED (no cgroup memory controller: add cgroup_enable=memory to cmdline.txt + reboot)"
 fi
+for u in "${UNITS[@]}"; do
+    [[ -f "$TEMPLATES/$u" ]] || fail "template missing: $TEMPLATES/$u"
+done
 # a mask is a deliberate human act: never written over, never armed (r2) —
 # a /dev/null symlink, or an empty unit file (systemd reads both as masked; r3)
 for u in "${UNITS[@]}"; do
@@ -83,24 +90,39 @@ for u in "${UNITS[@]}"; do
         exit 0
     fi
 done
-# the role SSOT (with a reasoned deployment.json override) decides (r3)
-if [[ -n "${MF_ROLE_STATE+x}" ]]; then
-    role_state="$MF_ROLE_STATE"
+# provision_role DECIDES (r4); this script only acts on its verdict
+if [[ -n "${MF_ARM_DECISION+x}" ]]; then
+    decision="$MF_ARM_DECISION"
 else
-    # no pipe: the query's OWN exit status decides (a failure reads unreadable)
-    if role_out=$(cd "$INSTALL_DIR" && timeout 30 python3 scripts/provision_role.py \
-                  --print-unit-state "$TIMER" 2>/dev/null); then
-        role_state=${role_out##*$'\n'}
+    q_user="${SUDO_USER:-}"
+    if [[ -z "$q_user" && "$(id -u)" -eq 0 ]]; then
+        q_user=$(getent passwd | awk -F: '$3 >= 1000 && $3 < 60000 {print $1; exit}')
+    fi
+    # no pipe: the query's OWN exit status decides; no bytecode written as root
+    if q_out=$(cd "$INSTALL_DIR" && SUDO_USER="$q_user" PYTHONDONTWRITEBYTECODE=1 \
+               timeout 30 python3 scripts/provision_role.py --arm-decision "$TIMER" 2>/dev/null); then
+        decision=${q_out##*$'\n'}
     else
-        role_state=""
+        decision=""
     fi
 fi
-case "$role_state" in
-    disabled|absent|waived:disabled|waived:absent)
-        say "this box's role says $TIMER '$role_state' — NOT armed here (units untouched); $memcap"
+role_note=""
+case "$decision" in
+    keep-off:*)
+        now=$(systemctl is-enabled "$TIMER" 2>/dev/null)
+        if [[ "$now" == "enabled" ]]; then
+            fail "CONFLICT: this box's role says $TIMER '${decision#keep-off:}' but the timer" \
+                 "IS enabled here — this installer never disables (disarm: sudo systemctl disable --now $TIMER)"
+        fi
+        say "this box's role says $TIMER '${decision#keep-off:}' — not armed (timer is '${now:-not installed}'); $memcap"
         exit 0 ;;
-    enabled|unspecified|waived:enabled) role_note="" ;;
-    *) role_note=" (role state unreadable: '${role_state}' — operator 2026-12-03 fleet-wide default applied)" ;;
+    refuse:*)
+        fail "deployment.json service_overrides for $TIMER is NOT honored (it needs a 'reason' and a" \
+             "state of enabled|disabled|absent) — fix it; nothing armed" ;;
+    arm:role-enabled|arm:role-silent) ;;
+    arm:waived-enabled) role_note=" (armed by a deployment.json waiver)" ;;
+    arm:external-role)  role_note=" (external role — operator 2026-12-03 fleet-wide default applied)" ;;
+    *) role_note=" (no role verdict: '${decision}' — operator 2026-12-03 fleet-wide default applied)" ;;
 esac
 
 changed=0

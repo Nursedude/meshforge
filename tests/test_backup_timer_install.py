@@ -112,7 +112,7 @@ def box(tmp_path):
             env={**os.environ, "PATH": f"{bin_}:{os.environ['PATH']}",
                  "MF_SYSTEMD_DIR": str(units), "MF_INSTALL_DIR_OK": "1",
                  "MF_STATE_DIR": str(state), "MF_CGROUP_ROOT": str(cg),
-                 "MF_ROLE_STATE": "enabled", **env})
+                 "MF_ARM_DECISION": "arm:role-enabled", **env})
     return units, calls, run
 
 
@@ -289,30 +289,52 @@ def test_a_root_run_hands_the_store_to_the_real_user():
 
 # ── Fable r3: the role SSOT decides; every exit says the cap; empty = masked ──
 
-@pytest.mark.parametrize("state", ["disabled", "absent", "waived:disabled", "waived:absent"])
-def test_the_role_or_a_reasoned_override_keeps_it_unarmed(box, state):
-    """r3: the header promised a deployment.json override would keep the timer
-    off; nothing read it. The role query decides first."""
+@pytest.mark.parametrize("decision", ["keep-off:disabled", "keep-off:absent",
+                                      "keep-off:waived:disabled", "keep-off:waived:absent"])
+def test_a_keep_off_verdict_never_arms(box, decision):
     units, calls, run = box
-    r = run(MF_ROLE_STATE=state)
-    assert r.returncode == 0 and "NOT armed" in r.stdout and state in r.stdout
-    assert list(units.iterdir()) == [] and not calls.exists()
-    assert "memory cap" in r.stdout
+    r = run(MF_ARM_DECISION=decision)
+    assert r.returncode == 0 and "not armed" in r.stdout and "memory cap" in r.stdout
+    assert list(units.iterdir()) == []
+    assert not any(ln.startswith("enable") for ln in calls.read_text().splitlines())
 
 
-@pytest.mark.parametrize("state", ["enabled", "unspecified", "waived:enabled"])
-def test_an_enabled_or_silent_role_arms(box, state):
+def test_keep_off_while_the_timer_is_live_is_a_conflict_said(box):
+    """r4: 'NOT armed here' was printed while the timer was enabled + active."""
+    _, _, run = box
+    assert run().returncode == 0
+    r = run(MF_ARM_DECISION="keep-off:waived:disabled", STUB_ENABLED="enabled")
+    assert r.returncode == 1 and "CONFLICT" in r.stderr and "memory cap" in r.stderr
+
+
+def test_an_unhonored_override_refuses(box):
+    units, _, run = box
+    r = run(MF_ARM_DECISION="refuse:override-not-honored")
+    assert r.returncode == 1 and "NOT honored" in r.stderr
+    assert list(units.iterdir()) == []
+
+
+@pytest.mark.parametrize("decision,note", [
+    ("arm:role-enabled", None), ("arm:role-silent", None),
+    ("arm:waived-enabled", "waiver"), ("arm:external-role", "external role"),
+    ("", "no role verdict")])
+def test_every_arm_verdict_arms_and_notes_the_unusual(box, decision, note):
     _, calls, run = box
-    r = run(MF_ROLE_STATE=state)
-    assert r.returncode == 0 and "active" in r.stdout and "unreadable" not in r.stdout
-    assert "enable --now meshforge-backup.timer" in calls.read_text()
+    r = run(MF_ARM_DECISION=decision)
+    assert r.returncode == 0 and "enable --now meshforge-backup.timer" in calls.read_text()
+    if note:
+        assert note in r.stdout
+    else:
+        assert "default applied" not in r.stdout and "waiver" not in r.stdout
 
 
-def test_an_unreadable_role_arms_by_the_operator_default_and_says_so(box):
-    _, calls, run = box
-    r = run(MF_ROLE_STATE="")
-    assert r.returncode == 0 and "role state unreadable" in r.stdout
-    assert "enable --now meshforge-backup.timer" in calls.read_text()
+@pytest.mark.parametrize("env", [{"STUB_ENABLE_FAIL": "1"}, {"STUB_ACTIVE": "inactive"},
+                                 {"STUB_RELOAD_FAIL": "1"}])
+def test_every_failure_says_the_cap(box, env):
+    """r4 nit: exit-1 paths left an enabled, uncapped timer without saying so."""
+    _, _, run = box
+    r = run(**env)
+    assert r.returncode == 1 and "memory cap" in r.stderr
 
 
 def test_an_empty_unit_file_is_a_mask(box):
@@ -353,3 +375,69 @@ def test_the_checkout_check_compares_resolved_paths(tmp_path):
     """r3 mutant m18: a symlinked /opt/meshforge must be accepted."""
     src = INSTALLER.read_text()
     assert '"$(readlink -f /opt/meshforge 2>/dev/null)"' in src
+
+
+
+# ── r4: the REAL query (no seam) — provision_role decides ─────────────────────
+
+def _home(tmp_path, deployment):
+    import json
+    h = tmp_path / "opshome"
+    (h / ".config" / "meshforge").mkdir(parents=True)
+    if deployment is not None:
+        (h / ".config" / "meshforge" / "deployment.json").write_text(json.dumps(deployment))
+    return h
+
+
+def _real(box, tmp_path, deployment):
+    units, calls, run = box
+    h = _home(tmp_path, deployment)
+    env = {k: v for k, v in os.environ.items() if k not in ("SUDO_USER", "LOGNAME")}
+    env.update({"HOME": str(h), "LOGNAME": ""})
+    r = subprocess.run(
+        ["bash", str(INSTALLER)], capture_output=True, text=True, timeout=60,
+        env={**env, "PATH": f"{tmp_path / 'bin'}:{env['PATH']}",
+             "MF_SYSTEMD_DIR": str(units), "MF_INSTALL_DIR_OK": "1",
+             "MF_STATE_DIR": str(tmp_path / "state"), "MF_CGROUP_ROOT": str(tmp_path / "cgroup")})
+    return r, units, calls
+
+
+def test_real_query_a_meshforge_role_arms(box, tmp_path):
+    r, _, calls = _real(box, tmp_path, {"role": "collector"})
+    assert r.returncode == 0, r.stderr
+    assert "enable --now meshforge-backup.timer" in calls.read_text()
+    assert "default applied" not in r.stdout
+
+
+def test_real_query_a_reasoned_waiver_keeps_it_off(box, tmp_path):
+    r, units, _ = _real(box, tmp_path, {"role": "collector", "service_overrides": {
+        "meshforge-backup.timer": {"state": "disabled", "reason": "tiny SD card"}}})
+    assert r.returncode == 0 and "not armed" in r.stdout and "waived:disabled" in r.stdout
+    assert list(units.iterdir()) == []
+
+
+@pytest.mark.parametrize("ov", [{"state": "disabled"}, {"state": "off", "reason": "x"}])
+def test_real_query_an_unhonored_override_refuses(box, tmp_path, ov):
+    """r4: it printed the ROLE's line and armed with no word."""
+    r, units, _ = _real(box, tmp_path, {"role": "collector",
+                                        "service_overrides": {"meshforge-backup.timer": ov}})
+    assert r.returncode == 1 and "NOT honored" in r.stderr
+    assert list(units.iterdir()) == []
+
+
+def test_real_query_no_role_arms_by_the_default_and_says_so(box, tmp_path):
+    r, _, calls = _real(box, tmp_path, None)
+    assert r.returncode == 0 and "no role verdict" in r.stdout
+    assert "enable --now meshforge-backup.timer" in calls.read_text()
+
+
+def test_real_query_an_external_role_is_noted(box, tmp_path):
+    r, _, _ = _real(box, tmp_path, {"role": "meshanchor-noc"})
+    assert r.returncode == 0 and "external role" in r.stdout
+
+
+def test_a_bare_root_query_finds_the_operators_home():
+    """r4: under root without SUDO_USER provision_role read /root."""
+    src = INSTALLER.read_text()
+    assert "awk -F: '$3 >= 1000 && $3 < 60000 {print $1; exit}'" in src
+    assert 'SUDO_USER="$q_user" PYTHONDONTWRITEBYTECODE=1' in src
