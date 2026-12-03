@@ -237,6 +237,187 @@ if [[ ! -f "$ARCHIVE_PATH" ]]; then
 fi
 
 # ─────────────────────────────────────────────────────────────────
+# meshtasticd NODE STATE — pairs with fleet_backup.sh backup_meshtasticd_state
+# ─────────────────────────────────────────────────────────────────
+# The archive carries every meshtasticd state tree the box had, each at its own
+# path, plus meshtasticd_state.txt — the WRITER's decision (live=<the state root
+# the unit ran from>, state=, verdict=complete|gap|no-state, reason=). The
+# reader takes the verdict from that record instead of re-deriving it (Fable
+# r3: a gap archive restored with zero failures because the reader guessed),
+# and re-checks only that a "complete" live root really holds an identity.
+# Archives without the record predate 2026-12-03: judged by their protos.
+# Preview and restore share every function here, so neither can claim an
+# identity the archive does not hold. Defined before the preview uses them.
+
+# _mtd_record <key> — that key's value from meshtasticd_state.txt, or "".
+_mtd_record() {
+    local f="$EXTRACT_DIR/meshtasticd_state.txt"
+    [[ -f "$f" && ! -L "$f" ]] || return 0
+    sed -n "s/^$1=//p" "$f" | head -n 1
+    return 0
+}
+
+# _mtd_live_root — the recorded live root if it is a clean absolute path, else "".
+_mtd_live_root() {
+    local p
+    p=$(_mtd_record live)
+    [[ "$p" =~ ^/[A-Za-z0-9._+/-]*$ && "$p" != *..* ]] && printf '%s' "$p"
+    return 0
+}
+
+# _mtd_proto_ok <prefs dir> — a NON-EMPTY regular device.proto or config.proto.
+_mtd_proto_ok() {
+    [[ -s "$1/device.proto" && -f "$1/device.proto" && ! -L "$1/device.proto" ]] \
+        || [[ -s "$1/config.proto" && -f "$1/config.proto" && ! -L "$1/config.proto" ]]
+}
+
+# _mtd_live_has_identity — the recorded live root is in the archive with one.
+_mtd_live_has_identity() {
+    local live
+    live=$(_mtd_live_root)
+    [[ -n "$live" ]] && _mtd_proto_ok "$EXTRACT_DIR$live/prefs"
+}
+
+# _mtd_tree_has_identity <archived tree> — any non-empty regular device/config proto in it.
+_mtd_tree_has_identity() {
+    [[ -d "$1" ]] || return 1
+    [[ -n "$(find "$1" -type f -size +0 \( -name device.proto -o -name config.proto \) -print -quit 2>/dev/null)" ]]
+}
+
+# _mtd_any_identity — some archived state tree holds an identity proto.
+_mtd_any_identity() {
+    _mtd_tree_has_identity "$EXTRACT_DIR/var/lib/meshtasticd/.portduino" \
+        || _mtd_tree_has_identity "$EXTRACT_DIR/root/.portduino"
+}
+
+# _mtd_archive_problem — one line naming why this archive cannot bring the
+# meshtasticd identity back, or nothing. Shared by preview, dry-run exit and restore.
+_mtd_archive_problem() {
+    local verdict live reason
+    if [[ -f "$EXTRACT_DIR/meshtasticd_state.txt" ]]; then
+        verdict=$(_mtd_record verdict); live=$(_mtd_live_root); reason=$(_mtd_record reason)
+        case "$verdict" in
+            gap)
+                echo "the backup recorded this archive INCOMPLETE: ${reason:-no reason recorded} — meshtasticd will come back as a NEW node" ;;
+            complete)
+                _mtd_live_has_identity \
+                    || echo "meshtasticd ran from ${live:-an unrecorded root}, which this archive does NOT hold with an identity proto — meshtasticd will come back as a NEW node" ;;
+            no-state|no-unit) ;;
+            *)
+                echo "meshtasticd_state.txt is malformed (verdict='${verdict}') — cannot tell whether this archive holds the node identity" ;;
+        esac
+    elif ! _mtd_any_identity && [[ -d "$EXTRACT_DIR/etc/meshtasticd" ]]; then
+        echo "NO Meshtastic node identity (device.proto / config.proto) in this archive — meshtasticd will come back as a NEW node"
+    fi
+    return 0
+}
+
+# _mtd_archive_unknown — one line when the archive has meshtasticd config but
+# NO state record (a pre-2026-12-03 backup) and no problem: an identity may be
+# in it, but nothing says it was the LIVE one (RESTORE-1: the 05:51 manager-box
+# archive held a months-stale tree). UNKNOWN is never a pass: the dry-run
+# exits 2 on it; the restore warns but does not count it.
+_mtd_archive_unknown() {
+    if [[ ! -f "$EXTRACT_DIR/meshtasticd_state.txt" && -d "$EXTRACT_DIR/etc/meshtasticd" ]] \
+       && [[ -z "$(_mtd_archive_problem)" ]]; then
+        echo "no meshtasticd state record (pre-2026-12-03 backup): whether the identity here is the LIVE one is UNKNOWN — take a fresh backup to know"
+    fi
+    return 0
+}
+
+# _mtd_tree_label <tree> — what restoring that tree means, in words.
+_mtd_tree_label() {
+    local tree="$1" live
+    live=$(_mtd_live_root)
+    if [[ ! -f "$EXTRACT_DIR/meshtasticd_state.txt" ]]; then
+        if _mtd_tree_has_identity "$EXTRACT_DIR$tree"; then
+            echo "meshtasticd state — which tree was LIVE is UNKNOWN (no state record: written by a pre-2026-12-03 backup)"
+        else
+            echo "meshtasticd state with NO identity proto — which tree was LIVE is UNKNOWN (no state record)"
+        fi
+    elif [[ "$(_mtd_record verdict)" == "no-unit" ]]; then
+        echo "meshtasticd state — the box had NO meshtasticd unit at backup time"
+    elif [[ -z "$live" ]]; then
+        echo "meshtasticd state — the backup could not tell which tree was LIVE"
+    elif [[ "$live" == "$tree" || "$live" == "$tree/"* ]]; then
+        if [[ "$(_mtd_record verdict)" == "complete" ]] && _mtd_live_has_identity; then
+            echo "the Meshtastic NODE IDENTITY — meshtasticd ran from ${live}"
+        else
+            echo "meshtasticd ran from ${live}, but the archive holds NO usable identity there"
+        fi
+    else
+        echo "meshtasticd state, NOT the live identity (meshtasticd ran from ${live})"
+    fi
+}
+
+# mtd_preview — the dry-run/confirmation lines for the node state.
+mtd_preview() {
+    local t problem
+    for t in /var/lib/meshtasticd/.portduino /root/.portduino; do
+        [[ -d "$EXTRACT_DIR$t" ]] || continue
+        echo -e "  ${GREEN}+${NC} ${t}/ ($(_mtd_tree_label "$t"))"
+    done
+    problem=$(_mtd_archive_problem)$(_mtd_archive_unknown)
+    [[ -z "$problem" ]] || echo -e "  ${YELLOW}!${NC} ${problem}"
+    return 0
+}
+
+# _restore_mtd_tree <archive dir> <dest> <owner> <shown>
+# REPLACES the destination: on a fresh install the package postinst has usually
+# started meshtasticd already and minted a fresh tree. `cp -a SRC DST` onto it
+# nested the archive at DST/.portduino (pre-2026-12-03); copying INTO it would
+# MERGE, leaving any fresh-only file beside the restored ones. The fresh tree is
+# moved aside (kept, never deleted) and the archived tree copied in its place;
+# if that copy fails the fresh tree is moved back. A failure is counted in
+# ETC_RESTORE_FAILED (final banner + exit 3). MF_RESTORE_ROOT: test seam.
+_restore_mtd_tree() {
+    local src="$1" dst="$2" owner="$3" shown="$4" aside=""
+    [[ -d "$src" ]] || return 0
+    if [[ -e "$dst" || -L "$dst" ]]; then
+        aside="${dst}.pre-restore-$(date +%Y%m%d-%H%M%S)"
+        if ! mv -T -- "$dst" "$aside"; then
+            echo -e "  ${YELLOW}!${NC} ${shown}/ NOT restored (could not move the existing one aside) — the node identity there is MISSING"
+            ETC_RESTORE_FAILED=$((ETC_RESTORE_FAILED + 1))
+            return 0
+        fi
+    fi
+    if mkdir -p "$(dirname "$dst")" && cp -a "$src" "$dst"; then
+        if id -u "$owner" >/dev/null 2>&1; then
+            chown -R "$owner:$owner" "$dst" 2>/dev/null || true
+        fi
+        chmod 700 "$dst" 2>/dev/null || true
+        # The device/config protos hold the node's PKI private key.
+        find "$dst" -type f -name '*.proto' -exec chmod 600 {} \; 2>/dev/null || true
+        echo -e "  ${GREEN}+${NC} ${shown}/ restored ($(_mtd_tree_label "$shown"))${aside:+; previous tree kept at ${aside#"${MF_RESTORE_ROOT:-}"}}"
+        RESTORED=$((RESTORED + 1))
+    else
+        rm -rf -- "$dst" 2>/dev/null || true
+        if [[ -n "$aside" ]]; then
+            mv -T -- "$aside" "$dst" 2>/dev/null || true
+        fi
+        echo -e "  ${YELLOW}!${NC} ${shown}/ NOT restored (cp failed) — the node identity there is MISSING"
+        ETC_RESTORE_FAILED=$((ETC_RESTORE_FAILED + 1))
+    fi
+    return 0
+}
+
+restore_meshtasticd_state() {
+    local root="${MF_RESTORE_ROOT:-}" problem
+    _restore_mtd_tree "$EXTRACT_DIR/var/lib/meshtasticd/.portduino" \
+        "$root/var/lib/meshtasticd/.portduino" meshtasticd /var/lib/meshtasticd/.portduino
+    _restore_mtd_tree "$EXTRACT_DIR/root/.portduino" \
+        "$root/root/.portduino" root /root/.portduino
+    problem=$(_mtd_archive_problem)
+    if [[ -n "$problem" ]]; then
+        echo -e "  ${YELLOW}!${NC} ${problem}"
+        ETC_RESTORE_FAILED=$((ETC_RESTORE_FAILED + 1))
+    fi
+    problem=$(_mtd_archive_unknown)
+    [[ -z "$problem" ]] || echo -e "  ${YELLOW}!${NC} ${problem}"
+    return 0
+}
+
+# ─────────────────────────────────────────────────────────────────
 # Phase 1: Validate archive
 # ─────────────────────────────────────────────────────────────────
 echo -e "${CYAN}"
@@ -339,7 +520,7 @@ echo -e "${CYAN}Will restore:${NC}"
 [[ -d "$EXTRACT_DIR/home/reticulum" ]] && echo -e "  ${GREEN}+${NC} ~/.reticulum/ (the USER's RNS identity — a SECOND key)"
 [[ -d "$EXTRACT_DIR/etc/systemd/system" ]] && echo -e "  ${GREEN}+${NC} /etc/systemd/system/ (units + drop-ins + enablement links, then daemon-reload)"
 [[ -d "$EXTRACT_DIR/home/systemd-user" ]] && echo -e "  ${GREEN}+${NC} ~/.config/systemd/user/ (user units + enablement links)"
-[[ -d "$EXTRACT_DIR/var/lib/meshtasticd/.portduino" ]] && echo -e "  ${GREEN}+${NC} /var/lib/meshtasticd/.portduino/ (the Meshtastic NODE identity)"
+mtd_preview
 [[ -d "$EXTRACT_DIR/home/scripts" ]] && echo -e "  ${GREEN}+${NC} ~/*.sh (box-local scripts)"
 [[ -f "$EXTRACT_DIR/home/crontab.txt" ]] && echo -e "  ${GREEN}+${NC} crontab"
 if [[ -f "$EXTRACT_DIR/custom_binaries.txt" ]]; then
@@ -352,9 +533,20 @@ fi
 
 echo ""
 
-# Dry run exits here
+# Dry run exits here. An archive that cannot bring the meshtasticd identity
+# back exits 3 (the full restore's INCOMPLETE code), never 0: the restore drill
+# that found the 2026-12-03 gap was a dry-run at exit 0 (Fable r3). One that
+# cannot SAY whether its identity is the live one exits 2 (UNKNOWN, r4).
 if $DRY_RUN; then
     echo -e "${YELLOW}DRY RUN — no changes made${NC}"
+    if [[ -n "$(_mtd_archive_problem)" ]]; then
+        echo -e "${RED}INCOMPLETE:${NC} this archive cannot restore the Meshtastic node identity (see above)" >&2
+        exit 3
+    fi
+    if [[ -n "$(_mtd_archive_unknown)" ]]; then
+        echo -e "${YELLOW}UNKNOWN:${NC} cannot confirm this archive holds the LIVE Meshtastic identity (see above)" >&2
+        exit 2
+    fi
     exit 0
 fi
 
@@ -577,21 +769,8 @@ restore_etc_trees() {
 }
 restore_etc_trees
 
-# --- meshtasticd NODE STATE (identity — restore BEFORE meshtasticd starts) ---
-# Pairs with fleet_backup.sh's /var/lib/meshtasticd/.portduino leg. Captured but
-# never restored is strictly WORSE than not captured: the archive looks complete
-# and the restore reports success while the node returns with a new identity.
-if [[ -d "$EXTRACT_DIR/var/lib/meshtasticd/.portduino" ]]; then
-    mkdir -p /var/lib/meshtasticd
-    cp -a "$EXTRACT_DIR/var/lib/meshtasticd/.portduino" /var/lib/meshtasticd/.portduino
-    if id -u meshtasticd >/dev/null 2>&1; then
-        chown -R meshtasticd:meshtasticd /var/lib/meshtasticd/.portduino 2>/dev/null || true
-    fi
-    # The device proto holds the node's PKI private key.
-    find /var/lib/meshtasticd/.portduino -type f -name '*.proto' -exec chmod 600 {} \; 2>/dev/null || true
-    echo -e "  ${GREEN}+${NC} /var/lib/meshtasticd/.portduino/ (node identity restored)"
-    RESTORED=$((RESTORED + 1))
-fi
+# meshtasticd node state — BEFORE meshtasticd starts (see _restore_mtd_tree above)
+restore_meshtasticd_state
 
 # --- MeshForge user config ---
 if [[ -d "$EXTRACT_DIR/home/config/meshforge" ]]; then
@@ -929,6 +1108,6 @@ echo ""
 
 # Exit honestly: an /etc leg that failed must not read as a clean restore.
 if [[ $ETC_RESTORE_FAILED -gt 0 ]]; then
-    echo -e "  ${RED}INCOMPLETE:${NC} ${ETC_RESTORE_FAILED} /etc tree(s) failed to restore (see warnings above)" >&2
+    echo -e "  ${RED}INCOMPLETE:${NC} ${ETC_RESTORE_FAILED} tree(s) failed to restore — /etc and/or the Meshtastic node identity (see warnings above)" >&2
     exit 3
 fi

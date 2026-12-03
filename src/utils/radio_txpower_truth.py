@@ -525,3 +525,97 @@ def read_all() -> Verdict:
         case _ as unreachable:
             assert_never(unreachable)
     return verdict(read_saved(vfs), journal, service)
+
+
+# ── the unit's state root, for fleet_backup.sh (one resolver, two consumers) ──
+
+# A state root the shell may use verbatim: absolute, no glob/space/quote chars.
+_RE_CLEAN_ROOT = re.compile(r"/[A-Za-z0-9._+/-]*")
+
+
+def unit_state_root() -> Observation[Path]:
+    """The state root (fsdir) the meshtasticd unit launches with — the dir
+    whose prefs/ hold the node identity. Same resolution as the prefs reader
+    above; fleet_backup.sh consumes it via scripts/meshtasticd_state_root.py
+    so the backup and this pane can never disagree on WHICH tree is live.
+    A loaded unit with an EMPTY ExecStart is Unobservable — prefs_path_from
+    would otherwise resolve it to /root as if a root-run daemon existed."""
+    match _systemctl_show("ExecStart"):
+        case Seen(value=es) if not es.strip():
+            return Unobservable("the meshtasticd unit has an empty ExecStart")
+        case Seen() | Unobservable() | Failed():
+            pass
+        case _ as unreachable_es:
+            assert_never(unreachable_es)
+    match _unit_prefs_path():
+        case Seen(value=p):
+            return Seen(p.parent.parent)
+        case Unobservable() | Failed() as other:
+            return other
+        case _ as unreachable:
+            assert_never(unreachable)
+
+
+def describe_state_root(load: Observation[str], root: Observation[Path],
+                        running: Observation[bool]) -> Tuple[int, str]:
+    """(exit code, one line) for the shell:
+
+    0  'SEEN <abs path> running|stopped|unknown'
+    3  'ABSENT'  — no meshtasticd unit here (LoadState not-found or masked)
+    2  'UNOBSERVABLE <why>'
+
+    Absent is decided by LoadState ONLY — an empty ExecStart would otherwise
+    resolve to /root as if a root-run daemon existed. The run state lets the
+    backup tell 'stopped, never wrote a tree' (nothing to lose) from 'running
+    and its tree is missing' (an identity gap)."""
+    match load:
+        case Seen(value="not-found") | Seen(value="masked"):
+            return 3, "ABSENT"
+        case Seen(value="loaded"):
+            pass
+        case Seen(value=other_load):
+            return 2, f"UNOBSERVABLE meshtasticd LoadState={other_load!r}"
+        case Unobservable(why=load_why) | Failed(why=load_why):
+            return 2, f"UNOBSERVABLE {load_why}"
+        case _ as unreachable_load:
+            assert_never(unreachable_load)
+    match root:
+        case Seen(value=root_path):
+            text = str(root_path)
+            if not _RE_CLEAN_ROOT.fullmatch(text) or ".." in root_path.parts:
+                return 2, f"UNOBSERVABLE state root {text!r} is not a clean absolute path"
+            return 0, f"SEEN {text} {_run_word(running)}"
+        case Unobservable(why=root_why) | Failed(why=root_why):
+            return 2, f"UNOBSERVABLE {root_why}"
+        case _ as unreachable_root:
+            assert_never(unreachable_root)
+
+
+def _run_word(running: Observation[bool]) -> str:
+    """running | stopped | unknown — a blind run state is never 'stopped'."""
+    state = "unknown"
+    match running:
+        case Seen(value=True):
+            state = "running"
+        case Seen(value=False):
+            state = "stopped"
+        case Seen() | Unobservable() | Failed():
+            pass
+        case _ as unreachable_run:
+            assert_never(unreachable_run)
+    return state
+
+
+def unit_running() -> Observation[bool]:
+    """Seen(True) running, Seen(False) stopped/failed, else Unobservable —
+    via check_service, the project's single source of truth (MF008)."""
+    try:
+        from utils.service_check import ServiceState, check_service
+    except ImportError as e:
+        return Failed(f"service_check unimportable: {e}")
+    st = check_service(UNIT).state
+    if st in (ServiceState.AVAILABLE, ServiceState.DEGRADED):
+        return Seen(True)
+    if st in (ServiceState.NOT_RUNNING, ServiceState.FAILED):
+        return Seen(False)
+    return Unobservable(f"meshtasticd state {st.value}")

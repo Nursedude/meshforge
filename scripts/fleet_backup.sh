@@ -240,6 +240,167 @@ backup_etc_trees() {
     echo "$n"
 }
 
+# --- meshtasticd NODE STATE (the identity, not the config) ---
+#
+# WHY (2026-09-12, measured, and it cost a real identity): /etc/meshtasticd is
+# CONFIGURATION. The node's own identity lives in the daemon's state root
+# (fsdir), <fsdir>/prefs: the device/config protos carry the node number and
+# its PKI keypair, beside the channel table and the node DB. On moc5's reflash
+# that day only /etc/meshtasticd was captured, the package postinst
+# auto-started meshtasticd, and the box came back as a different node wearing
+# the same name. Nothing warned; the restore reported success.
+#
+# WHICH fsdir (2026-12-03, first content-level restore drill, RESTORE-1):
+# meshtasticd uses --fsdir/-d, else $HOME/.portduino/default of the user it
+# RUNS AS. The packaged unit runs as `meshtasticd` (home /var/lib/meshtasticd);
+# six fleet boxes run it as ROOT (/root/.portduino). This leg captured only the
+# /var/lib tree: three archives held a months-stale identity, two held none,
+# and the restore preview said "+ the Meshtastic NODE identity".
+#
+# So: (1) ASK the unit which root is live — scripts/meshtasticd_state_root.py,
+# the SAME resolver the radio tx-power pane uses (utils.radio_txpower_truth);
+# (2) capture every known tree that exists, each at its own path (a stale tree
+# put back where it was is harmless); (3) the archive is complete only if the
+# LIVE root sits inside a tree captured this run AND its staged prefs/ hold a
+# regular device.proto or config.proto (symlinks refused: a staged link would
+# hold no identity). A stopped daemon with no tree on disk has nothing to lose.
+# Anything else — live root unresolvable, outside the known trees, unreadable,
+# copy failed, empty — lands in IDENTITY_GAP_FLAG with the reason, so a stale
+# tree can never stand in for the live one. (4) The DECISION is written into
+# the archive as meshtasticd_state.txt (live=, state=, verdict=, reason=): the
+# ONE record fleet_restore.sh reads, so the writer and the reader can never
+# disagree on whether this archive brings the identity back (Fable r3: a gap
+# archive restored with zero failures because the reader re-derived it).
+#
+# Literal staging paths: test_backup_restore_pair reads `$staging/<path>`.
+# Prints the number of trees captured (stdout); warnings go to stderr.
+# Test seams (unset in production): MF_STATE_ROOT (prefix for the live paths),
+# MF_MESHTASTICD_LIVE (the resolver's one-line answer: SEEN <root> <state> / ABSENT / UNOBSERVABLE).
+MTD_STATE_TREES=(/var/lib/meshtasticd/.portduino /root/.portduino)
+
+_mtd_gap() {
+    echo -e "  ${RED}!${NC} $1 - the Meshtastic NODE IDENTITY is NOT in this archive." >&2
+    echo "meshtasticd-node-identity" >> "${IDENTITY_GAP_FLAG:-/dev/null}"
+}
+
+# _capture_mtd_tree <live dir> <staging dir> <shown> — 0 captured, 1 absent,
+# 2 failed (the tree exists and was NOT captured), 4 unobservable (cannot
+# search the parent, so cannot tell whether a tree exists). Warns on stderr;
+# never leaves a partial copy behind.
+_capture_mtd_tree() {
+    local src="$1" dst="$2" shown="$3" err=""
+    if [[ ! -x "$(dirname "$src")" ]]; then
+        # /root is mode 700: an unprivileged run cannot even SEE whether the
+        # tree exists. That is unobservable, not absent.
+        if [[ -d "$(dirname "$src")" ]]; then
+            echo -e "  ${RED}!${NC} ${shown}/ UNREADABLE (cannot search $(dirname "$shown")) -" \
+                    "run the backup as root" >&2
+            return 4
+        fi
+        return 1
+    fi
+    [[ -e "$src" || -L "$src" ]] || return 1
+    # A symlink (the tree itself or anything inside it) would be archived AS
+    # the link: the tar holds no identity while every check that follows the
+    # link on the live box says it does (Fable r2). Refuse, loudly.
+    if [[ -L "$src" ]] || [[ -n "$(find "$src" -type l -print -quit 2>/dev/null)" ]]; then
+        echo -e "  ${RED}!${NC} ${shown}/ is or contains a symbolic link - NOT captured" \
+                "(the archive would hold the link, not the node state)" >&2
+        return 2
+    fi
+    [[ -d "$src" ]] || { echo -e "  ${RED}!${NC} ${shown} is not a directory - NOT captured" >&2; return 2; }
+    if [[ ! -r "$src" || ! -x "$src" ]]; then
+        echo -e "  ${RED}!${NC} ${shown}/ UNREADABLE - run the backup as root" >&2
+        return 2
+    fi
+    if err=$(mkdir -p "$(dirname "$dst")" 2>&1) && err=$(cp -a "$src" "$dst" 2>&1); then
+        log_info "${shown}/ (meshtasticd state, $(find "$src" -name '*.proto' 2>/dev/null | wc -l) proto file(s))"
+        return 0
+    fi
+    rm -rf -- "$dst" || true
+    echo -e "  ${RED}!${NC} ${shown}/ copy FAILED: ${err%%$'\n'*}" >&2
+    return 2
+}
+
+# _mtd_has_identity <staged prefs dir> <staging root> — the staged prefs dir
+# resolves INSIDE the staging tree and holds a NON-EMPTY regular device.proto
+# or config.proto (the files that carry the node number + PKI keypair; a
+# nodes.proto alone is the node DB, a zero-byte proto is a truncated write).
+_mtd_has_identity() {
+    local prefs="$1" sroot real
+    sroot=$(realpath -e -- "$2" 2>/dev/null) || return 1
+    real=$(realpath -e -- "$prefs" 2>/dev/null) || return 1
+    [[ "$real" == "$sroot/"* ]] || return 1
+    [[ -s "$prefs/device.proto" && -f "$prefs/device.proto" && ! -L "$prefs/device.proto" ]] \
+        || [[ -s "$prefs/config.proto" && -f "$prefs/config.proto" && ! -L "$prefs/config.proto" ]]
+}
+
+backup_meshtasticd_state() {
+    local staging="$1" sroot="${MF_STATE_ROOT:-}" n=0 rc live t cap_var=1 cap_root=1
+    local v_live="" v_state="" v_verdict="" v_reason=""
+    rc=0; _capture_mtd_tree "$sroot/var/lib/meshtasticd/.portduino" \
+        "$staging/var/lib/meshtasticd/.portduino" /var/lib/meshtasticd/.portduino || rc=$?
+    [[ $rc -eq 0 ]] && n=$((n + 1)); cap_var=$rc
+    rc=0; _capture_mtd_tree "$sroot/root/.portduino" \
+        "$staging/root/.portduino" /root/.portduino || rc=$?
+    [[ $rc -eq 0 ]] && n=$((n + 1)); cap_root=$rc
+
+    live="${MF_MESHTASTICD_LIVE-$(python3 -B "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/meshtasticd_state_root.py" 2>/dev/null)}"
+    case "$live" in
+        ABSENT)
+            # No meshtasticd unit here. A tree that EXISTS and failed to copy is
+            # still a gap; an unsearchable /root on a radio-less box is not.
+            # The decision is RECORDED either way (Fable r4): a silent archive
+            # with /etc/meshtasticd in it is indistinguishable from a pre-record
+            # one, and the reader would call it identity-less.
+            v_live="ABSENT"
+            if [[ $cap_var -eq 2 || $cap_root -eq 2 ]]; then
+                v_verdict="gap" v_reason="a meshtasticd state tree could not be captured"
+            else
+                v_verdict="no-unit" v_reason="no meshtasticd unit on this box"
+            fi
+            ;;
+        "SEEN /"*" running"|"SEEN /"*" stopped"|"SEEN /"*" unknown")
+            local rest="${live#SEEN }" p tree="" tree_rc=1
+            p="${rest% *}"; v_state="${rest##* }"; v_live="$p"
+            for t in "${MTD_STATE_TREES[@]}"; do
+                if [[ "$p" == "$t" || "$p" == "$t/"* ]]; then
+                    tree="$t"
+                fi
+            done
+            case "$tree" in
+                /var/lib/meshtasticd/.portduino) tree_rc=$cap_var ;;
+                /root/.portduino) tree_rc=$cap_root ;;
+            esac
+            if [[ -z "$tree" ]]; then
+                v_verdict="gap" v_reason="meshtasticd's live state root ${p} is outside the trees this backup captures (${MTD_STATE_TREES[*]})"
+            elif [[ $tree_rc -eq 1 && "$v_state" == "stopped" ]]; then
+                # Installed, stopped, never wrote state (the tree is OBSERVED
+                # absent): no identity on disk to lose. Not a gap (Fable r2).
+                v_verdict="no-state" v_reason="meshtasticd is stopped and ${tree}/ does not exist"
+                echo -e "  ${YELLOW}!${NC} ${v_reason} - no node state on disk to capture" >&2
+            elif [[ $tree_rc -ne 0 ]]; then
+                v_verdict="gap" v_reason="meshtasticd's live state root ${p} was not captured (${tree}/ $(case $tree_rc in 1) echo absent ;; 4) echo unobservable ;; *) echo unreadable/failed ;; esac))"
+            elif ! _mtd_has_identity "$staging$p/prefs" "$staging"; then
+                v_verdict="gap" v_reason="meshtasticd's live state root ${p} holds no non-empty prefs/device.proto or config.proto"
+            else
+                v_verdict="complete"
+            fi
+            ;;
+        *)
+            v_live="UNOBSERVABLE" v_verdict="gap"
+            v_reason="cannot tell which state root meshtasticd uses (${live:-resolver printed nothing; run: python3 -B scripts/meshtasticd_state_root.py})"
+            ;;
+    esac
+    [[ "$v_verdict" == "gap" ]] && _mtd_gap "$v_reason"
+    if [[ -n "$v_verdict" ]]; then
+        # One line per key; every value is flattened so none can forge a key.
+        printf 'live=%s\nstate=%s\nverdict=%s\nreason=%s\n' "${v_live//$'\n'/ }" \
+            "${v_state:-unknown}" "$v_verdict" "${v_reason//$'\n'/ }" > "$staging/meshtasticd_state.txt"
+    fi
+    echo "$n"
+}
+
 # ─────────────────────────────────────────────────────────────────
 # Create local backup
 # ─────────────────────────────────────────────────────────────────
@@ -386,44 +547,8 @@ do_local_backup() {
     # --- /etc/meshforge + /etc/mosquitto (see backup_etc_trees) ---
     backed_up=$((backed_up + $(backup_etc_trees "$staging")))
 
-    # --- meshtasticd NODE STATE (the identity, not the config) ---
-    #
-    # WHY (2026-09-12, measured, and it cost a real identity): the block above
-    # captures /etc/meshtasticd -- CONFIGURATION. The node's own identity lives
-    # elsewhere, under /var/lib/meshtasticd/.portduino/default/prefs: the device
-    # proto carries the node number and its PKI keypair, alongside the channel
-    # table and the node DB.
-    #
-    # On moc5's reflash that day the capture took /etc/meshtasticd, the package
-    # postinst auto-started meshtasticd before anything could stop it, and the
-    # daemon minted a FRESH device proto within seconds. moc5 came back as
-    # !5f01371f instead of !4b3ef3bf -- a different Meshtastic node wearing the
-    # same name. Nothing warned; the restore reported success. The old card was
-    # the last copy and had already been reflashed.
-    #
-    # Same class as the ~/.reticulum gap fixed in d7173fcf: the configuration
-    # was captured and the IDENTITY beside it was not. Two identities, two
-    # separate misses, one shape.
-    if [[ -d /var/lib/meshtasticd/.portduino ]]; then
-        # This tree is mode 700 owned by the meshtasticd user, so an
-        # unprivileged run cannot read it. Say that in words rather than
-        # emitting a bare `cp: Permission denied` and aborting: the operator
-        # needs to know WHICH thing is missing and WHY, because a backup that
-        # silently omits the node identity is exactly the 2026-09-12 loss.
-        if [[ ! -r /var/lib/meshtasticd/.portduino ]]; then
-            echo -e "  ${RED}!${NC} /var/lib/meshtasticd/.portduino/ UNREADABLE -" \
-                    "the Meshtastic NODE IDENTITY is NOT in this archive." \
-                    "Re-run as: sudo bash $0 --local" >&2
-            echo "meshtasticd-node-identity" >> "${IDENTITY_GAP_FLAG:-/dev/null}"
-        else
-        mkdir -p "$staging/var/lib/meshtasticd"
-        cp -a /var/lib/meshtasticd/.portduino "$staging/var/lib/meshtasticd/.portduino"
-        local proto_count
-        proto_count=$(find /var/lib/meshtasticd/.portduino -name '*.proto' 2>/dev/null | wc -l)
-        log_info "/var/lib/meshtasticd/.portduino/ (node identity, ${proto_count} proto file(s))"
-        backed_up=$((backed_up + 1))
-        fi
-    fi
+    # --- meshtasticd NODE STATE (see backup_meshtasticd_state) ---
+    backed_up=$((backed_up + $(backup_meshtasticd_state "$staging")))
 
     # --- Things this project did not install ---
     #
