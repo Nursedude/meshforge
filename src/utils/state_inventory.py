@@ -98,9 +98,10 @@ IDENTITY_BACKUP_SEAL = "MANIFEST.sha256"    # host + sha256 per file: the audit'
 # every success and aged here. Home-relative; pinned to the script by test.
 IDENTITY_BACKUP_REFUSED = ".local/state/meshforge/ib-writer.failed"
 IDENTITY_BACKUP_OK = ".local/state/meshforge/ib-writer.ok"
-# D1 (operator 12-02): a changed key reseals WITHOUT asking (the old blob stays
-# in the memory repo's git history) but is never silent — the writer lists the
-# changed sealed paths here; the audit SAYS the key-shaped ones for a week.
+# D1 (operator 12-02): a changed key reseals WITHOUT asking but is never silent
+# and never loses the old key — the writer keeps the previous blob on disk as
+# identity_backup/prev-<id>.gpg and lists the change here; the audit SAYS the
+# key-shaped ones for a week (and checks the kept copy's content).
 IDENTITY_BACKUP_CHANGED = ".local/state/meshforge/ib-writer.changed"
 IDENTITY_BACKUP_NOTICE_S = 7 * 24 * 3600
 # The writer runs every 6 h; a live layer whose last success is older than
@@ -608,6 +609,15 @@ def _read_refusal(res: AuditResult, home: Path) -> None:
         res.findings.append(("backup_writer_failed", "~/" + IDENTITY_BACKUP_REFUSED))
 
 
+def _prev_blob_ok(p: Path, kept: str) -> bool:
+    """The kept previous blob is there AND is the blob its name claims (r2: a
+    truncated or swapped file read 'previous key kept')."""
+    try:
+        return p.is_file() and _sha256(p)[:12] == kept
+    except OSError:
+        return False
+
+
 def _read_key_changes(res: AuditResult, home: Path) -> None:
     """The writer's key-change notice (D1): one ``<epoch> <id|-> <path>`` line
     per change. Shown while younger than IDENTITY_BACKUP_NOTICE_S, key-shaped
@@ -629,7 +639,9 @@ def _read_key_changes(res: AuditResult, home: Path) -> None:
         if not ln or ln.startswith("#"):
             continue
         parts = ln.split(" ", 2)
-        if (len(parts) != 3 or not parts[0].isdigit()
+        # [0-9], not isdigit(): "²" and a 5000-digit token passed isdigit and
+        # then raised in int() (r2) — malformed must read UNKNOWN, not crash
+        if (len(parts) != 3 or not re.fullmatch(r"[0-9]{1,12}", parts[0])
                 or not re.fullmatch(r"-|[0-9a-f]{12}", parts[1])):
             res.unreadable.append(f"~/{IDENTITY_BACKUP_CHANGED} (malformed line)")
             continue
@@ -641,7 +653,7 @@ def _read_key_changes(res: AuditResult, home: Path) -> None:
             continue
         shown = "~/" + path[len(prefix):] if path.startswith(prefix) else path
         when = " (stamped in the future: clock?)" if age < -3600 else ""
-        if kept != "-" and (out / f"prev-{kept}.gpg").is_file():
+        if kept != "-" and _prev_blob_ok(out / f"prev-{kept}.gpg", kept):
             res.notices.append(("key_changed", f"{shown} · previous key kept: prev-{kept}.gpg{when}"))
         else:
             # the old key's only copy went with the reseal: a FINDING, not news

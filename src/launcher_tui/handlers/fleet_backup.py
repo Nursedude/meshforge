@@ -249,14 +249,15 @@ class FleetBackupHandler(BaseHandler):
 
         confirm = self.ctx.dialog.yesno(
             "Rotate Backups",
-            f"Remove old backups, keeping the {keep} most recent per host?\n\n"
+            f"Prune old backups per host: keep the {keep} newest, the newest of each\n"
+            f"of the last {keep} days, and always the newest COMPLETE archive?\n\n"
             f"This cannot be undone.",
         )
 
         if not confirm:
             return
 
-        result = rotate_backups(keep=keep)
+        result = rotate_backups()
         self.ctx.dialog.msgbox("Rotation Complete", result.message)
 
     def _setup_fleet_config(self):

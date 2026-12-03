@@ -59,7 +59,8 @@ on_exit() {
     FAIL_REASON="interrupted (killed by a signal?) — not a success"
   fi
   [ -n "$TMP" ] && rm -rf "$TMP"
-  [ -n "$OUT" ] && rm -f "$OUT/.blob.new" "$OUT/.seal.new"
+  [ -n "$OUT" ] && rm -f "$OUT/.blob.new" "$OUT/.seal.new" "$OUT/.prev.new"
+  [ -n "${CHANGED:-}" ] && rm -f "$CHANGED.new"
   case "$rc" in
     0)  rm -f "$FAILED"; mkdir -p "${OK_STAMP%/*}" && touch "$OK_STAMP" ;;
     75) ;;
@@ -288,22 +289,30 @@ fi
 if [ "${#changed[@]}" -gt 0 ]; then
   kept="-"
   if [[ "$old_blob" =~ ^[0-9a-f]{64}$ ]]; then
-    if [ -s "$OUT/prev-${old_blob:0:12}.gpg" ]; then
-      kept=${old_blob:0:12}          # an earlier (failed) run already kept it
+    id=${old_blob:0:12} prev="$OUT/prev-${old_blob:0:12}.gpg"
+    # a kept copy counts only if its CONTENT is the old blob (r2: any
+    # non-empty file of that name was trusted)
+    if [ -s "$prev" ] && [ "$(sha256sum < "$prev" | cut -c1-12)" = "$id" ]; then
+      kept=$id                       # an earlier (failed) run already kept it
     elif [ "$cur_blob" = "$old_blob" ]; then
-      cp -- "$BLOB" "$OUT/.prev.new" && mv -fT "$OUT/.prev.new" "$OUT/prev-${old_blob:0:12}.gpg" || exit 1
-      kept=${old_blob:0:12}
+      cp -- "$BLOB" "$OUT/.prev.new" && mv -fT "$OUT/.prev.new" "$prev" || exit 1
+      kept=$id
     fi
   fi
   now=$(date +%s)
   mkdir -p "${CHANGED%/*}" || exit 1
+  live=""
+  if [ -e "$CHANGED" ]; then
+    live=$(awk -v cut=$((now - NOTICE_S)) '/^[0-9]+ [0-9a-f-]+ / && $1 >= cut' "$CHANGED") || exit 1
+  fi
   {
     echo "# identity_backup key-change notice: <epoch> <prev blob kept as prev-<id>.gpg | -> <path>"
-    if [ -e "$CHANGED" ]; then
-      awk -v cut=$((now - NOTICE_S)) '/^[0-9]+ [0-9a-f-]+ / && $1 >= cut' "$CHANGED" || exit 1
-    fi
+    [ -z "$live" ] || printf '%s\n' "$live"
     for p in "${changed[@]}"; do
-      grep -qxF -- "$kept $p" < <(cut -d' ' -f2- "$CHANGED" 2>/dev/null) || printf '%s %s %s\n' "$now" "$kept" "$p"
+      # dedupe against the LIVE entries only (r2: an expired twin in the old
+      # file suppressed the new line — a sealed change with no notice at all)
+      printf '%s\n' "$live" | cut -d' ' -f2- | grep -qxF -- "$kept $p" \
+        || printf '%s %s %s\n' "$now" "$kept" "$p"
     done
   } > "$CHANGED.new" && mv -fT "$CHANGED.new" "$CHANGED" || exit 1
   echo "identity_backup: ${#changed[@]} sealed file(s) CHANGED — resealing; previous blob" \

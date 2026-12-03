@@ -47,6 +47,24 @@ logger = logging.getLogger(__name__)
 # ============================================================================
 
 BACKUP_DIR_NAME = ".meshforge-fleet-backups"
+# The ONE rotation + the archive-name contract live in the shell script
+# (scripts/lib/backup_rotate.sh, shipped to peers too). Fable r2 (12-02): a
+# second, mtime-sorted rotation here deleted the last COMPLETE archive and
+# left latest.tar.gz dangling.
+FLEET_BACKUP_SH = Path(__file__).resolve().parents[2] / "scripts" / "fleet_backup.sh"
+# This writer does not capture the Meshtastic NODE identity (the shell's
+# --local does, as root). Where it exists, an archive from here is a GAP
+# archive: named -gap, never `latest` — mf_rotate_dir keeps the newest
+# complete one beside it.
+MESHTASTICD_IDENTITY_DIR = Path("/var/lib/meshtasticd/.portduino")
+
+
+def archive_filename(archive_name: str) -> str:
+    """<name>.tar.gz, or <name>-gap.tar.gz when this writer cannot hold the
+    node identity that exists on this box."""
+    if MESHTASTICD_IDENTITY_DIR.exists():
+        return f"{archive_name}-gap.tar.gz"
+    return f"{archive_name}.tar.gz"
 
 
 @dataclass
@@ -278,22 +296,33 @@ def create_local_backup(backup_dir: Optional[Path] = None) -> CommandResult:
             # timestamp>; two runs inside the same second used to overwrite
             # the first archive, which on this path contains identity keys.
             archive_path = reserve_backup_path(
-                backup_dir, f"{archive_name}.tar.gz", on_exists="unique")
+                backup_dir, archive_filename(archive_name), on_exists="unique")
+            incomplete = archive_path.name.endswith("-gap.tar.gz")
             with tarfile.open(str(archive_path), "w:gz") as tar:
                 tar.add(str(staging), arcname=archive_name)
 
             # Restrictive permissions (contains identity keys)
             archive_path.chmod(0o600)
 
-            # Update latest symlink
-            latest = backup_dir / "latest.tar.gz"
-            if latest.is_symlink() or latest.exists():
-                latest.unlink()
-            latest.symlink_to(archive_path.name)
+            # Update latest symlink — never onto an archive missing an identity
+            if not incomplete:
+                latest = backup_dir / "latest.tar.gz"
+                if latest.is_symlink() or latest.exists():
+                    latest.unlink()
+                latest.symlink_to(archive_path.name)
 
             # Fix ownership
             _fix_ownership(backup_dir)
 
+            if incomplete:
+                return CommandResult(
+                    success=True,
+                    status=ResultStatus.WARNING,
+                    message=(f"Backup created INCOMPLETE: {archive_path.name} — the "
+                             "Meshtastic node identity is NOT in it (latest not moved). "
+                             "Full backup: sudo bash scripts/fleet_backup.sh --local"),
+                    data={"archive_path": str(archive_path), "incomplete": True},
+                )
             return CommandResult(
                 success=True,
                 status=ResultStatus.SUCCESS,
@@ -403,7 +432,10 @@ def push_to_peers(archive_path: str) -> CommandResult:
             failed.append(f"{peer_name} ({peer_ip}): SCP failed")
             continue
 
-        # Update latest symlink
+        # Update latest symlink — never onto a -gap archive
+        if archive_name.endswith("-gap.tar.gz"):
+            pushed.append(f"{peer_name} ({peer_ip})")
+            continue
         subprocess.run(
             ssh_base + [
                 f"{user}@{peer_ip}",
@@ -530,40 +562,31 @@ def verify_backup(archive_path: str) -> CommandResult:
 # Rotate backups
 # ============================================================================
 
-def rotate_backups(keep: int = 7) -> CommandResult:
-    """Remove old backups, keeping the most recent N per host."""
-    base = get_backup_base()
-    if not base.is_dir():
-        return CommandResult(
-            success=True,
-            status=ResultStatus.SUCCESS,
-            message="No backups to rotate",
-        )
-
-    removed_total = 0
-    for host_dir in base.iterdir():
-        if not host_dir.is_dir():
-            continue
-
-        archives = sorted(
-            [a for a in host_dir.glob("*.tar.gz") if not a.is_symlink()],
-            key=lambda p: p.stat().st_mtime,
-            reverse=True,
-        )
-
-        for old in archives[keep:]:
-            try:
-                old.unlink()
-                removed_total += 1
-            except OSError as e:
-                logger.warning("Could not remove %s: %s", old, e)
-
-    return CommandResult(
-        success=True,
-        status=ResultStatus.SUCCESS,
-        message=f"Removed {removed_total} old backup(s)" if removed_total else "Nothing to rotate",
-        data={"removed": removed_total},
-    )
+def rotate_backups() -> CommandResult:
+    """Prune old backups with THE rotation (scripts/fleet_backup.sh --rotate:
+    newest N + newest of each of N days per host, the newest COMPLETE archive
+    and latest's target always kept; N = fleet.json keep_backups, default 7).
+    Never a second policy here (Fable r2, 12-02)."""
+    env = {**os.environ,
+           "MF_FLEET_BACKUP_BASE": str(get_backup_base()),
+           "MF_FLEET_CONFIG": str(MeshForgePaths.get_config_dir() / "fleet.json")}
+    try:
+        r = subprocess.run(["bash", str(FLEET_BACKUP_SH), "--rotate"],
+                           capture_output=True, text=True, timeout=300, env=env)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return CommandResult(success=False, status=ResultStatus.ERROR,
+                             message=f"Rotation did not run: {e}")
+    lines = [ln.strip() for ln in (r.stdout + r.stderr).splitlines()
+             if "rotate:" in ln or "INCOMPLETE" in ln or "SKIPPED" in ln
+             or "skipped" in ln]
+    detail = "\n".join(lines) or "(no output)"
+    if r.returncode == 0:
+        return CommandResult(success=True, status=ResultStatus.SUCCESS,
+                             message=f"Rotation done:\n{detail}",
+                             data={"rc": 0})
+    return CommandResult(success=False, status=ResultStatus.ERROR,
+                         message=f"Rotation INCOMPLETE (rc {r.returncode}):\n{detail}",
+                         data={"rc": r.returncode})
 
 
 # ============================================================================

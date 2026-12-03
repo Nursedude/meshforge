@@ -92,7 +92,8 @@ mf_rotate_dir() {
 
     local -a sorted=()
     if (( ${#names[@]} > 0 )); then
-        # newest STAMP first ("-gap" must not reorder a name within its second)
+        # newest STAMP first, ordered on the stamp alone (a plain name sort
+        # gives the same order today — '-' < '.' — this just says what matters)
         mapfile -t sorted < <(for name in "${names[@]}"; do
                                   printf '%s %s\n' "${name:${#prefix}+1:15}" "$name"
                               done | LC_ALL=C sort -r -k1,1 -s | cut -d' ' -f2)

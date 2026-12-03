@@ -821,12 +821,33 @@ def test_a_gap_push_never_moves_the_peers_latest(tmp_path):
     assert gap_arch.name in names and len(names) == 3   # gap + newest complete + daily
 
 
-def test_do_local_backup_names_a_gap_archive_and_keeps_latest_off_it():
-    """Structural pin (do_local_backup reads live system paths — never run
-    in a test): the archive FILE name carries -gap, latest moves only when
-    complete."""
+@pytest.mark.parametrize("gap", ["", "meshtasticd-node-identity\n"])
+def test_write_archive_names_a_gap_run_and_keeps_latest_off_it(tmp_path, gap):
+    """Fable r2: this_run_incomplete -> `false` survived the text pin."""
+    (tmp_path / "gap").write_text(gap)
+    stage = tmp_path / "stage" / "hostA-20261202-030500"
+    stage.mkdir(parents=True)
+    (stage / "manifest.json").write_text("{}")
+    store = tmp_path / "store" / "hostA"
+    store.mkdir(parents=True)
+    _archive(store, "hostA", "20261201-030500")
+    (store / "latest.tar.gz").symlink_to("hostA-20261201-030500.tar.gz")
+    body = ('HOSTNAME_SHORT=hostA\nIDENTITY_GAP_FLAG="$T/gap"\n'
+            'p=$(write_archive "$T/stage" hostA-20261202-030500)\necho "P=$p"\n')
+    r = _sourced(tmp_path, body)
+    assert r.returncode == 0, r.stderr
+    want = "hostA-20261202-030500" + ("-gap" if gap else "") + ".tar.gz"
+    assert f"P={store / want}" in r.stdout
+    assert (store / want).stat().st_mode & 0o777 == 0o600
+    latest = (store / "latest.tar.gz").resolve().name
+    assert latest == ("hostA-20261201-030500.tar.gz" if gap else want)
+    import tarfile
+    with tarfile.open(store / want) as t:             # inner dir never suffixed
+        assert t.getnames()[0] == "hostA-20261202-030500"
+
+
+def test_do_local_backup_writes_through_write_archive():
     src = _src()
-    body = src[src.index("do_local_backup() {"):src.index("\ndo_push() {")]
-    assert 'this_run_incomplete && archive_file="${archive_name}-gap"' in body
-    assert re.search(r'if this_run_incomplete; then\n.*NOT moved.*\n    else\n'
-                     r'        ln -sf "\$\(basename "\$archive_path"\)" "\$latest_link"', body)
+    body = src[src.index("do_local_backup() {"):src.index("\n}\n\n# ───", src.index("do_local_backup() {"))]
+    assert 'archive_path=$(write_archive "$tmpdir" "$archive_name")' in body
+    assert "tar -czf" not in body and "latest.tar.gz" not in body

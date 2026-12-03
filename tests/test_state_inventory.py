@@ -1540,6 +1540,38 @@ class TestWriterReaderPair:
         assert run().returncode == 0                   # the change is seen AGAIN
         assert [n for n, _ in audit(home=home, etc=etc).notices] == ["key_changed"]
 
+    def test_an_expired_twin_never_suppresses_a_sealed_change(self, writer):
+        """Fable r2: dedupe read the UNFILTERED file — a change whose reseal
+        failed for > NOTICE_S was sealed with no notice at all."""
+        import time
+        home, etc, run = writer
+        etc.mkdir()
+        k = _plant(home, ".config/meshforge/gateway_identity")
+        assert run().returncode == 0
+        k.write_bytes(b"\1" * 64)
+        assert run(fail_gpg=True).returncode != 0
+        notice = home / si.IDENTITY_BACKUP_CHANGED
+        old = int(time.time()) - si.IDENTITY_BACKUP_NOTICE_S - 3600
+        notice.write_text("".join(
+            (f"{old} " + ln.split(" ", 1)[1] + "\n") if not ln.startswith("#") else ln + "\n"
+            for ln in notice.read_text().splitlines()))
+        assert run().returncode == 0
+        assert [k_ for k_, _ in audit(home=home, etc=etc).notices] == ["key_changed"]
+
+    def test_a_junk_prev_file_is_replaced_by_the_real_old_blob(self, writer):
+        """Fable r2: any non-empty prev-<id>.gpg was trusted as the old key."""
+        home, etc, run = writer
+        etc.mkdir()
+        k = _plant(home, ".config/meshforge/gateway_identity")
+        assert run().returncode == 0
+        out = home / si.IDENTITY_BACKUP_OUT
+        old_bytes = (out / si.IDENTITY_BACKUP_BLOB).read_bytes()
+        prev = out / f"prev-{self._sealed_blob(home)[:12]}.gpg"
+        prev.write_bytes(b"junk")
+        k.write_bytes(b"\1" * 64)
+        assert run().returncode == 0
+        assert prev.read_bytes() == old_bytes
+
     def test_a_forced_reseal_with_no_change_says_nothing(self, writer):
         home, etc, run = writer
         etc.mkdir()
@@ -1622,10 +1654,13 @@ class TestKeyChangeNotice:
                                              for age, kept, path in entries))
         return p
 
-    def _kept(self, home, kid="0123456789ab"):
+    def _kept(self, home):
+        """A kept copy whose content IS the blob its name claims (r2)."""
+        import hashlib
         out = home / si.IDENTITY_BACKUP_OUT
         out.mkdir(parents=True, exist_ok=True)
-        (out / f"prev-{kid}.gpg").write_bytes(b"x")
+        kid = hashlib.sha256(b"old blob").hexdigest()[:12]
+        (out / f"prev-{kid}.gpg").write_bytes(b"old blob")
         return kid
 
     def _read(self, home):
@@ -1692,3 +1727,30 @@ class TestKeyChangeNotice:
         """#5: two consumers of one constant."""
         src = (REPO / "scripts" / "identity_backup.sh").read_text()
         assert re.search(r"^NOTICE_S=(\d+)$", src, re.M).group(1) == str(si.IDENTITY_BACKUP_NOTICE_S)
+
+
+class TestKeyChangeNoticeR2:
+    """Fable r2 reader nits."""
+
+    def test_a_kept_copy_that_is_not_the_blob_is_a_finding(self, tmp_path):
+        import time
+        home = tmp_path / "home"
+        out = home / si.IDENTITY_BACKUP_OUT
+        out.mkdir(parents=True)
+        (out / "prev-0123456789ab.gpg").write_bytes(b"")          # truncated
+        p = home / si.IDENTITY_BACKUP_CHANGED
+        p.parent.mkdir(parents=True)
+        p.write_text(f"{int(time.time())} 0123456789ab {home}/.config/meshforge/gateway_identity\n")
+        res = si.AuditResult()
+        si._read_key_changes(res, home)
+        assert res.notices == [] and [k for k, _ in res.findings] == ["key_changed_old_lost"]
+
+    @pytest.mark.parametrize("epoch", ["\u00b2", "9" * 5000])
+    def test_an_isdigit_lookalike_reads_unknown_not_a_crash(self, tmp_path, epoch):
+        home = tmp_path / "home"
+        p = home / si.IDENTITY_BACKUP_CHANGED
+        p.parent.mkdir(parents=True)
+        p.write_text(f"{epoch} - /x/gateway_identity\n")
+        res = si.AuditResult()
+        si._read_key_changes(res, home)
+        assert res.unreadable and res.exit_code == 2

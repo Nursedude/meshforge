@@ -99,7 +99,8 @@ if [[ -z "$REAL_HOME" ]]; then
     exit 1
 fi
 
-# MF_FLEET_BACKUP_BASE / MF_FLEET_CONFIG: test seams (tests/test_backup_rotate.py
+# MF_FLEET_BACKUP_BASE / MF_FLEET_CONFIG: also set by commands/fleet_backup.py
+# rotate_backups (the TUI honours fleet.json backup_dir); test seams (tests/test_backup_rotate.py
 # runs --rotate against a planted store). Unset under systemd and sudo.
 BACKUP_BASE="${MF_FLEET_BACKUP_BASE:-${REAL_HOME}/.meshforge-fleet-backups}"
 FLEET_CONFIG="${MF_FLEET_CONFIG:-${REAL_HOME}/.config/meshforge/fleet.json}"
@@ -732,24 +733,8 @@ with open(os.path.join(staging, 'manifest.json'), 'w') as f:
     # ─────────────────────────────────────────────────────────────
     log_header "[3/4] Creating archive..."
 
-    mkdir -p "$BACKUP_BASE/${HOSTNAME_SHORT}"
-
-    local archive_file="${archive_name}"
-    this_run_incomplete && archive_file="${archive_name}-gap"
-    local archive_path="${BACKUP_BASE}/${HOSTNAME_SHORT}/${archive_file}.tar.gz"
-
-    tar -czf "$archive_path" -C "$tmpdir" "$archive_name" 2>/dev/null
-
-    # Set restrictive permissions (contains identity keys)
-    chmod 600 "$archive_path"
-
-    # Update 'latest' symlink — never onto an archive missing an identity
-    local latest_link="${BACKUP_BASE}/${HOSTNAME_SHORT}/latest.tar.gz"
-    if this_run_incomplete; then
-        log_warn "latest.tar.gz NOT moved: this archive is INCOMPLETE ($(basename "$archive_path"))"
-    else
-        ln -sf "$(basename "$archive_path")" "$latest_link"
-    fi
+    local archive_path
+    archive_path=$(write_archive "$tmpdir" "$archive_name")
 
     # Fix ownership if running as sudo. We must chown BACKUP_BASE itself
     # (not only the host subdir); otherwise when a peer SSHs in as
@@ -786,6 +771,31 @@ with open(os.path.join(staging, 'manifest.json'), 'w') as f:
 # the store, not this run, so a later --rotate is just as safe.
 this_run_incomplete() {
     [[ -s "${IDENTITY_GAP_FLAG:-/nonexistent}" ]]
+}
+
+# write_archive TMPDIR NAME — tar TMPDIR/NAME into this host's store as
+# NAME.tar.gz (NAME-gap.tar.gz on a gap run), mode 600, and move latest.tar.gz
+# onto it only when complete. Prints the archive path.
+write_archive() {
+    local tmpdir="$1" archive_name="$2"
+    mkdir -p "$BACKUP_BASE/${HOSTNAME_SHORT}"
+    local archive_file="${archive_name}"
+    this_run_incomplete && archive_file="${archive_name}-gap"
+    local archive_path="${BACKUP_BASE}/${HOSTNAME_SHORT}/${archive_file}.tar.gz"
+
+    tar -czf "$archive_path" -C "$tmpdir" "$archive_name" 2>/dev/null
+
+    # Set restrictive permissions (contains identity keys)
+    chmod 600 "$archive_path"
+
+    # Update 'latest' symlink — never onto an archive missing an identity
+    local latest_link="${BACKUP_BASE}/${HOSTNAME_SHORT}/latest.tar.gz"
+    if this_run_incomplete; then
+        log_warn "latest.tar.gz NOT moved: this archive is INCOMPLETE ($(basename "$archive_path"))"
+    else
+        ln -sf "$(basename "$archive_path")" "$latest_link"
+    fi
+    echo "$archive_path"
 }
 
 do_push() {
