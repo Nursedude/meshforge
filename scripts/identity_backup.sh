@@ -153,7 +153,7 @@ for e in "${EXTRA_FILES[@]}"; do
 done
 
 # A name with a backslash/newline/CR cannot round-trip a line-based seal
-# (sha256sum escapes it): leave it OUT, LOUDLY, and exit 5 — the state audit
+# (the seal is one line per file): leave it OUT, LOUDLY, and exit 5 — the state audit
 # then names that file as uncovered (review r4). Never blind the whole layer.
 SKIPPED=0
 kept=()
@@ -234,7 +234,18 @@ fi
 # The change-gate compares the WHOLE expected seal with the file on disk, so a
 # swapped/truncated blob or seal, a mirrored seal, or a changed key reseals.
 BLOB="$OUT/identities.tar.gz.gpg"
-seal_lines=$(sha256sum -- "${FILES[@]}") || exit 1
+# The seal LINE format is OURS, never sha256sum's: coreutils escapes some
+# names and uutils (Ubuntu 26.04 CI) prints a non-UTF-8 name LOSSILY (U+FFFD)
+# — the seal then named a path that does not exist (CI, 12-02). Each file is
+# hashed through stdin (follows links, like tar -h) and printed verbatim.
+seal_of() {
+  local f h
+  for f in "$@"; do
+    h=$(sha256sum < "$f") || return 1
+    printf '%s  %s\n' "${h%% *}" "$f"
+  done
+}
+seal_lines=$(seal_of "${FILES[@]}") || exit 1
 
 expected_seal() {
   echo "# identity_backup seal — what identities.tar.gz.gpg holds (sha256, path)"
@@ -263,7 +274,7 @@ TMP=$(mktemp -d) || exit 1
 rel=(); for f in "${FILES[@]}"; do rel+=("${f#/}"); done
 tar -czhf "$TMP/identities.tar.gz" -C / -- "${rel[@]}" || exit 1
 # a key that changed while it was being archived: the seal would lie — retry next run
-[ "$(sha256sum -- "${FILES[@]}")" = "$seal_lines" ] || { echo "identity_backup: a key changed during the run — not sealed" >&2; exit 1; }
+[ "$(seal_of "${FILES[@]}")" = "$seal_lines" ] || { echo "identity_backup: a key changed during the run — not sealed" >&2; exit 1; }
 
 # Manifest = paths only (NOT secret), for the restore doc. Staged; it lands
 # only beside the blob it describes (review r8 N7).

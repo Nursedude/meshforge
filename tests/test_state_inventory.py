@@ -1355,6 +1355,30 @@ class TestWriterReaderPair:
         res = audit(home=home, etc=etc)
         assert res.identity_layer == "live" and res.findings == [], res
 
+    def test_the_seal_never_trusts_sha256sum_name_printing(self, writer, tmp_path):
+        """CI 12-02 (Ubuntu 26.04): uutils sha256sum printed a non-UTF-8 FILE
+        NAME lossily (U+FFFD), so the seal named a path that does not exist.
+        Simulated: a sha256sum that mangles names it is GIVEN; stdin untouched."""
+        home, etc, run = writer
+        etc.mkdir()
+        _plant(home, ".config/meshforge/gateway_identity")
+        d = home / ".config" / "meshforge"
+        with open(os.path.join(os.fsencode(d), b"caf\xe9_identity"), "wb") as f:
+            f.write(b"\3" * 64)
+        real = subprocess.run(["bash", "-c", "command -v sha256sum"],
+                              capture_output=True, text=True).stdout.strip()
+        fb = tmp_path / "lossybin"
+        fb.mkdir()
+        (fb / "sha256sum").write_text(
+            "#!/bin/bash\n"
+            f'if [ $# -eq 0 ]; then exec {real}; fi\n'
+            f'{real} "$@" | LC_ALL=C sed "s/\\xe9/\\xef\\xbf\\xbd/g"\n')
+        (fb / "sha256sum").chmod(0o755)
+        r = run(PATH=f"{fb}:" + os.environ["PATH"])
+        assert r.returncode == 0, r.stderr
+        res = audit(home=home, etc=etc)
+        assert res.identity_layer == "live" and res.findings == [], res
+
     @pytest.mark.parametrize("bad", ["new\nline_identity", "car\rret_identity"])
     def test_newline_and_cr_names_are_left_out(self, writer, bad):
         home, etc, run = writer
