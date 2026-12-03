@@ -234,3 +234,47 @@ def test_fleet_status_names_the_last_complete_archive():
         handler._fleet_status()
     body = shown[0][1]
     assert "INCOMPLETE" in body and "last COMPLETE: 2026-12-01T03:05:00" in body
+
+
+
+# ── Fable r5 ──────────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("rc", [0, 3, 4])
+def test_zero_peers_is_never_complete_whatever_the_rc(tmp_path, env, rc):
+    with mock.patch.object(fb, "FLEET_BACKUP_SH", _stub(tmp_path, rc, "", "push: pushed 0 failed 2")):
+        r = fb.run_backup(push=True)
+    assert r.status == ResultStatus.WARNING and "off-box" in r.message
+
+
+def test_a_gap_push_that_reached_no_peer_says_both(tmp_path, env):
+    err = "INCOMPLETE: 1 identity category(ies) ... push: pushed 0 failed 1"
+    with mock.patch.object(fb, "FLEET_BACKUP_SH", _stub(tmp_path, 2, "", err)):
+        r = fb.run_backup(push=True)
+    assert "off-box" in r.message and "--push" in r.message
+
+
+def test_a_timeout_is_an_error_never_success(tmp_path, env):
+    s = tmp_path / "slow.sh"
+    s.write_text("#!/bin/bash\nexec sleep 30\n")
+    with mock.patch.object(fb, "FLEET_BACKUP_SH", s), mock.patch.object(fb, "BACKUP_TIMEOUT_S", 1):
+        r = fb.run_backup()
+    assert r.status == ResultStatus.ERROR and "did not FINISH" in r.message
+
+
+def test_the_root_rerun_is_shell_quoted_for_a_custom_store(tmp_path):
+    import shlex
+    odd = tmp_path / "my backups" / "it's here"
+    with mock.patch.object(fb, "get_backup_base", return_value=odd):
+        cmd = fb._root_rerun()
+    argv = shlex.split(cmd)
+    assert argv[:2] == ["sudo", "env"] and argv[2] == f"MF_FLEET_BACKUP_BASE={odd}"
+    assert argv[-1] == "--local"
+
+
+def test_an_early_warning_is_never_cut_from_the_dialog():
+    """r5: the 30-line tail hid a '!' line under a 'Complete' title."""
+    text = "  ! /etc/mosquitto/ present but NOT captured\n" + "".join(
+        f"  + item {i}\n" for i in range(60))
+    out = fb._readable(text)
+    assert out.splitlines()[0] == "! /etc/mosquitto/ present but NOT captured"
+    assert "+ item 59" in out and "+ item 0\n" not in out

@@ -924,3 +924,69 @@ def test_an_empty_memory_dir_cannot_kill_local():
     src = _src()
     assert 'mem_count=$(ls "$claude_dir/memory/"*.md' not in src
     assert "mem_count=$(find \"$claude_dir/memory\" -maxdepth 1 -name '*.md'" in src
+
+
+
+# ── Fable r5 ──────────────────────────────────────────────────────────────────
+
+def test_push_stops_on_a_failed_copy_like_local(tmp_path):
+    """r5: under --push do_local_backup ran inside $(...) (set -e OFF): a failed
+    identity cp was logged as captured, archive COMPLETE, push ran, rc 0."""
+    body = ('do_local_backup() { cp "$T/nonexistent" "$T/x"; LAST_ARCHIVE="$T/a.tar.gz"; echo "$T/a.tar.gz"; }\n'
+            'do_push() { echo "PUSH-RAN" >&2; }\n'
+            'fleet_backup_main --push --quiet\n')
+    r = _sourced(tmp_path, body)
+    assert r.returncode != 0
+    assert "PUSH-RAN" not in r.stderr
+
+
+def test_push_hands_the_archive_over_without_a_subshell():
+    src = _src()
+    assert "archive_path=$(do_local_backup)" not in src
+    assert 'do_push "$LAST_ARCHIVE"' in src
+
+
+SSH_DOWN = 'ssh() { return 255; }\n'
+
+
+def test_an_unreachable_peer_is_failed_not_pushed_and_exits_4(tmp_path):
+    peer_dir, arch, cfg = _peer_setup(tmp_path)
+    body = (PUSH_STUBS + SSH_DOWN + 'IDENTITY_GAP_FLAG="$T/gap"; : > "$T/gap"\n'
+            f'do_push "{arch}"\nset +e; fleet_backup_exit_status; echo "RC=$?"\n')
+    r = _sourced(tmp_path, body, cfg)
+    assert "push: pushed 0 failed 1" in r.stderr, r.stderr
+    assert "RC=4" in r.stdout and "PUSH INCOMPLETE" in r.stderr
+
+
+def test_a_missing_ssh_key_with_a_fleet_config_exits_4(tmp_path):
+    _, arch, cfg = _peer_setup(tmp_path)
+    (tmp_path / "key").unlink()
+    body = (PUSH_STUBS + 'IDENTITY_GAP_FLAG="$T/gap"; : > "$T/gap"\n'
+            f'do_push "{arch}"\nset +e; fleet_backup_exit_status; echo "RC=$?"\n')
+    r = _sourced(tmp_path, body, cfg)
+    assert "skipped: no ssh key" in r.stderr and "RC=4" in r.stdout
+
+
+def test_no_fleet_config_is_local_only_by_design_exit_0(tmp_path):
+    arch = tmp_path / "hostA-20261115-030000.tar.gz"
+    arch.write_bytes(b"x")
+    body = (PUSH_STUBS + 'IDENTITY_GAP_FLAG="$T/gap"; : > "$T/gap"\n'
+            f'do_push "{arch}"\nset +e; fleet_backup_exit_status; echo "RC=$?"\n')
+    r = _sourced(tmp_path, body)
+    assert "RC=0" in r.stdout, r.stderr
+
+
+def test_the_push_summary_survives_quiet(tmp_path):
+    peer_dir, arch, cfg = _peer_setup(tmp_path)
+    r = _sourced(tmp_path, PUSH_STUBS + f'QUIET=true\ndo_push "{arch}"\n', cfg)
+    assert "push: pushed 1 failed 0" in r.stderr, r.stderr
+
+
+@pytest.mark.parametrize("pn,rf,gap,rc", [("true", "false", "", 4), ("true", "true", "", 4),
+                                          ("true", "false", "x", 2)])
+def test_exit_precedence_gap_then_push_then_rotation(tmp_path, pn, rf, gap, rc):
+    body = (f'PUSH_NONE={pn}\nROTATE_FAILED={rf}\nIDENTITY_GAP_FLAG="$T/gap"\n'
+            f'printf "{gap}" > "$T/gap"\nset +e; fleet_backup_exit_status; echo "RC=$?"\n')
+    r = _sourced(tmp_path, body)
+    assert f"RC={rc}" in r.stdout, r.stderr
+    assert "PUSH INCOMPLETE" in r.stderr

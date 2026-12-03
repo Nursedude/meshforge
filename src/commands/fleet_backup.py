@@ -18,8 +18,8 @@ rotation glob forever. One implementation, one contract:
                                         never `latest`, rotated like any other,
                                         the newest COMPLETE one is always kept
 
-fleet_backup.sh exit codes: 0 ok · 2 INCOMPLETE (identity gap) · 3 rotation
-incomplete · other = failed.
+fleet_backup.sh exit codes: 0 ok · 2 INCOMPLETE (identity gap) · 4 push
+reached no peer (fleet config present) · 3 rotation incomplete · other = failed.
 
 Fleet config is read from ~/.config/meshforge/fleet.json (local only).
 """
@@ -28,6 +28,7 @@ import json
 import logging
 import os
 import re
+import shlex
 import subprocess
 import tarfile
 from datetime import datetime
@@ -46,6 +47,7 @@ logger = logging.getLogger(__name__)
 
 BACKUP_DIR_NAME = ".meshforge-fleet-backups"
 FLEET_BACKUP_SH = Path(__file__).resolve().parents[2] / "scripts" / "fleet_backup.sh"
+BACKUP_TIMEOUT_S = 900
 GAP_SUFFIX = "-gap.tar.gz"
 _ANSI = re.compile(r"\x1b\[[0-9;]*m")
 _BOX = re.compile(r"^\s*[═║╔╗╚╝─]")          # banner boxes, incl. their text rows
@@ -103,14 +105,23 @@ def _run_script(action: str, timeout: int) -> subprocess.CompletedProcess:
                           timeout=timeout, env=env)
 
 
+_WARN = re.compile(r"^!|INCOMPLETE|FAILED|REFUSED|NOT |could not|cannot", re.I)
+
+
 def _readable(text: str) -> str:
-    """The script's output for a dialog: no ANSI, no banner boxes."""
+    """The script's output for a dialog: no ANSI, no banner boxes; EVERY
+    warning line first (Fable r5: a 30-line tail cut an early '!' from a
+    dialog titled Complete), then the tail of the rest."""
     lines = []
     for ln in _ANSI.sub("", text).splitlines():
         ln = ln.rstrip()
         if ln and not _BOX.match(ln):
             lines.append(ln.strip())
-    return "\n".join(lines[-30:]) or "(no output)"
+    warns = [ln for ln in lines if _WARN.search(ln)]
+    rest = [ln for ln in lines if not _WARN.search(ln)][-20:]
+    if warns and rest:
+        return "\n".join(warns + ["", "…"] + rest)
+    return "\n".join(warns or rest) or "(no output)"
 
 
 def _result(r: subprocess.CompletedProcess, what: str, push: bool = False) -> CommandResult:
@@ -120,7 +131,7 @@ def _result(r: subprocess.CompletedProcess, what: str, push: bool = False) -> Co
     if push:
         m = _PUSH.search(_ANSI.sub("", r.stderr))
         data["pushed"] = int(m.group(1)) if m else None
-        if r.returncode in (0, 3) and not data["pushed"]:
+        if r.returncode in (0, 3, 4) and not data["pushed"]:
             # zero peers reached is not a push (r4: "Backup & Push Complete"
             # with no off-box copy); no summary line at all = unobservable
             why = "NO peer received the archive" if m else "the push result was not reported"
@@ -131,11 +142,13 @@ def _result(r: subprocess.CompletedProcess, what: str, push: bool = False) -> Co
         return CommandResult(success=True, status=ResultStatus.SUCCESS,
                              message=f"{what} done.\n\n{detail}", data=data)
     if r.returncode == 2 and _GAP_SAID in r.stderr:
+        offbox = (" NO peer received it either — no off-box copy."
+                  if push and not data.get("pushed") else "")
         return CommandResult(
             success=False, status=ResultStatus.WARNING, data=data,
             message=(f"{what} INCOMPLETE: an identity could not be read and is NOT in "
-                     "the archive (named -gap; latest not moved). As root it is "
-                     f"captured: {_root_rerun()}\n\n{detail}"))
+                     f"the archive (named -gap; latest not moved).{offbox} As root it is "
+                     f"captured: {_root_rerun(push)}\n\n{detail}"))
     if r.returncode == 3:
         return CommandResult(
             success=False, status=ResultStatus.WARNING, data=data,
@@ -144,13 +157,15 @@ def _result(r: subprocess.CompletedProcess, what: str, push: bool = False) -> Co
                          message=f"{what} FAILED (rc {r.returncode}).\n\n{detail}")
 
 
-def _root_rerun() -> str:
+def _root_rerun(push: bool = False) -> str:
     """The rerun that writes to the SAME store this TUI lists (a fleet.json
-    backup_dir is passed through; sudo drops the env otherwise — r4)."""
+    backup_dir is passed through; sudo drops the env otherwise — r4), shell-
+    quoted (r5: a quote in backup_dir broke the command shown to paste)."""
     base = get_backup_base()
+    tail = f"bash {shlex.quote(str(FLEET_BACKUP_SH))} {'--push' if push else '--local'}"
     if base == get_real_user_home() / BACKUP_DIR_NAME:
-        return f"sudo bash {FLEET_BACKUP_SH} --local"
-    return f"sudo env MF_FLEET_BACKUP_BASE='{base}' bash {FLEET_BACKUP_SH} --local"
+        return f"sudo {tail}"
+    return f"sudo env MF_FLEET_BACKUP_BASE={shlex.quote(str(base))} {tail}"
 
 
 def run_backup(push: bool = False) -> CommandResult:
@@ -158,11 +173,11 @@ def run_backup(push: bool = False) -> CommandResult:
     fleet.json backup targets (--push). Rotation runs after either."""
     what = "Backup + push" if push else "Backup"
     try:
-        r = _run_script("--push" if push else "--local", timeout=900)
+        r = _run_script("--push" if push else "--local", timeout=BACKUP_TIMEOUT_S)
     except subprocess.TimeoutExpired:
         return CommandResult(success=False, status=ResultStatus.ERROR,
-                             message=(f"{what} did not FINISH within 900 s — it may have "
-                                      "run partially (check List Backups)"))
+                             message=(f"{what} did not FINISH within {BACKUP_TIMEOUT_S} s — it "
+                                      "may have run partially (check List Backups)"))
     except OSError as e:
         return CommandResult(success=False, status=ResultStatus.ERROR,
                              message=f"{what} did not run: {e}")

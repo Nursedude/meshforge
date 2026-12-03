@@ -56,6 +56,11 @@ source "${_MF_BACKUP_LIB_DIR}/backup_rotate.sh"
 source "${_MF_BACKUP_LIB_DIR}/backup_secrets.sh"
 # Set by do_rotate / do_push when a rotation could not finish; exits 3 at the end.
 ROTATE_FAILED=false
+# Set by do_push when a fleet config exists but NO peer received the archive:
+# exits 4 (r5: the root timer stayed green with no off-box copy).
+PUSH_NONE=false
+# Set by do_local_backup: the archive it wrote (push reads it; no $(...)).
+LAST_ARCHIVE=""
 
 # Colors (matching reinstall.sh)
 RED='\033[0;31m'
@@ -246,7 +251,7 @@ do_local_backup() {
     tmpdir=$(mktemp -d "/tmp/meshforge-backup-XXXXXX")
 
     # Ensure cleanup on exit
-    trap "rm -rf '$tmpdir'" EXIT
+    trap "rm -rf '$tmpdir'; rm -f '${IDENTITY_GAP_FLAG:-}'" EXIT
 
     local staging="${tmpdir}/${archive_name}"
     mkdir -p "$staging"
@@ -608,7 +613,8 @@ do_local_backup() {
             mkdir -p "$staging/home/claude/memory"
             cp -a "$claude_dir/memory/"*.md "$staging/home/claude/memory/" 2>/dev/null || true
             local mem_count
-            mem_count=$(find "$claude_dir/memory" -maxdepth 1 -name '*.md' 2>/dev/null | wc -l)
+            mem_count=$(find "$claude_dir/memory" -maxdepth 1 -name '*.md' 2>/dev/null | wc -l) \
+                || { mem_count="?"; log_warn "~/.claude/memory/ could not be fully read"; }
             log_info "~/.claude/memory/ (${mem_count} global memory files)"
             backed_up=$((backed_up + 1))
         fi
@@ -752,6 +758,7 @@ with open(os.path.join(staging, 'manifest.json'), 'w') as f:
     log_info "Archive: ${archive_path}"
     log_info "Size: ${archive_size}"
     log_info "Items: ${backed_up} categories"
+    LAST_ARCHIVE="$archive_path"
 
     # Cleanup
     rm -rf "$tmpdir"
@@ -826,6 +833,7 @@ do_push() {
     if [[ -z "$ssh_key" || ! -f "$ssh_key" ]]; then
         log_warn "SSH key not found at $ssh_key — skipping push"
         echo "push: pushed 0 failed 0 (skipped: no ssh key)" >&2
+        PUSH_NONE=true   # a fleet config exists: a push was meant to happen
         return 0
     fi
 
@@ -924,6 +932,9 @@ do_push() {
     fi
     # machine-readable, even under --quiet (commands/fleet_backup.py reads it)
     echo "push: pushed ${push_ok} failed ${push_fail}" >&2
+    if [[ $push_ok -eq 0 ]]; then
+        PUSH_NONE=true
+    fi
 }
 
 # ─────────────────────────────────────────────────────────────────
@@ -1094,8 +1105,12 @@ show_help() {
 
 # ── exit honestly ────────────────────────────────────────────────────────────
 # Prints every incomplete leg, then returns the exit code: identity gap (2)
-# outranks rotation (3); both are always SAID.
+# outranks no-peer push (4), which outranks rotation (3); all are always SAID.
 fleet_backup_exit_status() {
+    if $PUSH_NONE; then
+        echo -e "${RED}PUSH INCOMPLETE:${NC} a fleet config exists but NO peer received" \
+                "the archive — there is no off-box copy of this run." >&2
+    fi
     if $ROTATE_FAILED; then
         echo -e "${RED}ROTATION INCOMPLETE:${NC} old archives could not all be pruned" \
                 "(local or on a peer) — the store will grow; see the warnings above." >&2
@@ -1105,6 +1120,9 @@ fleet_backup_exit_status() {
                 "could not be read and are NOT in this archive:" \
                 "$(tr '\n' ' ' < "$IDENTITY_GAP_FLAG")" >&2
         return 2
+    fi
+    if $PUSH_NONE; then
+        return 4
     fi
     if $ROTATE_FAILED; then
         return 3
@@ -1186,9 +1204,13 @@ case "$ACTION" in
         $QUIET || echo -e "${NC}"
         $QUIET || echo -e "  Host: ${BOLD}${HOSTNAME_SHORT}${NC}"
         $QUIET || echo ""
-        archive_path=$(do_local_backup)
+        # NOT $(do_local_backup): set -e is OFF inside a command substitution,
+        # so a failed identity copy was logged as captured and the archive
+        # named COMPLETE at rc 0 (Fable r5). Called directly, a failure stops
+        # the run exactly as under --local; the path comes back in LAST_ARCHIVE.
+        do_local_backup
         echo ""
-        do_push "$archive_path"
+        do_push "$LAST_ARCHIVE"
         do_rotate
         ;;
     list)
