@@ -781,8 +781,8 @@ TEMPLATE_PROVENANCE: dict = {
     "meshforge-wifi-guard.timer": ("hand", "enabled per docs/fleet_roles.yaml field-node; NOT globbed (a .timer is outside the *-user.service loop)"),
     "meshforge-digest.service": ("hand", "manager box ONLY, hand-installed as a USER unit per the template header (2026-09-30, moved from an untracked ~/meshforge_digest.py); deliberately NOT -user-suffixed so the update.sh glob never lands it fleet-wide; fleet_sync.sh self leg restarts it on a code change"),
     "meshforge-notes-prune-user.timer": ("hand", "hand-enabled ONLY on a box that writes session-notes handoffs (the dev box); NOT globbed -- a .timer is outside the *-user.service loop. Deliberately not fleet-wide: a timer on a box with no notes is machinery with no subject"),
-    "meshforge-backup.service":    ("hand", "manager-box organ (the federator box), hand-enabled; fleet backup (c111f7a)"),
-    "meshforge-backup.timer":      ("hand", "manager-box organ (the federator box), hand-enabled; fleet backup (c111f7a)"),
+    "meshforge-backup.service":    ("installer", "install_backup_timer.sh"),
+    "meshforge-backup.timer":      ("installer", "install_backup_timer.sh"),
     "meshforge-ci-status.service": ("hand", "manager-box organ (the federator box); ecosystem CI cron (6e0f21f)"),
     "meshforge-ci-status.timer":   ("hand", "manager-box organ (the federator box); ecosystem CI cron (6e0f21f)"),
     "meshforge-dep-advisory.service": ("hand", "manager-box organ (the federator box); "

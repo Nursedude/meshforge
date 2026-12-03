@@ -13,9 +13,13 @@ TimeoutStartSec=600
 # staging still on the /tmp tmpfs. Staging now goes to disk (/var/tmp), so the
 # run's own RAM is tar/gzip/python only. MemoryHigh throttles first; MemoryMax
 # is the hard wall (an OOM-kill = a failed unit, said — never a quiet swap storm
-# on a 512 MB-class box). Lowest CPU + IO priority: it is housekeeping — IO is
-# best-effort/7, not idle: idle-class IO can starve outright on a busy SD card
-# (the SoT box measured iowait 67% on 12-02) and a 600 s timeout-kill skips the cleanup.
+# on a 512 MB-class box). ⚠️ The Memory* lines are a NO-OP where the cgroup
+# memory controller is off (Pi firmware: cmdline.txt needs cgroup_enable=memory);
+# install_backup_timer.sh measures and says which. Low CPU priority (Nice=19,
+# CPUQuota). IO stays best-effort, never idle: idle-class IO can starve outright
+# on a busy SD card (iowait 67% measured 12-02) and a timeout-kill skips cleanup.
+# (Under mq-deadline the priority within best-effort is not ranked — Nice=19
+# already maps to be/7; the line states the intent, it buys nothing more.)
 Environment=MF_BACKUP_STAGING=/var/tmp
 MemoryHigh=64M
 MemoryMax=96M

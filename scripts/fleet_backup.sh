@@ -756,9 +756,12 @@ with open(os.path.join(staging, 'manifest.json'), 'w') as f:
     # (not only the host subdir); otherwise when a peer SSHs in as
     # $REAL_USER to push its backup, it can't create its own subdir under
     # the root-owned parent and every incoming push fails as "unreachable".
-    if [[ -n "${SUDO_USER:-}" && "$SUDO_USER" != "root" ]]; then
-        chown "$SUDO_USER:$SUDO_USER" "$BACKUP_BASE" 2>/dev/null || true
-        chown -R "$SUDO_USER:$SUDO_USER" "$BACKUP_BASE/${HOSTNAME_SHORT}" 2>/dev/null || true
+    # Under the systemd unit (bare root, no SUDO_USER) the same applies — the
+    # nightly timer on a box with no store yet created it ROOT-owned (timer
+    # review r2), so key the chown on running as root, not on SUDO_USER.
+    if [[ $EUID -eq 0 && -n "${REAL_USER:-}" && "$REAL_USER" != "root" ]]; then
+        chown "$REAL_USER:" "$BACKUP_BASE" 2>/dev/null || true
+        chown -R "$REAL_USER:" "$BACKUP_BASE/${HOSTNAME_SHORT}" 2>/dev/null || true
     fi
 
     local archive_size
