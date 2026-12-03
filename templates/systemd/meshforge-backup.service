@@ -7,7 +7,20 @@ Wants=network-online.target
 [Service]
 Type=oneshot
 ExecStart=/opt/meshforge/scripts/fleet_backup.sh --push --quiet
-TimeoutStartSec=300
+TimeoutStartSec=600
+# Operator 2026-12-03: "a limit on mem - keep it low - these are just rpi's".
+# Measured on the SoT box (12-02 03:09): MemoryPeak 35 MB, 6 s, 2 s CPU — with
+# staging still on the /tmp tmpfs. Staging now goes to disk (/var/tmp), so the
+# run's own RAM is tar/gzip/python only. MemoryHigh throttles first; MemoryMax
+# is the hard wall (an OOM-kill = a failed unit, said — never a quiet swap storm
+# on a 512 MB-class box). Lowest CPU + IO priority: it is housekeeping.
+Environment=MF_BACKUP_STAGING=/var/tmp
+MemoryHigh=64M
+MemoryMax=96M
+MemorySwapMax=0
+CPUQuota=50%
+Nice=19
+IOSchedulingClass=idle
 StandardOutput=journal
 StandardError=journal
 SyslogIdentifier=meshforge-backup

@@ -91,6 +91,7 @@ roles:
     install_profile: full
     repo: meshforge
     services:
+      meshforge-backup.timer: enabled   # operator 2026-12-03: nightly backup fleet-wide, memory-capped
       meshtasticd: enabled
       rnsd: enabled
       mosquitto: enabled
@@ -113,6 +114,7 @@ roles:
     install_profile: full
     repo: meshforge
     services:
+      meshforge-backup.timer: enabled   # operator 2026-12-03: nightly backup fleet-wide, memory-capped
       meshtasticd: enabled
       rnsd: enabled
       mosquitto: enabled
@@ -137,6 +139,7 @@ roles:
     inherits: full-gateway
     board_tier: pi4_or_pi5_min_4gb
     services:
+      meshforge-backup.timer: enabled   # operator 2026-12-03: nightly backup fleet-wide, memory-capped
       meshforge-gateway: disabled     # OVERRIDE full-gateway: this node publishes the
                                       # cloud snapshot, it does not bridge RF — unit
                                       # installed but deliberately off (not a fault)
@@ -151,6 +154,7 @@ roles:
     inherits: full-gateway
     board_tier: pi4_min_4gb
     services:
+      meshforge-backup.timer: enabled   # operator 2026-12-03: nightly backup fleet-wide, memory-capped
       meshforge-gateway: disabled     # OVERRIDE full-gateway: collects telemetry + serves
                                       # map/tiles, does NOT bridge RF. The role for an
                                       # RF-sparse site where bridging adds nothing — name
@@ -168,6 +172,7 @@ roles:
     install_profile: full
     repo: meshforge
     services:
+      meshforge-backup.timer: enabled   # operator 2026-12-03: nightly backup fleet-wide, memory-capped
       meshtasticd: enabled
       rnsd: enabled
       mosquitto: enabled
@@ -218,6 +223,7 @@ roles:
     # declares it — a key here would claim a scope and a reader it does not
     # have. Record: .claude/audits/review_provenance.md (2026-11-23 rows).
     services:
+      meshforge-backup.timer: enabled   # operator 2026-12-03: nightly backup fleet-wide, memory-capped
       meshtasticd: absent             # radio-less; egresses to a peer meshtasticd
       rnsd: enabled
       mosquitto: enabled
@@ -240,6 +246,7 @@ roles:
     board_tier: zero_class_zero2w_recommended
     repo: meshforge
     services:
+      meshforge-backup.timer: enabled   # operator 2026-12-03: nightly backup fleet-wide, memory-capped
       meshtasticd: enabled            # its own SPI/USB radio — the whole point
       rnsd: absent                    # hosts no RNS; not a bridge, joins nothing
       mosquitto: absent
@@ -300,6 +307,7 @@ roles:
     board_tier: pi4_min_4gb
     repo: meshforge
     services:
+      meshforge-backup.timer: enabled   # operator 2026-12-03: nightly backup fleet-wide, memory-capped
       meshtasticd: absent             # a meshtasticd would claim the bench radios' ports
       rnsd: absent
       mosquitto: absent
@@ -314,7 +322,8 @@ roles:
     provisioned_by: meshing-around    # EXTERNAL: upstream SpudGunMan/meshing-around; provisioner skips
     board_tier: zero_class_zero2w_recommended
     repo: meshing-around
-    services: {}                      # reaches the mesh via a companion radio, not systemd here
+    services:                         # reaches the mesh via a companion radio, not systemd here
+      meshforge-backup.timer: enabled   # operator 2026-12-03: nightly backup fleet-wide, memory-capped
 
 # user_timers — `systemd --user` timers, declared separately from `services`
 # (added 2026-08-09). Same vocabulary: enabled | disabled | absent. Inherited

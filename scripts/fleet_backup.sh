@@ -248,7 +248,17 @@ do_local_backup() {
     timestamp=$(date +%Y%m%d-%H%M%S)
     local archive_name="${HOSTNAME_SHORT}-${timestamp}"
     local tmpdir
-    tmpdir=$(mktemp -d "/tmp/meshforge-backup-XXXXXX")
+    # Staging on DISK by default: /tmp is a RAM tmpfs on these Pis, and a copy
+    # of every backed-up file sat in it for the whole run (operator 12-03:
+    # "keep [memory] low"). MF_BACKUP_STAGING overrides (the unit sets it).
+    local staging_root="${MF_BACKUP_STAGING:-/var/tmp}"
+    # A run killed outright (MemoryMax OOM, SIGKILL) skips its EXIT trap, and
+    # unlike /tmp, /var/tmp survives a reboot: a stale staging dir would keep
+    # plaintext key copies. Remove our own leftovers older than a day (a live
+    # run is minutes old; same-second runs are never a day apart).
+    find "$staging_root" -maxdepth 1 -type d -name 'meshforge-backup-??????' -mmin +1440 \
+        -exec rm -rf -- {} + 2>/dev/null || true
+    tmpdir=$(mktemp -d "${staging_root}/meshforge-backup-XXXXXX")
 
     # Ensure cleanup on exit
     trap "rm -rf '$tmpdir'; rm -f '${IDENTITY_GAP_FLAG:-}'" EXIT

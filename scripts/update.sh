@@ -453,6 +453,18 @@ if [[ -f "$INSTALL_DIR/templates/systemd/meshtasticd-mudp-guard.timer" ]]; then
     fi
 fi
 
+# Arm the nightly fleet backup on every box (operator 2026-12-03: "install the
+# backup timer fleet-wide"; memory-capped in the unit template). ONE installer,
+# also run per box by a rollout: scripts/install_backup_timer.sh.
+if [[ -f "$INSTALL_DIR/scripts/install_backup_timer.sh" ]]; then
+    if ib_out=$(bash "$INSTALL_DIR/scripts/install_backup_timer.sh" 2>&1); then
+        echo -e "  ${GREEN}✓ ${ib_out}${NC}"
+        SVC_UPDATED=true
+    else
+        echo -e "  ${YELLOW}⚠ ${ib_out}${NC}"
+    fi
+fi
+
 # Deploy user-level service templates
 #
 # $SUDO_USER and $USER are ADVISORY — a root cron or a systemd unit sets
