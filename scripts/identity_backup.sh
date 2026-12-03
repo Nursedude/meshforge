@@ -10,6 +10,9 @@
 #
 # Hash-gated: re-encrypts only when an identity actually changes, so gpg's
 # non-deterministic output doesn't churn git/rsync on every 6h run.
+# ⚠️ A ROTATED passphrase does NOT trigger a re-encrypt: after changing the
+# passphrase file, `rm MANIFEST.sha256` to force a reseal (else the blob still
+# needs the OLD passphrase — record both in the password manager until then).
 # Auto-discovers identities (RNS identity = a 64-byte file named *identity*) under
 # the known roots, so a newly-added identity can't be silently missed.
 # Restore: gpg -d identities.tar.gz.gpg | sudo tar xz -C /   (paths preserved)
@@ -105,9 +108,11 @@ expected_seal() {
 }
 done_rc() { [ "$SKIPPED" -eq 0 ] && return 0; return 5; }
 
-cur_blob=$(sha256sum < "$BLOB" 2>/dev/null | awk '{print $1}')
+cur_blob=$( { sha256sum < "$BLOB" | awk '{print $1}'; } 2>/dev/null )
+# BYTE compare (cmp), not $(cat): command substitution drops NULs and trailing
+# newlines, so a damaged seal could pass the gate and never heal (review r5).
 if [ -n "$cur_blob" ] && [ -s "$BLOB" ] \
-   && [ "$(cat "$SEAL" 2>/dev/null)" = "$(expected_seal "$cur_blob")" ]; then
+   && expected_seal "$cur_blob" | cmp -s - "$SEAL"; then
   done_rc; exit $?
 fi
 # No seal while the blob is being replaced: a failed run leaves NONE (the audit

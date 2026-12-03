@@ -246,13 +246,13 @@ class TestAudit:
     def test_seal_oserror_is_unknown(self, tree, monkeypatch):
         home, etc = tree
         _manifest(home, [])
-        real = Path.read_text
+        real = Path.read_bytes
 
-        def rt(self, *a, **k):
+        def rb(self, *a, **k):
             if self.name == si.IDENTITY_BACKUP_SEAL:
                 raise PermissionError(self)
             return real(self, *a, **k)
-        monkeypatch.setattr(Path, "read_text", rt)
+        monkeypatch.setattr(Path, "read_bytes", rb)
         assert audit(home=home, etc=etc).identity_layer == "unread"
 
     def test_identity_too_deep_for_the_writer_is_uncovered(self, tree):
@@ -589,6 +589,56 @@ class TestReviewR2:
         r = audit(home=home, etc=etc)
         assert ("sealed_key_missing", "~/.config/meshforge/gateway_identity") in r.findings
 
+    def test_sealed_etc_key_is_verified_under_the_given_etc_root(self, tree):
+        """review r5: the /etc mapping in the sealed-path check."""
+        import hashlib
+        home, etc = tree
+        k = _plant(etc, "reticulum/storage/transport_identity")
+        seal = _manifest(home, [])
+        seal.write_text(seal.read_text() + hashlib.sha256(k.read_bytes()).hexdigest()
+                        + "  /etc/reticulum/storage/transport_identity\n")
+        assert audit(home=home, etc=etc).findings == []
+        k.write_bytes(b"")
+        assert ("identity_differs_from_backup", "/etc/reticulum/storage/transport_identity") \
+            in audit(home=home, etc=etc).findings
+        k.unlink()
+        assert ("sealed_key_missing", "/etc/reticulum/storage/transport_identity") \
+            in audit(home=home, etc=etc).findings
+
+    @pytest.mark.skipif(os.geteuid() == 0, reason="root ignores dir permissions")
+    def test_an_unreadable_parent_is_unknown_not_missing(self, tree):
+        """review r5 N4."""
+        home, etc = tree
+        p = _plant(home, ".reticulum/storage/transport_identity")
+        _manifest(home, [str(p)])
+        p.parent.chmod(0)
+        try:
+            r = audit(home=home, etc=etc)
+        finally:
+            p.parent.chmod(0o755)
+        assert not any(k == "sealed_key_missing" for k, _ in r.findings)
+        assert "~/.reticulum/storage/transport_identity" in r.unreadable
+
+    def test_a_nul_in_the_seal_is_unread(self, tree):
+        home, etc = tree
+        seal = _manifest(home, [])
+        seal.write_bytes(seal.read_bytes() + b"\0")
+        assert audit(home=home, etc=etc).identity_layer == "unread"
+
+    def test_blob_hash_oserror_is_unread_not_live(self, tree, monkeypatch):
+        """review r5 survivor."""
+        home, etc = tree
+        _manifest(home, [])
+        real = si._sha256
+
+        def boom(q):
+            if Path(q).name == si.IDENTITY_BACKUP_BLOB:
+                raise PermissionError(q)
+            return real(q)
+        monkeypatch.setattr(si, "_sha256", boom)
+        r = audit(home=home, etc=etc)
+        assert r.identity_layer == "unread" and r.exit_code == 2
+
     def test_hash_oserror_is_unknown(self, tree, monkeypatch):
         """review r4 #20."""
         home, etc = tree
@@ -747,7 +797,10 @@ class TestWriterReaderPair:
                 ["bash", str(script)], capture_output=True, text=True, timeout=60,
                 env={"HOME": str(home), "PATH": path,
                      "GNUPGHOME": str(tmp_path / "gnupg")})
-        return home, tmp_path / "etc", run
+        yield home, tmp_path / "etc", run
+        # one gpg-agent per scratch GNUPGHOME otherwise lingers (review r5 N7)
+        subprocess.run(["gpgconf", "--kill", "gpg-agent"], capture_output=True,
+                       timeout=30, env={**os.environ, "GNUPGHOME": str(tmp_path / "gnupg")})
 
     @staticmethod
     def _blob_members(home, tmp_path):
@@ -830,6 +883,117 @@ class TestWriterReaderPair:
             k.chmod(0o600)
         assert r.returncode != 0
         assert not (home / si.IDENTITY_BACKUP_OUT / si.IDENTITY_BACKUP_SEAL).exists()
+
+    @pytest.mark.parametrize("how", ["truncate", "grow", "dir"])
+    def test_a_sealed_identity_that_stops_looking_like_a_key_is_a_finding(self, writer, how):
+        """review r5 I1: truncated/grown/replaced identities read CLEAN and the
+        next writer run dropped them from the blob."""
+        home, etc, run = writer
+        etc.mkdir()
+        _plant(home, ".config/meshforge/gateway_identity")
+        k = _plant(home, ".reticulum/storage/transport_identity")
+        assert run().returncode == 0
+        if how == "truncate":
+            k.write_bytes(b"")
+            want = "identity_differs_from_backup"
+        elif how == "grow":
+            k.write_bytes(b"\0" * 65)
+            want = "identity_differs_from_backup"
+        else:
+            k.unlink()
+            k.mkdir()
+            want = "sealed_key_missing"
+        r = audit(home=home, etc=etc)
+        assert (want, "~/.reticulum/storage/transport_identity") in r.findings
+        assert r.exit_code == 1
+
+    def test_a_sealed_extra_key_replaced_by_a_dir_is_missing(self, writer):
+        home, etc, run = writer
+        etc.mkdir()
+        _plant(home, ".config/meshforge/gateway_identity")
+        sk = _plant(home, ".config/rnodeconf/firmware/signing.key", size=200)
+        assert run().returncode == 0
+        sk.unlink()
+        sk.mkdir()
+        assert ("sealed_key_missing", "~/.config/rnodeconf/firmware/signing.key") \
+            in audit(home=home, etc=etc).findings
+
+    def test_a_damaged_seal_with_a_nul_is_resealed(self, writer):
+        """review r5 N1: $(cat) dropped the NUL, the gate matched forever."""
+        home, etc, run = writer
+        etc.mkdir()
+        _plant(home, ".config/meshforge/gateway_identity")
+        assert run().returncode == 0
+        seal = home / si.IDENTITY_BACKUP_OUT / si.IDENTITY_BACKUP_SEAL
+        seal.write_bytes(seal.read_bytes().replace(b"blob ", b"blob \0", 1))
+        assert si.read_identity_seal(home)[0] == "unread"
+        assert run().returncode == 0
+        assert si.read_identity_seal(home)[0] == "live"
+
+    @pytest.mark.parametrize("name", [b"caf\xe9_identity", "a\u2028b_identity".encode(),
+                                      b"a\x0cb_identity"])
+    def test_unusual_but_safe_names_seal_and_read_covered(self, writer, name):
+        """review r5 N2 (non-UTF-8) + the split('\\n') pin (U+2028, \\x0c)."""
+        home, etc, run = writer
+        etc.mkdir()
+        _plant(home, ".config/meshforge/gateway_identity")
+        d = home / ".config" / "meshforge"
+        with open(os.path.join(os.fsencode(d), name), "wb") as f:
+            f.write(b"\3" * 64)
+        r = run()
+        assert r.returncode == 0, r.stderr
+        res = audit(home=home, etc=etc)
+        assert res.identity_layer == "live" and res.findings == [], res
+
+    @pytest.mark.parametrize("bad", ["new\nline_identity", "car\rret_identity"])
+    def test_newline_and_cr_names_are_left_out(self, writer, bad):
+        home, etc, run = writer
+        etc.mkdir()
+        _plant(home, ".config/meshforge/gateway_identity")
+        _plant(home, f".config/meshforge/{bad}")
+        r = run()
+        assert r.returncode == 5 and "unsafe file name" in r.stderr
+        assert audit(home=home, etc=etc).findings == [
+            ("identity_uncovered", f"~/.config/meshforge/{bad}")]
+
+    def test_exit_5_holds_on_the_unchanged_steady_state(self, writer):
+        """review r5: the no-change gate path must keep saying 5."""
+        home, etc, run = writer
+        etc.mkdir()
+        _plant(home, ".config/meshforge/gateway_identity")
+        _plant(home, ".config/meshforge/back\\slash_identity")
+        assert run().returncode == 5
+        m = (home / si.IDENTITY_BACKUP_OUT / si.IDENTITY_BACKUP_BLOB).stat().st_mtime_ns
+        assert run().returncode == 5
+        assert (home / si.IDENTITY_BACKUP_OUT / si.IDENTITY_BACKUP_BLOB).stat().st_mtime_ns == m
+
+    def test_only_unsafe_names_is_exit_4(self, writer):
+        home, etc, run = writer
+        etc.mkdir()
+        _plant(home, ".config/meshforge/back\\slash_identity")
+        assert run().returncode == 4
+
+    def test_a_held_lock_refuses_75(self, writer):
+        import fcntl
+        home, etc, run = writer
+        etc.mkdir()
+        _plant(home, ".config/meshforge/gateway_identity")
+        lock = home / ".local/state/meshforge/identity_backup.lock"
+        lock.parent.mkdir(parents=True, exist_ok=True)
+        with open(lock, "w") as f:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            r = run()
+        assert r.returncode == 75
+        assert not (home / si.IDENTITY_BACKUP_OUT / si.IDENTITY_BACKUP_SEAL).exists()
+
+    def test_seal_and_blob_are_owner_only(self, writer):
+        home, etc, run = writer
+        etc.mkdir()
+        _plant(home, ".config/meshforge/gateway_identity")
+        assert run().returncode == 0
+        out = home / si.IDENTITY_BACKUP_OUT
+        for n in (si.IDENTITY_BACKUP_SEAL, si.IDENTITY_BACKUP_BLOB):
+            assert ((out / n).stat().st_mode & 0o077) == 0, n
 
     def test_an_odd_name_is_left_out_loudly_and_named_by_the_audit(self, writer):
         """review r4 N2: one odd name must not blind the whole layer."""

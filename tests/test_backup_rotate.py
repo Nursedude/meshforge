@@ -664,3 +664,26 @@ def test_do_local_backup_calls_the_etc_legs():
     src = _src()
     body = src[src.index("do_local_backup() {"):src.index("\n}\n", src.index("do_local_backup() {"))]
     assert 'backed_up=$((backed_up + $(backup_etc_trees "$staging")))' in body
+
+
+def test_local_run_leaks_no_temp_flag(tmp_path):
+    """review r5 N5: the leak was on --local (do_local_backup's own EXIT trap
+    replaces the flag cleanup); drive the REAL main with that trap shape."""
+    tmpd = tmp_path / "tmpdir"
+    tmpd.mkdir()
+    (tmp_path / "store").mkdir()
+    body = ('do_local_backup() { trap "true" EXIT; echo "$T/a.tar.gz"; trap - EXIT; }\n'
+            'fleet_backup_main --local --quiet\n')
+    r = _sourced(tmp_path, body, '{"keep_backups": 2}', {"TMPDIR": str(tmpd)})
+    assert r.returncode == 0, r.stderr
+    assert list(tmpd.iterdir()) == []
+
+
+def test_push_remote_ignored_is_a_warning(tmp_path):
+    """review r5: the REMOTE leg's never-pruned witness, like the local one."""
+    peer_dir, arch, cfg = _peer_setup(tmp_path)
+    for s in ["20991201-000000", "20991202-000000"]:
+        _archive(peer_dir, "hostA", s)
+    r = _sourced(tmp_path, PUSH_STUBS + f'QUIET=true\ndo_push "{arch}"\n', cfg)
+    assert r.returncode == 0, r.stderr
+    assert "ignored 2" in r.stderr and "never pruned" in r.stderr

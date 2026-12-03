@@ -418,11 +418,16 @@ def read_identity_seal(home: Path, host: Optional[str] = None) -> Tuple[str, Sea
     seal_p, blob = out / IDENTITY_BACKUP_SEAL, out / IDENTITY_BACKUP_BLOB
     try:
         blob_size = blob.stat().st_size
-        text = seal_p.read_text(encoding="utf-8")
+        raw = seal_p.read_bytes()
     except FileNotFoundError:
         return "absent", Seal()
-    except (OSError, UnicodeDecodeError):
+    except OSError:
         return "unread", Seal()
+    if b"\0" in raw:
+        return "unread", Seal()  # the writer's gate (cmp) reseals such a file
+    # surrogateescape: a non-UTF-8 FILE NAME maps back to the same bytes on
+    # disk (review r5: strict decoding blinded the whole layer)
+    text = raw.decode("utf-8", "surrogateescape")
     prefix = str(home).rstrip("/") + "/"
     sealed_host, sealed_blob, sha = None, None, {}
     # split on \n ONLY: str.splitlines() also splits \r, \x0c, U+2028 — the
@@ -448,7 +453,7 @@ def read_identity_seal(home: Path, host: Optional[str] = None) -> Tuple[str, Sea
         if _sha256(blob) != sealed_blob:
             return "stale", Seal()
     except OSError:
-        return "unread", Seal()
+        return "unread", Seal()  # can't hash the blob -> UNKNOWN, never live
     return "live", Seal(sha)
 
 
@@ -527,18 +532,39 @@ def _check_key(p: Path, res: AuditResult, home: Path, etc: Path,
         real_d = _display(Path(os.path.realpath(p)), home, etc)
     except OSError:
         real_d = d
-    sealed = seal.sha.get(d) or seal.sha.get(real_d)
-    if sealed is None:
-        res.findings.append(("identity_uncovered", d))
-        return
-    try:
-        digest = _sha256(p)  # hashed, never printed
-    except OSError:
-        res.unreadable.append(d)
-        return
-    if digest != sealed:
-        # the blob holds a DIFFERENT key than the box now uses
-        res.findings.append(("identity_differs_from_backup", d))
+    if d in seal.sha or real_d in seal.sha:
+        return  # sealed paths are verified by _verify_sealed, name/size-blind
+    res.findings.append(("identity_uncovered", d))
+
+
+def _verify_sealed(seal: Seal, res: AuditResult, home: Path, etc: Path) -> None:
+    """Every path the seal holds must still be a regular file with the sealed
+    content — whatever its name or size now (review r5: a truncated 64-byte
+    identity stopped LOOKING like a key, read CLEAN, and the next writer run
+    dropped it from the blob). Gone/not-a-file -> sealed_key_missing; other
+    bytes -> identity_differs_from_backup; can't look -> UNKNOWN."""
+    for d in sorted(seal.sha):
+        actual = (home / d[2:] if d.startswith("~/") else
+                  etc / d[len("/etc/"):] if d.startswith("/etc/") else Path(d))
+        try:
+            st = os.stat(actual)  # follows links, like the writer's sha256sum
+        except FileNotFoundError:
+            res.findings.append(("sealed_key_missing", d))
+            continue
+        except OSError:
+            res.unreadable.append(d)  # e.g. an unreadable parent: not "missing"
+            continue
+        if not stat.S_ISREG(st.st_mode):
+            res.findings.append(("sealed_key_missing", d))
+            continue
+        try:
+            digest = _sha256(actual)  # hashed, never printed
+        except OSError:
+            res.unreadable.append(d)
+            continue
+        if digest != seal.sha[d]:
+            # the blob holds a DIFFERENT key than the box now uses
+            res.findings.append(("identity_differs_from_backup", d))
 
 
 def _is_dir(p: Path) -> Optional[bool]:
@@ -662,17 +688,8 @@ def audit(home: Path, etc: Path = Path("/etc"),
                 identity_roots.append(home / n)
     except OSError:
         res.unreadable.append("~")
-    # 4. a key the seal holds must still be on the box (review r4): the next
-    # writer run reseals WITHOUT it, overwriting the only local copy.
-    for d in sorted(seal.sha):
-        actual = (home / d[2:] if d.startswith("~/") else
-                  etc / d[len("/etc/"):] if d.startswith("/etc/") else Path(d))
-        try:
-            present = os.path.lexists(actual)
-        except OSError:
-            present = True
-        if not present:
-            res.findings.append(("sealed_key_missing", d))
+    # 4. every sealed key: still on the box, same bytes (reviews r4/r5)
+    _verify_sealed(seal, res, home, etc)
     for r in identity_roots:
         isd = _is_dir(r)
         if isd is None:
