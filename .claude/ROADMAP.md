@@ -230,7 +230,7 @@ PARKED 11-04, revisit 12-04:
 - **PARITY-1** [MF][MA] S+F — copy, then match or beat (operator 11-11): each copied feature ships with a parity test run against the reference on the SAME radios + traffic; where they disagree on one packet, one is wrong. List: per-message delivery (MeshMonitor; = BIC-2) · mesh-problem rules (MeshMonitor; = M1) · named routing faults (mesh-client) · one machine-readable diagnose command (Meshtastic tools) · key/impersonation views · coverage planning (Site Planner) · multi-observer trace (CoreScope). References run in the lab only. Session-added 11-13.
 - **TRUTH-1** [MF][MA][maps][bot] S+F maps:both — claimed / wired / proven per capability, every part (MF TUI, MA, maps, meshing-around, Pilina, cloud): claim = where it is said; wired = a caller from the TUI; proven = a test ending at the END, or a dated drill. Unproven = says so in-app. Grill first. Session-added. First slice = the half-done fence (operator 11-14): ◐ / Beta / never-live-checked rows (82 of 122 actions) get an in-app "unproven" label from `capability_index`; Traffic Inspector stays "feed: NONE" until the feed decision.
 - **BT-USER** [MF][MA] F — `box_truth` reads SYSTEM units only (`systemctl show meshforge-*.service`, no `--user`): a user-scope unit (mini, dream, echo) is invisible to every NOC read. Session-added 11-13 (EVAL-PF Q14).
-- **MQTT-SEC** [MF][MA] S+F twin→MA — generated broker configs bind 127.0.0.1 by default (S1, `plans/mqtt_sec_grill_2026_11_03.md`; `broker_profiles.py:420` binds 0.0.0.0); S2, S5, F8 next-round 1–4. Added 11-13: the 11-03 grill never had a row (MQTT-CFG, a different plan, is DONE `ada1fb67`). Fleet brokers measured loopback 11-03; the GENERATOR is the gap.
+- **MQTT-SEC** [MF][MA] S+F twin→MA — generated broker configs bind 127.0.0.1 by default (S1, `plans/mqtt_sec_grill_2026_11_03.md`; `broker_profiles.py:420` binds 0.0.0.0); S2, S5, F8 next-round 1–4. Fleet brokers measured loopback 11-03; the GENERATOR is the gap.
 - **INBOX-T** [MF] S+F — `/inbox` + leg-counter truth, F1–F13 (echo fold hides a stranger's row; one id in two terminal buckets): same doc §C–D. Before BIC-2's view. Session-added.
 - **SHOW-1** [MF] S — README shows the one unique screen (a message's legs); today logo + badges only. Session-added.
 - **TRH-1** [MF] S — traceroute history on the web map: the data is in `traceroute_history.db`, TUI-only today (capabilities: Live NOC map)
@@ -248,6 +248,9 @@ PARKED 11-04, revisit 12-04:
   Op 11-18. Trigger = gate's authenticated TIMEOUT, never mesh-writable telemetry; ONE restart/invocation. `plans/clk1_ntp_rerate_2026_11_18.md`
   public: After a boot without network time, MeshForge restarts the radio service once the clock syncs, so the node list never freezes.
   status: planned
+
+- **RESTORE-1** [MF] S+F — monthly restore drill. `plans/restore1_secpos_2026_12_02.md`
+- **SEC-POS** [MF] S+F — security posture (op 12-02). Same plan.
 
 ### LATER
 
