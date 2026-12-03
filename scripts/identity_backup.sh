@@ -61,13 +61,28 @@ for e in "${EXTRA_FILES[@]}"; do
   [ -f "$e" ] && FILES+=("$e")
 done
 
+# SEAL (2026-12-02, state-inventory review r3): MANIFEST.sha256 = "host <h>" +
+# one `sha256  path` line per file, written ONLY after gpg succeeded. It is the
+# ONE record of what the blob holds, and utils.state_inventory reads nothing
+# else: content-addressed (a touched key is unchanged, a swapped key is not) and
+# host-bound (this dir is rsync'd to every peer by fleet_sync — a mirrored seal
+# must not vouch for a peer's keys).
+SEAL="$OUT/MANIFEST.sha256"
+HOST=$(hostname -s)
+
 # Change-gate: combined sha256 over (path + content) of all identities. Skip the
-# (non-deterministic) re-encrypt when nothing changed and a ciphertext exists.
-cur_sha=$(sha256sum "${FILES[@]}" | sha256sum | awk '{print $1}')
+# (non-deterministic) re-encrypt when nothing changed, a ciphertext exists AND
+# this host's seal exists (a pre-seal blob, or a mirrored one, is resealed).
+seal_lines=$(sha256sum "${FILES[@]}") || exit 1
+cur_sha=$(printf '%s\n' "$seal_lines" | sha256sum | awk '{print $1}')
 prev_sha=$(cat "$OUT/.source_sha256" 2>/dev/null || true)
-if [ "$cur_sha" = "$prev_sha" ] && [ -f "$OUT/identities.tar.gz.gpg" ]; then
+if [ "$cur_sha" = "$prev_sha" ] && [ -s "$OUT/identities.tar.gz.gpg" ] \
+   && [ "$(sed -n 's/^host //p' "$SEAL" 2>/dev/null | head -1)" = "$HOST" ]; then
   exit 0
 fi
+# No seal while the blob is being replaced: a failed run leaves NONE (the audit
+# then reads the layer absent — honest), never an old seal beside a new blob.
+rm -f "$SEAL"
 
 # Stage tarball OUTSIDE $MEM (plaintext must never land in the backup dir) with
 # root-relative paths so restore is a clean `tar xz -C /`.
@@ -75,6 +90,8 @@ TMP=$(mktemp -d) || exit 1
 trap 'rm -rf "$TMP"' EXIT
 rel=(); for f in "${FILES[@]}"; do rel+=("${f#/}"); done
 tar -czf "$TMP/identities.tar.gz" -C / "${rel[@]}" || exit 1
+# a key that changed while it was being archived: the seal would lie — retry next run
+[ "$(sha256sum "${FILES[@]}")" = "$seal_lines" ] || { echo "identity_backup: a key changed during the run — not sealed" >&2; exit 1; }
 
 # Manifest = paths only (NOT secret), for the restore doc / audit.
 { echo "# RNS/LXMF identity keys + operator env config — ${#FILES[@]} files, gpg AES256."
@@ -88,6 +105,9 @@ gpg --batch --yes --quiet --pinentry-mode loopback \
     --passphrase-file "$PASS_FILE" --cipher-algo AES256 \
     -o "$OUT/identities.tar.gz.gpg" -c "$TMP/identities.tar.gz" || exit 1
 
+{ echo "# identity_backup seal — what identities.tar.gz.gpg holds (sha256, path)"
+  echo "host $HOST"
+  printf '%s\n' "$seal_lines"; } > "$TMP/seal" && mv "$TMP/seal" "$SEAL" || exit 1
 echo "$cur_sha" > "$OUT/.source_sha256"
 echo "identity_backup: encrypted ${#FILES[@]} identities (sha ${cur_sha:0:12})" >&2
 exit 0

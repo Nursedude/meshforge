@@ -200,6 +200,39 @@ except (json.JSONDecodeError, KeyError):
 " 2>/dev/null
 }
 
+# --- /etc/meshforge (noc.yaml, waivers) + /etc/mosquitto (broker) ---
+# 2026-12-02 state inventory (utils.state_inventory): /etc/mosquitto was in
+# NO backup layer (conf.d/01-meshanchor.conf is hand-made); /etc/meshforge
+# only in the monthly fleet-vault capture. Small text trees, copied whole
+# MINUS secret-shaped names (lib/backup_secrets.sh): this tar is plaintext
+# and scp'd to every peer, so a broker password_file / psk / TLS key must
+# not ride it. A key there belongs in identity_backup (encrypted) — the
+# state audit flags it until it is. A failed copy leaves NO partial tree.
+# Literal staging paths (not a loop variable): test_backup_restore_pair
+# reads `$staging/<path>` to pair every category with a restore leg.
+# Prints the number of trees captured (stdout); warnings go to stderr.
+# MF_ETC_ROOT: test seam (unset in production -> /etc).
+backup_etc_trees() {
+    local staging="$1" etc_root="${MF_ETC_ROOT:-/etc}" n=0
+    if [[ -d "$etc_root/meshforge" ]]; then
+        if mf_copy_tree_no_secrets "$etc_root/meshforge" "$staging/etc/meshforge"; then
+            log_info "/etc/meshforge/ (secret-shaped names excluded)"
+            n=$((n + 1))
+        else
+            log_warn "/etc/meshforge/ present but NOT captured"
+        fi
+    fi
+    if [[ -d "$etc_root/mosquitto" ]]; then
+        if mf_copy_tree_no_secrets "$etc_root/mosquitto" "$staging/etc/mosquitto"; then
+            log_info "/etc/mosquitto/ (secret-shaped names excluded)"
+            n=$((n + 1))
+        else
+            log_warn "/etc/mosquitto/ present but NOT captured"
+        fi
+    fi
+    echo "$n"
+}
+
 # ─────────────────────────────────────────────────────────────────
 # Create local backup
 # ─────────────────────────────────────────────────────────────────
@@ -333,32 +366,8 @@ do_local_backup() {
         fi
     fi
 
-    # --- /etc/meshforge (noc.yaml, waivers) + /etc/mosquitto (broker) ---
-    # 2026-12-02 state inventory (utils.state_inventory): /etc/mosquitto was in
-    # NO backup layer (conf.d/01-meshanchor.conf is hand-made); /etc/meshforge
-    # only in the monthly fleet-vault capture. Small text trees, copied whole
-    # MINUS secret-shaped names (lib/backup_secrets.sh): this tar is plaintext
-    # and scp'd to every peer, so a broker password_file / psk / TLS key must
-    # not ride it. A key there belongs in identity_backup (encrypted) — the
-    # state audit flags it until it is. A failed copy leaves NO partial tree.
-    # Literal staging paths (not a loop variable): test_backup_restore_pair
-    # reads `$staging/<path>` to pair every category with a restore leg.
-    if [[ -d /etc/meshforge ]]; then
-        if mf_copy_tree_no_secrets /etc/meshforge "$staging/etc/meshforge"; then
-            log_info "/etc/meshforge/ (secret-shaped names excluded)"
-            backed_up=$((backed_up + 1))
-        else
-            log_warn "/etc/meshforge/ present but NOT captured"
-        fi
-    fi
-    if [[ -d /etc/mosquitto ]]; then
-        if mf_copy_tree_no_secrets /etc/mosquitto "$staging/etc/mosquitto"; then
-            log_info "/etc/mosquitto/ (secret-shaped names excluded)"
-            backed_up=$((backed_up + 1))
-        else
-            log_warn "/etc/mosquitto/ present but NOT captured"
-        fi
-    fi
+    # --- /etc/meshforge + /etc/mosquitto (see backup_etc_trees) ---
+    backed_up=$((backed_up + $(backup_etc_trees "$staging")))
 
     # --- meshtasticd NODE STATE (the identity, not the config) ---
     #
@@ -948,10 +957,13 @@ do_list() {
 # that exists but does not parse is NOT "no setting" (review r2: a JSON typo
 # silently became keep=7 and deleted archives an operator meant to keep).
 fleet_keep_backups() {
-    if [[ ! -f "$FLEET_CONFIG" ]]; then
-        echo 7
+    if [[ ! -e "$FLEET_CONFIG" && ! -L "$FLEET_CONFIG" ]]; then
+        echo 7    # truly absent: the documented default
         return 0
     fi
+    # present in ANY form (dir, dangling link, unreadable) but not a readable
+    # regular file -> error, never the default (review r3)
+    [[ -f "$FLEET_CONFIG" && -r "$FLEET_CONFIG" ]] || return 1
     python3 - "$FLEET_CONFIG" <<'PYEOF' 2>/dev/null
 import json, sys
 with open(sys.argv[1]) as f:
@@ -1032,6 +1044,27 @@ show_help() {
     echo "See docs for fleet.json format and setup."
 }
 
+# ── exit honestly ────────────────────────────────────────────────────────────
+# Prints every incomplete leg, then returns the exit code: identity gap (2)
+# outranks rotation (3); both are always SAID.
+fleet_backup_exit_status() {
+    if $ROTATE_FAILED; then
+        echo -e "${RED}ROTATION INCOMPLETE:${NC} old archives could not all be pruned" \
+                "(local or on a peer) — the store will grow; see the warnings above." >&2
+    fi
+    if [[ -s "${IDENTITY_GAP_FLAG:-/nonexistent}" ]]; then
+        echo -e "${RED}INCOMPLETE:${NC} $(wc -l < "$IDENTITY_GAP_FLAG") identity category(ies)" \
+                "could not be read and are NOT in this archive:" \
+                "$(tr '\n' ' ' < "$IDENTITY_GAP_FLAG")" >&2
+        return 2
+    fi
+    if $ROTATE_FAILED; then
+        return 3
+    fi
+    return 0
+}
+
+fleet_backup_main() {
 while [[ $# -gt 0 ]]; do
     case $1 in
         --local)
@@ -1118,18 +1151,13 @@ case "$ACTION" in
         ;;
 esac
 
-# ── exit honestly ────────────────────────────────────────────────────────────
-if $ROTATE_FAILED; then
-    echo -e "${RED}ROTATION INCOMPLETE:${NC} old archives could not all be pruned" \
-            "(local or on a peer) — the store will grow; see the warnings above." >&2
+local rc=0
+fleet_backup_exit_status || rc=$?
+exit "$rc"
+}
+
+# Sourceable for tests (tests/test_backup_rotate.py drives do_push/do_rotate
+# with stubbed ssh/scp); runs only when executed.
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+    fleet_backup_main "$@"
 fi
-if [[ -s "${IDENTITY_GAP_FLAG:-/nonexistent}" ]]; then
-    echo -e "${RED}INCOMPLETE:${NC} $(wc -l < "$IDENTITY_GAP_FLAG") identity category(ies)" \
-            "could not be read and are NOT in this archive:" \
-            "$(tr '\n' ' ' < "$IDENTITY_GAP_FLAG")" >&2
-    exit 2
-fi
-if $ROTATE_FAILED; then
-    exit 3
-fi
-exit 0

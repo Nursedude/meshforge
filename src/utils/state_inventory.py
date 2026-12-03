@@ -16,26 +16,31 @@ Two consumers, one source:
     identity-shaped file must be captured by a layer. Exit 0 clean, 1
     findings, 2 UNKNOWN (a root could not be read — never read as clean).
 
-identity_backup coverage is read from that layer's OWN manifest on this box
-(review r1, 2026-12-02): the script text says what it WOULD capture, the
-manifest says what the encrypted blob DOES hold. No manifest = the layer is
-not live here, so it vouches for nothing. A manifest newer than the blob (the
-gpg step failed after the manifest was written) = UNKNOWN.
+identity_backup coverage is read from that layer's OWN seal on this box
+(MANIFEST.sha256 — review r1/r2/r3, one seam): the writer records host +
+sha256 per file only after gpg succeeded. A key is covered iff its CURRENT
+content hash is sealed for THIS host. No seal = the layer is not live here;
+a seal for another host (the memory dir is mirrored fleet-wide) vouches for
+nothing; a sealed path whose content changed = identity_differs_from_backup.
+Key files are HASHED to compare, never printed.
 
 What this does NOT prove: that a layer's archive restores (the restore
 drill's job), or that fleet_backup / box_config_capture actually run on this
 box (their liveness is not checked; only identity_backup's is).
-Blind spot: key files are recognised by NAME (``*.key``, or ``*identity*`` of
-64 bytes). Hash-named RNS identities (``storage/identities/<hash>``) are not
-examined.
+Blind spot: key files are recognised by NAME — PLAINTEXT_TAR_EXCLUDES on the
+file or any directory above it (``*identity*`` files need 64 bytes).
+Hash-named RNS identities (``storage/identities/<hash>``) are not examined.
 """
 
 from __future__ import annotations
 
 import fnmatch
 import functools
+import hashlib
 import os
 import re
+import socket
+import stat
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
@@ -83,7 +88,8 @@ IDENTITY_SIZE = 64
 # identity_backup.sh's OUT dir (home-relative); the claim test pins it to the
 # script's own MEM/OUT assignments.
 IDENTITY_BACKUP_OUT = ".claude/projects/-opt-meshforge/memory/identity_backup"
-IDENTITY_BACKUP_MANIFEST = "MANIFEST.txt"
+IDENTITY_BACKUP_MANIFEST = "MANIFEST.txt"   # human-readable listing
+IDENTITY_BACKUP_SEAL = "MANIFEST.sha256"    # host + sha256 per file: the audit's ONLY source
 IDENTITY_BACKUP_BLOB = "identities.tar.gz.gpg"
 
 # Secret-shaped names fleet_backup.sh must NOT copy into its plaintext tar
@@ -353,9 +359,9 @@ def layer_captures(layer: str, path: str) -> bool:
 class AuditResult:
     findings: List[Tuple[str, str]] = field(default_factory=list)
     unreadable: List[str] = field(default_factory=list)
-    truncated: List[str] = field(default_factory=list)  # below _SCAN_MAXDEPTH
+    truncated: List[str] = field(default_factory=list)  # depth / off-box links
     scanned_files: int = 0
-    # identity_backup on THIS box: "live" | "absent" | "stale" | "unread"
+    # identity_backup on THIS box: "live" | "absent" | "foreign" | "stale" | "unread"
     identity_layer: str = "unread"
     _seen: set = field(default_factory=set, repr=False)  # realpaths walked
 
@@ -382,52 +388,79 @@ def _display(p: Path, home: Path, etc: Path) -> str:
         return str(p)
 
 
+def local_host() -> str:
+    """Short hostname, the same string identity_backup.sh's `hostname -s` seals."""
+    return socket.gethostname().split(".")[0]
+
+
 @dataclass(frozen=True)
-class Manifest:
-    paths: frozenset = frozenset()
-    blob_mtime: float = 0.0
+class Seal:
+    """What identities.tar.gz.gpg holds: display path -> sha256 of content."""
+    sha: Dict[str, str] = field(default_factory=dict)
 
 
-def read_identity_manifest(home: Path) -> Tuple[str, Manifest]:
-    """identity_backup's live state on this box + the paths its blob holds.
+def read_identity_seal(home: Path, host: Optional[str] = None) -> Tuple[str, Seal]:
+    """identity_backup's state on THIS box, from the writer's own seal.
 
-    ("live", m)   — manifest present, blob non-empty, manifest not newer
-    ("absent", ∅) — no manifest or no blob: the layer does not run here
-    ("stale", ∅)  — manifest newer than the blob (gpg failed after the
-                    manifest was written) or an EMPTY blob: the list is not
-                    what the blob holds (UNKNOWN, never vouched)
+    The seal (MANIFEST.sha256) is written only after gpg succeeded, and
+    removed before a reseal starts — so its presence IS the evidence.
+    ("live", s)     — seal for this host + a non-empty blob
+    ("absent", ∅)   — no seal or no blob: the layer does not run here
+    ("foreign", ∅)  — a seal for ANOTHER host: the memory dir is rsync'd to
+                      every peer (review r3); it vouches for nothing here
+    ("stale", ∅)    — seal present, blob empty (UNKNOWN)
+    ("unread", ∅)   — the seal could not be read/decoded (UNKNOWN)
     """
     out = home / IDENTITY_BACKUP_OUT
-    man, blob = out / IDENTITY_BACKUP_MANIFEST, out / IDENTITY_BACKUP_BLOB
+    seal_p, blob = out / IDENTITY_BACKUP_SEAL, out / IDENTITY_BACKUP_BLOB
     try:
-        m_st, b_st = man.stat(), blob.stat()
+        blob_size = blob.stat().st_size
+        text = seal_p.read_text(encoding="utf-8")
     except FileNotFoundError:
-        return "absent", Manifest()
-    if m_st.st_mtime > b_st.st_mtime + 1 or b_st.st_size == 0:
-        return "stale", Manifest()
+        return "absent", Seal()
+    except (OSError, UnicodeDecodeError):
+        return "unread", Seal()
+    if blob_size == 0:
+        return "stale", Seal()
     prefix = str(home).rstrip("/") + "/"
-    paths = set()
-    for ln in man.read_text().splitlines():
-        ln = ln.strip()
-        if not ln or ln.startswith("#"):
+    sealed_host, sha = None, {}
+    for ln in text.splitlines():
+        if not ln.strip() or ln.startswith("#"):
             continue
-        paths.add("~/" + ln[len(prefix):] if ln.startswith(prefix) else ln)
-    return "live", Manifest(frozenset(paths), b_st.st_mtime)
+        if ln.startswith("host "):
+            sealed_host = ln[5:].strip()
+            continue
+        digest, sep, path = ln.partition("  ")
+        if not sep or not re.fullmatch(r"[0-9a-f]{64}", digest):
+            return "unread", Seal()
+        sha["~/" + path[len(prefix):] if path.startswith(prefix) else path] = digest
+    if sealed_host != (host if host is not None else local_host()):
+        return "foreign", Seal()
+    return "live", Seal(sha)
 
 
-def _name_is_candidate(name: str) -> bool:
+def _name_matches(name: str) -> bool:
     low = name.lower()
-    if low.endswith(_NOT_A_KEY_SUFFIXES):
-        return False
     return any(fnmatch.fnmatchcase(low, pat) for pat in PLAINTEXT_TAR_EXCLUDES)
 
 
-def _is_key_name(name: str, size: int) -> bool:
-    """A secret-shaped name. ``*identity*`` additionally needs the 64-byte RNS
-    size (an identity_notes.txt is not a key); every other pattern is a key
-    at any size — the plaintext tar drops it, so some other layer must hold it."""
-    if not _name_is_candidate(name):
+def _name_is_candidate(name: str, in_secret_dir: bool = False) -> bool:
+    low = name.lower()
+    if low.endswith(_NOT_A_KEY_SUFFIXES):
         return False
+    return in_secret_dir or _name_matches(name)
+
+
+def _is_key_name(name: str, size: int, in_secret_dir: bool = False) -> bool:
+    """A secret-shaped file. ``*identity*`` additionally needs the 64-byte RNS
+    size (an identity_notes.txt is not a key); every other pattern is a key
+    at any size — the plaintext tar drops it, so some other layer must hold
+    it. Anything under a secret-NAMED directory is a key too: tar's
+    --exclude drops the whole subtree (review r3)."""
+    if not _name_is_candidate(name, in_secret_dir):
+        return False
+    if in_secret_dir:
+        return True
     low = name.lower()
     for pat in PLAINTEXT_TAR_EXCLUDES:
         if fnmatch.fnmatchcase(low, pat):
@@ -437,40 +470,62 @@ def _is_key_name(name: str, size: int) -> bool:
     return False
 
 
-def _identity_covered(display: str, manifest: Manifest) -> bool:
-    """Is this key held by a layer on THIS box, or decided by its spec?"""
-    if display in manifest.paths:
-        return True
+def _decided(display: str) -> bool:
+    """A written decision: under a key-deciding spec kind, or an exact file
+    spec held by a layer other than identity_backup (whose word is its seal)."""
     spec = _covering_spec(display)
     if spec is None:
         return False
     if spec.kind in KEY_DECIDING_KINDS:
         return True
-    # Otherwise only an EXACT file spec vouches, and only through a layer
-    # other than identity_backup (whose word is its manifest, above). A
-    # directory spec's layers do not prove a key inside it is captured —
+    # A directory spec's layers do not prove a key inside it is captured —
     # fleet_backup deliberately EXCLUDES secret-shaped names from its tar.
     return spec.path == display and any(l != IB for l in spec.layers)
 
 
+def _sha256(p: Path) -> str:
+    h = hashlib.sha256()
+    with open(p, "rb") as f:
+        for chunk in iter(lambda: f.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
 def _check_key(p: Path, res: AuditResult, home: Path, etc: Path,
-               manifest: Manifest) -> None:
+               seal: Seal, in_secret_dir: bool = False) -> None:
     # name first: only candidate key names cost a stat (SD-card wear)
-    if not _name_is_candidate(p.name):
+    if not _name_is_candidate(p.name, in_secret_dir):
         return
+    d = _display(p, home, etc)
     try:
         st = p.stat()
-    except OSError:
-        res.unreadable.append(_display(p, home, etc))
+    except FileNotFoundError:
+        if p.is_symlink():  # a dangling link named like a key — say so
+            res.unreadable.append(d)
         return
-    if _is_key_name(p.name, st.st_size):
-        d = _display(p, home, etc)
-        if not _identity_covered(d, manifest):
-            res.findings.append(("identity_uncovered", d))
-        elif d in manifest.paths and st.st_mtime > manifest.blob_mtime + 1:
-            # review r2: listed, but rewritten AFTER the blob was sealed —
-            # the backup holds a DIFFERENT key than the box now uses
-            res.findings.append(("identity_newer_than_backup", d))
+    except OSError:
+        res.unreadable.append(d)
+        return
+    if not stat.S_ISREG(st.st_mode) or not _is_key_name(p.name, st.st_size, in_secret_dir):
+        return
+    if _decided(d):
+        return
+    try:
+        real_d = _display(Path(os.path.realpath(p)), home, etc)
+    except OSError:
+        real_d = d
+    sealed = seal.sha.get(d) or seal.sha.get(real_d)
+    if sealed is None:
+        res.findings.append(("identity_uncovered", d))
+        return
+    try:
+        digest = _sha256(p)  # hashed, never printed
+    except OSError:
+        res.unreadable.append(d)
+        return
+    if digest != sealed:
+        # the blob holds a DIFFERENT key than the box now uses
+        res.findings.append(("identity_differs_from_backup", d))
 
 
 def _is_dir(p: Path) -> Optional[bool]:
@@ -489,30 +544,44 @@ def _walk_decided(display: str) -> bool:
             and (spec.kind in KEY_DECIDING_KINDS or not spec.scan_keys))
 
 
+# A symlink into the system tree is not this box's STATE; following it walked
+# /usr/share (61k files, 255 false findings — review r3). Witnessed, not walked.
+_SYSTEM_PREFIXES = ("/proc", "/sys", "/dev", "/run", "/usr", "/bin", "/sbin",
+                    "/lib", "/boot", "/snap")
+
+
+def _off_box(real: str) -> bool:
+    return real == "/" or any(real == p or real.startswith(p + "/")
+                              for p in _SYSTEM_PREFIXES)
+
+
 def _walk(root: Path, res: AuditResult, home: Path, etc: Path,
-          manifest: Manifest, depth=0):
-    if _walk_decided(_display(root, home, etc)):
+          seal: Seal, depth=0, in_secret_dir=False):
+    d = _display(root, home, etc)
+    if _walk_decided(d):
         return
     try:
         real = os.path.realpath(root)
     except OSError:
-        res.unreadable.append(_display(root, home, etc))
+        res.unreadable.append(d)
+        return
+    if _off_box(real):
+        res.truncated.append(d)  # a witness, never silent
         return
     if real in res._seen:  # a symlink loop or a second path to one tree
         return
-    res._seen.add(real)
     if depth > _SCAN_MAXDEPTH:
-        res.truncated.append(_display(root, home, etc))  # a witness, never silent
+        res.truncated.append(d)  # a witness, never silent
         return
+    res._seen.add(real)
     try:
         names = _listdir(root)
     except FileNotFoundError:
         return
     except OSError:
-        # Unreadable = UNKNOWN, specced or not (review r2: an "opaque by
-        # spec" pass read an unreadable identity dir as CLEAN). Trees whose
-        # keys are DECIDED never reach here — _walk_decided skips them.
-        res.unreadable.append(_display(root, home, etc))
+        # Unreadable = UNKNOWN, specced or not (review r2). Trees whose keys
+        # are DECIDED never reach here — _walk_decided skips them.
+        res.unreadable.append(d)
         return
     for n in sorted(names):
         p = root / n
@@ -522,20 +591,20 @@ def _walk(root: Path, res: AuditResult, home: Path, etc: Path,
             res.unreadable.append(_display(p, home, etc))
             continue
         if is_dir:
-            _walk(p, res, home, etc, manifest, depth + 1)
-        elif is_file:
-            res.scanned_files += 1
-            _check_key(p, res, home, etc, manifest)
+            _walk(p, res, home, etc, seal, depth + 1,
+                  in_secret_dir or _name_matches(n))
+        else:
+            if is_file:
+                res.scanned_files += 1
+            _check_key(p, res, home, etc, seal, in_secret_dir)
 
 
-def audit(home: Path, etc: Path = Path("/etc")) -> AuditResult:
+def audit(home: Path, etc: Path = Path("/etc"),
+          host: Optional[str] = None) -> AuditResult:
     res = AuditResult()
-    try:
-        res.identity_layer, manifest = read_identity_manifest(home)
-    except OSError:
-        res.identity_layer, manifest = "unread", Manifest()
+    res.identity_layer, seal = read_identity_seal(home, host)
     if res.identity_layer in ("stale", "unread"):
-        res.unreadable.append(f"~/{IDENTITY_BACKUP_OUT}/{IDENTITY_BACKUP_MANIFEST}")
+        res.unreadable.append(f"~/{IDENTITY_BACKUP_OUT}/{IDENTITY_BACKUP_SEAL}")
     identity_roots: List[Path] = []
     # 1. every top-level entry under the dir roots needs a spec
     for rel in _DIR_ROOTS:
@@ -561,17 +630,18 @@ def audit(home: Path, etc: Path = Path("/etc")) -> AuditResult:
         etc_names = []
         res.unreadable.append("/etc")
     for n in sorted(etc_names):
+        if not any(fnmatch.fnmatch(n, pat) for pat in ETC_DOMAIN_PATTERNS):
+            continue
         isd = _is_dir(etc / n)
         if isd is None:
             res.unreadable.append(f"/etc/{n}")
             continue
         if not isd:
             continue
-        if any(fnmatch.fnmatch(n, pat) for pat in ETC_DOMAIN_PATTERNS):
-            d = f"/etc/{n}"
-            if _covering_spec(d) is None:
-                res.findings.append(("unlisted", d))
-            identity_roots.append(etc / n)
+        d = f"/etc/{n}"
+        if _covering_spec(d) is None:
+            res.findings.append(("unlisted", d))
+        identity_roots.append(etc / n)
     # 3. identity-shaped files must be captured
     try:
         for n in sorted(_listdir(home)):
@@ -584,7 +654,9 @@ def audit(home: Path, etc: Path = Path("/etc")) -> AuditResult:
         if isd is None:
             res.unreadable.append(_display(r, home, etc))
         elif isd:
-            _walk(r, res, home, etc, manifest)
-        elif r.is_file():
-            _check_key(r, res, home, etc, manifest)
+            _walk(r, res, home, etc, seal, 0, _name_matches(r.name))
+        else:
+            if r.is_file():
+                res.scanned_files += 1
+            _check_key(r, res, home, etc, seal, _name_matches(r.name))
     return res

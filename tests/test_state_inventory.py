@@ -17,6 +17,7 @@ un-pinned machine state pins nothing):
 import fnmatch
 import os
 import re
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -91,7 +92,8 @@ class TestLayerClaimsAreReal:
         mem = re.search(r'^MEM="\$HOME/([^"]+)"', text, re.M).group(1)
         out = re.search(r'^OUT="\$MEM/([^"]+)"', text, re.M).group(1)
         assert f"{mem}/{out}" == si.IDENTITY_BACKUP_OUT
-        assert si.IDENTITY_BACKUP_MANIFEST in text and si.IDENTITY_BACKUP_BLOB in text
+        assert si.IDENTITY_BACKUP_SEAL in text and si.IDENTITY_BACKUP_BLOB in text
+        assert "hostname -s" in text  # the host the seal binds to == local_host()
 
     def test_plaintext_tar_excludes_pinned_to_the_writer(self):
         assert si.fleet_backup_tar_excludes() == si.PLAINTEXT_TAR_EXCLUDES
@@ -153,19 +155,19 @@ def _plant(home: Path, rel: str, size: int = 64) -> Path:
     return p
 
 
-def _manifest(home: Path, abs_paths, blob_newer=True) -> Path:
-    """Plant identity_backup's OUT dir as the live script leaves it."""
+def _manifest(home: Path, abs_paths, host=None) -> Path:
+    """Plant identity_backup's OUT dir as the live script leaves it: blob +
+    the host-bound sha256 seal of each file's CURRENT content."""
+    import hashlib
     out = home / si.IDENTITY_BACKUP_OUT
     out.mkdir(parents=True, exist_ok=True)
-    man, blob = out / si.IDENTITY_BACKUP_MANIFEST, out / si.IDENTITY_BACKUP_BLOB
-    man.write_text("# header\n" + "".join(f"{x}\n" for x in abs_paths))
+    seal, blob = out / si.IDENTITY_BACKUP_SEAL, out / si.IDENTITY_BACKUP_BLOB
+    lines = [f"{hashlib.sha256(Path(x).read_bytes()).hexdigest()}  {x}"
+             for x in abs_paths]
+    seal.write_text("# seal\nhost " + (host or si.local_host()) + "\n"
+                    + "".join(ln + "\n" for ln in lines))
     blob.write_bytes(b"gpg")
-    import time
-    now = time.time()
-    os.utime(man, (now, now))
-    t = now + 100 if blob_newer else now - 1000
-    os.utime(blob, (t, t))
-    return man
+    return seal
 
 
 @pytest.fixture
@@ -221,15 +223,36 @@ class TestAudit:
         assert r.identity_layer == "absent"
         assert ("identity_uncovered", "~/.config/meshforge/some_new_identity") in r.findings
 
-    def test_manifest_newer_than_blob_is_unknown(self, tree):
-        """gpg failed after MANIFEST was written: the list is not the blob."""
+    def test_a_seal_mirrored_from_another_host_vouches_for_nothing(self, tree):
+        """review r3 I1: fleet_sync rsyncs the memory dir (seal + blob) to
+        every peer; a peer's same-path keys must not read covered."""
         home, etc = tree
         p = _plant(home, ".config/meshforge/some_new_identity")
-        _manifest(home, [str(p)], blob_newer=False)
+        _manifest(home, [str(p)], host="some-other-box")
         r = audit(home=home, etc=etc)
-        assert r.identity_layer == "stale"
+        assert r.identity_layer == "foreign"
         assert ("identity_uncovered", "~/.config/meshforge/some_new_identity") in r.findings
-        assert any(si.IDENTITY_BACKUP_MANIFEST in u for u in r.unreadable)
+
+    @pytest.mark.parametrize("garbage", [b"\xff\xfe not utf-8", b"host h\nnot-a-sha  /x\n"])
+    def test_an_unreadable_seal_is_unknown_not_absent(self, tree, garbage):
+        home, etc = tree
+        _manifest(home, [])
+        (home / si.IDENTITY_BACKUP_OUT / si.IDENTITY_BACKUP_SEAL).write_bytes(garbage)
+        r = audit(home=home, etc=etc)
+        assert r.identity_layer == "unread" and r.exit_code == 2
+        assert any(si.IDENTITY_BACKUP_SEAL in u for u in r.unreadable)
+
+    def test_seal_oserror_is_unknown(self, tree, monkeypatch):
+        home, etc = tree
+        _manifest(home, [])
+        real = Path.read_text
+
+        def rt(self, *a, **k):
+            if self.name == si.IDENTITY_BACKUP_SEAL:
+                raise PermissionError(self)
+            return real(self, *a, **k)
+        monkeypatch.setattr(Path, "read_text", rt)
+        assert audit(home=home, etc=etc).identity_layer == "unread"
 
     def test_identity_too_deep_for_the_writer_is_uncovered(self, tree):
         """identity_backup runs find -maxdepth 4; deeper is NOT captured."""
@@ -411,17 +434,119 @@ class TestReviewR2:
         (d / "back").symlink_to(d)
         assert audit(home=home, etc=etc).exit_code == 0
 
-    def test_key_rewritten_after_the_blob_is_a_finding(self, tree):
+    def test_a_touched_key_is_still_covered(self, tree):
+        """review r3 I3: mtime moved, content did not — the writer never
+        reseals, so an mtime rule was a permanent false finding."""
         home, etc = tree
         p = _plant(home, ".config/meshforge/some_new_identity")
         _manifest(home, [str(p)])
-        blob = home / si.IDENTITY_BACKUP_OUT / si.IDENTITY_BACKUP_BLOB
-        man = home / si.IDENTITY_BACKUP_OUT / si.IDENTITY_BACKUP_MANIFEST
-        os.utime(man, (1_000_000, 1_000_000))
-        os.utime(blob, (1_000_100, 1_000_100))
+        os.utime(p, (4_000_000_000, 4_000_000_000))
+        assert audit(home=home, etc=etc).findings == []
+
+    def test_a_swapped_key_with_an_old_mtime_is_a_finding(self, tree):
+        """review r3 I3 inverse: a different key restored with cp -a / rsync -t."""
+        home, etc = tree
+        p = _plant(home, ".config/meshforge/some_new_identity")
+        _manifest(home, [str(p)])
+        p.write_bytes(b"\1" * 64)
+        os.utime(p, (1_000_000, 1_000_000))
         r = audit(home=home, etc=etc)
-        assert ("identity_newer_than_backup",
+        assert ("identity_differs_from_backup",
                 "~/.config/meshforge/some_new_identity") in r.findings
+
+    @pytest.mark.parametrize("rel", ["secrets/acl.conf", "passwords/users.db",
+                                     "a/Tokens/x"])
+    def test_files_under_a_secret_named_dir_are_keys(self, tree, rel):
+        """review r3 I2: tar --exclude drops the whole SUBTREE."""
+        home, etc = tree
+        _plant(etc, f"mosquitto/{rel}", size=10)
+        r = audit(home=home, etc=etc)
+        assert ("identity_uncovered", f"/etc/mosquitto/{rel}") in r.findings
+
+    def test_symlink_into_the_system_tree_is_witnessed_not_walked(self, tree):
+        home, etc = tree
+        (home / ".config" / "meshforge" / "rootlink").symlink_to("/usr/share")
+        r = audit(home=home, etc=etc)
+        assert "~/.config/meshforge/rootlink" in r.truncated
+        assert r.scanned_files < 50 and r.exit_code == 2
+
+    def test_dangling_key_named_link_is_unknown(self, tree, tmp_path):
+        home, etc = tree
+        (home / ".config" / "meshforge" / "a.key").symlink_to(tmp_path / "gone")
+        r = audit(home=home, etc=etc)
+        assert "~/.config/meshforge/a.key" in r.unreadable
+
+    def test_alias_path_to_a_sealed_key_is_covered(self, tree):
+        home, etc = tree
+        p = _plant(home, ".reticulum/storage/transport_identity")
+        _manifest(home, [str(p)])
+        (home / ".config" / "rns-gateway").symlink_to(home / ".reticulum")
+        assert audit(home=home, etc=etc).findings == []
+
+    def test_nested_symlinked_dir_is_followed(self, tree, tmp_path):
+        home, etc = tree
+        _plant(tmp_path / "ext", "deep/transport_identity")
+        (home / ".config" / "meshforge" / "sub").symlink_to(tmp_path / "ext")
+        r = audit(home=home, etc=etc)
+        assert ("identity_uncovered",
+                "~/.config/meshforge/sub/deep/transport_identity") in r.findings
+
+    def test_top_level_identity_file_under_a_home_glob_is_checked(self, tree):
+        home, etc = tree
+        _plant(home, ".reticulum_identity")
+        r = audit(home=home, etc=etc)
+        assert ("identity_uncovered", "~/.reticulum_identity") in r.findings
+
+    def test_exact_file_secret_spec_is_decided(self, tree):
+        home, etc = tree
+        _plant(home, ".local/share/meshchatx/session_secret", size=32)
+        assert audit(home=home, etc=etc).findings == []
+
+    def test_key_stat_error_is_unknown(self, tree, monkeypatch):
+        home, etc = tree
+        _plant(home, ".config/meshforge/x.key", size=10)
+        real = Path.stat
+
+        def st(self, *a, **k):
+            if self.name == "x.key":
+                raise PermissionError(self)
+            return real(self, *a, **k)
+        monkeypatch.setattr(Path, "stat", st)
+        r = audit(home=home, etc=etc)
+        assert "~/.config/meshforge/x.key" in r.unreadable and r.exit_code == 2
+
+    @pytest.mark.parametrize("target", ["etc", "home"])
+    def test_unreadable_etc_or_home_is_unknown(self, tree, monkeypatch, target):
+        home, etc = tree
+        real = si._listdir
+        bad = etc if target == "etc" else home
+
+        def boom(p):
+            if Path(p) == bad:
+                raise PermissionError(p)
+            return real(p)
+        monkeypatch.setattr(si, "_listdir", boom)
+        r = audit(home=home, etc=etc)
+        assert ("/etc" if target == "etc" else "~") in r.unreadable
+        assert r.exit_code == 2
+
+    def test_etc_entry_stat_failure_is_unknown(self, tree, monkeypatch):
+        home, etc = tree
+        (etc / "meshforge").mkdir()
+        real = si._is_dir
+        monkeypatch.setattr(si, "_is_dir",
+                            lambda p: None if p.name == "meshforge" else real(p))
+        r = audit(home=home, etc=etc)
+        assert "/etc/meshforge" in r.unreadable
+
+    def test_identity_root_stat_failure_is_unknown(self, tree, monkeypatch):
+        home, etc = tree
+        (home / ".reticulum").mkdir()
+        real = si._is_dir
+        monkeypatch.setattr(si, "_is_dir",
+                            lambda p: None if p.name == ".reticulum" else real(p))
+        r = audit(home=home, etc=etc)
+        assert "~/.reticulum" in r.unreadable
 
     def test_empty_blob_is_stale(self, tree):
         home, etc = tree
@@ -474,3 +599,103 @@ class TestDecidedKeys:
         for s in INVENTORY:
             if s.kind in si.KEY_DECIDING_KINDS and not s.layers:
                 assert s.reason, s
+
+
+class TestStateAuditCLI:
+    """scripts/state_audit.py is the cron's consumer of record (review r3)."""
+
+    def _run(self, home, etc):
+        import contextlib
+        import importlib.util
+        import io
+        spec = importlib.util.spec_from_file_location(
+            "state_audit_cli", REPO / "scripts" / "state_audit.py")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = mod.main(["--home", str(home), "--etc", str(etc)])
+        return rc, out.getvalue()
+
+    def test_clean(self, tree):
+        rc, out = self._run(*tree)
+        assert rc == 0 and out.startswith("state_audit: CLEAN")
+
+    def test_findings_and_etc_flag_honoured(self, tree):
+        home, etc = tree
+        (etc / "lxmd").mkdir()
+        rc, out = self._run(home, etc)
+        assert rc == 1 and "FINDINGS" in out and "/etc/lxmd" in out
+
+    def test_unknown_and_too_deep_are_printed(self, tree, monkeypatch):
+        home, etc = tree
+        monkeypatch.setattr(si, "_SCAN_MAXDEPTH", 0)
+        (home / ".config" / "meshforge" / "a" / "b").mkdir(parents=True)
+        rc, out = self._run(home, etc)
+        assert rc == 2 and "UNKNOWN" in out and "too deep (unscanned)" in out
+
+
+class TestWriterReaderPair:
+    """identity_backup.sh WRITES the seal, audit() READS it — run both
+    (honest_failure_modes #4). The copy drops the /etc/reticulum root so no
+    real key on the test box is ever read or archived."""
+
+    @pytest.fixture
+    def writer(self, tmp_path):
+        import shutil
+        if not shutil.which("gpg"):
+            pytest.skip("gpg not installed")
+        home = tmp_path / "home"
+        (home / ".config" / "meshforge").mkdir(parents=True)
+        (home / ".local" / "share").mkdir(parents=True)
+        (home / ".local" / "state").mkdir(parents=True)
+        (home / ".config" / "meshforge" / ".rns_backup_passphrase").write_text("test-pass\n")
+        (tmp_path / "gnupg").mkdir(mode=0o700)
+        src = (REPO / "scripts" / "identity_backup.sh").read_text()
+        assert '"/etc/reticulum"' in src
+        script = tmp_path / "identity_backup.sh"
+        script.write_text(src.replace('  "/etc/reticulum"\n', ""))
+
+        def run():
+            return subprocess.run(
+                ["bash", str(script)], capture_output=True, text=True, timeout=60,
+                env={"HOME": str(home), "PATH": os.environ["PATH"],
+                     "GNUPGHOME": str(tmp_path / "gnupg")})
+        return home, tmp_path / "etc", run
+
+    def test_sealed_keys_audit_clean_and_a_rerun_does_not_reseal(self, writer):
+        home, etc, run = writer
+        etc.mkdir()
+        _plant(home, ".config/meshforge/gateway_identity")
+        r1 = run()
+        assert r1.returncode == 0, r1.stderr
+        out = home / si.IDENTITY_BACKUP_OUT
+        assert (out / si.IDENTITY_BACKUP_SEAL).read_text().count("\nhost ") == 1
+        res = audit(home=home, etc=etc)
+        assert res.identity_layer == "live" and res.findings == [], res
+        m = (out / si.IDENTITY_BACKUP_BLOB).stat().st_mtime_ns
+        assert run().returncode == 0
+        assert (out / si.IDENTITY_BACKUP_BLOB).stat().st_mtime_ns == m
+
+    def test_a_changed_key_is_resealed(self, writer):
+        home, etc, run = writer
+        etc.mkdir()
+        k = _plant(home, ".config/meshforge/gateway_identity")
+        assert run().returncode == 0
+        k.write_bytes(b"\1" * 64)
+        assert ("identity_differs_from_backup", "~/.config/meshforge/gateway_identity") \
+            in audit(home=home, etc=etc).findings
+        assert run().returncode == 0
+        assert audit(home=home, etc=etc).findings == []
+
+    def test_a_failed_seal_leaves_no_seal(self, writer, tmp_path):
+        home, etc, run = writer
+        etc.mkdir()
+        _plant(home, ".config/meshforge/gateway_identity")
+        out = home / si.IDENTITY_BACKUP_OUT
+        out.mkdir(parents=True)
+        (out / si.IDENTITY_BACKUP_BLOB).mkdir()   # gpg cannot write -> fails
+        r = run()
+        assert r.returncode != 0
+        assert not (out / si.IDENTITY_BACKUP_SEAL).exists()
+        assert audit(home=home, etc=etc).identity_layer == "absent"

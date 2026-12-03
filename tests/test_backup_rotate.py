@@ -33,7 +33,7 @@ def _archive(d, prefix, stamp, mtime=None):
     return p
 
 
-STAMPS = [f"202612{d:02d}-030500" for d in range(1, 11)]  # 10 days, oldest first
+STAMPS = [f"202611{d:02d}-030500" for d in range(1, 11)]  # 10 days, oldest first
 
 
 def test_keeps_newest_by_name_not_mtime(tmp_path):
@@ -51,7 +51,7 @@ def test_a_burst_cannot_rotate_away_the_daily_history(tmp_path):
     """12-02 measured: the 7 newest were one hour of manual drill runs."""
     for s in STAMPS:                                    # 10 nightly
         _archive(tmp_path, "Box", s)
-    burst = [f"20261211-0{m}0000" for m in range(1, 9)]  # 8 runs in one morning
+    burst = [f"20261111-0{m}0000" for m in range(1, 9)]  # 8 runs in one morning
     for s in burst:
         _archive(tmp_path, "Box", s)
     r = _rotate(tmp_path, 3, "Box")
@@ -64,16 +64,16 @@ def test_a_burst_cannot_rotate_away_the_daily_history(tmp_path):
 
 
 def test_daily_keep_takes_the_newest_of_each_day(tmp_path):
-    for s in ["20261201-010000", "20261201-230000", "20261202-010000",
-              "20261202-120000", "20261203-050000"]:
+    for s in ["20261101-010000", "20261101-230000", "20261102-010000",
+              "20261102-120000", "20261103-050000"]:
         _archive(tmp_path, "Box", s)
     r = _rotate(tmp_path, 3, "Box")
     assert r.returncode == 0
-    # newest 3 = 12-03 05h, 12-02 12h, 12-02 01h; days 12-03/12-02/12-01 add
-    # 12-01's NEWEST (23h), never its 01h
+    # newest 3 = 11-03 05h, 11-02 12h, 11-02 01h; days 11-03/11-02/11-01 add
+    # 11-01's NEWEST (23h), never its 01h
     assert sorted(p.name for p in tmp_path.iterdir()) == [
-        "Box-20261201-230000.tar.gz", "Box-20261202-010000.tar.gz",
-        "Box-20261202-120000.tar.gz", "Box-20261203-050000.tar.gz"]
+        "Box-20261101-230000.tar.gz", "Box-20261102-010000.tar.gz",
+        "Box-20261102-120000.tar.gz", "Box-20261103-050000.tar.gz"]
 
 
 def test_never_touches_other_files(tmp_path):
@@ -175,7 +175,7 @@ def test_local_and_push_rotate_after_backup():
 
 def test_push_ships_the_same_function_to_peers():
     # the builder ships THIS function's body (the remote-run tests execute it)
-    assert "declare -f mf_rotate_dir" in LIB.read_text()
+    assert "declare -f _mf_stamp_valid mf_rotate_dir" in LIB.read_text()
 
 
 # ── review r2 (Fable, by running): each block kills a mutant that survived ──
@@ -192,14 +192,17 @@ def test_symlinked_archive_name_is_never_counted_or_deleted(tmp_path):
     assert (tmp_path / f"Box-{STAMPS[5]}.tar.gz").is_symlink()
 
 
-@pytest.mark.parametrize("bogus", ["99999999-999999", "20261332-000000",
-                                   "20261201-246000"])
+@pytest.mark.parametrize("bogus", [
+    "99999999-999999", "18991201-000000", "20261301-000000", "20260001-000000",
+    "20261100-000000", "20261132-000000", "20260231-000000", "20250229-000000",
+    "20261101-240000", "20261101-006000", "20261101-000060",
+    "20991201-000000"])   # every sub-pattern alone; Feb 31; non-leap Feb 29; future
 def test_calendar_invalid_stamp_takes_no_slot_and_is_left_alone(tmp_path, bogus):
     for s in STAMPS[-3:]:
         _archive(tmp_path, "Box", s)
     _archive(tmp_path, "Box", bogus)
     r = _rotate(tmp_path, 2, "Box")
-    assert r.stdout.strip() == "rotate: kept 2 removed 1 failed 0"
+    assert r.stdout.strip() == "rotate: kept 2 removed 1 failed 0 ignored 1"
     assert (tmp_path / f"Box-{bogus}.tar.gz").exists()
 
 
@@ -284,14 +287,6 @@ def test_secret_copy_failure_leaves_no_partial_tree(tmp_path):
     assert not (tmp_path / "out").exists()
 
 
-def test_both_etc_legs_use_the_secret_copy_and_no_raw_cp():
-    src = _src()
-    for d in ("meshforge", "mosquitto"):
-        assert f'mf_copy_tree_no_secrets /etc/{d} "$staging/etc/{d}"' in src
-        assert f"cp -a /etc/{d}" not in src
-        assert f"tar -C /etc/{d}" not in src
-
-
 def test_push_rotation_uses_the_builder_and_flags_failure():
     src = _src()
     push = src[src.index("do_push()"):src.index("\n}\n", src.index("do_push()"))]
@@ -363,15 +358,221 @@ def test_rotate_odd_dir_name_is_skipped_not_a_permanent_failure(tmp_path):
     assert "lost+found" in r.stderr
 
 
-# ── fleet_restore.sh: the /etc legs stay best-effort and honest ──
+# ── fleet_backup.sh SOURCED: the real functions, stubbed ssh/scp (review r3) ──
 
-def test_restore_etc_legs_are_guarded_and_exit_3():
-    src = (REPO / "scripts" / "fleet_restore.sh").read_text()
-    for d in ("meshforge", "mosquitto"):
-        line = next(ln for ln in src.splitlines()
-                    if f'cp -a "$EXTRACT_DIR/etc/{d}/."' in ln)
-        assert line.lstrip().startswith("if "), line
-    assert "ETC_RESTORE_FAILED=$((ETC_RESTORE_FAILED + 1))" in src
-    tail = src[src.index("Exit honestly: an /etc leg"):]
-    assert "exit 3" in tail
-    assert "Restore INCOMPLETE" in src
+def _sourced(tmp_path, body, cfg=None, extra_env=None):
+    """Run ``body`` in bash after sourcing the real fleet_backup.sh."""
+    cfgp = tmp_path / "fleet.json"
+    if cfg is not None:
+        cfgp.write_text(cfg)
+    driver = tmp_path / "driver.sh"
+    driver.write_text("set -euo pipefail\nsource \"$FB\"\n" + body)
+    env = {**os.environ, "FB": str(FLEET_BACKUP), "T": str(tmp_path),
+           "MF_FLEET_BACKUP_BASE": str(tmp_path / "store"),
+           "MF_FLEET_CONFIG": str(cfgp), **(extra_env or {})}
+    return subprocess.run(["bash", str(driver)], env=env, capture_output=True,
+                          text=True, timeout=60)
+
+
+PUSH_STUBS = r"""
+HOSTNAME_SHORT=hostA
+PEER="$T/peer"
+ssh() {
+    printf 'ssh' >> "$T/calls"; printf ' [%s]' "$@" >> "$T/calls"; echo >> "$T/calls"
+    case " $* " in *" -n "*) ;; *) echo "SSH-WITHOUT-n" >> "$T/calls" ;; esac
+    local cmd="${@: -1}"
+    if [[ -n "${SSH_FAIL_ROTATE:-}" && "$cmd" == *"base64 -d"* ]]; then return 255; fi
+    ( cd "$PEER" && HOME="$PEER" sh -c "$cmd" )   # the peer's login shell
+}
+scp() {
+    local src="${@: -2:1}" dst="${@: -1}"
+    dst="${dst#*:}"; dst="${dst/#\~/$PEER}"
+    cp "$src" "$dst"
+}
+"""
+
+
+def _peer_setup(tmp_path, keep="3"):
+    (tmp_path / "key").write_text("k")
+    peer_dir = tmp_path / "peer" / ".meshforge-fleet-backups" / "hostA"
+    peer_dir.mkdir(parents=True)
+    for s in STAMPS:
+        _archive(peer_dir, "hostA", s)
+    arch = tmp_path / "hostA-20261115-030000.tar.gz"
+    arch.write_bytes(b"x")
+    cfg = ('{"this_host": "hostA", "ssh_key": "%s", "keep_backups": %s, '
+           '"peers": {"hostA": {"backup_targets": ["p1"]}, "p1": {"name": "p1"}}}'
+           % (tmp_path / "key", keep))
+    return peer_dir, arch, cfg
+
+
+def test_push_prunes_the_peer_with_the_real_do_push(tmp_path):
+    peer_dir, arch, cfg = _peer_setup(tmp_path)
+    r = _sourced(tmp_path, PUSH_STUBS + f'do_push "{arch}"\necho "RF=$ROTATE_FAILED"\n', cfg)
+    assert r.returncode == 0, r.stderr
+    assert "RF=false" in r.stdout
+    names = sorted(p.name for p in peer_dir.iterdir())
+    assert names == ["hostA-20261109-030500.tar.gz", "hostA-20261110-030500.tar.gz",
+                     "hostA-20261115-030000.tar.gz", "latest.tar.gz"]
+    assert "SSH-WITHOUT-n" not in (tmp_path / "calls").read_text()
+
+
+def test_push_peer_rotation_failure_is_flagged(tmp_path):
+    peer_dir, arch, cfg = _peer_setup(tmp_path)
+    r = _sourced(tmp_path, PUSH_STUBS + f'do_push "{arch}"\necho "RF=$ROTATE_FAILED"\n',
+                 cfg, {"SSH_FAIL_ROTATE": "1"})
+    assert r.returncode == 0, r.stderr
+    assert "RF=true" in r.stdout
+    assert len(list(peer_dir.iterdir())) == len(STAMPS) + 2  # nothing pruned
+
+
+@pytest.mark.parametrize("keep", ['"abc"', "null", "0", "true"])
+def test_push_bad_keep_never_falls_back_and_is_flagged(tmp_path, keep):
+    peer_dir, arch, cfg = _peer_setup(tmp_path, keep)
+    r = _sourced(tmp_path, PUSH_STUBS + f'do_push "{arch}"\necho "RF=$ROTATE_FAILED"\n', cfg)
+    assert "RF=true" in r.stdout, r.stderr
+    assert len(list(peer_dir.iterdir())) == len(STAMPS) + 2
+
+
+@pytest.mark.parametrize("rf,gap,rc", [("false", "", 0), ("true", "", 3),
+                                       ("false", "x", 2), ("true", "x", 2)])
+def test_exit_status_precedence_and_both_said(tmp_path, rf, gap, rc):
+    body = (f'ROTATE_FAILED={rf}\nIDENTITY_GAP_FLAG="$T/gap"\n'
+            f'printf "{gap}" > "$T/gap"\n'
+            'set +e; fleet_backup_exit_status; echo "RC=$?"\n')
+    r = _sourced(tmp_path, body)
+    assert f"RC={rc}" in r.stdout, r.stderr
+    assert ("ROTATION INCOMPLETE" in r.stderr) == (rf == "true")
+    assert ("identity category" in r.stderr) == bool(gap)
+
+
+def test_etc_trees_copy_minus_secrets_and_count(tmp_path):
+    etc = tmp_path / "etc"
+    for rel in ["meshforge/noc.yaml", "meshforge/secrets/acl.conf",
+                "meshforge/passwords/users.db", "meshforge/a.KEY"]:
+        (etc / rel).parent.mkdir(parents=True, exist_ok=True)
+        (etc / rel).write_text("x")
+    (etc / "meshforge" / "noc.yaml").chmod(0o640)
+    staging = tmp_path / "staging"
+    staging.mkdir()
+    r = _sourced(tmp_path, 'backup_etc_trees "$T/staging"\n', None,
+                 {"MF_ETC_ROOT": str(etc)})
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.strip() == "1"
+    got = sorted(str(p.relative_to(staging)) for p in staging.rglob("*") if p.is_file())
+    assert got == ["etc/meshforge/noc.yaml"]
+    assert ((staging / "etc/meshforge/noc.yaml").stat().st_mode & 0o777) == 0o640  # -p
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads mode-000 files")
+def test_etc_tree_failure_is_warned_not_counted_and_leaves_nothing(tmp_path):
+    etc = tmp_path / "etc"
+    (etc / "mosquitto").mkdir(parents=True)
+    (etc / "mosquitto" / "ok.conf").write_text("x")
+    (etc / "meshforge").mkdir()
+    (etc / "meshforge" / "noc.yaml").write_text("x")
+    locked = etc / "mosquitto" / "locked.conf"
+    locked.write_text("x")
+    locked.chmod(0)
+    (tmp_path / "staging").mkdir()
+    try:
+        r = _sourced(tmp_path, 'backup_etc_trees "$T/staging"\n', None,
+                     {"MF_ETC_ROOT": str(etc)})
+    finally:
+        locked.chmod(0o644)
+    assert r.stdout.strip() == "1"
+    assert "/etc/mosquitto/ present but NOT captured" in r.stderr
+    assert not (tmp_path / "staging" / "etc" / "mosquitto").exists()
+    assert (tmp_path / "staging" / "etc" / "meshforge" / "noc.yaml").exists()
+
+
+def test_missing_lib_is_refused(tmp_path):
+    d = tmp_path / "scripts"
+    d.mkdir()
+    (d / "fleet_backup.sh").write_text(FLEET_BACKUP.read_text())
+    r = subprocess.run(["bash", str(d / "fleet_backup.sh"), "--help"],
+                       capture_output=True, text=True, timeout=30)
+    assert r.returncode == 1 and "refusing to run" in r.stderr
+
+
+def test_rotate_config_without_keep_defaults_to_7(tmp_path):
+    d = _store(tmp_path, n=9)
+    r = _run_rotate(tmp_path, "{}")
+    assert r.returncode == 0, r.stderr
+    assert len(list(d.iterdir())) == 7
+
+
+@pytest.mark.parametrize("kind", ["dir", "dangling"])
+def test_rotate_config_present_but_not_a_file_deletes_nothing(tmp_path, kind):
+    d = _store(tmp_path, n=9)
+    cfg = tmp_path / "fleet.json"
+    if kind == "dir":
+        cfg.mkdir()
+    else:
+        cfg.symlink_to(tmp_path / "nowhere.json")
+    r = subprocess.run(
+        ["bash", str(FLEET_BACKUP), "--rotate"],
+        env={**os.environ, "MF_FLEET_BACKUP_BASE": str(tmp_path / "store"),
+             "MF_FLEET_CONFIG": str(cfg)},
+        capture_output=True, text=True, timeout=60)
+    assert r.returncode == 3
+    assert len(list(d.iterdir())) == 9
+
+
+# ── fleet_restore.sh: the REAL restore_etc_trees, extracted and run ──
+
+RESTORE = REPO / "scripts" / "fleet_restore.sh"
+
+
+def _restore_fn():
+    src = RESTORE.read_text()
+    a = src.index("restore_etc_trees() {")
+    return src[a:src.index("\n}\n", a) + 3]
+
+
+def _run_restore(tmp_path, extra=""):
+    drv = tmp_path / "r.sh"
+    drv.write_text("set -euo pipefail\nGREEN=; YELLOW=; NC=\nRESTORED=0\n"
+                   "ETC_RESTORE_FAILED=0\n" + _restore_fn() + extra +
+                   'restore_etc_trees\necho "R=$RESTORED F=$ETC_RESTORE_FAILED"\n')
+    return subprocess.run(["bash", str(drv)], capture_output=True, text=True,
+                          timeout=30, env={**os.environ,
+                          "EXTRACT_DIR": str(tmp_path / "x"),
+                          "MF_RESTORE_ROOT": str(tmp_path / "root")})
+
+
+def _extract(tmp_path):
+    for rel in ["etc/meshforge/noc.yaml", "etc/mosquitto/mosquitto.conf"]:
+        (tmp_path / "x" / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / "x" / rel).write_text(rel)
+
+
+def test_restore_puts_each_tree_in_its_own_place(tmp_path):
+    _extract(tmp_path)
+    r = _run_restore(tmp_path)
+    assert r.returncode == 0, r.stderr
+    assert "R=2 F=0" in r.stdout
+    root = tmp_path / "root"
+    assert (root / "etc/meshforge/noc.yaml").read_text() == "etc/meshforge/noc.yaml"
+    assert (root / "etc/mosquitto/mosquitto.conf").read_text() == "etc/mosquitto/mosquitto.conf"
+    assert not (root / "etc/meshforge/mosquitto.conf").exists()
+
+
+@pytest.mark.parametrize("bad", ["meshforge", "mosquitto"])
+def test_restore_failure_is_counted_and_continues(tmp_path, bad):
+    _extract(tmp_path)
+    (tmp_path / "root" / "etc").mkdir(parents=True)
+    (tmp_path / "root" / "etc" / bad).write_text("a FILE where the dir goes")
+    r = _run_restore(tmp_path)
+    assert r.returncode == 0, r.stderr        # set -e did NOT abort
+    assert "R=1 F=1" in r.stdout
+
+
+def test_restore_final_banner_and_exit_follow_the_failure_count():
+    src = RESTORE.read_text()
+    assert src.count("if [[ $ETC_RESTORE_FAILED -gt 0 ]]; then") == 2
+    banner = src.index("Restore INCOMPLETE")
+    assert src.rindex("if [[ $ETC_RESTORE_FAILED -gt 0 ]]; then", 0, banner) > banner - 200
+    last = src[src.rindex("if [[ $ETC_RESTORE_FAILED -gt 0 ]]; then"):]
+    assert "exit 3" in last
+    assert "restore_etc_trees\n" in src.replace("restore_etc_trees() {", "")

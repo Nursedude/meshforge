@@ -549,26 +549,33 @@ fi
 # Best-effort (review r1): under `set -e` a failed cp here would abort BEFORE
 # the meshtasticd node-identity restore below, and the radio would come back
 # as a NEW node. Warn, count, and keep going.
-# Secret-shaped names were never in this tar (fleet_backup SECRET_EXCLUDES):
+# Secret-shaped names were never in this tar (lib/backup_secrets.sh):
 # restore broker passwords/keys from identity_backup or by hand.
-if [[ -d "$EXTRACT_DIR/etc/meshforge" ]]; then
-    if mkdir -p /etc/meshforge && cp -a "$EXTRACT_DIR/etc/meshforge/." /etc/meshforge/; then
-        echo -e "  ${GREEN}+${NC} /etc/meshforge/"
-        RESTORED=$((RESTORED + 1))
-    else
-        echo -e "  ${YELLOW}!${NC} /etc/meshforge/ NOT restored (cp failed) — continuing"
-        ETC_RESTORE_FAILED=$((ETC_RESTORE_FAILED + 1))
+# Sets RESTORED / ETC_RESTORE_FAILED. MF_RESTORE_ROOT: test seam (unset -> /).
+# tests/test_backup_rotate.py extracts and runs this function.
+restore_etc_trees() {
+    local root="${MF_RESTORE_ROOT:-}"
+    if [[ -d "$EXTRACT_DIR/etc/meshforge" ]]; then
+        if mkdir -p "$root/etc/meshforge" && cp -a "$EXTRACT_DIR/etc/meshforge/." "$root/etc/meshforge/"; then
+            echo -e "  ${GREEN}+${NC} /etc/meshforge/"
+            RESTORED=$((RESTORED + 1))
+        else
+            echo -e "  ${YELLOW}!${NC} /etc/meshforge/ NOT restored (cp failed) — continuing"
+            ETC_RESTORE_FAILED=$((ETC_RESTORE_FAILED + 1))
+        fi
     fi
-fi
-if [[ -d "$EXTRACT_DIR/etc/mosquitto" ]]; then
-    if mkdir -p /etc/mosquitto && cp -a "$EXTRACT_DIR/etc/mosquitto/." /etc/mosquitto/; then
-        echo -e "  ${GREEN}+${NC} /etc/mosquitto/ (restart mosquitto to apply; secrets not in this archive)"
-        RESTORED=$((RESTORED + 1))
-    else
-        echo -e "  ${YELLOW}!${NC} /etc/mosquitto/ NOT restored (cp failed) — continuing"
-        ETC_RESTORE_FAILED=$((ETC_RESTORE_FAILED + 1))
+    if [[ -d "$EXTRACT_DIR/etc/mosquitto" ]]; then
+        if mkdir -p "$root/etc/mosquitto" && cp -a "$EXTRACT_DIR/etc/mosquitto/." "$root/etc/mosquitto/"; then
+            echo -e "  ${GREEN}+${NC} /etc/mosquitto/ (restart mosquitto to apply; secrets not in this archive)"
+            RESTORED=$((RESTORED + 1))
+        else
+            echo -e "  ${YELLOW}!${NC} /etc/mosquitto/ NOT restored (cp failed) — continuing"
+            ETC_RESTORE_FAILED=$((ETC_RESTORE_FAILED + 1))
+        fi
     fi
-fi
+    return 0
+}
+restore_etc_trees
 
 # --- meshtasticd NODE STATE (identity — restore BEFORE meshtasticd starts) ---
 # Pairs with fleet_backup.sh's /var/lib/meshtasticd/.portduino leg. Captured but

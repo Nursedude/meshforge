@@ -20,15 +20,31 @@
 #     the 7 newest were all one hour of restore-drill runs). At most 2*KEEP.
 #     Never touches any other file, and never deletes the archive
 #     `latest.tar.gz` points at.
-#   stdout: one line "rotate: kept K removed R failed F"
+#     Stamps must be real calendar dates (Feb 31 is not) and not after
+#     tomorrow by this box's clock; others are IGNORED — left alone, never
+#     counted (a bogus/future name would otherwise hold a slot forever).
+#     A box whose clock is BEHIND ignores its newest archives: nothing is
+#     deleted that should not be, and the count says so.
+#   stdout: one line "rotate: kept K removed R failed F" (+ " ignored I")
 #   rc 0 = done (incl. an absent dir: "kept 0 removed 0 failed 0")
 #   rc 1 = at least one delete failed (witness, #9)
-#   rc 2 = refused: bad KEEP (must be an integer >= 1) or unsafe PREFIX
+#   rc 2 = refused: bad KEEP (an integer 1..9999) or unsafe PREFIX
+# _mf_stamp_valid YYYYMMDD-HHMMSS — a real calendar date and time (pure bash).
+_mf_stamp_valid() {
+    local st="$1"
+    [[ "$st" =~ ^((19|20)[0-9]{2})(0[1-9]|1[0-2])(0[1-9]|[12][0-9]|3[01])-([01][0-9]|2[0-3])([0-5][0-9])([0-5][0-9])$ ]] || return 1
+    local y=$((10#${BASH_REMATCH[1]})) m=$((10#${BASH_REMATCH[3]})) d=$((10#${BASH_REMATCH[4]}))
+    local -a dim=(0 31 28 31 30 31 30 31 31 30 31 30 31)
+    if (( y % 4 == 0 && (y % 100 != 0 || y % 400 == 0) )); then dim[2]=29; fi
+    (( d <= dim[m] ))
+}
+
 mf_rotate_dir() {
     local dir="${1:-}" keep="${2:-}" prefix="${3:-}"
 
-    if [[ ! "$keep" =~ ^[0-9]+$ ]] || (( 10#$keep < 1 )); then
-        echo "rotate: REFUSED keep='${keep}' (need an integer >= 1)" >&2
+    # <= 4 digits: bash arithmetic wraps 2^64+1 to 1 (review r3)
+    if [[ ! "$keep" =~ ^[0-9]{1,4}$ ]] || (( 10#$keep < 1 )); then
+        echo "rotate: REFUSED keep='${keep}' (need an integer 1..9999)" >&2
         return 2
     fi
     keep=$((10#$keep))
@@ -52,13 +68,17 @@ mf_rotate_dir() {
 
     local -a names=()
     local f
-    local stamp
+    local stamp ignored=0 tomorrow
+    tomorrow=$(date -d tomorrow +%Y%m%d 2>/dev/null || echo 99991231)
     for f in "$dir"/"$prefix"-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9].tar.gz; do
         [[ -f "$f" && ! -L "$f" ]] || continue
         # calendar-valid stamps only (review r2: "99999999-999999" took a
         # newest slot AND a day slot forever); anything else is left alone
         stamp=${f: -22:15}
-        [[ "$stamp" =~ ^(19|20)[0-9][0-9](0[1-9]|1[0-2])(0[1-9]|[12][0-9]|3[01])-([01][0-9]|2[0-3])[0-5][0-9][0-5][0-9]$ ]] || continue
+        if ! _mf_stamp_valid "$stamp" || [[ "${stamp:0:8}" > "$tomorrow" ]]; then
+            ignored=$((ignored + 1))
+            continue
+        fi
         names+=("$(basename "$f")")
     done
 
@@ -93,7 +113,11 @@ mf_rotate_dir() {
         fi
     done
 
-    echo "rotate: kept ${kept} removed ${removed} failed ${failed}"
+    if (( ignored > 0 )); then
+        echo "rotate: kept ${kept} removed ${removed} failed ${failed} ignored ${ignored}"
+    else
+        echo "rotate: kept ${kept} removed ${removed} failed ${failed}"
+    fi
     (( failed == 0 )) || return 1
     return 0
 }
@@ -107,10 +131,10 @@ mf_rotate_dir() {
 #   anything leaves the box.
 mf_remote_rotate_cmd() {
     local dir="${1:-}" keep="${2:-}" prefix="${3:-}" payload
-    [[ "$keep" =~ ^[0-9]+$ ]] || { echo "rotate: REFUSED keep='${keep}'" >&2; return 2; }
+    [[ "$keep" =~ ^[0-9]{1,4}$ ]] || { echo "rotate: REFUSED keep='${keep}'" >&2; return 2; }
     [[ "$prefix" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || { echo "rotate: REFUSED prefix='${prefix}'" >&2; return 2; }
     [[ "$dir" =~ ^[A-Za-z0-9._/-]+$ && "$dir" != /* && "$dir" != *..* ]] \
         || { echo "rotate: REFUSED dir='${dir}'" >&2; return 2; }
-    payload=$( { declare -f mf_rotate_dir; echo 'mf_rotate_dir "$@"'; } | base64 -w0)
+    payload=$( { declare -f _mf_stamp_valid mf_rotate_dir; echo 'mf_rotate_dir "$@"'; } | base64 -w0)
     printf 'bash -c "$(echo %s | base64 -d)" _ %s %s %s\n' "$payload" "$dir" "$keep" "$prefix"
 }
