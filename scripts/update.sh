@@ -459,7 +459,7 @@ fi
 if [[ -f "$INSTALL_DIR/scripts/install_backup_timer.sh" ]]; then
     if ib_out=$(bash "$INSTALL_DIR/scripts/install_backup_timer.sh" 2>&1); then
         echo -e "  ${GREEN}✓ ${ib_out}${NC}"
-        SVC_UPDATED=true
+        [[ "$ib_out" == *"installed/updated"* ]] && SVC_UPDATED=true
     else
         echo -e "  ${YELLOW}⚠ ${ib_out}${NC}"
     fi

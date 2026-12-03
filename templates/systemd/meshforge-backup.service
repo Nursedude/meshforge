@@ -13,14 +13,17 @@ TimeoutStartSec=600
 # staging still on the /tmp tmpfs. Staging now goes to disk (/var/tmp), so the
 # run's own RAM is tar/gzip/python only. MemoryHigh throttles first; MemoryMax
 # is the hard wall (an OOM-kill = a failed unit, said — never a quiet swap storm
-# on a 512 MB-class box). Lowest CPU + IO priority: it is housekeeping.
+# on a 512 MB-class box). Lowest CPU + IO priority: it is housekeeping — IO is
+# best-effort/7, not idle: idle-class IO can starve outright on a busy SD card
+# (the SoT box measured iowait 67% on 12-02) and a 600 s timeout-kill skips the cleanup.
 Environment=MF_BACKUP_STAGING=/var/tmp
 MemoryHigh=64M
 MemoryMax=96M
 MemorySwapMax=0
 CPUQuota=50%
 Nice=19
-IOSchedulingClass=idle
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
 StandardOutput=journal
 StandardError=journal
 SyslogIdentifier=meshforge-backup

@@ -223,7 +223,6 @@ roles:
     # declares it — a key here would claim a scope and a reader it does not
     # have. Record: .claude/audits/review_provenance.md (2026-11-23 rows).
     services:
-      meshforge-backup.timer: enabled   # operator 2026-12-03: nightly backup fleet-wide, memory-capped
       meshtasticd: absent             # radio-less; egresses to a peer meshtasticd
       rnsd: enabled
       mosquitto: enabled
@@ -322,8 +321,7 @@ roles:
     provisioned_by: meshing-around    # EXTERNAL: upstream SpudGunMan/meshing-around; provisioner skips
     board_tier: zero_class_zero2w_recommended
     repo: meshing-around
-    services:                         # reaches the mesh via a companion radio, not systemd here
-      meshforge-backup.timer: enabled   # operator 2026-12-03: nightly backup fleet-wide, memory-capped
+    services: {}                      # reaches the mesh via a companion radio, not systemd here
 
 # user_timers — `systemd --user` timers, declared separately from `services`
 # (added 2026-08-09). Same vocabulary: enabled | disabled | absent. Inherited

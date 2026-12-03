@@ -42,7 +42,9 @@ def test_the_unit_is_memory_capped_low():
 
 def test_the_unit_is_low_priority_housekeeping():
     assert _directive("Nice") == "19"
-    assert _directive("IOSchedulingClass") == "idle"
+    # best-effort/7, not idle: idle IO can starve on a busy SD card (review r1)
+    assert _directive("IOSchedulingClass") == "best-effort"
+    assert _directive("IOSchedulingPriority") == "7"
     assert _directive("ExecStart") == "/opt/meshforge/scripts/fleet_backup.sh --push --quiet"
 
 
@@ -56,16 +58,25 @@ def test_staging_is_on_disk_not_the_tmp_tmpfs():
     assert "-name 'meshforge-backup-??????' -mmin +1440" in src
 
 
-def test_every_role_runs_the_backup():
+def test_every_meshforge_role_runs_the_backup_and_external_roles_keep_theirs():
+    """Review r1: `bot` (meshing-around) and `meshanchor-noc` (meshanchor) are
+    provisioned by their own repos — a key in their map claims a converger
+    that never runs there."""
     roles = yaml.safe_load((REPO / "docs" / "fleet_roles.yaml").read_text())["roles"]
-    missing = [r for r, spec in roles.items()
-               if (spec.get("services") or {}).get("meshforge-backup.timer") != "enabled"]
-    assert missing == []
+    ours = {r: s for r, s in roles.items() if not s.get("provisioned_by")}
+    external = {r: s for r, s in roles.items() if s.get("provisioned_by")}
+    assert ours and external
+    assert [r for r, spec in ours.items()
+            if (spec.get("services") or {}).get("meshforge-backup.timer") != "enabled"] == []
+    assert [r for r, spec in external.items()
+            if "meshforge-backup.timer" in (spec.get("services") or {})] == []
 
 
 def test_update_sh_runs_the_one_installer():
     src = (REPO / "scripts" / "update.sh").read_text()
     assert 'bash "$INSTALL_DIR/scripts/install_backup_timer.sh"' in src
+    # a no-op install never claims units changed (review r1)
+    assert '[[ "$ib_out" == *"installed/updated"* ]] && SVC_UPDATED=true' in src
 
 
 # ── the installer, against a scratch unit dir and a stub systemctl ──────────
@@ -81,6 +92,7 @@ def box(tmp_path):
     sc.write_text(
         "#!/bin/bash\n"
         f'echo "$*" >> "{calls}"\n'
+        'if [[ "$1" == is-enabled ]]; then echo "${STUB_ENABLED:-disabled}"; exit 0; fi\n'
         'if [[ "$1" == is-active ]]; then echo "${STUB_ACTIVE:-active}"; '
         '[[ "${STUB_ACTIVE:-active}" == active ]]; exit; fi\n'
         'if [[ "$1" == enable && -n "${STUB_ENABLE_FAIL:-}" ]]; then exit 1; fi\n'
@@ -91,7 +103,7 @@ def box(tmp_path):
         return subprocess.run(
             ["bash", str(INSTALLER)], capture_output=True, text=True, timeout=30,
             env={**os.environ, "PATH": f"{bin_}:{os.environ['PATH']}",
-                 "MF_SYSTEMD_DIR": str(units), **env})
+                 "MF_SYSTEMD_DIR": str(units), "MF_INSTALL_DIR_OK": "1", **env})
     return units, calls, run
 
 
@@ -110,7 +122,7 @@ def test_a_rerun_is_a_no_op_that_still_checks_the_timer(box):
     units, calls, run = box
     assert run().returncode == 0
     calls.write_text("")
-    r = run()
+    r = run(STUB_ENABLED="enabled")
     assert r.returncode == 0 and "units current" in r.stdout
     log = calls.read_text().splitlines()
     assert "daemon-reload" not in log and "is-active meshforge-backup.timer" in log
@@ -141,3 +153,52 @@ def test_a_missing_template_fails_before_touching_anything(box, tmp_path):
     r = run(MF_TEMPLATES_DIR=str(empty))
     assert r.returncode == 1 and "template missing" in r.stderr
     assert list(units.iterdir()) == [] and not calls.exists()
+
+
+
+# ── review r1 ────────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("state", ["disabled", "masked"])
+def test_a_timer_disabled_on_purpose_is_never_re_armed(box, state):
+    """r1: update.sh re-enabled it on every run — a deploy changed WHICH
+    services run. Units are still kept current; the timer is left, and said."""
+    units, calls, run = box
+    assert run(STUB_ENABLED="enabled").returncode == 0      # first install, armed
+    calls.write_text("")
+    (units / "meshforge-backup.service").write_text("old\n")
+    r = run(STUB_ENABLED=state)
+    assert r.returncode == 0, r.stderr
+    assert "LEFT AS IS" in r.stdout and state in r.stdout
+    log = calls.read_text().splitlines()
+    assert not any(ln.startswith("enable") for ln in log)
+    assert (units / "meshforge-backup.service").read_bytes() == \
+        (TEMPLATES / "meshforge-backup.service").read_bytes()
+
+
+def test_a_first_install_arms_even_though_the_timer_reads_disabled(box):
+    units, calls, run = box
+    r = run(STUB_ENABLED="disabled")
+    assert r.returncode == 0 and "enable --now meshforge-backup.timer" in calls.read_text()
+
+
+def test_one_missing_template_writes_nothing(box, tmp_path):
+    """r1: the service was rewritten before the missing timer was noticed."""
+    units, calls, run = box
+    half = tmp_path / "half"
+    half.mkdir()
+    (half / "meshforge-backup.service").write_bytes((TEMPLATES / "meshforge-backup.service").read_bytes())
+    r = run(MF_TEMPLATES_DIR=str(half))
+    assert r.returncode == 1 and "template missing" in r.stderr
+    assert list(units.iterdir()) == []
+
+
+def test_a_checkout_outside_opt_meshforge_is_refused(tmp_path):
+    """r1: the unit runs /opt/meshforge/...; elsewhere it would 'install' a
+    unit that fails at 03:00."""
+    other = tmp_path / "meshforge" / "scripts"
+    other.mkdir(parents=True)
+    (other / "install_backup_timer.sh").write_bytes(INSTALLER.read_bytes())
+    r = subprocess.run(["bash", str(other / "install_backup_timer.sh")], capture_output=True,
+                       text=True, timeout=30,
+                       env={**os.environ, "MF_SYSTEMD_DIR": str(tmp_path)})
+    assert r.returncode == 3 and "REFUSED" in r.stderr
