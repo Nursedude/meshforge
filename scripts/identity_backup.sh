@@ -40,6 +40,8 @@ export LC_ALL=C
 FAILED="$HOME/.local/state/meshforge/ib-writer.failed"
 OK_STAMP="$HOME/.local/state/meshforge/ib-writer.ok"
 CHANGED="$HOME/.local/state/meshforge/ib-writer.changed"   # D1 key-change notice
+# entries older than this are dropped; == utils.state_inventory.IDENTITY_BACKUP_NOTICE_S (test-pinned)
+NOTICE_S=604800
 TMP=""
 OUT=""
 FAIL_REASON=""
@@ -181,9 +183,9 @@ flock -n 9 || { echo "identity_backup: another run holds $LOCK" >&2; exit 75; }
 #   IDENTITY_BACKUP_ALLOW_DROP=1 /opt/meshforge/scripts/identity_backup.sh
 # A CHANGED but still-sealable key is NOT refused: a new 64-byte identity at the
 # same path, or ANY non-empty change to an EXTRA key (signing.key) — it is
-# indistinguishable from a deliberate regeneration. The audit says
-# identity_differs_from_backup until the next run reseals (operator call open,
-# 12-02). Git history of the memory repo keeps the prior blob.
+# indistinguishable from a deliberate regeneration. It reseals WITHOUT an ack
+# (operator D1, 12-02) and is SAID: the KEY-CHANGE NOTICE below keeps the
+# previous blob and lists the change for state_audit.
 #
 # A refusal names its paths in the run witness (on_exit writes it).
 refuse() {   # refuse REASON PATH...
@@ -264,11 +266,16 @@ if [ "${IDENTITY_BACKUP_FORCE_RESEAL:-}" != "1" ] && [ -n "$cur_blob" ] && [ -s 
   done_rc; finish $?
 fi
 # KEY-CHANGE NOTICE (operator D1, 12-02): a sealed file whose bytes changed
-# reseals WITHOUT asking — the previous blob stays in the memory repo's git
-# history — but never silently: the changed paths land in $CHANGED once the
-# new seal is in place. Which of them are KEYS is the reader's call (ONE
-# classifier, utils.state_inventory), so an edited config file is listed here
-# and not shown there.
+# reseals WITHOUT asking, but never silently and never losing the old key:
+#   * the previous blob is KEPT beside the new one as prev-<blob12>.gpg
+#     (same passphrase) — measured on disk, not "probably in git" (r1);
+#   * one line per changed path is MERGED into $CHANGED:
+#       <epoch> <blob12 of the kept copy | -> <path>
+#     earlier entries inside NOTICE_S are kept (r1: a 2nd change wiped the 1st).
+# Both land BEFORE the seal is touched: a run that dies after this point
+# leaves the old seal, so the next run sees the same change again (r1: a
+# notice written after the swap could be lost for good). Which paths are KEYS
+# is the reader's call (ONE classifier, utils.state_inventory).
 changed=() old_blob=""
 if [ -e "$guard_seal" ] && [ "$sealed_host" = "$HOST" ]; then
   old_blob=$(sed -n 's/^blob //p' "$guard_seal" 2>/dev/null)
@@ -277,6 +284,31 @@ if [ -e "$guard_seal" ] && [ "$sealed_host" = "$HOST" ]; then
       [ "${nl:66}" = "${line:66}" ] && [ "${nl:0:64}" != "${line:0:64}" ] && changed+=("${line:66}")
     done <<< "$seal_lines"
   done < <(grep -E '^[0-9a-f]{64}  ' "$guard_seal")
+fi
+if [ "${#changed[@]}" -gt 0 ]; then
+  kept="-"
+  if [[ "$old_blob" =~ ^[0-9a-f]{64}$ ]]; then
+    if [ -s "$OUT/prev-${old_blob:0:12}.gpg" ]; then
+      kept=${old_blob:0:12}          # an earlier (failed) run already kept it
+    elif [ "$cur_blob" = "$old_blob" ]; then
+      cp -- "$BLOB" "$OUT/.prev.new" && mv -fT "$OUT/.prev.new" "$OUT/prev-${old_blob:0:12}.gpg" || exit 1
+      kept=${old_blob:0:12}
+    fi
+  fi
+  now=$(date +%s)
+  mkdir -p "${CHANGED%/*}" || exit 1
+  {
+    echo "# identity_backup key-change notice: <epoch> <prev blob kept as prev-<id>.gpg | -> <path>"
+    if [ -e "$CHANGED" ]; then
+      awk -v cut=$((now - NOTICE_S)) '/^[0-9]+ [0-9a-f-]+ / && $1 >= cut' "$CHANGED" || exit 1
+    fi
+    for p in "${changed[@]}"; do
+      grep -qxF -- "$kept $p" < <(cut -d' ' -f2- "$CHANGED" 2>/dev/null) || printf '%s %s %s\n' "$now" "$kept" "$p"
+    done
+  } > "$CHANGED.new" && mv -fT "$CHANGED.new" "$CHANGED" || exit 1
+  echo "identity_backup: ${#changed[@]} sealed file(s) CHANGED — resealing; previous blob" \
+       "$( [ "$kept" = - ] && echo "NOT on disk (blob did not match its seal)" || echo "kept as prev-$kept.gpg"):" >&2
+  printf '  %q\n' "${changed[@]}" >&2
 fi
 
 # No LIVE seal while the blob is being replaced: a failed run leaves none (the
@@ -311,15 +343,6 @@ new_blob=$(sha256sum < "$BLOB" | awk '{print $1}')
 expected_seal "$new_blob" > "$OUT/.seal.new" && mv -fT "$OUT/.seal.new" "$SEAL" || exit 1
 mv -fT "$TMP/MANIFEST.txt" "$OUT/MANIFEST.txt" || exit 1
 rm -f "$OUT/.source_sha256" "$PREV"   # pre-r4 gate file; set-aside seal
-if [ "${#changed[@]}" -gt 0 ]; then
-  echo "identity_backup: ${#changed[@]} sealed file(s) CHANGED and were resealed;" \
-       "the previous blob (${old_blob:0:12}) is in the memory repo's git history:" >&2
-  printf '  %q\n' "${changed[@]}" >&2
-  mkdir -p "${CHANGED%/*}" || exit 1
-  { echo "# identity_backup resealed $(date -u +%Y-%m-%dT%H:%M:%SZ): these sealed files CHANGED"
-    echo "# previous blob ${old_blob:0:12} (memory repo git history)"
-    printf '%s\n' "${changed[@]}"; } > "$CHANGED.new" && mv -fT "$CHANGED.new" "$CHANGED" || exit 1
-fi
 
 echo "identity_backup: encrypted ${#FILES[@]} identities (blob ${new_blob:0:12})" >&2
 done_rc; finish $?

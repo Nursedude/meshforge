@@ -732,59 +732,101 @@ def test_secret_copy_exempt_suffix_is_case_insensitive_and_modes_kept(tmp_path):
     assert ((out / "sub").stat().st_mode & 0o7777) == 0o2770
 
 
-# ── N3 (Fable r12 residual): an INCOMPLETE run must not prune the complete ones ──
-# A run with an identity gap (exit 2) still rotated this host's archives, here
-# and on every peer: a few gap runs in a row could prune away the last archive
-# that HOLDS the identity. This host's archives are kept on a gap run; other
-# hosts' dirs are not this run's evidence and rotate as usual.
+# ── N3 (Fable r12 residual + 12-02 r1): completeness is in the archive NAME ──
+# A gap run (identity unreadable, exit 2) writes <host>-<stamp>-gap.tar.gz.
+# Gap archives rotate like any other (bounded — a gap that never clears must
+# not grow the store, r1), but the newest COMPLETE archive is always kept,
+# by every rotation — not just the gap run's own (r1: a later --rotate
+# deleted the last archive holding the identity).
 
-def _two_host_store(tmp_path):
-    own = _store(tmp_path, host="hostA", n=5)
-    other = _store(tmp_path, host="hostB", n=5)
-    return own, other
+def _gap(d, prefix, stamp):
+    p = d / f"{prefix}-{stamp}-gap.tar.gz"
+    p.write_bytes(b"x")
+    return p
 
 
-@pytest.mark.parametrize("gap", ["", "meshtasticd-node-identity\n"])
-def test_gap_run_keeps_this_hosts_archives_locally(tmp_path, gap):
-    own, other = _two_host_store(tmp_path)
-    (tmp_path / "gap").write_text(gap)
-    body = ('HOSTNAME_SHORT=hostA\nIDENTITY_GAP_FLAG="$T/gap"\n'
-            'do_rotate\necho "RF=$ROTATE_FAILED"\n')
-    r = _sourced(tmp_path, body, '{"keep_backups": 2}')
+def test_a_gap_that_never_clears_is_bounded_and_keeps_the_complete_one(tmp_path):
+    d = tmp_path / "s"
+    d.mkdir()
+    _archive(d, "hostA", "20261001-030500")                   # last COMPLETE
+    for day in range(1, 21):
+        _gap(d, "hostA", f"202611{day:02d}-030500")
+    r = _rotate(d, 2, "hostA")
     assert r.returncode == 0, r.stderr
-    assert len(list(other.iterdir())) == 2          # not this run's evidence
-    if gap:
-        assert len(list(own.iterdir())) == 5        # nothing pruned
-        assert "SKIPPED" in r.stderr and "INCOMPLETE" in r.stderr
-        assert "RF=false" in r.stdout               # deliberate, exit 2 says it
-    else:
-        assert len(list(own.iterdir())) == 2
+    assert sorted(p.name for p in d.iterdir()) == [
+        "hostA-20261001-030500.tar.gz",
+        "hostA-20261119-030500-gap.tar.gz", "hostA-20261120-030500-gap.tar.gz"]
 
 
-@pytest.mark.parametrize("gap", ["", "meshtasticd-node-identity\n"])
-def test_gap_run_pushes_but_never_prunes_the_peer(tmp_path, gap):
+def test_a_later_rotate_never_deletes_the_last_complete_archive(tmp_path):
+    """r1's scenario: keep=2, run 1 complete, runs 2-5 gap, then --rotate."""
+    d = tmp_path / "s"
+    d.mkdir()
+    first = _archive(d, "hostA", STAMPS[0])
+    for s_ in STAMPS[1:5]:
+        _gap(d, "hostA", s_)
+    r = _rotate(d, 2, "hostA")
+    assert r.returncode == 0, r.stderr
+    assert first.exists()
+    assert len(list(d.iterdir())) == 3
+
+
+def test_a_newer_complete_archive_releases_the_old_one(tmp_path):
+    d = tmp_path / "s"
+    d.mkdir()
+    first = _archive(d, "hostA", STAMPS[0])
+    for s_ in STAMPS[1:5]:
+        _gap(d, "hostA", s_)
+    newest = _archive(d, "hostA", STAMPS[5])
+    r = _rotate(d, 2, "hostA")
+    assert r.returncode == 0, r.stderr
+    assert newest.exists() and not first.exists()
+
+
+def test_a_gap_name_sorts_by_its_stamp(tmp_path):
+    d = tmp_path / "s"
+    d.mkdir()
+    for s_ in STAMPS[:4]:
+        _archive(d, "hostA", s_)
+    newest_gap = _gap(d, "hostA", STAMPS[4])
+    r = _rotate(d, 1, "hostA")
+    assert r.returncode == 0, r.stderr
+    # newest overall (the gap one) + the newest complete; nothing older
+    assert sorted(p.name for p in d.iterdir()) == [
+        f"hostA-{STAMPS[3]}.tar.gz", newest_gap.name]
+
+
+@pytest.mark.parametrize("shell", ["bash", "sh"])
+def test_the_peer_keeps_the_complete_archive_too(tmp_path, shell):
+    home = tmp_path / "peer"
+    d = home / ".meshforge-fleet-backups" / "hostA"
+    d.mkdir(parents=True)
+    first = _archive(d, "hostA", STAMPS[0])
+    for s_ in STAMPS[1:8]:
+        _gap(d, "hostA", s_)
+    r = _remote(([".meshforge-fleet-backups/hostA", "2", "hostA"]), home, shell)
+    assert r.returncode == 0, r.stderr
+    assert first.exists() and len(list(d.iterdir())) == 3
+
+
+def test_a_gap_push_never_moves_the_peers_latest(tmp_path):
     peer_dir, arch, cfg = _peer_setup(tmp_path)
-    (tmp_path / "gap").write_text(gap)
-    body = (PUSH_STUBS + 'IDENTITY_GAP_FLAG="$T/gap"\n'
-            f'do_push "{arch}"\necho "RF=$ROTATE_FAILED"\n')
-    r = _sourced(tmp_path, body, cfg)
+    gap_arch = arch.with_name(arch.name.replace(".tar.gz", "-gap.tar.gz"))
+    arch.rename(gap_arch)
+    r = _sourced(tmp_path, PUSH_STUBS + f'do_push "{gap_arch}"\necho "RF=$ROTATE_FAILED"\n', cfg)
     assert r.returncode == 0, r.stderr
-    assert (peer_dir / arch.name).exists()          # the push itself still happens
-    if gap:
-        assert len(list(peer_dir.iterdir())) == len(STAMPS) + 2
-        assert "SKIPPED" in r.stderr and "INCOMPLETE" in r.stderr
-        assert "RF=false" in r.stdout
-        assert "base64 -d" not in (tmp_path / "calls").read_text()
-    else:
-        assert len(list(peer_dir.iterdir())) == 4
+    assert "RF=false" in r.stdout
+    assert not (peer_dir / "latest.tar.gz").exists()
+    names = {p.name for p in peer_dir.iterdir()}
+    assert gap_arch.name in names and len(names) == 3   # gap + newest complete + daily
 
 
-def test_gap_run_exits_2_with_this_hosts_archives_kept(tmp_path):
-    """Skipping is said by the exit too: the gap's 2, never a quiet 0."""
-    own, other = _two_host_store(tmp_path)
-    body = ('HOSTNAME_SHORT=hostA\nIDENTITY_GAP_FLAG="$T/gap"\n'
-            'echo meshtasticd-node-identity > "$T/gap"\n'
-            'do_rotate\nset +e; fleet_backup_exit_status; echo "RC=$?"\n')
-    r = _sourced(tmp_path, body, '{"keep_backups": 1}')
-    assert "RC=2" in r.stdout, r.stderr
-    assert len(list(own.iterdir())) == 5
+def test_do_local_backup_names_a_gap_archive_and_keeps_latest_off_it():
+    """Structural pin (do_local_backup reads live system paths — never run
+    in a test): the archive FILE name carries -gap, latest moves only when
+    complete."""
+    src = _src()
+    body = src[src.index("do_local_backup() {"):src.index("\ndo_push() {")]
+    assert 'this_run_incomplete && archive_file="${archive_name}-gap"' in body
+    assert re.search(r'if this_run_incomplete; then\n.*NOT moved.*\n    else\n'
+                     r'        ln -sf "\$\(basename "\$archive_path"\)" "\$latest_link"', body)

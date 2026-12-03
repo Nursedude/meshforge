@@ -20,6 +20,11 @@
 #     the 7 newest were all one hour of restore-drill runs). At most 2*KEEP.
 #     Never touches any other file, and never deletes the archive
 #     `latest.tar.gz` points at.
+#     PREFIX-YYYYMMDD-HHMMSS-gap.tar.gz = an archive written while an identity
+#     could not be read (fleet_backup exit 2). It takes slots like any other
+#     (bounded: a gap that never clears cannot grow the store), but the newest
+#     COMPLETE archive is always kept — a run of gap archives can never rotate
+#     away the last copy that holds the identity (review N3 + r1, 12-02).
 #     Stamps must be real calendar dates (Feb 31 is not) and not after
 #     tomorrow by this box's clock; others are IGNORED — left alone, never
 #     counted (a bogus/future name would otherwise hold a slot forever).
@@ -70,26 +75,39 @@ mf_rotate_dir() {
     local f
     local stamp ignored=0 tomorrow
     tomorrow=$(date -d tomorrow +%Y%m%d 2>/dev/null || echo 99991231)
-    for f in "$dir"/"$prefix"-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9].tar.gz; do
+    local base
+    for f in "$dir"/"$prefix"-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9].tar.gz \
+             "$dir"/"$prefix"-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9]-gap.tar.gz; do
         [[ -f "$f" && ! -L "$f" ]] || continue
         # calendar-valid stamps only (review r2: "99999999-999999" took a
         # newest slot AND a day slot forever); anything else is left alone
-        stamp=${f: -22:15}
+        base=$(basename "$f")
+        stamp=${base:${#prefix}+1:15}
         if ! _mf_stamp_valid "$stamp" || [[ "${stamp:0:8}" > "$tomorrow" ]]; then
             ignored=$((ignored + 1))
             continue
         fi
-        names+=("$(basename "$f")")
+        names+=("$base")
     done
 
     local -a sorted=()
     if (( ${#names[@]} > 0 )); then
-        mapfile -t sorted < <(printf '%s\n' "${names[@]}" | LC_ALL=C sort -r)
+        # newest STAMP first ("-gap" must not reorder a name within its second)
+        mapfile -t sorted < <(for name in "${names[@]}"; do
+                                  printf '%s %s\n' "${name:${#prefix}+1:15}" "$name"
+                              done | LC_ALL=C sort -r -k1,1 -s | cut -d' ' -f2)
     fi
+    # the newest COMPLETE archive is always kept
+    local complete="" name
+    for name in "${sorted[@]}"; do
+        [[ "$name" == *-gap.tar.gz ]] && continue
+        complete=$name
+        break
+    done
 
     # newest of each of the newest KEEP distinct days (sorted is newest first)
     local -A day_keep=()
-    local day days=0 name
+    local day days=0
     for name in "${sorted[@]}"; do
         day=${name:${#prefix}+1:8}
         if [[ -z "${day_keep[$day]+x}" ]] && (( days < keep )); then
@@ -102,6 +120,7 @@ mf_rotate_dir() {
     for (( i = 0; i < ${#sorted[@]}; i++ )); do
         day=${sorted[i]:${#prefix}+1:8}
         if (( i < keep )) || [[ "${sorted[i]}" == "$pinned" ]] \
+                || [[ "${sorted[i]}" == "$complete" ]] \
                 || [[ "${day_keep[$day]:-}" == "${sorted[i]}" ]]; then
             kept=$((kept + 1))
             continue

@@ -734,16 +734,22 @@ with open(os.path.join(staging, 'manifest.json'), 'w') as f:
 
     mkdir -p "$BACKUP_BASE/${HOSTNAME_SHORT}"
 
-    local archive_path="${BACKUP_BASE}/${HOSTNAME_SHORT}/${archive_name}.tar.gz"
+    local archive_file="${archive_name}"
+    this_run_incomplete && archive_file="${archive_name}-gap"
+    local archive_path="${BACKUP_BASE}/${HOSTNAME_SHORT}/${archive_file}.tar.gz"
 
     tar -czf "$archive_path" -C "$tmpdir" "$archive_name" 2>/dev/null
 
     # Set restrictive permissions (contains identity keys)
     chmod 600 "$archive_path"
 
-    # Update 'latest' symlink
+    # Update 'latest' symlink — never onto an archive missing an identity
     local latest_link="${BACKUP_BASE}/${HOSTNAME_SHORT}/latest.tar.gz"
-    ln -sf "$(basename "$archive_path")" "$latest_link"
+    if this_run_incomplete; then
+        log_warn "latest.tar.gz NOT moved: this archive is INCOMPLETE ($(basename "$archive_path"))"
+    else
+        ln -sf "$(basename "$archive_path")" "$latest_link"
+    fi
 
     # Fix ownership if running as sudo. We must chown BACKUP_BASE itself
     # (not only the host subdir); otherwise when a peer SSHs in as
@@ -772,10 +778,12 @@ with open(os.path.join(staging, 'manifest.json'), 'w') as f:
 # ─────────────────────────────────────────────────────────────────
 # Push backup to peer Pis
 # ─────────────────────────────────────────────────────────────────
-# N3 (review r12): a run whose archive has an identity GAP must not prune THIS
-# host's archives, here or on a peer — a few gap runs in a row would rotate
-# away the last archive that HOLDS the identity. Exit 2 already says the gap;
-# other hosts' dirs are not this run's evidence and rotate as usual.
+# N3 (reviews r12 + 12-02 r1): an archive written while an identity could not
+# be read is NAMED for it (<host>-<stamp>-gap.tar.gz) and never becomes
+# `latest` — so a restore of `latest` never silently loses the node identity,
+# and mf_rotate_dir (lib/backup_rotate.sh) always keeps the newest COMPLETE
+# archive while gap archives rotate like any other (bounded). Rotation reads
+# the store, not this run, so a later --rotate is just as safe.
 this_run_incomplete() {
     [[ -s "${IDENTITY_GAP_FLAG:-/nonexistent}" ]]
 }
@@ -843,8 +851,8 @@ do_push() {
                    "$archive_path" \
                    "$REAL_USER@$peer_ip:~/${remote_dir}/${archive_name}" </dev/null 2>/dev/null; then
 
-                # Update latest symlink on remote
-                ssh -n -i "$ssh_key" \
+                # Update latest symlink on remote — never onto a -gap archive
+                [[ "$archive_name" == *-gap.tar.gz ]] || ssh -n -i "$ssh_key" \
                     -o ConnectTimeout=10 \
                     -o BatchMode=yes \
                     -o StrictHostKeyChecking=no \
@@ -854,10 +862,6 @@ do_push() {
                 log_info "${peer_name} (${peer_ip}) — pushed"
                 push_ok=$((push_ok + 1))
 
-                if this_run_incomplete; then
-                    log_warn "${peer_name} — rotation SKIPPED: this run's archive is INCOMPLETE (identity gap); older archives kept"
-                    continue
-                fi
                 # Prune THIS host's copies on the peer with the same function
                 # that prunes them here (was never done: ~201 archives/peer).
                 local remote_rotate remote_out remote_rc=0
@@ -1014,10 +1018,6 @@ do_rotate() {
         if [[ ! "$host_name" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
             # cannot hold <host>-<stamp>.tar.gz archives; nothing to prune
             log_warn "${host_name}: not a host dir name — skipped"
-            continue
-        fi
-        if [[ "$host_name" == "$HOSTNAME_SHORT" ]] && this_run_incomplete; then
-            log_warn "${host_name}: rotation SKIPPED — this run's archive is INCOMPLETE (identity gap); older archives kept"
             continue
         fi
         rc=0

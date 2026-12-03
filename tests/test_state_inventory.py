@@ -1472,9 +1472,14 @@ class TestWriterReaderPair:
         assert run().returncode == 0
         assert audit(home=home, etc=etc).findings == []
 
-    def test_a_changed_key_reseals_and_is_SAID(self, writer):
-        """D1 (operator 12-02): a changed key reseals without asking — the old
-        blob lives in the memory repo's git history — but never silently."""
+    @staticmethod
+    def _sealed_blob(home):
+        text = (home / si.IDENTITY_BACKUP_OUT / si.IDENTITY_BACKUP_SEAL).read_text()
+        return re.search(r"^blob ([0-9a-f]{64})$", text, re.M).group(1)
+
+    def test_a_changed_key_reseals_keeps_the_old_blob_and_is_SAID(self, writer, tmp_path):
+        """D1 (operator 12-02): a changed key reseals without asking — never
+        silently, and the previous blob is KEPT on disk (r1: not 'in git')."""
         home, etc, run = writer
         etc.mkdir()
         k = _plant(home, ".config/meshforge/gateway_identity")
@@ -1482,21 +1487,58 @@ class TestWriterReaderPair:
         assert run().returncode == 0
         notice = home / si.IDENTITY_BACKUP_CHANGED
         assert not notice.exists()                    # a first seal is not a change
-        seal_text = (home / si.IDENTITY_BACKUP_OUT / si.IDENTITY_BACKUP_SEAL).read_text()
-        old_blob = re.search(r"^blob ([0-9a-f]{64})$", seal_text, re.M).group(1)
+        out = home / si.IDENTITY_BACKUP_OUT
+        old_bytes = (out / si.IDENTITY_BACKUP_BLOB).read_bytes()
+        old_id = self._sealed_blob(home)[:12]
         k.write_bytes(b"\1" * 64)
         r = run()
         assert r.returncode == 0, r.stderr
         assert "CHANGED" in r.stderr
-        lines = notice.read_text().splitlines()
-        assert [ln for ln in lines if not ln.startswith("#")] == [str(k)]
-        assert any(old_blob[:12] in ln for ln in lines if ln.startswith("#"))
+        assert (out / f"prev-{old_id}.gpg").read_bytes() == old_bytes
+        entries = [ln.split(" ", 2) for ln in notice.read_text().splitlines()
+                   if not ln.startswith("#")]
+        assert [(e[1], e[2]) for e in entries] == [(old_id, str(k))]
         res = audit(home=home, etc=etc)
         assert res.findings == [] and res.exit_code == 0, res
-        assert res.notices == [("key_changed_resealed", "~/.config/meshforge/gateway_identity")]
+        assert res.notices == [("key_changed", "~/.config/meshforge/gateway_identity"
+                                f" · previous key kept: prev-{old_id}.gpg")]
         m = notice.stat().st_mtime_ns
         assert run().returncode == 0                  # unchanged rerun: notice untouched
         assert notice.stat().st_mtime_ns == m
+
+    def test_a_second_change_adds_to_the_notice(self, writer):
+        """r1: the 2nd key change in a week rewrote the notice, dropping the 1st."""
+        home, etc, run = writer
+        etc.mkdir()
+        a = _plant(home, ".config/meshforge/gateway_identity")
+        b = _plant(home, ".reticulum/storage/transport_identity")
+        assert run().returncode == 0
+        a.write_bytes(b"\1" * 64)
+        assert run().returncode == 0
+        b.write_bytes(b"\2" * 64)
+        assert run().returncode == 0
+        kinds = [k for k, _ in audit(home=home, etc=etc).notices]
+        assert kinds == ["key_changed", "key_changed"]
+
+    @pytest.mark.skipif(os.geteuid() == 0, reason="root ignores dir permissions")
+    def test_a_notice_that_cannot_be_written_leaves_the_old_seal(self, writer):
+        """r1: the notice landed AFTER the swap; a run dying there lost it for
+        good (the next run's gate matched). Now the seal is untouched."""
+        home, etc, run = writer
+        etc.mkdir()
+        k = _plant(home, ".config/meshforge/gateway_identity")
+        assert run().returncode == 0
+        before = self._sealed_blob(home)
+        k.write_bytes(b"\1" * 64)
+        state = home / ".local/state/meshforge"
+        state.chmod(0o555)
+        try:
+            assert run().returncode != 0
+        finally:
+            state.chmod(0o755)
+        assert self._sealed_blob(home) == before      # not resealed
+        assert run().returncode == 0                   # the change is seen AGAIN
+        assert [n for n, _ in audit(home=home, etc=etc).notices] == ["key_changed"]
 
     def test_a_forced_reseal_with_no_change_says_nothing(self, writer):
         home, etc, run = writer
@@ -1568,39 +1610,75 @@ def test_stale_threshold_spans_several_missed_runs():
 class TestKeyChangeNotice:
     """The reader half of the D1 notice: key-shaped paths only, for a week."""
 
-    def _notice(self, home, lines, age_s=0):
+    KEY = ".config/meshforge/gateway_identity"
+
+    def _notice(self, home, entries):
+        """entries: (age_s, kept_id_or_dash, abs_path)."""
         import time
         p = home / si.IDENTITY_BACKUP_CHANGED
         p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text("# identity_backup resealed: CHANGED\n" + "".join(l + "\n" for l in lines))
-        t = time.time() - age_s
-        os.utime(p, (t, t))
+        now = int(time.time())
+        p.write_text("# notice\n" + "".join(f"{now - age} {kept} {path}\n"
+                                             for age, kept, path in entries))
         return p
+
+    def _kept(self, home, kid="0123456789ab"):
+        out = home / si.IDENTITY_BACKUP_OUT
+        out.mkdir(parents=True, exist_ok=True)
+        (out / f"prev-{kid}.gpg").write_bytes(b"x")
+        return kid
+
+    def _read(self, home):
+        res = si.AuditResult()
+        si._read_key_changes(res, home)
+        return res
 
     def test_an_edited_config_file_is_not_news(self, tmp_path):
         home = tmp_path / "home"
-        cfg = str(home / ".config/meshforge/mini_dudeai.env")
-        key = str(home / ".config/meshforge/gateway_identity")
-        self._notice(home, [cfg, key])
-        res = si.AuditResult()
-        si._read_key_changes(res, home)
-        assert res.notices == [("key_changed_resealed", "~/.config/meshforge/gateway_identity")]
+        kid = self._kept(home)
+        self._notice(home, [(0, kid, str(home / ".config/meshforge/mini_dudeai.env")),
+                            (0, kid, str(home / self.KEY))])
+        res = self._read(home)
+        assert res.notices == [("key_changed", f"~/{self.KEY} · previous key kept: prev-{kid}.gpg")]
         assert res.exit_code == 0
 
-    def test_a_week_old_notice_is_retired(self, tmp_path):
+    def test_a_week_old_entry_is_retired_by_its_own_stamp(self, tmp_path):
         home = tmp_path / "home"
-        self._notice(home, [str(home / ".config/meshforge/gateway_identity")],
-                     age_s=si.IDENTITY_BACKUP_NOTICE_S + 60)
-        res = si.AuditResult()
-        si._read_key_changes(res, home)
+        kid = self._kept(home)
+        self._notice(home, [(si.IDENTITY_BACKUP_NOTICE_S + 60, kid, str(home / self.KEY)),
+                            (60, kid, str(home / ".reticulum/storage/transport_identity"))])
+        assert [d.split(" ")[0] for _, d in self._read(home).notices] == [
+            "~/.reticulum/storage/transport_identity"]
+
+    def test_a_future_stamp_is_shown_and_said(self, tmp_path):
+        """#6: a clock that went backward never hides (or silently keeps) it."""
+        home = tmp_path / "home"
+        kid = self._kept(home)
+        self._notice(home, [(-30 * 24 * 3600, kid, str(home / self.KEY))])
+        [(kind, detail)] = self._read(home).notices
+        assert kind == "key_changed" and "clock?" in detail
+
+    @pytest.mark.parametrize("kept", ["-", "aaaaaaaaaaaa"])   # never kept / gone from disk
+    def test_an_old_key_not_kept_is_a_finding(self, tmp_path, kept):
+        home = tmp_path / "home"
+        self._notice(home, [(0, kept, str(home / self.KEY))])
+        res = self._read(home)
         assert res.notices == []
+        assert res.findings == [("key_changed_old_lost", f"~/{self.KEY} · previous key NOT kept")]
+
+    def test_malformed_is_unknown_never_quiet(self, tmp_path):
+        home = tmp_path / "home"
+        p = home / si.IDENTITY_BACKUP_CHANGED
+        p.parent.mkdir(parents=True)
+        p.write_text("garbage line\n")
+        res = self._read(home)
+        assert res.unreadable and res.exit_code == 2
 
     def test_absent_is_quiet_and_unreadable_is_said(self, tmp_path):
         home = tmp_path / "home"
-        res = si.AuditResult()
-        si._read_key_changes(res, home)
+        res = self._read(home)
         assert res.notices == [] and res.unreadable == []
-        p = self._notice(home, ["/x/gateway_identity"])
+        p = self._notice(home, [(0, "-", "/x/gateway_identity")])
         p.chmod(0)
         try:
             if os.access(p, os.R_OK):
@@ -1609,3 +1687,8 @@ class TestKeyChangeNotice:
         finally:
             p.chmod(0o644)
         assert res.unreadable == ["~/" + si.IDENTITY_BACKUP_CHANGED]
+
+    def test_writer_and_reader_share_the_window(self):
+        """#5: two consumers of one constant."""
+        src = (REPO / "scripts" / "identity_backup.sh").read_text()
+        assert re.search(r"^NOTICE_S=(\d+)$", src, re.M).group(1) == str(si.IDENTITY_BACKUP_NOTICE_S)

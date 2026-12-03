@@ -386,7 +386,8 @@ class AuditResult:
     scanned_files: int = 0
     # identity_backup on THIS box: "live" | "absent" | "foreign" | "stale" | "unread"
     identity_layer: str = "unread"
-    # informational, never changes exit_code: (kind, display path)
+    # informational: (kind, detail). Never a finding — but an UNREADABLE or
+    # malformed notice is (in `unreadable`, exit 2): unobservable != quiet.
     notices: List[Tuple[str, str]] = field(default_factory=list)
     _seen: set = field(default_factory=set, repr=False)  # realpaths walked
 
@@ -608,28 +609,43 @@ def _read_refusal(res: AuditResult, home: Path) -> None:
 
 
 def _read_key_changes(res: AuditResult, home: Path) -> None:
-    """The writer's key-change notice: key-shaped paths only (an edited config
-    file is not news), shown for IDENTITY_BACKUP_NOTICE_S, then retired."""
+    """The writer's key-change notice (D1): one ``<epoch> <id|-> <path>`` line
+    per change. Shown while younger than IDENTITY_BACKUP_NOTICE_S, key-shaped
+    paths only (an edited config file is not news). The kept previous blob
+    (``prev-<id>.gpg``) is checked ON DISK, never assumed (review r1)."""
     import time
     w = home / IDENTITY_BACKUP_CHANGED
     try:
-        age = time.time() - w.stat().st_mtime
         raw = w.read_bytes()
     except FileNotFoundError:
         return
     except OSError:
         res.unreadable.append("~/" + IDENTITY_BACKUP_CHANGED)
         return
-    if age > IDENTITY_BACKUP_NOTICE_S:
-        return
+    now = time.time()
     prefix = str(home).rstrip("/") + "/"
+    out = home / IDENTITY_BACKUP_OUT
     for ln in raw.decode("utf-8", "surrogateescape").split("\n"):
         if not ln or ln.startswith("#"):
             continue
-        if not _name_is_candidate(ln.rsplit("/", 1)[-1]):
+        parts = ln.split(" ", 2)
+        if (len(parts) != 3 or not parts[0].isdigit()
+                or not re.fullmatch(r"-|[0-9a-f]{12}", parts[1])):
+            res.unreadable.append(f"~/{IDENTITY_BACKUP_CHANGED} (malformed line)")
             continue
-        res.notices.append(("key_changed_resealed",
-                            "~/" + ln[len(prefix):] if ln.startswith(prefix) else ln))
+        epoch, kept, path = int(parts[0]), parts[1], parts[2]
+        age = now - epoch
+        if age > IDENTITY_BACKUP_NOTICE_S:
+            continue
+        if not _name_is_candidate(path.rsplit("/", 1)[-1]):
+            continue
+        shown = "~/" + path[len(prefix):] if path.startswith(prefix) else path
+        when = " (stamped in the future: clock?)" if age < -3600 else ""
+        if kept != "-" and (out / f"prev-{kept}.gpg").is_file():
+            res.notices.append(("key_changed", f"{shown} · previous key kept: prev-{kept}.gpg{when}"))
+        else:
+            # the old key's only copy went with the reseal: a FINDING, not news
+            res.findings.append(("key_changed_old_lost", f"{shown} · previous key NOT kept{when}"))
 
 
 def _age_ok_stamp(res: AuditResult, home: Path) -> None:
