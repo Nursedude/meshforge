@@ -58,7 +58,9 @@ exempt_suffix() {
   for suf in "${NOT_A_KEY_SUFFIXES[@]}"; do [[ "$low" == *"$suf" ]] && return 0; done
   return 1
 }
-mapfile -d '' found < <(find "${ROOTS[@]}" -maxdepth 4 -type f -name '*identity*' -size 64c -print0 2>/dev/null | sort -z)
+# -L: follow symlinks like the reader (and sha256sum, tar -h) do — a key dir
+# moved to another disk and linked back must stay the SAME sealed path (r8).
+mapfile -d '' found < <(find -L "${ROOTS[@]}" -maxdepth 4 -type f -name '*identity*' -size 64c -print0 2>/dev/null | sort -z)
 FILES=()
 for f in "${found[@]}"; do exempt_suffix "${f##*/}" || FILES+=("$f"); done
 [ "${#FILES[@]}" -gt 0 ] || { echo "identity_backup: no identity files found" >&2; exit 4; }
@@ -77,8 +79,25 @@ EXTRA_FILES=(
   "$HOME/.config/rnodeconf/firmware/signing.key"
   "$HOME/.config/rnodeconf/firmware/device.key"
 )
+# key-shaped = the audit's / tar's rule (SECRET_EXCLUDES, not an exempt suffix)
+key_shaped() {
+  local n="${1##*/}" pat
+  exempt_suffix "$n" && return 1
+  shopt -s nocasematch
+  for pat in "${SECRET_EXCLUDES[@]}"; do
+    # shellcheck disable=SC2053
+    if [[ "$n" == $pat ]]; then shopt -u nocasematch; return 0; fi
+  done
+  shopt -u nocasematch
+  return 1
+}
+# A key-shaped extra must be NON-EMPTY (a truncated RNode key was resealed
+# empty, r7); a config file may be emptied on purpose — an EnvironmentFile is
+# cleared, not deleted, and that is a change to back up, not a loss (r8).
 for e in "${EXTRA_FILES[@]}"; do
-  [ -f "$e" ] && [ -s "$e" ] && FILES+=("$e")
+  [ -f "$e" ] || continue
+  if key_shaped "$e" && [ ! -s "$e" ]; then continue; fi
+  FILES+=("$e")
 done
 
 # A name with a backslash/newline/CR cannot round-trip a line-based seal
@@ -103,11 +122,25 @@ exec 9>"$LOCK"
 flock -n 9 || { echo "identity_backup: another run holds $LOCK" >&2; exit 75; }
 
 # Never DROP a sealed file silently (review r6): a key this host's seal holds
-# that is no longer a sealable file (deleted, truncated, grown, replaced) would
-# leave the blob at the next reseal — and with it the only good copy. Refuse
-# (exit 6) so the audit's sealed_key_missing / identity_differs finding
-# persists until a human decides. A key retired ON PURPOSE:
+# that is no longer a sealable file (deleted, truncated, grown, not a regular
+# file) would leave the blob at the next reseal — and with it the only good
+# copy. Refuse (exit 6). A key retired ON PURPOSE:
 #   IDENTITY_BACKUP_ALLOW_DROP=1 /opt/meshforge/scripts/identity_backup.sh
+# A same-size REPLACEMENT (new 64 bytes at the same path) is NOT refused: it
+# is indistinguishable from a deliberate regeneration; the audit says
+# identity_differs_from_backup until the next run reseals (operator call open,
+# 12-02). Git history of the memory repo keeps the prior blob.
+#
+# REFUSAL WITNESS (review r8): every refusal writes $REFUSED (paths + reason);
+# utils.state_inventory reads it, so a refusing writer can NEVER sit beside a
+# CLEAN audit, whatever rule made it refuse. A good seal (or gate pass) clears it.
+REFUSED="$HOME/.local/state/meshforge/ib-writer.refused"   # NOT in $MEM (mirrored)
+refuse() {   # refuse REASON PATH...
+  local reason="$1"; shift
+  { echo "# identity_backup REFUSED $(date -u +%Y-%m-%dT%H:%M:%SZ): $reason"
+    printf '%s\n' "$@"; } > "$REFUSED.new" && mv -fT "$REFUSED.new" "$REFUSED"
+  exit 6
+}
 SEAL="$OUT/MANIFEST.sha256"
 PREV="$OUT/.seal.prev"   # the last good seal while a reseal is in flight/failed
 HOST=$(hostname -s)
@@ -121,7 +154,7 @@ sealed_host=$(sed -n 's/^host //p' "$guard_seal" 2>/dev/null)
 if [ -e "$guard_seal" ] && [ "${n_host:-0}" != 1 ] && [ "${IDENTITY_BACKUP_ALLOW_DROP:-}" != "1" ]; then
   echo "identity_backup: REFUSED — $guard_seal has ${n_host:-0} host lines (want 1); cannot tell" \
        "which keys it holds. Inspect it, then re-run with IDENTITY_BACKUP_ALLOW_DROP=1" >&2
-  exit 6
+  refuse "seal has ${n_host:-0} host lines" "${guard_seal/#$HOME/\~}"
 fi
 if [ -e "$guard_seal" ] && [ "$sealed_host" = "$HOST" ]; then
   dropped=()
@@ -135,7 +168,7 @@ if [ -e "$guard_seal" ] && [ "$sealed_host" = "$HOST" ]; then
          "(missing / empty / not 64 bytes / not a regular file); the blob keeps the last good copy:" >&2
     printf '  %q\n' "${dropped[@]}" >&2
     echo "  retired on purpose? re-run with IDENTITY_BACKUP_ALLOW_DROP=1" >&2
-    exit 6
+    refuse "sealed file(s) no longer sealable" "${dropped[@]}"
   fi
 fi
 
@@ -167,6 +200,7 @@ cur_blob=$( { sha256sum < "$BLOB" | awk '{print $1}'; } 2>/dev/null )
 # newlines, so a damaged seal could pass the gate and never heal (review r5).
 if [ "${IDENTITY_BACKUP_FORCE_RESEAL:-}" != "1" ] && [ -n "$cur_blob" ] && [ -s "$BLOB" ] \
    && expected_seal "$cur_blob" | cmp -s - "$SEAL"; then
+  rm -f "$REFUSED"
   done_rc; exit $?
 fi
 # No LIVE seal while the blob is being replaced: a failed run leaves none (the
@@ -184,12 +218,13 @@ tar -czhf "$TMP/identities.tar.gz" -C / -- "${rel[@]}" || exit 1
 # a key that changed while it was being archived: the seal would lie — retry next run
 [ "$(sha256sum -- "${FILES[@]}")" = "$seal_lines" ] || { echo "identity_backup: a key changed during the run — not sealed" >&2; exit 1; }
 
-# Manifest = paths only (NOT secret), for the restore doc.
+# Manifest = paths only (NOT secret), for the restore doc. Staged; it lands
+# only beside the blob it describes (review r8 N7).
 { echo "# RNS/LXMF identity keys + operator env config — ${#FILES[@]} files, gpg AES256."
   echo "# Restore: gpg -d identities.tar.gz.gpg | sudo tar xz -C /"
   echo "# (passphrase from your password manager; sudo only needed for /etc paths)"
   echo "# generated $(date -u +%Y-%m-%dT%H:%M:%SZ)"
-  printf '%s\n' "${FILES[@]}"; } > "$OUT/MANIFEST.txt"
+  printf '%s\n' "${FILES[@]}"; } > "$TMP/MANIFEST.txt" || exit 1
 
 # Encrypt into the SAME dir, then rename (atomic): the blob is never half-written.
 gpg --batch --yes --quiet --pinentry-mode loopback \
@@ -199,7 +234,8 @@ mv -fT "$OUT/.blob.new" "$BLOB" || exit 1   # -T: never INTO a dir named like th
 new_blob=$(sha256sum < "$BLOB" | awk '{print $1}')
 [[ "$new_blob" =~ ^[0-9a-f]{64}$ ]] || { echo "identity_backup: cannot hash the new blob — not sealed" >&2; exit 1; }
 expected_seal "$new_blob" > "$OUT/.seal.new" && mv -fT "$OUT/.seal.new" "$SEAL" || exit 1
-rm -f "$OUT/.source_sha256" "$PREV"   # pre-r4 gate file; the set-aside seal
+mv -fT "$TMP/MANIFEST.txt" "$OUT/MANIFEST.txt" || exit 1
+rm -f "$OUT/.source_sha256" "$PREV" "$REFUSED"   # pre-r4 gate file; set-aside seal; refusal
 
 echo "identity_backup: encrypted ${#FILES[@]} identities (blob ${new_blob:0:12})" >&2
 done_rc; exit $?

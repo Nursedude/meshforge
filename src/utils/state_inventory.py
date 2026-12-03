@@ -93,6 +93,9 @@ IDENTITY_SIZE = 64
 IDENTITY_BACKUP_OUT = ".claude/projects/-opt-meshforge/memory/identity_backup"
 IDENTITY_BACKUP_MANIFEST = "MANIFEST.txt"   # human-readable listing
 IDENTITY_BACKUP_SEAL = "MANIFEST.sha256"    # host + sha256 per file: the audit's ONLY source
+# The writer's own REFUSAL witness (review r8): present while identity_backup.sh
+# refuses to reseal (exit 6). Home-relative; pinned to the script by test.
+IDENTITY_BACKUP_REFUSED = ".local/state/meshforge/ib-writer.refused"
 IDENTITY_BACKUP_BLOB = "identities.tar.gz.gpg"
 
 # Secret-shaped names fleet_backup.sh must NOT copy into its plaintext tar
@@ -412,8 +415,9 @@ class Seal:
 def read_identity_seal(home: Path, host: Optional[str] = None) -> Tuple[str, Seal]:
     """identity_backup's state on THIS box, from the writer's own seal.
 
-    The seal (MANIFEST.sha256) is written only after gpg succeeded, and
-    removed before a reseal starts — so its presence IS the evidence.
+    The seal (MANIFEST.sha256) is written only after gpg succeeded, and set
+    aside (.seal.prev, never read here) while a reseal is in flight — so its
+    presence IS the evidence.
     ("live", s)     — seal for this host whose `blob` line is the sha256 of
                       the ciphertext on disk (review r4: the seal is BOUND
                       to the blob — a swapped blob no longer reads live)
@@ -572,6 +576,25 @@ def _verify_sealed(seal: Seal, res: AuditResult, home: Path, etc: Path) -> None:
             res.findings.append(("identity_differs_from_backup", d))
 
 
+def _read_refusal(res: AuditResult, home: Path) -> None:
+    w = home / IDENTITY_BACKUP_REFUSED
+    try:
+        raw = w.read_bytes()
+    except FileNotFoundError:
+        return
+    except OSError:
+        res.unreadable.append("~/" + IDENTITY_BACKUP_REFUSED)
+        return
+    prefix = str(home).rstrip("/") + "/"
+    paths = [ln for ln in raw.decode("utf-8", "surrogateescape").split("\n")
+             if ln and not ln.startswith("#")]
+    for ln in paths:
+        res.findings.append(("backup_writer_refuses",
+                             "~/" + ln[len(prefix):] if ln.startswith(prefix) else ln))
+    if not paths:
+        res.findings.append(("backup_writer_refuses", "~/" + IDENTITY_BACKUP_REFUSED))
+
+
 def _is_dir(p: Path) -> Optional[bool]:
     """is_dir FOLLOWING links (a key behind a symlinked dir is still on this
     box — review r2); None = could not stat (EACCES on 3.13)."""
@@ -695,6 +718,8 @@ def audit(home: Path, etc: Path = Path("/etc"),
         res.unreadable.append("~")
     # 4. every sealed key: still on the box, same bytes (reviews r4/r5)
     _verify_sealed(seal, res, home, etc)
+    # 5. the writer's own word: while it refuses to reseal, never CLEAN (r8)
+    _read_refusal(res, home)
     for r in identity_roots:
         isd = _is_dir(r)
         if isd is None:

@@ -95,6 +95,10 @@ class TestLayerClaimsAreReal:
         assert si.IDENTITY_BACKUP_SEAL in text and si.IDENTITY_BACKUP_BLOB in text
         assert "hostname -s" in text  # the host the seal binds to == local_host()
 
+    def test_refusal_witness_path_pinned_to_the_script(self):
+        text = (REPO / LAYERS["identity_backup"]).read_text()
+        assert f'REFUSED="$HOME/{si.IDENTITY_BACKUP_REFUSED}"' in text
+
     def test_plaintext_tar_excludes_pinned_to_the_writer(self):
         assert si.fleet_backup_tar_excludes() == si.PLAINTEXT_TAR_EXCLUDES
 
@@ -592,6 +596,22 @@ class TestReviewR2:
                                   if not ln.startswith("blob ")))
         assert audit(home=home, etc=etc).identity_layer == "stale"
 
+    def test_host_line_is_compared_exactly(self, tree):
+        """review r8 N3: the reader must not .strip() — the writer doesn't."""
+        home, etc = tree
+        seal = _manifest(home, [])
+        seal.write_text(seal.read_text().replace(f"host {si.local_host()}\n",
+                                                 f"host {si.local_host()} \n"))
+        assert audit(home=home, etc=etc).identity_layer == "foreign"
+
+    def test_an_unreadable_refusal_witness_is_unknown(self, tree):
+        home, etc = tree
+        w = home / si.IDENTITY_BACKUP_REFUSED
+        w.parent.mkdir(parents=True, exist_ok=True)
+        w.mkdir()   # read_bytes -> IsADirectoryError (an OSError)
+        r = audit(home=home, etc=etc)
+        assert "~/" + si.IDENTITY_BACKUP_REFUSED in r.unreadable
+
     def test_an_escaped_sha256sum_line_is_unread(self, tree):
         home, etc = tree
         seal = _manifest(home, [])
@@ -1037,6 +1057,98 @@ class TestWriterReaderPair:
         notes.write_text("edited, now longer than 64 bytes " * 3)
         assert run().returncode == 0
         assert audit(home=home, etc=etc).findings == []
+
+    @pytest.mark.parametrize("how", ["truncate_identity", "empty_key_extra",
+                                     "two_host_lines", "identity_to_dir"])
+    def test_writer_refusal_implies_audit_not_clean_until_healed(self, writer, how):
+        """review r8 I1 (the seam): rc 6 must NEVER sit beside a CLEAN audit,
+        whatever rule made the writer refuse — it leaves a witness."""
+        home, etc, run = writer
+        etc.mkdir()
+        _plant(home, ".config/meshforge/gateway_identity")
+        k = _plant(home, ".reticulum/storage/transport_identity")
+        sk = _plant(home, ".config/rnodeconf/firmware/signing.key", size=200)
+        assert run().returncode == 0
+        good_k, good_sk = k.read_bytes(), sk.read_bytes()
+        seal = home / si.IDENTITY_BACKUP_OUT / si.IDENTITY_BACKUP_SEAL
+        good_seal = seal.read_bytes()
+        if how == "truncate_identity":
+            k.write_bytes(b"\0" * 10)
+        elif how == "empty_key_extra":
+            sk.write_bytes(b"")
+        elif how == "two_host_lines":
+            seal.write_text(seal.read_text().replace("\nblob ", "\nhost x\nblob ", 1))
+        else:
+            k.unlink()
+            k.mkdir()
+        r = run()
+        assert r.returncode == 6, r.stderr
+        res = audit(home=home, etc=etc)
+        assert res.exit_code != 0
+        assert any(kind == "backup_writer_refuses" for kind, _ in res.findings), res
+        # heal -> a good run clears the witness and the audit is clean again
+        if how == "identity_to_dir":
+            k.rmdir()
+        k.write_bytes(good_k)
+        sk.write_bytes(good_sk)
+        seal.write_bytes(good_seal)
+        assert run().returncode == 0
+        assert not (home / si.IDENTITY_BACKUP_REFUSED).exists()
+        assert audit(home=home, etc=etc).findings == []
+
+    def test_an_emptied_env_file_is_backed_up_not_refused(self, writer):
+        """review r8 I1(a): an EnvironmentFile is cleared by emptying it."""
+        home, etc, run = writer
+        etc.mkdir()
+        _plant(home, ".config/meshforge/gateway_identity")
+        env = home / ".config/meshforge/mini_dudeai.env"
+        env.write_text("A=1\n")
+        assert run().returncode == 0
+        env.write_text("")
+        assert run().returncode == 0
+        state, seal = si.read_identity_seal(home)
+        assert state == "live" and "~/.config/meshforge/mini_dudeai.env" in seal.sha
+        assert audit(home=home, etc=etc).findings == []
+
+    @pytest.mark.parametrize("what", ["root", "file"])
+    def test_a_key_moved_behind_a_symlink_stays_sealed(self, writer, tmp_path, what):
+        """review r8 I1(b): the SD-to-SSD move — find did not follow links."""
+        import shutil
+        home, etc, run = writer
+        etc.mkdir()
+        _plant(home, ".config/meshforge/gateway_identity")
+        k = _plant(home, ".reticulum/storage/transport_identity")
+        assert run().returncode == 0
+        ssd = tmp_path / "ssd"
+        ssd.mkdir()
+        if what == "root":
+            shutil.move(str(home / ".reticulum"), str(ssd / "reticulum"))
+            (home / ".reticulum").symlink_to(ssd / "reticulum")
+        else:
+            shutil.move(str(k), str(ssd / "transport_identity"))
+            k.symlink_to(ssd / "transport_identity")
+        r = run()
+        assert r.returncode == 0, r.stderr
+        res = audit(home=home, etc=etc)
+        assert res.findings == [] and res.identity_layer == "live", res
+
+    def test_a_failed_run_leaves_no_temp_files_and_success_clears_prev(self, writer):
+        """review r8 N1/N4/N7."""
+        home, etc, run = writer
+        etc.mkdir()
+        _plant(home, ".config/meshforge/gateway_identity")
+        env = home / ".config/meshforge/mini_dudeai.env"
+        env.write_text("A=1\n")
+        assert run().returncode == 0
+        out = home / si.IDENTITY_BACKUP_OUT
+        manifest_before = (out / "MANIFEST.txt").read_bytes()
+        env.write_text("A=2\n")
+        assert run(fail_gpg=True).returncode != 0
+        assert not (out / ".blob.new").exists() and not (out / ".seal.new").exists()
+        assert (out / ".seal.prev").exists()
+        assert (out / "MANIFEST.txt").read_bytes() == manifest_before
+        assert run().returncode == 0
+        assert not (out / ".seal.prev").exists()
 
     def test_a_retired_key_drops_only_on_purpose(self, writer, tmp_path):
         home, etc, run = writer
