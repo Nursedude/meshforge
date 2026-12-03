@@ -687,3 +687,29 @@ def test_push_remote_ignored_is_a_warning(tmp_path):
     r = _sourced(tmp_path, PUSH_STUBS + f'QUIET=true\ndo_push "{arch}"\n', cfg)
     assert r.returncode == 0, r.stderr
     assert "ignored 2" in r.stderr and "never pruned" in r.stderr
+
+
+def test_secret_copy_shares_the_audits_rule(tmp_path):
+    """review r6 N2: ONE rule — exempt-suffix FILES are copied, any-size
+    *identity* dropped, a secret-named DIR dropped whole (suffix or not)."""
+    src = tmp_path / "meshforge"
+    copied = ["noc.yaml", "token_refresh.sh", "pskfile.example", "sub/notes.md"]
+    dropped = ["identity_map.yaml", "secrets/rotate.sh", "secrets/a/b.conf",
+               "Tokens/x.py", "weird *name.key"]
+    for rel in copied + dropped:
+        (src / rel).parent.mkdir(parents=True, exist_ok=True)
+        (src / rel).write_text("x")
+    r = _copy(src, tmp_path / "out")
+    assert r.returncode == 0, r.stderr
+    got = sorted(str(p.relative_to(tmp_path / "out"))
+                 for p in (tmp_path / "out").rglob("*") if p.is_file())
+    assert got == sorted(copied)
+
+
+def test_secret_copy_of_an_all_secret_tree_is_empty_not_a_failure(tmp_path):
+    src = tmp_path / "mosquitto"
+    src.mkdir()
+    (src / "passwd").write_text("x")
+    r = _copy(src, tmp_path / "out")
+    assert r.returncode == 0, r.stderr
+    assert [p for p in (tmp_path / "out").rglob("*") if p.is_file()] == []

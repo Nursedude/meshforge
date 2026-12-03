@@ -77,14 +77,40 @@ for f in "${FILES[@]}"; do
   esac
 done
 FILES=("${kept[@]}")
-[ "${#FILES[@]}" -gt 0 ] || { echo "identity_backup: no sealable identity files" >&2; exit 4; }
 
 # One run at a time (review r4: two runs could pair one's seal with the
 # other's blob).
-LOCK="$HOME/.local/state/meshforge/identity_backup.lock"   # NOT in $MEM (git/rsync'd)
+LOCK="$HOME/.local/state/meshforge/ib-writer.lock"   # NOT in $MEM (git/rsync'd); no key-shaped name
 mkdir -p "${LOCK%/*}" || exit 1
 exec 9>"$LOCK"
 flock -n 9 || { echo "identity_backup: another run holds $LOCK" >&2; exit 75; }
+
+# Never DROP a sealed file silently (review r6): a key this host's seal holds
+# that is no longer a sealable file (deleted, truncated, grown, replaced) would
+# leave the blob at the next reseal — and with it the only good copy. Refuse
+# (exit 6) so the audit's sealed_key_missing / identity_differs finding
+# persists until a human decides. A key retired ON PURPOSE:
+#   IDENTITY_BACKUP_ALLOW_DROP=1 /opt/meshforge/scripts/identity_backup.sh
+SEAL="$OUT/MANIFEST.sha256"
+HOST=$(hostname -s)
+if [ "$(sed -n 's/^host //p' "$SEAL" 2>/dev/null | head -1)" = "$HOST" ]; then
+  dropped=()
+  while IFS= read -r sealed_path; do
+    found=0
+    for f in "${FILES[@]}"; do [ "$f" = "$sealed_path" ] && { found=1; break; }; done
+    [ "$found" -eq 1 ] || dropped+=("$sealed_path")
+  done < <(grep -E '^[0-9a-f]{64}  ' "$SEAL" | cut -c67-)
+  if [ "${#dropped[@]}" -gt 0 ] && [ "${IDENTITY_BACKUP_ALLOW_DROP:-}" != "1" ]; then
+    echo "identity_backup: REFUSED to reseal — ${#dropped[@]} sealed file(s) are no longer sealable" \
+         "(missing / not 64 bytes / not a regular file); the blob keeps the last good copy:" >&2
+    printf '  %q\n' "${dropped[@]}" >&2
+    echo "  retired on purpose? re-run with IDENTITY_BACKUP_ALLOW_DROP=1" >&2
+    exit 6
+  fi
+fi
+
+[ "${#FILES[@]}" -gt 0 ] || { echo "identity_backup: no sealable identity files" >&2; exit 4; }
+
 
 # SEAL (state-inventory reviews r3/r4) — MANIFEST.sha256:
 #   host <hostname -s>        this dir is rsync'd fleet-wide; a mirrored seal
@@ -95,9 +121,7 @@ flock -n 9 || { echo "identity_backup: another run holds $LOCK" >&2; exit 75; }
 # Written only after gpg succeeded; the ONE thing utils.state_inventory reads.
 # The change-gate compares the WHOLE expected seal with the file on disk, so a
 # swapped/truncated blob or seal, a mirrored seal, or a changed key reseals.
-SEAL="$OUT/MANIFEST.sha256"
 BLOB="$OUT/identities.tar.gz.gpg"
-HOST=$(hostname -s)
 seal_lines=$(sha256sum -- "${FILES[@]}") || exit 1
 
 expected_seal() {

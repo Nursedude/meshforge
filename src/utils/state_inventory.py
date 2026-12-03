@@ -101,9 +101,11 @@ PLAINTEXT_TAR_EXCLUDES = ("*.key", "*.pem", "*.p12", "*.pfx", "*passw*",
                           "*pwfile*", "*psk*", "*secret*", "*token*",
                           "*credential*", "*identity*")
 SECRETS_LIB = "scripts/lib/backup_secrets.sh"
-# Source/doc/example files are never keys, whatever their name says (measured
+# Source/doc/example FILES are never keys, whatever their name says (measured
 # 12-02: psk_leak_guard.sh, *password*.patch, pskfile.example in review trees
-# and /etc/mosquitto). The TAR still excludes them — harmless there.
+# and /etc/mosquitto) — and the tar COPIES them (one rule, review r6; pinned
+# to lib/backup_secrets.sh NOT_A_KEY_SUFFIXES by test). Under a secret-NAMED
+# dir there is no exemption: the tar drops that whole subtree.
 _NOT_A_KEY_SUFFIXES = (".py", ".pyc", ".md", ".rst", ".patch", ".diff",
                        ".sh", ".html", ".htm", ".js", ".css", ".example",
                        ".sample")
@@ -331,8 +333,13 @@ def identity_backup_extra_files() -> Tuple[str, ...]:
 
 
 def fleet_backup_tar_excludes() -> Tuple[str, ...]:
-    """The SECRET_EXCLUDES array fleet_backup.sh hands to tar --exclude."""
+    """The SECRET_EXCLUDES array the plaintext tar leaves out."""
     return tuple(_bash_array((_REPO / SECRETS_LIB).read_text(), "SECRET_EXCLUDES"))
+
+
+def fleet_backup_tar_exempt_suffixes() -> Tuple[str, ...]:
+    """The NOT_A_KEY_SUFFIXES array: matching FILES the tar still copies."""
+    return tuple(_bash_array((_REPO / SECRETS_LIB).read_text(), "NOT_A_KEY_SUFFIXES"))
 
 
 def layer_captures(layer: str, path: str) -> bool:
@@ -463,29 +470,20 @@ def _name_matches(name: str) -> bool:
 
 
 def _name_is_candidate(name: str, in_secret_dir: bool = False) -> bool:
-    low = name.lower()
-    if low.endswith(_NOT_A_KEY_SUFFIXES):
-        return False
-    return in_secret_dir or _name_matches(name)
-
-
-def _is_key_name(name: str, size: int, in_secret_dir: bool = False) -> bool:
-    """A secret-shaped file. ``*identity*`` additionally needs the 64-byte RNS
-    size (an identity_notes.txt is not a key); every other pattern is a key
-    at any size — the plaintext tar drops it, so some other layer must hold
-    it. Anything under a secret-NAMED directory is a key too: tar's
-    --exclude drops the whole subtree (review r3)."""
-    if not _name_is_candidate(name, in_secret_dir):
-        return False
+    """Exactly the set lib/backup_secrets.sh leaves OUT of the plaintext tar:
+    everything under a secret-named dir; elsewhere a matching name that is
+    not source/doc/example. Size plays no part (review r6: a non-64-byte
+    *identity* file was dropped by the tar and ignored by the audit)."""
     if in_secret_dir:
         return True
     low = name.lower()
-    for pat in PLAINTEXT_TAR_EXCLUDES:
-        if fnmatch.fnmatchcase(low, pat):
-            if pat == "*identity*" and size != IDENTITY_SIZE:
-                continue
-            return True
-    return False
+    if low.endswith(_NOT_A_KEY_SUFFIXES):
+        return False
+    return _name_matches(name)
+
+
+def _is_key_name(name: str, size: int, in_secret_dir: bool = False) -> bool:
+    return _name_is_candidate(name, in_secret_dir)
 
 
 def _decided(display: str) -> bool:
@@ -562,8 +560,10 @@ def _verify_sealed(seal: Seal, res: AuditResult, home: Path, etc: Path) -> None:
         except OSError:
             res.unreadable.append(d)
             continue
-        if digest != seal.sha[d]:
-            # the blob holds a DIFFERENT key than the box now uses
+        if digest != seal.sha[d] and _name_is_candidate(d.rsplit("/", 1)[-1]):
+            # the blob holds a DIFFERENT key than the box now uses. A sealed
+            # CONFIG file (mini_dudeai.env) that was edited is not a loss —
+            # the next run reseals it (review r6 N1); gone still counts.
             res.findings.append(("identity_differs_from_backup", d))
 
 
