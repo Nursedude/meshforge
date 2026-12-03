@@ -22,6 +22,7 @@ in writing below. Do not fill a row from memory: quote the run's time, HEAD, and
 | 12-01 23:35 | `3fb0ddb0` | = X | 12-02 00:08 · exit 0 (previous session's notes; not re-run by this author) | the X deploy |
 | — (no deploy, day-0 re-check) | `3fb0ddb0` | = X | 12-02 00:15→00:46 · **exit 0**, 9/9 PASS, suite 32699 passed (this author, rc from file) | fleet 10/10 @ X, twin 1/1 |
 | 12-02 ~10:29 (fleet_sync 10:27:37 rc 0 → fleet_pull rc 0, 10/10) | `5cc604e2` | X + map SD-write fix (`117aed9d`), MF014 (`9d8898fe`), provenance | 12-02 10:30:46→11:02 · **exit 0**, 9/9 PASS, suite 32722 passed (this author, rc from file) | map writes 117 MB→5 MB per 15 min (attribution script); cache_persist saves 2 / skipped 8 / errors 0 at 11:02 |
+| 12-02 19:05 (fleet_sync rc 0, 10 hosts 169 ok → fleet_pull rc 0, 10/10) | `d45592a1` | X + state inventory / state_audit, fleet_backup rotation (local + peers), identity_backup seal (`b54c35b2`..`d45592a1`; Fable r11 + focused r12 CLEAN; CI 47037251123 ✓) | 12-02 19:07:58→19:40 · **exit 0**, 9/9 PASS, suite 33024 passed (this author, rc from file) | first live rotation = next meshforge-backup run (03:05): ~207 local + ~195/peer pruned (BELIEVED until its journal) |
 
 ## Rulings on gaps (operator words only)
 
