@@ -36,7 +36,7 @@ mf_copy_tree_no_secrets() {
     # archived literally with --no-recursion: exactly this set, nothing else.
     if ! ( cd "$src" && find . -mindepth 1 \
             \( -type d \( "${match[@]}" \) -prune \) -o \
-            \( \( -type d -o ! \( "${match[@]}" \) -o \( "${exempt[@]}" \) \) -print0 \) ) \
+            \( \( ! \( "${match[@]}" \) -o \( "${exempt[@]}" \) \) -print0 \) ) \
             > "$list" 2>/dev/null; then
         rm -f -- "$list"
         return 1

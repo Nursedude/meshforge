@@ -713,3 +713,20 @@ def test_secret_copy_of_an_all_secret_tree_is_empty_not_a_failure(tmp_path):
     r = _copy(src, tmp_path / "out")
     assert r.returncode == 0, r.stderr
     assert [p for p in (tmp_path / "out").rglob("*") if p.is_file()] == []
+
+
+def test_secret_copy_exempt_suffix_is_case_insensitive_and_modes_kept(tmp_path):
+    """review r7 survivors: -iname on the exempt suffix; -xpf (not -xf)."""
+    src = tmp_path / "meshforge"
+    src.mkdir()
+    (src / "token_refresh.SH").write_text("x")
+    (src / "noc.yaml").write_text("x")
+    (src / "noc.yaml").chmod(0o666)
+    (src / "sub").mkdir()
+    (src / "sub").chmod(0o2770)
+    r = _copy(src, tmp_path / "out")
+    assert r.returncode == 0, r.stderr
+    out = tmp_path / "out"
+    assert (out / "token_refresh.SH").exists()
+    assert ((out / "noc.yaml").stat().st_mode & 0o777) == 0o666
+    assert ((out / "sub").stat().st_mode & 0o7777) == 0o2770

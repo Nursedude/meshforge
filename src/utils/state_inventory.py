@@ -28,7 +28,10 @@ What this does NOT prove: that a layer's archive restores (the restore
 drill's job), or that fleet_backup / box_config_capture actually run on this
 box (their liveness is not checked; only identity_backup's is).
 Blind spot: key files are recognised by NAME — PLAINTEXT_TAR_EXCLUDES on the
-file or any directory above it (``*identity*`` files need 64 bytes).
+file or any directory above it, any size (the writer seals only 64-byte
+``*identity*`` files; any other one reads uncovered until specced).
+Case-folding of exotic Unicode names (e.g. U+0130) may differ between
+``find -iname`` and Python ``.lower()``.
 Hash-named RNS identities (``storage/identities/<hash>``) are not examined.
 """
 
@@ -436,14 +439,14 @@ def read_identity_seal(home: Path, host: Optional[str] = None) -> Tuple[str, Sea
     # disk (review r5: strict decoding blinded the whole layer)
     text = raw.decode("utf-8", "surrogateescape")
     prefix = str(home).rstrip("/") + "/"
-    sealed_host, sealed_blob, sha = None, None, {}
+    hosts, sealed_blob, sha = [], None, {}
     # split on \n ONLY: str.splitlines() also splits \r, \x0c, U+2028 — the
     # writer's line format is sha256sum's, which only escapes via a leading \
     for ln in text.split("\n"):
         if not ln.strip() or ln.startswith("#"):
             continue
         if ln.startswith("host "):
-            sealed_host = ln[5:].strip()
+            hosts.append(ln[5:])  # EXACT, like the writer's sed (review r7)
             continue
         if ln.startswith("blob "):
             sealed_blob = ln[5:].strip()
@@ -452,7 +455,9 @@ def read_identity_seal(home: Path, host: Optional[str] = None) -> Tuple[str, Sea
         if not sep or not re.fullmatch(r"[0-9a-f]{64}", digest):
             return "unread", Seal()  # incl. sha256sum's \-escaped lines
         sha["~/" + path[len(prefix):] if path.startswith(prefix) else path] = digest
-    if sealed_host != (host if host is not None else local_host()):
+    if len(hosts) != 1:
+        return "unread", Seal()  # the writer refuses (exit 6) on the same seal
+    if hosts[0] != (host if host is not None else local_host()):
         return "foreign", Seal()
     if blob_size == 0 or sealed_blob is None:
         return "stale", Seal()

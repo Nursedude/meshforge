@@ -270,6 +270,12 @@ class TestAudit:
         assert audit(home=home, etc=etc).findings == [
             ("identity_uncovered", "~/.config/meshforge/identity_notes.txt")]
 
+    def test_exempt_suffix_is_case_insensitive(self, tree):
+        """review r7 survivor: low.endswith."""
+        home, etc = tree
+        _plant(etc, "mosquitto/psk_rotate.SH", size=10)
+        assert audit(home=home, etc=etc).findings == []
+
     def test_exempt_suffix_suffix_list_pinned_to_the_writer(self):
         assert tuple(si._NOT_A_KEY_SUFFIXES) == si.fleet_backup_tar_exempt_suffixes()
 
@@ -797,6 +803,7 @@ class TestWriterReaderPair:
         assert '"/etc/reticulum"' in src
         script = tmp_path / "identity_backup.sh"
         script.write_text(src.replace('  "/etc/reticulum"\n', ""))
+        shutil.copytree(REPO / "scripts" / "lib", tmp_path / "lib")
 
         fake = tmp_path / "fakebin"
         fake.mkdir()
@@ -945,6 +952,91 @@ class TestWriterReaderPair:
         assert r.returncode == 6 and "REFUSED" in r.stderr
         assert blob.read_bytes() == before
         assert audit(home=home, etc=etc).exit_code == 1   # the finding PERSISTS
+
+    @pytest.mark.parametrize("name", ["signing.key", "device.key"])
+    def test_a_truncated_extra_key_is_refused_not_resealed_empty(self, writer, name):
+        """review r7 I1: a 0-byte RNode key was resealed EMPTY at rc 0."""
+        home, etc, run = writer
+        etc.mkdir()
+        _plant(home, ".config/meshforge/gateway_identity")
+        k = _plant(home, f".config/rnodeconf/firmware/{name}", size=200)
+        assert run().returncode == 0
+        blob = home / si.IDENTITY_BACKUP_OUT / si.IDENTITY_BACKUP_BLOB
+        before = blob.read_bytes()
+        k.write_bytes(b"")
+        r = run()
+        assert r.returncode == 6 and "REFUSED" in r.stderr
+        assert blob.read_bytes() == before
+        assert ("identity_differs_from_backup", f"~/.config/rnodeconf/firmware/{name}") \
+            in audit(home=home, etc=etc).findings
+
+    def test_the_guard_survives_a_failed_reseal(self, writer):
+        """review r7 N1: a failed reseal removed the seal and disarmed the guard."""
+        home, etc, run = writer
+        etc.mkdir()
+        _plant(home, ".config/meshforge/gateway_identity")
+        k = _plant(home, ".reticulum/storage/transport_identity")
+        env = home / ".config/meshforge/mini_dudeai.env"
+        env.write_text("A=1\n")
+        assert run().returncode == 0
+        env.write_text("A=2\n")                       # forces a reseal ...
+        assert run(fail_gpg=True).returncode != 0      # ... that fails
+        k.unlink()
+        r = run()
+        assert r.returncode == 6, r.stderr            # guard read the set-aside seal
+        assert "transport_identity" in r.stderr
+
+    def test_force_reseal_keeps_the_guard(self, writer, tmp_path):
+        """the documented passphrase-rotation path (was `rm` the seal)."""
+        home, etc, run = writer
+        etc.mkdir()
+        _plant(home, ".config/meshforge/gateway_identity")
+        k = _plant(home, ".reticulum/storage/transport_identity")
+        assert run().returncode == 0
+        env = {"HOME": str(home), "PATH": os.environ["PATH"],
+               "GNUPGHOME": str(tmp_path / "gnupg"), "IDENTITY_BACKUP_FORCE_RESEAL": "1"}
+        blob = home / si.IDENTITY_BACKUP_OUT / si.IDENTITY_BACKUP_BLOB
+        m = blob.stat().st_mtime_ns
+        r = subprocess.run(["bash", str(tmp_path / "identity_backup.sh")],
+                           capture_output=True, text=True, timeout=60, env=env)
+        assert r.returncode == 0 and blob.stat().st_mtime_ns != m
+        k.unlink()
+        r = subprocess.run(["bash", str(tmp_path / "identity_backup.sh")],
+                           capture_output=True, text=True, timeout=60, env=env)
+        assert r.returncode == 6
+
+    @pytest.mark.parametrize("damage", ["two_hosts", "no_host"])
+    def test_a_seal_with_a_bad_host_count_refuses_and_reads_unread(self, writer, damage):
+        """review r7 N2: reader and writer parse the host line the same way."""
+        home, etc, run = writer
+        etc.mkdir()
+        _plant(home, ".config/meshforge/gateway_identity")
+        k = _plant(home, ".reticulum/storage/transport_identity")
+        assert run().returncode == 0
+        seal = home / si.IDENTITY_BACKUP_OUT / si.IDENTITY_BACKUP_SEAL
+        lines = seal.read_text().split("\n")
+        if damage == "two_hosts":
+            lines.insert(1, "host other-box")
+        else:
+            lines = [ln for ln in lines if not ln.startswith("host ")]
+        seal.write_text("\n".join(lines))
+        assert si.read_identity_seal(home)[0] == "unread"
+        k.unlink()
+        assert run().returncode == 6
+
+    def test_an_exempt_suffix_identity_is_never_sealed(self, writer):
+        """review r7 N3: identity_notes.md (64 bytes) sealed, then wedged exit 6
+        while the audit read CLEAN. Writer and audit now share the exemption."""
+        home, etc, run = writer
+        etc.mkdir()
+        _plant(home, ".config/meshforge/gateway_identity")
+        notes = _plant(home, ".config/meshforge/identity_notes.MD")
+        assert run().returncode == 0
+        state, seal = si.read_identity_seal(home)
+        assert "~/.config/meshforge/identity_notes.MD" not in seal.sha
+        notes.write_text("edited, now longer than 64 bytes " * 3)
+        assert run().returncode == 0
+        assert audit(home=home, etc=etc).findings == []
 
     def test_a_retired_key_drops_only_on_purpose(self, writer, tmp_path):
         home, etc, run = writer
