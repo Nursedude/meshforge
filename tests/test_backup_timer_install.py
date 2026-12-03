@@ -111,7 +111,8 @@ def box(tmp_path):
             ["bash", str(INSTALLER)], capture_output=True, text=True, timeout=30,
             env={**os.environ, "PATH": f"{bin_}:{os.environ['PATH']}",
                  "MF_SYSTEMD_DIR": str(units), "MF_INSTALL_DIR_OK": "1",
-                 "MF_STATE_DIR": str(state), "MF_CGROUP_ROOT": str(cg), **env})
+                 "MF_STATE_DIR": str(state), "MF_CGROUP_ROOT": str(cg),
+                 "MF_ROLE_STATE": "enabled", **env})
     return units, calls, run
 
 
@@ -283,3 +284,72 @@ def test_a_root_run_hands_the_store_to_the_real_user():
     src = (REPO / "scripts" / "fleet_backup.sh").read_text()
     assert 'if [[ $EUID -eq 0 && -n "${REAL_USER:-}" && "$REAL_USER" != "root" ]]; then' in src
     assert 'chown "$SUDO_USER:$SUDO_USER" "$BACKUP_BASE"' not in src
+
+
+
+# ── Fable r3: the role SSOT decides; every exit says the cap; empty = masked ──
+
+@pytest.mark.parametrize("state", ["disabled", "absent", "waived:disabled", "waived:absent"])
+def test_the_role_or_a_reasoned_override_keeps_it_unarmed(box, state):
+    """r3: the header promised a deployment.json override would keep the timer
+    off; nothing read it. The role query decides first."""
+    units, calls, run = box
+    r = run(MF_ROLE_STATE=state)
+    assert r.returncode == 0 and "NOT armed" in r.stdout and state in r.stdout
+    assert list(units.iterdir()) == [] and not calls.exists()
+    assert "memory cap" in r.stdout
+
+
+@pytest.mark.parametrize("state", ["enabled", "unspecified", "waived:enabled"])
+def test_an_enabled_or_silent_role_arms(box, state):
+    _, calls, run = box
+    r = run(MF_ROLE_STATE=state)
+    assert r.returncode == 0 and "active" in r.stdout and "unreadable" not in r.stdout
+    assert "enable --now meshforge-backup.timer" in calls.read_text()
+
+
+def test_an_unreadable_role_arms_by_the_operator_default_and_says_so(box):
+    _, calls, run = box
+    r = run(MF_ROLE_STATE="")
+    assert r.returncode == 0 and "role state unreadable" in r.stdout
+    assert "enable --now meshforge-backup.timer" in calls.read_text()
+
+
+def test_an_empty_unit_file_is_a_mask(box):
+    """r3: systemd reads a zero-byte unit as masked; it was overwritten + armed."""
+    units, calls, run = box
+    (units / "meshforge-backup.timer").write_text("")
+    r = run()
+    assert r.returncode == 0 and "MASKED" in r.stdout and "memory cap" in r.stdout
+    assert (units / "meshforge-backup.timer").read_text() == ""
+
+
+def test_a_marker_that_cannot_be_written_is_a_failure(box, tmp_path):
+    """r3 mutant m07: a swallowed marker write would make a later disarm
+    indistinguishable from never-armed."""
+    _, _, run = box
+    (tmp_path / "state").write_text("a file where the dir should be")
+    r = run()
+    assert r.returncode == 1 and "cannot record" in r.stderr
+
+
+def test_left_as_is_still_says_the_cap(box, tmp_path):
+    """r3 mutant m12."""
+    _, _, run = box
+    assert run(STUB_ENABLED="enabled").returncode == 0
+    r = run(STUB_ENABLED="disabled")
+    assert "LEFT AS IS" in r.stdout and "memory cap" in r.stdout
+
+
+def test_an_armed_timer_is_still_verified_active(box):
+    """r3 mutant m24: once armed, a timer that is not active is a failure."""
+    _, _, run = box
+    assert run(STUB_ENABLED="enabled").returncode == 0
+    r = run(STUB_ENABLED="enabled", STUB_ACTIVE="inactive")
+    assert r.returncode == 1 and "not active" in r.stderr
+
+
+def test_the_checkout_check_compares_resolved_paths(tmp_path):
+    """r3 mutant m18: a symlinked /opt/meshforge must be accepted."""
+    src = INSTALLER.read_text()
+    assert '"$(readlink -f /opt/meshforge 2>/dev/null)"' in src

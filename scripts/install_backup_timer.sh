@@ -7,12 +7,21 @@
 #
 # Callers: scripts/update.sh, and a per-box rollout
 # (`ssh <box> sudo bash /opt/meshforge/scripts/install_backup_timer.sh`).
-# provision_role.py --apply can also install units a role declares; to keep a
-# box's timer OFF across all of them, set a deployment.json service_override.
+# provision_role.py --apply can also install units a role declares.
+#
+# The ROLE SSOT decides whether this box arms it at all (Fable r3: the header
+# promised a deployment.json override would keep it off; nothing read it).
+# `provision_role.py --print-unit-state meshforge-backup.timer` — the same
+# query the gateway wizard gates on — is asked first:
+#   enabled | unspecified | waived:enabled  -> may arm
+#   disabled | absent | waived:<either>     -> NEVER armed here (said)
+#   unreadable (e.g. no role assigned)      -> operator 12-03 "fleet-wide"
+#                                              default applies, and is SAID
 #
 # State machine (Fable r2: "never armed" and "disarmed on purpose" looked the
 # same, so a FAILED first arm was never retried, and a mask was overwritten):
-#   * a unit that is MASKED (a symlink to /dev/null) is never written or armed;
+#   * a unit that is MASKED (a symlink to /dev/null, or an EMPTY unit file —
+#     systemd reads both as masked) is never written or armed;
 #   * ARMED marker absent  -> this installer never armed the timer here
 #                             -> install + enable --now + verify active, THEN
 #                                write the marker (a failure retries next run);
@@ -33,7 +42,7 @@
 # Exit: 0 armed/current, or left disarmed (said) · 1 failed (said) · 2 not root
 #       · 3 wrong checkout location.
 # Test seams: MF_SYSTEMD_DIR, MF_TEMPLATES_DIR, MF_STATE_DIR, MF_CGROUP_ROOT,
-#             MF_INSTALL_DIR_OK.
+#             MF_INSTALL_DIR_OK, MF_ROLE_STATE (stands in for the role query).
 set -u
 
 INSTALL_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
@@ -61,18 +70,38 @@ fi
 for u in "${UNITS[@]}"; do
     [[ -f "$TEMPLATES/$u" ]] || fail "template missing: $TEMPLATES/$u"
 done
-# a mask is a deliberate human act: never written over, never armed (r2)
-for u in "${UNITS[@]}"; do
-    if [[ -L "$UNIT_DIR/$u" && "$(readlink "$UNIT_DIR/$u")" == /dev/null ]]; then
-        say "$u is MASKED on this box — LEFT AS IS (unmask: sudo systemctl unmask $u)"
-        exit 0
-    fi
-done
-
 memcap="memory cap ENFORCED"
 if ! grep -qw memory "$CGROUP_ROOT/cgroup.controllers" 2>/dev/null; then
     memcap="memory cap NOT ENFORCED (no cgroup memory controller: add cgroup_enable=memory to cmdline.txt + reboot)"
 fi
+# a mask is a deliberate human act: never written over, never armed (r2) —
+# a /dev/null symlink, or an empty unit file (systemd reads both as masked; r3)
+for u in "${UNITS[@]}"; do
+    if [[ ( -L "$UNIT_DIR/$u" && "$(readlink "$UNIT_DIR/$u")" == /dev/null ) \
+          || ( -f "$UNIT_DIR/$u" && ! -L "$UNIT_DIR/$u" && ! -s "$UNIT_DIR/$u" ) ]]; then
+        say "$u is MASKED on this box — LEFT AS IS (unmask: sudo systemctl unmask $u); $memcap"
+        exit 0
+    fi
+done
+# the role SSOT (with a reasoned deployment.json override) decides (r3)
+if [[ -n "${MF_ROLE_STATE+x}" ]]; then
+    role_state="$MF_ROLE_STATE"
+else
+    # no pipe: the query's OWN exit status decides (a failure reads unreadable)
+    if role_out=$(cd "$INSTALL_DIR" && timeout 30 python3 scripts/provision_role.py \
+                  --print-unit-state "$TIMER" 2>/dev/null); then
+        role_state=${role_out##*$'\n'}
+    else
+        role_state=""
+    fi
+fi
+case "$role_state" in
+    disabled|absent|waived:disabled|waived:absent)
+        say "this box's role says $TIMER '$role_state' — NOT armed here (units untouched); $memcap"
+        exit 0 ;;
+    enabled|unspecified|waived:enabled) role_note="" ;;
+    *) role_note=" (role state unreadable: '${role_state}' — operator 2026-12-03 fleet-wide default applied)" ;;
+esac
 
 changed=0
 for u in "${UNITS[@]}"; do
@@ -93,7 +122,7 @@ fi
 enabled=$(systemctl is-enabled "$TIMER" 2>/dev/null)
 if [[ -e "$ARMED" && "$enabled" != "enabled" ]]; then
     say "${what}; $TIMER is '${enabled:-unknown}' on this box — LEFT AS IS" \
-        "(re-arm: sudo systemctl enable --now $TIMER); $memcap"
+        "(re-arm: sudo systemctl enable --now $TIMER); $memcap${role_note}"
     exit 0
 fi
 systemctl enable --now "$TIMER" >/dev/null 2>&1 || fail "cannot enable $TIMER (re-run to retry)"
@@ -103,5 +132,5 @@ if [[ ! -e "$ARMED" ]]; then
     { mkdir -p "$STATE_DIR" && date -u +%Y-%m-%dT%H:%M:%SZ > "$ARMED"; } \
         || fail "armed, but cannot record it in $ARMED (a later run could not tell a disarm)"
 fi
-say "${what}; $TIMER active; $memcap"
+say "${what}; $TIMER active; $memcap${role_note}"
 exit 0
