@@ -1472,6 +1472,40 @@ class TestWriterReaderPair:
         assert run().returncode == 0
         assert audit(home=home, etc=etc).findings == []
 
+    def test_a_changed_key_reseals_and_is_SAID(self, writer):
+        """D1 (operator 12-02): a changed key reseals without asking — the old
+        blob lives in the memory repo's git history — but never silently."""
+        home, etc, run = writer
+        etc.mkdir()
+        k = _plant(home, ".config/meshforge/gateway_identity")
+        _plant(home, ".reticulum/storage/transport_identity")
+        assert run().returncode == 0
+        notice = home / si.IDENTITY_BACKUP_CHANGED
+        assert not notice.exists()                    # a first seal is not a change
+        seal_text = (home / si.IDENTITY_BACKUP_OUT / si.IDENTITY_BACKUP_SEAL).read_text()
+        old_blob = re.search(r"^blob ([0-9a-f]{64})$", seal_text, re.M).group(1)
+        k.write_bytes(b"\1" * 64)
+        r = run()
+        assert r.returncode == 0, r.stderr
+        assert "CHANGED" in r.stderr
+        lines = notice.read_text().splitlines()
+        assert [ln for ln in lines if not ln.startswith("#")] == [str(k)]
+        assert any(old_blob[:12] in ln for ln in lines if ln.startswith("#"))
+        res = audit(home=home, etc=etc)
+        assert res.findings == [] and res.exit_code == 0, res
+        assert res.notices == [("key_changed_resealed", "~/.config/meshforge/gateway_identity")]
+        m = notice.stat().st_mtime_ns
+        assert run().returncode == 0                  # unchanged rerun: notice untouched
+        assert notice.stat().st_mtime_ns == m
+
+    def test_a_forced_reseal_with_no_change_says_nothing(self, writer):
+        home, etc, run = writer
+        etc.mkdir()
+        _plant(home, ".config/meshforge/gateway_identity")
+        assert run().returncode == 0
+        assert run(IDENTITY_BACKUP_FORCE_RESEAL="1").returncode == 0
+        assert not (home / si.IDENTITY_BACKUP_CHANGED).exists()
+
     def test_a_failed_seal_leaves_no_seal(self, writer, tmp_path):
         home, etc, run = writer
         etc.mkdir()
@@ -1529,3 +1563,49 @@ class TestRunWitness:
 def test_stale_threshold_spans_several_missed_runs():
     """review r10 N2: the writer runs every 6 h; one missed run must not page."""
     assert 3 * 6 * 3600 <= si.IDENTITY_BACKUP_STALE_S <= 48 * 3600
+
+
+class TestKeyChangeNotice:
+    """The reader half of the D1 notice: key-shaped paths only, for a week."""
+
+    def _notice(self, home, lines, age_s=0):
+        import time
+        p = home / si.IDENTITY_BACKUP_CHANGED
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text("# identity_backup resealed: CHANGED\n" + "".join(l + "\n" for l in lines))
+        t = time.time() - age_s
+        os.utime(p, (t, t))
+        return p
+
+    def test_an_edited_config_file_is_not_news(self, tmp_path):
+        home = tmp_path / "home"
+        cfg = str(home / ".config/meshforge/mini_dudeai.env")
+        key = str(home / ".config/meshforge/gateway_identity")
+        self._notice(home, [cfg, key])
+        res = si.AuditResult()
+        si._read_key_changes(res, home)
+        assert res.notices == [("key_changed_resealed", "~/.config/meshforge/gateway_identity")]
+        assert res.exit_code == 0
+
+    def test_a_week_old_notice_is_retired(self, tmp_path):
+        home = tmp_path / "home"
+        self._notice(home, [str(home / ".config/meshforge/gateway_identity")],
+                     age_s=si.IDENTITY_BACKUP_NOTICE_S + 60)
+        res = si.AuditResult()
+        si._read_key_changes(res, home)
+        assert res.notices == []
+
+    def test_absent_is_quiet_and_unreadable_is_said(self, tmp_path):
+        home = tmp_path / "home"
+        res = si.AuditResult()
+        si._read_key_changes(res, home)
+        assert res.notices == [] and res.unreadable == []
+        p = self._notice(home, ["/x/gateway_identity"])
+        p.chmod(0)
+        try:
+            if os.access(p, os.R_OK):
+                pytest.skip("root reads mode-0 files")
+            si._read_key_changes(res, home)
+        finally:
+            p.chmod(0o644)
+        assert res.unreadable == ["~/" + si.IDENTITY_BACKUP_CHANGED]

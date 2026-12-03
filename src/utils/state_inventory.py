@@ -98,6 +98,11 @@ IDENTITY_BACKUP_SEAL = "MANIFEST.sha256"    # host + sha256 per file: the audit'
 # every success and aged here. Home-relative; pinned to the script by test.
 IDENTITY_BACKUP_REFUSED = ".local/state/meshforge/ib-writer.failed"
 IDENTITY_BACKUP_OK = ".local/state/meshforge/ib-writer.ok"
+# D1 (operator 12-02): a changed key reseals WITHOUT asking (the old blob stays
+# in the memory repo's git history) but is never silent — the writer lists the
+# changed sealed paths here; the audit SAYS the key-shaped ones for a week.
+IDENTITY_BACKUP_CHANGED = ".local/state/meshforge/ib-writer.changed"
+IDENTITY_BACKUP_NOTICE_S = 7 * 24 * 3600
 # The writer runs every 6 h; a live layer whose last success is older than
 # this is a writer that stopped (hung on its lock, cron gone, failing early).
 IDENTITY_BACKUP_STALE_S = 24 * 3600
@@ -381,6 +386,8 @@ class AuditResult:
     scanned_files: int = 0
     # identity_backup on THIS box: "live" | "absent" | "foreign" | "stale" | "unread"
     identity_layer: str = "unread"
+    # informational, never changes exit_code: (kind, display path)
+    notices: List[Tuple[str, str]] = field(default_factory=list)
     _seen: set = field(default_factory=set, repr=False)  # realpaths walked
 
     @property
@@ -600,6 +607,31 @@ def _read_refusal(res: AuditResult, home: Path) -> None:
         res.findings.append(("backup_writer_failed", "~/" + IDENTITY_BACKUP_REFUSED))
 
 
+def _read_key_changes(res: AuditResult, home: Path) -> None:
+    """The writer's key-change notice: key-shaped paths only (an edited config
+    file is not news), shown for IDENTITY_BACKUP_NOTICE_S, then retired."""
+    import time
+    w = home / IDENTITY_BACKUP_CHANGED
+    try:
+        age = time.time() - w.stat().st_mtime
+        raw = w.read_bytes()
+    except FileNotFoundError:
+        return
+    except OSError:
+        res.unreadable.append("~/" + IDENTITY_BACKUP_CHANGED)
+        return
+    if age > IDENTITY_BACKUP_NOTICE_S:
+        return
+    prefix = str(home).rstrip("/") + "/"
+    for ln in raw.decode("utf-8", "surrogateescape").split("\n"):
+        if not ln or ln.startswith("#"):
+            continue
+        if not _name_is_candidate(ln.rsplit("/", 1)[-1]):
+            continue
+        res.notices.append(("key_changed_resealed",
+                            "~/" + ln[len(prefix):] if ln.startswith(prefix) else ln))
+
+
 def _age_ok_stamp(res: AuditResult, home: Path) -> None:
     """A live layer must have a RECENT writer success (review r9: exits 1/3/75
     left nothing, so a writer that never succeeded sat beside CLEAN)."""
@@ -745,6 +777,7 @@ def audit(home: Path, etc: Path = Path("/etc"),
     _verify_sealed(seal, res, home, etc)
     # 5. the writer's own word: while it is not succeeding, never CLEAN (r8/r9)
     _read_refusal(res, home)
+    _read_key_changes(res, home)
     if res.identity_layer == "live":
         _age_ok_stamp(res, home)
     for r in identity_roots:

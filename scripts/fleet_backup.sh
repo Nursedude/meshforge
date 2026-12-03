@@ -772,6 +772,14 @@ with open(os.path.join(staging, 'manifest.json'), 'w') as f:
 # ─────────────────────────────────────────────────────────────────
 # Push backup to peer Pis
 # ─────────────────────────────────────────────────────────────────
+# N3 (review r12): a run whose archive has an identity GAP must not prune THIS
+# host's archives, here or on a peer — a few gap runs in a row would rotate
+# away the last archive that HOLDS the identity. Exit 2 already says the gap;
+# other hosts' dirs are not this run's evidence and rotate as usual.
+this_run_incomplete() {
+    [[ -s "${IDENTITY_GAP_FLAG:-/nonexistent}" ]]
+}
+
 do_push() {
     local archive_path="$1"
 
@@ -846,6 +854,10 @@ do_push() {
                 log_info "${peer_name} (${peer_ip}) — pushed"
                 push_ok=$((push_ok + 1))
 
+                if this_run_incomplete; then
+                    log_warn "${peer_name} — rotation SKIPPED: this run's archive is INCOMPLETE (identity gap); older archives kept"
+                    continue
+                fi
                 # Prune THIS host's copies on the peer with the same function
                 # that prunes them here (was never done: ~201 archives/peer).
                 local remote_rotate remote_out remote_rc=0
@@ -1002,6 +1014,10 @@ do_rotate() {
         if [[ ! "$host_name" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
             # cannot hold <host>-<stamp>.tar.gz archives; nothing to prune
             log_warn "${host_name}: not a host dir name — skipped"
+            continue
+        fi
+        if [[ "$host_name" == "$HOSTNAME_SHORT" ]] && this_run_incomplete; then
+            log_warn "${host_name}: rotation SKIPPED — this run's archive is INCOMPLETE (identity gap); older archives kept"
             continue
         fi
         rc=0

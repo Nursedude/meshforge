@@ -39,6 +39,7 @@ export LC_ALL=C
 # Both live OUTSIDE $MEM (which is mirrored to every peer). Paths pinned by test.
 FAILED="$HOME/.local/state/meshforge/ib-writer.failed"
 OK_STAMP="$HOME/.local/state/meshforge/ib-writer.ok"
+CHANGED="$HOME/.local/state/meshforge/ib-writer.changed"   # D1 key-change notice
 TMP=""
 OUT=""
 FAIL_REASON=""
@@ -262,6 +263,22 @@ if [ "${IDENTITY_BACKUP_FORCE_RESEAL:-}" != "1" ] && [ -n "$cur_blob" ] && [ -s 
    && expected_seal "$cur_blob" | cmp -s - "$SEAL"; then
   done_rc; finish $?
 fi
+# KEY-CHANGE NOTICE (operator D1, 12-02): a sealed file whose bytes changed
+# reseals WITHOUT asking — the previous blob stays in the memory repo's git
+# history — but never silently: the changed paths land in $CHANGED once the
+# new seal is in place. Which of them are KEYS is the reader's call (ONE
+# classifier, utils.state_inventory), so an edited config file is listed here
+# and not shown there.
+changed=() old_blob=""
+if [ -e "$guard_seal" ] && [ "$sealed_host" = "$HOST" ]; then
+  old_blob=$(sed -n 's/^blob //p' "$guard_seal" 2>/dev/null)
+  while IFS= read -r line; do
+    while IFS= read -r nl; do
+      [ "${nl:66}" = "${line:66}" ] && [ "${nl:0:64}" != "${line:0:64}" ] && changed+=("${line:66}")
+    done <<< "$seal_lines"
+  done < <(grep -E '^[0-9a-f]{64}  ' "$guard_seal")
+fi
+
 # No LIVE seal while the blob is being replaced: a failed run leaves none (the
 # audit then reads the layer absent — honest), never an old seal beside a new
 # blob. The old one is set aside as $PREV so the drop guard stays armed.
@@ -294,6 +311,15 @@ new_blob=$(sha256sum < "$BLOB" | awk '{print $1}')
 expected_seal "$new_blob" > "$OUT/.seal.new" && mv -fT "$OUT/.seal.new" "$SEAL" || exit 1
 mv -fT "$TMP/MANIFEST.txt" "$OUT/MANIFEST.txt" || exit 1
 rm -f "$OUT/.source_sha256" "$PREV"   # pre-r4 gate file; set-aside seal
+if [ "${#changed[@]}" -gt 0 ]; then
+  echo "identity_backup: ${#changed[@]} sealed file(s) CHANGED and were resealed;" \
+       "the previous blob (${old_blob:0:12}) is in the memory repo's git history:" >&2
+  printf '  %q\n' "${changed[@]}" >&2
+  mkdir -p "${CHANGED%/*}" || exit 1
+  { echo "# identity_backup resealed $(date -u +%Y-%m-%dT%H:%M:%SZ): these sealed files CHANGED"
+    echo "# previous blob ${old_blob:0:12} (memory repo git history)"
+    printf '%s\n' "${changed[@]}"; } > "$CHANGED.new" && mv -fT "$CHANGED.new" "$CHANGED" || exit 1
+fi
 
 echo "identity_backup: encrypted ${#FILES[@]} identities (blob ${new_blob:0:12})" >&2
 done_rc; finish $?

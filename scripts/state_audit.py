@@ -39,6 +39,8 @@ def main(argv=None) -> int:
           f"{len(INVENTORY)} specs · identity_backup layer: {r.identity_layer}")
     for kind, path in r.findings:
         print(f"  ✗ {kind:<19} {path}")
+    for kind, path in r.notices:
+        print(f"  i {kind:<19} {path}  (old copy: memory repo git history)")
     for path in r.unreadable:
         print(f"  ? unreadable          {path}")
     for path in r.truncated:

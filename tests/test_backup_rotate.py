@@ -730,3 +730,61 @@ def test_secret_copy_exempt_suffix_is_case_insensitive_and_modes_kept(tmp_path):
     assert (out / "token_refresh.SH").exists()
     assert ((out / "noc.yaml").stat().st_mode & 0o777) == 0o666
     assert ((out / "sub").stat().st_mode & 0o7777) == 0o2770
+
+
+# ── N3 (Fable r12 residual): an INCOMPLETE run must not prune the complete ones ──
+# A run with an identity gap (exit 2) still rotated this host's archives, here
+# and on every peer: a few gap runs in a row could prune away the last archive
+# that HOLDS the identity. This host's archives are kept on a gap run; other
+# hosts' dirs are not this run's evidence and rotate as usual.
+
+def _two_host_store(tmp_path):
+    own = _store(tmp_path, host="hostA", n=5)
+    other = _store(tmp_path, host="hostB", n=5)
+    return own, other
+
+
+@pytest.mark.parametrize("gap", ["", "meshtasticd-node-identity\n"])
+def test_gap_run_keeps_this_hosts_archives_locally(tmp_path, gap):
+    own, other = _two_host_store(tmp_path)
+    (tmp_path / "gap").write_text(gap)
+    body = ('HOSTNAME_SHORT=hostA\nIDENTITY_GAP_FLAG="$T/gap"\n'
+            'do_rotate\necho "RF=$ROTATE_FAILED"\n')
+    r = _sourced(tmp_path, body, '{"keep_backups": 2}')
+    assert r.returncode == 0, r.stderr
+    assert len(list(other.iterdir())) == 2          # not this run's evidence
+    if gap:
+        assert len(list(own.iterdir())) == 5        # nothing pruned
+        assert "SKIPPED" in r.stderr and "INCOMPLETE" in r.stderr
+        assert "RF=false" in r.stdout               # deliberate, exit 2 says it
+    else:
+        assert len(list(own.iterdir())) == 2
+
+
+@pytest.mark.parametrize("gap", ["", "meshtasticd-node-identity\n"])
+def test_gap_run_pushes_but_never_prunes_the_peer(tmp_path, gap):
+    peer_dir, arch, cfg = _peer_setup(tmp_path)
+    (tmp_path / "gap").write_text(gap)
+    body = (PUSH_STUBS + 'IDENTITY_GAP_FLAG="$T/gap"\n'
+            f'do_push "{arch}"\necho "RF=$ROTATE_FAILED"\n')
+    r = _sourced(tmp_path, body, cfg)
+    assert r.returncode == 0, r.stderr
+    assert (peer_dir / arch.name).exists()          # the push itself still happens
+    if gap:
+        assert len(list(peer_dir.iterdir())) == len(STAMPS) + 2
+        assert "SKIPPED" in r.stderr and "INCOMPLETE" in r.stderr
+        assert "RF=false" in r.stdout
+        assert "base64 -d" not in (tmp_path / "calls").read_text()
+    else:
+        assert len(list(peer_dir.iterdir())) == 4
+
+
+def test_gap_run_exits_2_with_this_hosts_archives_kept(tmp_path):
+    """Skipping is said by the exit too: the gap's 2, never a quiet 0."""
+    own, other = _two_host_store(tmp_path)
+    body = ('HOSTNAME_SHORT=hostA\nIDENTITY_GAP_FLAG="$T/gap"\n'
+            'echo meshtasticd-node-identity > "$T/gap"\n'
+            'do_rotate\nset +e; fleet_backup_exit_status; echo "RC=$?"\n')
+    r = _sourced(tmp_path, body, '{"keep_backups": 1}')
+    assert "RC=2" in r.stdout, r.stderr
+    assert len(list(own.iterdir())) == 5
