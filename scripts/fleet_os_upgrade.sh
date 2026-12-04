@@ -247,13 +247,66 @@ do_upgrade() {
 REBOOT_POLLS="${MF_REBOOT_POLLS:-90}"
 
 # Active services, system + user. Noise excluded: desktop/session daemons that
-# start on demand (colord read as "lost" on moc 10-25), one-shot timers'
-# services, and this roll's own units.
+# start on demand (colord read as "lost" on moc 10-25; polkit on kiai 12-03 --
+# static + D-Bus activated, so "active before" only meant something had asked),
+# one-shot timers' services, and this roll's own units. polkit leaves the
+# snapshot but NOT the verdict: POLKIT_CMD below proves it activates.
 # Each leg prints <leg>:FAIL when it cannot answer, so a half-failed snapshot
 # can never pass as a smaller healthy one (review of e37da0ca: a failed system
 # leg left only user units, read RECOVERED, and dropped the rnsd check).
 SNAP_CMD='{ systemctl list-units --type=service --state=active --no-legend --plain || echo FAIL; } | awk "{print \"sys:\"\$1}"; { systemctl --user list-units --type=service --state=active --no-legend --plain 2>/dev/null || echo FAIL; } | awk "{print \"usr:\"\$1}"'
-SNAP_NOISE='(user@|user-runtime-dir@|systemd-|getty@|serial-getty@|apt-daily|man-db|e2scrub|fstrim|logrotate|dpkg-db-backup|packagekit|fwupd|plymouth|rpi-eeprom-update|sshd-session|pipewire|wireplumber|filter-chain|gvfs|xdg-|at-spi|dconf|obex|pulse|gnome|kanshi|colord|dbus\.service$|run-.*\.service)'
+SNAP_NOISE='(user@|user-runtime-dir@|systemd-|getty@|serial-getty@|apt-daily|man-db|e2scrub|fstrim|logrotate|dpkg-db-backup|packagekit|fwupd|plymouth|rpi-eeprom-update|sshd-session|pipewire|wireplumber|filter-chain|gvfs|xdg-|at-spi|dconf|obex|pulse|gnome|kanshi|colord|:polkit\.service$|dbus\.service$|run-.*\.service)'
+# polkit FUNCTION, not presence. pkaction asks polkitd over D-Bus, which
+# activates it. Where the pkexec desktop launcher is installed
+# (assets/org.meshforge.policy; measured 12-03: 3 of 11 boxes, the desktop ones)
+# the check is the launcher's OWN action id + the pkexec binary -- a bare
+# pkaction listing passes with the policy or pkexec gone (review 12-03).
+# pkaction ships in polkitd, so ABSENT means polkitd is not installed.
+POLKIT_CMD='command -v pkaction >/dev/null 2>&1 || { echo POLKIT=ABSENT; exit 0; }; if [ -f /usr/share/polkit-1/actions/org.meshforge.policy ]; then timeout 20 pkaction --action-id org.meshforge.run >/dev/null 2>&1; r=$?; command -v pkexec >/dev/null 2>&1 && x=yes || x=no; echo "POLKIT_LAUNCHER_RC=$r PKEXEC=$x"; else timeout 20 pkaction >/dev/null 2>&1; echo "POLKIT_RC=$?"; fi'
+
+# polkit's state BEFORE the reboot, as a token line: systemctl always prints
+# a word (`inactive` rc 3, unknown unit `inactive` rc 4), so a missing or
+# empty PKB line means the READ failed, never "was not running".
+PKB_CMD='echo "PKB=$(systemctl is-active polkit 2>/dev/null)"'
+pk_before_of() { rsh "$1" 20 "$PKB_CMD" | grep -E '^PKB=' | tail -n1 | sed 's/^PKB=//'; }
+
+# Sets pk_ok (1 = pass) and pk_line for host $1; $2 = pk_before_of BEFORE the
+# reboot. Up to 3 tries: D-Bus activation on a box still settling can be
+# slow. Only the POLKIT token line is read, so profile noise on a
+# non-interactive ssh cannot turn a healthy answer into UNKNOWN.
+polkit_verdict() {
+    local h="$1" before="$2" pk try
+    pk_ok=0
+    for try in 1 2 3; do
+        pk=$(rsh "$h" 40 "$POLKIT_CMD" | grep -E '^POLKIT' | tail -n1)
+        case "$pk" in
+            POLKIT=ABSENT)
+                # deterministic: retrying cannot change it
+                case "$before" in
+                    active|activating|reloading|deactivating)
+                        pk_line="polkit: GONE — polkit.service was $before before the reboot, pkaction is missing now" ;;
+                    "")
+                        pk_line="polkit: UNKNOWN — pkaction is missing and the pre-reboot polkit state was not observed" ;;
+                    *)
+                        pk_ok=1; pk_line="polkit: not installed (was '$before' before the reboot)" ;;
+                esac
+                return ;;
+            POLKIT_RC=0)
+                pk_ok=1; pk_line="polkit: activates (pkaction rc 0)"; return ;;
+            "POLKIT_LAUNCHER_RC=0 PKEXEC=yes")
+                pk_ok=1; pk_line="polkit: launcher action org.meshforge.run resolves, pkexec present"; return ;;
+            POLKIT_RC=124|"POLKIT_LAUNCHER_RC=124 "*)
+                pk_line="polkit: did NOT activate — no answer from polkitd within 20 s" ;;
+            POLKIT_LAUNCHER_RC=*)
+                pk_line="polkit: pkexec launcher BROKEN here (${pk#POLKIT_})" ;;
+            POLKIT_RC=*)
+                pk_line="polkit: did NOT activate (pkaction rc ${pk#POLKIT_RC=})" ;;
+            *)
+                pk_line="polkit: UNKNOWN — the check did not answer" ;;
+        esac
+        [ "$try" -lt 3 ] && sleep 10
+    done
+}
 # EVERY @rns/ listener's owner, comma-joined: rnsd holds two rows and ss row
 # order is not a contract, so judging the first row let a squatter on the
 # other one pass (review 2026-10-25). Recovered only when this is exactly rnsd.
@@ -264,10 +317,13 @@ snap() { rsh "$1" 30 "$SNAP_CMD" | grep -vE "$SNAP_NOISE" | sort; }
 do_reboot() {
     [ $# -eq 0 ] && die "reboot needs at least one box"
     for h in "$@"; do
-        local need old t0 nb pre post has_rns owner t_ssh t_rns t_set
+        local need old t0 nb pre post has_rns owner t_ssh t_rns t_set pk_before pk_ok pk_line
         old=$(rsh "$h" 20 'cat /proc/sys/kernel/random/boot_id')
         [ -z "$old" ] && { echo "SKIP $h — unreachable, state UNKNOWN"; RC=1; continue; }
         need=$(rsh "$h" 20 '[ -f /var/run/reboot-required ] && echo yes || echo no')
+        # SNAP_NOISE drops polkit from the comparison, so keep its raw state:
+        # "was running, now its tools are gone" must not read "not installed".
+        pk_before=$(pk_before_of "$h")
         pre=$(snap "$h")
         # An empty snapshot is a FAILED observation, not "no services": empty
         # pre == empty post read as RECOVERED and turned the rnsd check off
@@ -298,10 +354,13 @@ do_reboot() {
         if [ -z "$t_ssh" ]; then
             echo "!! $h DID NOT RETURN — state UNKNOWN"; RC=1; continue
         fi
-        if [ -n "$t_set" ] && { [ $has_rns = 0 ] || [ -n "$t_rns" ]; }; then
+        polkit_verdict "$h" "$pk_before"
+        if [ -n "$t_set" ] && { [ $has_rns = 0 ] || [ -n "$t_rns" ]; } && [ "$pk_ok" = 1 ]; then
             echo "  RECOVERED ssh=+${t_ssh}s rns=+${t_rns:-n/a}s services=+${t_set}s"
+            echo "  $pk_line"
         else
             echo "  !! $h NOT RECOVERED (ssh=+${t_ssh}s)"
+            echo "     $pk_line"
             if [ $has_rns = 1 ] && [ -z "$t_rns" ]; then
                 if [ "$owner" = SUDO_REFUSED ]; then
                     echo "     @rns owner: UNOBSERVABLE — sudo -n refused on $h; do NOT restart rnsd on this evidence"

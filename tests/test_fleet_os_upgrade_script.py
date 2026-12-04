@@ -49,6 +49,7 @@ case "$cmd" in
     echo "sys:rnsd.service"; echo "sys:meshtasticd.service"
     if [ ! -e "$state/rebooted_$host" ]; then
       echo "sys:colord.service"    # on-demand desktop daemon: must not count
+      echo "sys:polkit.service"    # D-Bus activated: up only if something asked
       [ "$host" = lostsvcbox ] && echo "sys:wayvnc.service"
     fi
     exit 0 ;;
@@ -63,6 +64,46 @@ u_str LISTEN 0 0 @rns/default/rpc 3 * 0 users:(("python3",pid=11,fd=6))'
     [ "$host" = nosudobox ] && [ -e "$state/rebooted_$host" ] && { echo SUDO_REFUSED; exit 0; }
     pipeline="${cmd#*grep \"@rns/\"}"
     printf '%s\n' "$rows" | grep "@rns/" | bash -c "cat ${pipeline}"
+    exit 0 ;;
+  *"PKB="*)
+    # raw pre-reboot polkit state (SNAP_NOISE hides it from the snapshot)
+    case "$host" in
+      vanishedpolkitbox) echo "PKB=active" ;;
+      blindbeforebox) ;;                   # the read failed: no answer
+      noisybeforebox) echo "welcome"; echo "PKB=active"; echo "bye" ;;
+      *) echo "PKB=inactive" ;;
+    esac
+    exit 0 ;;
+  *"pkaction"*)
+    # the post-reboot polkit FUNCTION check (kiai 12-03: polkit was active
+    # before, not after -- it starts on demand; presence proves nothing).
+    # Like the ss leg, this runs the script's REAL remote command -- against
+    # fake pkaction/pkexec on a per-host PATH, the policy path redirected --
+    # so the command is tested, not a token the stub chose (r2 finding 2).
+    [ "$host" = blindpolkitbox ] && exit 0     # ssh answered nothing
+    fb="$state/pkbin_$host"; mkdir -p "$fb"; policy="$state/nopolicy_$host"
+    ln -sf "$(command -v timeout)" "$fb/timeout"
+    n=0; [ -e "$state/pk_n_$host" ] && n=$(cat "$state/pk_n_$host")
+    n=$((n+1)); echo "$n" > "$state/pk_n_$host"
+    mk() { printf '#!/bin/bash\n%s\n' "$1" > "$fb/$2"; chmod +x "$fb/$2"; }
+    case "$host" in
+      nopolkitbox|vanishedpolkitbox|blindbeforebox|noisybeforebox) ;;  # no pkaction
+      deadpolkitbox) mk 'exit 1' pkaction ;;
+      slowpolkitbox) mk "[ $n -ge 3 ]" pkaction ;;   # activates on the 3rd try
+      launcherbox|nopkexecbox|nopolicybox|hungpolkitbox)
+        policy="$state/policy_$host"; touch "$policy"
+        case "$host" in
+          nopolicybox) mk 'exit 1' pkaction ;;
+          hungpolkitbox) mk 'exit 124' pkaction ;;
+          *) mk '[ "$*" = "--action-id org.meshforge.run" ]' pkaction ;;
+        esac
+        [ "$host" = nopkexecbox ] || mk 'exit 0' pkexec ;;
+      *) mk 'exit 0' pkaction ;;
+    esac
+    remote="${cmd//\/usr\/share\/polkit-1\/actions\/org.meshforge.policy/$policy}"
+    [ "$host" = noisypolkitbox ] && echo "welcome from .bashrc"
+    PATH="$fb" /bin/bash -c "$remote"
+    [ "$host" = noisypolkitbox ] && echo "logout noise"
     exit 0 ;;
   *"rm -f /var/log/mf_osupgrade.log"*)
     touch "$state/launched_$host"; exit 0 ;;
@@ -184,3 +225,88 @@ def test_a_sudo_refusal_is_unobservable_not_a_squatter(stubbed):
     r = stubbed("nosudobox", mode="reboot")
     assert "UNOBSERVABLE" in r.stdout and "(#69)" not in r.stdout, r.stdout
     assert r.returncode == 1
+
+
+# polkit — 2026-12-03 fleet OS roll: kiai read NOT RECOVERED because
+# polkit.service (static, D-Bus activated) was active before the reboot and
+# not after. Its pre-reboot state only says whether something had asked.
+# The snapshot ignores it; a pkaction call proves it ACTIVATES (the pkexec
+# desktop launcher depends on it), so a dead polkit still fails the box.
+def test_polkit_not_yet_activated_is_not_a_lost_service(stubbed):
+    r = stubbed("goodbox", mode="reboot")
+    assert "NOT RECOVERED" not in r.stdout, r.stdout
+    assert "polkit: activates (pkaction rc 0)" in r.stdout, r.stdout
+    assert r.returncode == 0, (r.returncode, r.stdout, r.stderr)
+
+
+def test_polkit_that_will_not_activate_fails_the_box(stubbed):
+    r = stubbed("deadpolkitbox", mode="reboot")
+    assert "NOT RECOVERED" in r.stdout and "did NOT activate" in r.stdout, r.stdout
+    assert r.returncode == 1
+
+
+def test_a_box_without_polkit_says_so_and_passes(stubbed):
+    r = stubbed("nopolkitbox", mode="reboot")
+    assert "polkit: not installed" in r.stdout, r.stdout
+    assert r.returncode == 0, (r.returncode, r.stdout)
+
+
+def test_an_unanswered_polkit_check_is_unknown_not_a_pass(stubbed):
+    r = stubbed("blindpolkitbox", mode="reboot")
+    assert "polkit: UNKNOWN" in r.stdout, r.stdout
+    assert r.returncode == 1
+
+
+# review 12-03 r1 folds
+def test_polkit_running_before_and_gone_after_is_not_not_installed(stubbed):
+    # SNAP_NOISE hides polkit from the comparison, so without the raw
+    # pre-reboot state an upgrade that removed polkitd read "not installed".
+    r = stubbed("vanishedpolkitbox", mode="reboot")
+    assert "NOT RECOVERED" in r.stdout and "polkit: GONE" in r.stdout, r.stdout
+    assert "not installed" not in r.stdout
+    assert r.returncode == 1
+
+
+def test_the_launcher_box_checks_its_own_action_and_pkexec(stubbed):
+    r = stubbed("launcherbox", mode="reboot")
+    assert "org.meshforge.run resolves, pkexec present" in r.stdout, r.stdout
+    assert r.returncode == 0, (r.returncode, r.stdout)
+    for box in ("nopkexecbox", "nopolicybox"):
+        r = stubbed(box, mode="reboot")
+        assert "NOT RECOVERED" in r.stdout and "launcher BROKEN" in r.stdout, (box, r.stdout)
+        assert r.returncode == 1, box
+
+
+def test_profile_noise_on_ssh_does_not_fail_a_healthy_box(stubbed):
+    r = stubbed("noisypolkitbox", mode="reboot")
+    assert "polkit: activates" in r.stdout and r.returncode == 0, r.stdout
+
+
+def test_a_slow_polkit_activation_is_retried(stubbed):
+    r = stubbed("slowpolkitbox", mode="reboot")
+    assert "polkit: activates" in r.stdout and r.returncode == 0, r.stdout
+
+
+# review 12-03 r2 folds
+def test_an_unobserved_pre_reboot_state_is_unknown_not_not_installed(stubbed):
+    r = stubbed("blindbeforebox", mode="reboot")
+    assert "polkit: UNKNOWN" in r.stdout and "not observed" in r.stdout, r.stdout
+    assert "not installed" not in r.stdout
+    assert r.returncode == 1
+
+
+def test_profile_noise_around_the_pre_reboot_state_is_still_read(stubbed):
+    r = stubbed("noisybeforebox", mode="reboot")
+    assert "polkit: GONE" in r.stdout and r.returncode == 1, r.stdout
+
+
+def test_a_polkitd_that_never_answers_is_not_called_a_broken_launcher(stubbed):
+    r = stubbed("hungpolkitbox", mode="reboot")
+    assert "no answer from polkitd" in r.stdout, r.stdout
+    assert "launcher BROKEN" not in r.stdout
+    assert r.returncode == 1
+
+
+def test_a_recovered_box_failing_elsewhere_still_prints_its_polkit_line(stubbed):
+    r = stubbed("squatbox", mode="reboot")
+    assert "NOT RECOVERED" in r.stdout and "polkit: activates" in r.stdout, r.stdout
