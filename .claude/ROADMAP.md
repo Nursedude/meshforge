@@ -168,6 +168,8 @@ product, `--days 7` logged in each handoff (a measure, not a gate; operator 11-1
   status: planned
 - **REL-1** [MF] S — a release every month: tag + a changelog a ham can read; each runs the gate-5 virtual drill (brief 42fbS7, 10-27)
   v0.8.0-beta = first GitHub Release (rule 3). 12-01: known-issues release, no cherry-picks (`compatibility.md`); 12-01: gate-5 virtual END leg PASS mesh→RNS (gate 5 row); 12-02: X = `3fb0ddb0` (operator: wait for the gateway-carrying X), soak to 12-08 23:35, cut ≥12-09 — one row per deploy in `plans/rel1_v080_soak.md`.
+- **SEC-3** [MF][MA] S+F twin→MA — security slice gating REL-1's v0.8.0 tag (= gate 10): every high finding fixed or named in known issues
+  Op 12-03 "go with your take in order"; absorbs SEC-2 + MQTT-SEC. Findings, order A→B→C: provenance 12-03.
 - **MAP-H** [MF] S+F — map never draws healthy when blind; H16+H12 11-20; H4a 11-21 (`e8c82d8d`); H4 measured 11-27; H5, H9-retired 12-01; next CoreScope. `plans/maps_audit_2026_11_06.md`
 - **EVAL-PF** [MF][MA] F — planted-fault benchmark per model, END-graded: the evidence for the harness's second purpose (README "How it's built")
   Grilled 11-13 (30 Q): `plans/eval_pf_grilling_2026_11_13.md`; cases + keys OFF-repo. Grades a fresh session, harness ON vs OFF; +1/0/−1. ACCEPT slice 1: one model, both arms, n=3, case 1 + null = 12 scored rows; every plant pre-checked + restore verified; wrapper log only allowlisted; refusal test in CI; a hand-fed wrong answer scores −1. Order Q29; Fable review by running before the first score. ⚠️ RNS AI-dataset clause.
@@ -180,12 +182,14 @@ PARKED 11-04, revisit 12-04:
 - **DOC-1** [MF][MA] S twin→MA — in-app how-tos, risky flows first
   `plans/doc1_in_app_howtos_2026_11_03.md`
 - **DOC-SHOW** [MF] S — README shows the TUI + Pi sizing from fleet data `plans/doc_show_2026_11_30.md`
+  +DOC-STALE (op order 4): fix stale `VISUAL_GUIDE.md` + `meshforge.1` first; DOC-IMG guard.
 - **BR-T2** [MF][MA] S+F twin→MA — `mesh_bridge` residuals after BR-T closed (11-14): WIRE-2 readers `bbae6ee8` left (`wire_ids` doc), #3 dedup by (from, packet id) (still `md5(content)`, `mesh_bridge.py:81`), #7 wall-clock queue dedup, #9 reconcile passes ≤5 % bridge loss, #14b MQTT-leg reachability (design), #15 re-attach drops a packet (frequency unmeasured), #17 wording, T-15, C21-W (a serial leg that WEDGES without closing reads as RF loss). `research/landscape_2026_11_09.md` §B.
 - **FW28-0** [MF] S — 2 m / fw 2.8 / sensors Phase 0, no new edge (artifact S3q4BVaULGGQbRFYvsaWAV; portnum done): MQTT JSON decoder reads nested `device_metrics`, firmware sends flat (0 MQTT rows); amateur band view hides 2 m; slot formula lacks ham padding. Each red-first. ⚠️ Never roll 2.8.2 without upstream #12337 (DMShell ON). +Per-release upstream diff into the topic doc §11 (operator footwork; model BIC-4; MeshCore MA-first). HW-SYNC after BIC-2 slices: presets from upstream + drift test (femtofox.yaml = Pi pins).
+- **MIG-1** [MF][MA] S+F — node identity on the PUBLIC KEY, not the node number (fw 2.8): census of stores keyed on node num. Op order 3, 12-03
 - **R2** [MF][MA] F — moc3 antenna baseline → swap (it stays SMALL) → repeat R2 with n≥5 per size, interference logged on every run
   R2 = RNode pair moc3↔VolcanoAI measured SMCI-style (MA `lab/lxmf_tracer`, RNode-only path: LXMF bps, RTT p50/p90, success rate); operator present, TCP legs held down; baseline first (`rnstatus` SF7/250), a control that can fail; log the v3 interference-avoidance state. Reminder `rnode-pair-measure-r2`. Feeds R8.
-- **BIC-4** [MF][fork] S+F — interop vs CURRENT stock RNS (1.6.0 at 11-07; was 1.5.7), both directions, real hardware → merge-forward or stay-pinned decision record
-  Peer: stock rns 1.5.7 venv on meshforge-lab (TCP/LXMF; RF needs an RNode). Upstream is 1.6.0 (11-07), 12 PyPI releases past our 1.3.9 base: retarget.
+- **BIC-4** [MF][fork] S+F — interop vs CURRENT stock RNS, both directions, real hardware → merge-forward or stay-pinned record
+  MEASURE FIRST (12-03): upstream reportedly 1.6.2 + stamp enforcement, UNVERIFIED; control = our base.
   public: Prove MeshForge's pinned Reticulum talks to stock Reticulum in both directions on real radios.
   status: planned
 - **BIC-6** [MF] S+F — best-available-route: the router uses measured leg health so a flaky RF leg cannot own paths (1.1, not a 1.0 gate)
@@ -230,14 +234,12 @@ PARKED 11-04, revisit 12-04:
 - **PARITY-1** [MF][MA] S+F — copy, then match or beat (operator 11-11): each copied feature ships with a parity test run against the reference on the SAME radios + traffic; where they disagree on one packet, one is wrong. List: per-message delivery (MeshMonitor; = BIC-2) · mesh-problem rules (MeshMonitor; = M1) · named routing faults (mesh-client) · one machine-readable diagnose command (Meshtastic tools) · key/impersonation views · coverage planning (Site Planner) · multi-observer trace (CoreScope). References run in the lab only. Session-added 11-13.
 - **TRUTH-1** [MF][MA][maps][bot] S+F maps:both — claimed / wired / proven per capability, every part (MF TUI, MA, maps, meshing-around, Pilina, cloud): claim = where it is said; wired = a caller from the TUI; proven = a test ending at the END, or a dated drill. Unproven = says so in-app. Grill first. Session-added. First slice = the half-done fence (operator 11-14): ◐ / Beta / never-live-checked rows (82 of 122 actions) get an in-app "unproven" label from `capability_index`; Traffic Inspector stays "feed: NONE" until the feed decision.
 - **BT-USER** [MF][MA] F — `box_truth` reads SYSTEM units only (`systemctl show meshforge-*.service`, no `--user`): a user-scope unit (mini, dream, echo) is invisible to every NOC read. Session-added 11-13 (EVAL-PF Q14).
-- **MQTT-SEC** [MF][MA] S+F twin→MA — generated broker configs bind 127.0.0.1 by default (S1, `plans/mqtt_sec_grill_2026_11_03.md`; `broker_profiles.py:420` binds 0.0.0.0); S2, S5, F8 next-round 1–4. Fleet brokers measured loopback 11-03; the GENERATOR is the gap.
 - **INBOX-T** [MF] S+F — `/inbox` + leg-counter truth, F1–F13 (echo fold hides a stranger's row; one id in two terminal buckets): same doc §C–D. Before BIC-2's view. Session-added.
 - **SHOW-1** [MF] S — README shows the one unique screen (a message's legs); today logo + badges only. Session-added.
 - **TRH-1** [MF] S — traceroute history on the web map: the data is in `traceroute_history.db`, TUI-only today (capabilities: Live NOC map)
 - **BASE-1** [MF][MA] S+F — ONE repo, MeshAnchor = an install profile (end-state (b), operator 11-14; was "shared base, two repos")
   Stage 1 `app_identity` twin; 2 HAM+BOT flags; 3+ after v0.8.0-beta, gateway last; merge needs operator words. Evidence + open Qs: `plans/base1_one_repo_2026_11_14.md`
 - **DAI-0** [MF] S — `offline_oracle.py` corpus reads the operator's `~/.claude/.../memory` (VERIFIED 11-11): a public corpus first
-- **SEC-2** [MF] S — udev 0666 `install_noc.sh:895` (SECURITY.md half done 11-13); maps unit `--host 0.0.0.0` as `User=pi` (11-17); + BENCH-G (red tests `d1d784aa`), AXI-1: `research/axiometa_2026_11_15.md`
 - **CLAW-1** [MF] S+F — DudeClaw: honest 24/7 RF witnesses, fleet then one ham: `plans/claw1_grilling_2026_11_11.md`
 - **MQTT-ARCH** [MF] S+F — local broker per box, kiai the one public uplink (op 11-17): `plans/mqtt_arch_2026_11_17.md`
 - **SRC-1** [MF] S — repo is SoT, pages are the library's dated views (op 11-16/11-18): extend loop_gate TOPIC — source@sha + stale check, generated pages, catalog, `library_publish.py`. `plans/src1_library_2026_11_18.md`
@@ -249,8 +251,7 @@ PARKED 11-04, revisit 12-04:
   public: After a boot without network time, MeshForge restarts the radio service once the clock syncs, so the node list never freezes.
   status: planned
 
-- **RESTORE-1** [MF] S+F — monthly restore drill. `plans/restore1_secpos_2026_12_02.md`
-- **SEC-POS** [MF] S+F — security posture (op 12-02). Same plan.
+- **SEC-POS** [MF] S+F — security posture (op 12-02). `plans/restore1_secpos_2026_12_02.md`
 
 ### LATER
 
@@ -329,6 +330,7 @@ PRUNED from NEXT 11-14 (operator: no ID-named commit ≥30 d; revisit 12-04):
 - **MESHSAT-1** [MF] F — PARKED 10-28: MeshSat v0.3. Hub seats, no modem = no new leg. Reopen: modem AND MeshSat 1.0.
 - **PILINA** [bot] S — Pilina (DM a node, get notices with receipts): a profile of the meshing-around bot, not a new repo (11-13, artifact 13a9roa) — not before REL-1 ships (operator 11-10)
   DECIDED 11-14 (operator): Pilina is built IN the fork (`meshing-around@meshforge`, lehua) — supersedes 11-13's companion; a TUI choice in MF (exists) + MA (none yet). The bot is our syn/ack proof. Bot first: ACK truth (own-radio ack = relayed, not delivered), byte-sized chunks, reply off the receive thread, tri-state alerts — `research/bot_lehua_improvement_2026_11_14.md`. Hawaiʻi has no public police/fire/power feed; power + internet stay mesh-measured.
+  +Bot Contract v1 (op order 5): key-gated JSON /health /events /alerts, after the admin-by-node-number fix.
 - **LAND-1** [MF] S — monthly landscape check: peer repos' commits/releases/top issues + PyPI rns, diffed month to month; settle footprint before build
 
 ## Rules that shape the roadmap
