@@ -123,6 +123,12 @@ Every line below names its commit so the release page can be re-derived.
 - Grafana removed (dashboards, installer, wildcard CORS endpoints). (fc1fbbdd)
 - RNS storage handed to rnsd's own user, symlink-safe — no more 0777/0666. (1377d17c, 5503d7da, e5154e0f)
 - MPTCP disabled via a sysctl drop-in installed by update.sh. (ba1ce93e)
+- **New installs no longer open Meshtastic radios to every local user.** The
+  installer writes radio udev rules as `0660` with a group (`dialout`, `spi`),
+  not `0666`, and adds the operator to `dialout` even when RNS is skipped. An
+  upgraded box (or one MeshAnchor installed first) keeps its old rule file, and the meshtasticd package's Meshtoad
+  rule and MeshAnchor's MeshCore rule are still `0666`: SECURITY.md "Known
+  gaps" has the check and the one-line fix. (SEC-3/A)
 
 - **Passwords are typed masked and never shown.** Every MQTT password, broker
   setup and custom channel key prompt shows stars; MeshForge keeps no stored copy

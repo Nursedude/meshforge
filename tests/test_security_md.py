@@ -44,3 +44,15 @@ def test_known_gaps_names_every_installed_lan_listener():
     for needle in ("--port 5000", "5001", "bind_address", "MODE=\"0666\"",
                    "TCP Server"):
         assert needle in gaps, f"Known gaps no longer names {needle!r}"
+
+
+def test_udev_gap_names_the_fix_and_the_upgraded_box_residual():
+    """SEC-3/A (2026-12-04): new installs write MODE="0660"; the installer
+    writes 99-meshtastic.rules only when ABSENT, so an upgraded box keeps its
+    0666 file. The row must say both, plus the operator's check and fix —
+    never read as "fixed" on a box that still carries the old rule."""
+    row = next(l for l in _known_gaps().splitlines() if "99-meshtastic.rules" in l)
+    for needle in ('MODE="0660"', "never rewrites an existing file",
+                   "grep 0666 /etc/udev/rules.d/99-meshtastic.rules",
+                   "udevadm control --reload-rules"):
+        assert needle in row, f"udev known-gap row no longer says {needle!r}"

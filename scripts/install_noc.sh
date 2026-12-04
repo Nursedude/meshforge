@@ -42,6 +42,7 @@ INSTALL_DIR="/opt/meshforge"
 REAL_INSTALL_DIR="$INSTALL_DIR"
 VENV_DIR="$INSTALL_DIR/venv"
 MESHTASTICD_CONFIG_DIR="/etc/meshtasticd"
+UDEV_RULES_FILE="/etc/udev/rules.d/99-meshtastic.rules"  # real path in BOTH modes (a read decides the branch)
 FORCE_NATIVE=false
 FORCE_PYTHON=false
 DRY_RUN=false
@@ -206,6 +207,10 @@ if [[ "$DRY_RUN" == "true" ]]; then
     INSTALL_DIR="$DRY_SANDBOX/opt/meshforge"
     VENV_DIR="$INSTALL_DIR/venv"
     MESHTASTICD_CONFIG_DIR="$DRY_SANDBOX/etc/meshtasticd"
+    # UDEV_RULES_FILE is deliberately NOT sandboxed: whether the rules get
+    # written is a READ of the real box, and the preview must branch exactly as
+    # a real run will (a sandboxed path previewed a write that never happens —
+    # Fable r4). Both branches print a line, so the preview is never silent.
     command mkdir -p "$INSTALL_DIR" "$MESHTASTICD_CONFIG_DIR"
 
     # POPULATE the sandbox from the checkout this script is running out of.
@@ -884,28 +889,47 @@ echo -e "  ${GREEN}✓ MeshForge source ready${NC}"
 # ─────────────────────────────────────────────────────────────────
 if $INSTALL_MESHTASTICD; then
     mf_phase "4/8" "Installing meshtasticd..."
+    # The radio rules below are 0660 + GROUP (SEC-3/A), so the groups they name
+    # must EXIST before udev applies them (an unknown GROUP is dropped and the
+    # node stays root:root 0660 — the SPI HAT goes dark for the non-root
+    # meshtasticd user) and the operator must be IN dialout whatever the RNS
+    # flag says (USB radio clients, MeshCore, a non-sudo TUI probe). Both were
+    # previously masked by 0666. Shadowed under --dry-run; idempotent for real.
+    # A plain assignment so set -e stops HERE, before any rule is written, when
+    # the operator cannot be resolved (inside "$(...)" an `exit 1` only killed
+    # the subshell and the install carried on with nobody granted).
+    RADIO_OPERATOR="$(resolve_operator_user)"
+    groupadd -f -r spi 2>/dev/null \
+        || echo -e "  ${YELLOW}⚠ could not create group spi — SPI radios fall back to root-only${NC}"
+    if ! id -nG "$RADIO_OPERATOR" 2>/dev/null | tr ' ' '\n' | grep -qx dialout; then
+        echo -e "  ${YELLOW}⚠ $RADIO_OPERATOR joins dialout now — log out and back in (reboot for user-scope services) before using a USB radio as $RADIO_OPERATOR${NC}"
+    fi
+    usermod -aG dialout "$RADIO_OPERATOR" 2>/dev/null \
+        || echo -e "  ${YELLOW}⚠ could not add $RADIO_OPERATOR to dialout — USB radios need it${NC}"
     # Create udev rules first (needed for detection)
-    if [[ ! -f /etc/udev/rules.d/99-meshtastic.rules ]]; then
+    if [[ ! -f "$UDEV_RULES_FILE" ]]; then
         echo "  Creating udev rules for radio devices..."
-        mf_write_stdin /etc/udev/rules.d/99-meshtastic.rules << 'UDEV_RULES'
+        mf_write_stdin "$UDEV_RULES_FILE" << 'UDEV_RULES'
 # Meshtastic USB devices
 # T-Beam, Heltec, RAK, etc.
+# MODE 0660 + GROUP, never world-open (SEC-3/A): only root, the meshtasticd user
+# (dialout+spi) and the operator running rnsd (dialout) may open a radio.
 
 # Silicon Labs CP210x
-SUBSYSTEM=="tty", ATTRS{idVendor}=="10c4", ATTRS{idProduct}=="ea60", MODE="0666", GROUP="dialout"
+SUBSYSTEM=="tty", ATTRS{idVendor}=="10c4", ATTRS{idProduct}=="ea60", MODE="0660", GROUP="dialout"
 
 # CH340/CH341 (USB serial AND USB-to-SPI for Meshtoad)
-SUBSYSTEM=="tty", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="7523", MODE="0666", GROUP="dialout"
-SUBSYSTEM=="usb", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="5512", MODE="0666", GROUP="dialout"
+SUBSYSTEM=="tty", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="7523", MODE="0660", GROUP="dialout"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="5512", MODE="0660", GROUP="dialout"
 
 # FTDI
-SUBSYSTEM=="tty", ATTRS{idVendor}=="0403", ATTRS{idProduct}=="6001", MODE="0666", GROUP="dialout"
+SUBSYSTEM=="tty", ATTRS{idVendor}=="0403", ATTRS{idProduct}=="6001", MODE="0660", GROUP="dialout"
 
 # ESP32 native USB
-SUBSYSTEM=="tty", ATTRS{idVendor}=="303a", ATTRS{idProduct}=="1001", MODE="0666", GROUP="dialout"
+SUBSYSTEM=="tty", ATTRS{idVendor}=="303a", ATTRS{idProduct}=="1001", MODE="0660", GROUP="dialout"
 
 # SPI device permissions (for native meshtasticd)
-SUBSYSTEM=="spidev", MODE="0666", GROUP="spi"
+SUBSYSTEM=="spidev", MODE="0660", GROUP="spi"
 UDEV_RULES
 
         # Guarded like the ALSA sibling above. Two reasons, one shape: an
@@ -919,6 +943,13 @@ UDEV_RULES
             || echo -e "  ${YELLOW}⚠ udevadm reload failed — rules apply after reboot/replug${NC}"
         udevadm trigger 2>/dev/null || true
         sleep 1
+    else
+        # Never rewritten (an operator may have edited it) — but never SILENT:
+        # an upgraded box keeping a world-open file is told so, with the fix.
+        echo "  Keeping existing $UDEV_RULES_FILE (not rewritten)"
+        if grep -q '0666' "$UDEV_RULES_FILE" 2>/dev/null; then
+            echo -e "  ${YELLOW}⚠ it opens radios to every local user (mode 0666) — SECURITY.md \"Known gaps\" has the one-line fix${NC}"
+        fi
     fi
 
     # Load CH341 driver if present (Meshtoad)

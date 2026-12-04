@@ -26,6 +26,14 @@ if ! id "meshtastic" &>/dev/null; then
     useradd -r -s /bin/false meshtastic || true
 fi
 
+# Ensure gpio/spi/i2c groups exist BEFORE the usermod (which fails whole on
+# one missing group) and before udev applies the rules (an unknown GROUP is
+# dropped and the node stays root-only). Was created last (SEC-3/A r3).
+echo -e "\n${GREEN}Creating required groups...${NC}"
+groupadd -f -r gpio
+groupadd -f -r spi
+groupadd -f -r i2c
+
 # Add to required groups
 usermod -a -G gpio,spi,i2c,dialout meshtastic || true
 
@@ -50,12 +58,6 @@ EOF
 echo -e "\n${GREEN}Reloading udev rules...${NC}"
 udevadm control --reload-rules
 udevadm trigger
-
-# Ensure gpio/spi groups exist
-echo -e "\n${GREEN}Creating required groups...${NC}"
-groupadd -f gpio
-groupadd -f spi
-groupadd -f i2c
 
 echo -e "\n${GREEN}Permissions setup completed!${NC}"
 echo -e "${YELLOW}Note: You may need to log out and back in for group changes to take effect${NC}"

@@ -662,7 +662,7 @@ interface = meshtastic.serial_interface.SerialInterface(
             rules.append(
                 f'SUBSYSTEM=="tty", ATTRS{{idVendor}}=="{vendor}", '
                 f'ATTRS{{idProduct}}=="{product}", '
-                f'MODE="0666", GROUP="dialout", '
+                f'MODE="0660", GROUP="dialout", '
                 f'SYMLINK+="meshtastic_%n"'
             )
             rules.append("")
@@ -670,11 +670,11 @@ interface = meshtastic.serial_interface.SerialInterface(
         # Add rule for all Meshtastic devices
         rules.extend([
             "# Allow non-root access to all ttyUSB and ttyACM devices",
-            'KERNEL=="ttyUSB[0-9]*", MODE="0666", GROUP="dialout"',
-            'KERNEL=="ttyACM[0-9]*", MODE="0666", GROUP="dialout"',
+            'KERNEL=="ttyUSB[0-9]*", MODE="0660", GROUP="dialout"',
+            'KERNEL=="ttyACM[0-9]*", MODE="0660", GROUP="dialout"',
             "",
             "# ESP32 native USB (bootloader and application)",
-            'SUBSYSTEM=="tty", ATTRS{idVendor}=="303a", MODE="0666", GROUP="dialout"',
+            'SUBSYSTEM=="tty", ATTRS{idVendor}=="303a", MODE="0660", GROUP="dialout"',
         ])
 
         return '\n'.join(rules)
