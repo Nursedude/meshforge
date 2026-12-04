@@ -559,20 +559,43 @@ def test_apply_text_never_claims_a_port_the_radio_is_not_given():
 
 # --- install: passwd failure is a failure; the config is world-readable ----
 
-def _real_install(tmp_path, passwd_rc):
-    conf = tmp_path / "conf.d" / "meshforge.conf"
-    conf.parent.mkdir()
+_BROKER_PW = MagicMock(pw_uid=111, pw_gid=116)
+
+
+def _real_install(tmp_path, passwd_rc, chowns=None, broker_user=_BROKER_PW,
+                  profile=None, runs=None, chown_fails_on=None,
+                  mosquitto_present=True):
+    etc = tmp_path / "etc-mosquitto"
+    conf = etc / "conf.d" / "meshforge.conf"
+    if mosquitto_present:
+        conf.parent.mkdir(parents=True)
     writes, chmods = [], []
-    p = create_private_profile(password="pw")
+    chowns = [] if chowns is None else chowns
+    runs = [] if runs is None else runs
+    p = profile or create_private_profile(password="pw")
+    lookup = ({"side_effect": KeyError("mosquitto")} if broker_user is None
+              else {"return_value": broker_user})
+
+    def _chown(path, u, g):
+        if chown_fails_on and str(path).endswith(chown_fails_on):
+            raise OSError(1, "Operation not permitted")
+        chowns.append((str(path), u, g))
+
+    def _run(argv, **kw):
+        runs.append(argv)
+        return MagicMock(returncode=passwd_rc, stderr="boom", stdout="")
+
     with patch("utils.broker_profiles.os.geteuid", return_value=0), \
+            patch("utils.broker_profiles.pwd.getpwnam", **lookup) as getpw, \
+            patch("utils.broker_profiles.os.chown", side_effect=_chown), \
             patch("utils.broker_profiles.MESHFORGE_CONF_PATH", conf), \
             patch("utils.broker_profiles.atomic_write_text",
                   side_effect=lambda path, text: writes.append(str(path))), \
             patch("utils.broker_profiles.os.chmod",
                   side_effect=lambda path, mode: chmods.append((str(path), mode))), \
-            patch("utils.broker_profiles.subprocess.run",
-                  return_value=MagicMock(returncode=passwd_rc, stderr="boom", stdout="")):
+            patch("utils.broker_profiles.subprocess.run", side_effect=_run):
         ok, msg = bp.install_mosquitto_config(p)
+    _real_install.getpw_calls = getpw.call_count
     return ok, msg, writes, chmods, str(conf)
 
 
@@ -591,6 +614,97 @@ def test_install_config_is_world_readable_so_viewer_mode_can_read_it(tmp_path):
     ok, msg, writes, chmods, conf = _real_install(tmp_path, passwd_rc=0)
     assert ok is True and conf in writes
     assert (conf, 0o644) in chmods
+
+
+# --- the broker must be able to READ its secrets (measured 12-04) ------------
+# mosquitto 2.0 drops root to its run user as soon as the config is read
+# (package changelog, 2.0.0), then opens password_file/acl_file; an
+# unreadable one is fatal (measured on 2.0.21: rc 13 "Unable to open
+# acl_file"/"pwfile"). The install wrote both root-only (passwd root 0640,
+# ACL mkstemp 0600) -> a first private-broker install never started.
+
+_PASSWD = "/etc/mosquitto/meshforge_passwd"
+_ACL = "/etc/mosquitto/meshforge_acl"
+
+
+def test_install_hands_both_secret_files_to_the_broker_user_0600(tmp_path):
+    chowns = []
+    ok, msg, writes, chmods, _ = _real_install(tmp_path, 0, chowns)
+    assert ok is True, msg
+    for path in (_PASSWD, _ACL):
+        assert (path, 111, 116) in chowns, path
+        assert (path, 0o600) in chmods, path
+        # never wider than the owner: the files carry the account
+        assert not [m for pth, m in chmods if pth == path and m != 0o600]
+
+
+def test_install_without_the_broker_user_refuses_before_any_write(tmp_path):
+    runs = []
+    ok, msg, writes, chmods, conf = _real_install(tmp_path, 0, broker_user=None,
+                                                  runs=runs)
+    assert ok is False
+    assert "mosquitto" in msg and "user" in msg.lower()
+    # review r1 #6: the password file is written by mosquitto_passwd, not
+    # atomic_write_text — it must not have run either
+    assert writes == [] and chmods == [] and runs == []
+
+
+def test_mosquitto_not_installed_says_install_not_reinstall(tmp_path):
+    """review r1 #1 important: the user lookup ran first and shadowed the
+    not-installed branch (no package = no user) -> 'reinstall' advice for a
+    package that was never there."""
+    ok, msg, *_ = _real_install(tmp_path, 0, broker_user=None,
+                                mosquitto_present=False)
+    assert ok is False
+    assert "not installed" in msg.lower() and "--reinstall" not in msg
+
+
+def test_anonymous_install_never_needs_the_broker_user(tmp_path):
+    """review r1 #2: an anonymous profile writes no passwd/ACL file."""
+    p = create_private_profile(password="pw")
+    p.allow_anonymous = True
+    ok, msg, writes, chmods, conf = _real_install(tmp_path, 0, broker_user=None,
+                                                  profile=p)
+    assert _real_install.getpw_calls == 0
+    assert "system user" not in msg
+    assert ok is True, msg          # Fable r2 #6: not merely "not refused"
+
+
+def test_acl_handoff_failure_says_the_acl_was_already_replaced(tmp_path):
+    """review r1 #7: the new ACL is on disk (root 0600, unreadable by the
+    broker) when its chown fails — the message must say so."""
+    ok, msg, writes, *_ = _real_install(tmp_path, 0,
+                                        chown_fails_on="meshforge_acl")
+    assert ok is False
+    assert "acl file was already replaced" in msg.lower()
+    assert "password file was already updated" in msg.lower()
+    # Fable r2 #7: the file on disk is root-only now — say what to do
+    assert "re-run install mosquitto config" in msg.lower()
+
+
+def test_passwd_handoff_failure_says_the_password_file_already_changed(tmp_path):
+    """Fable r2 #6: a mutant moving ``passwd_written = True`` after the
+    hand-off survived — nothing failed the chown on the password file."""
+    ok, msg, writes, *_ = _real_install(tmp_path, 0,
+                                        chown_fails_on="meshforge_passwd")
+    assert ok is False
+    assert "password file was already updated" in msg.lower()
+    assert "acl" not in msg.lower().split("operation not permitted")[-1]
+
+
+def test_acl_only_install_still_needs_and_uses_the_broker_user(tmp_path):
+    """Fable r2 #6: guard narrowed to ``if writes_passwd`` survived — a
+    non-anonymous ACL profile with a blank password writes ONLY the ACL."""
+    p = create_private_profile(password="pw")
+    p.password = ""
+    chowns, runs = [], []
+    ok, msg, writes, chmods, _ = _real_install(tmp_path, 0, chowns, profile=p,
+                                               runs=runs)
+    assert ok is True, msg
+    assert runs == []                                    # no passwd file
+    assert (_ACL, 111, 116) in chowns and (_ACL, 0o600) in chmods
+    ok, msg, *_ = _real_install(tmp_path / "b", 0, broker_user=None, profile=p)
+    assert ok is False and "system user" in msg
 
 
 # --- r3 (Fable, by running) — intent never carries a reach claim ------------
@@ -703,6 +817,8 @@ def _passwd_argv(tmp_path):
     seen = []
     p = create_private_profile(password="pw")
     with patch("utils.broker_profiles.os.geteuid", return_value=0), \
+            patch("utils.broker_profiles.pwd.getpwnam", return_value=MagicMock(pw_uid=111, pw_gid=116)), \
+            patch("utils.broker_profiles.os.chown"), \
             patch("utils.broker_profiles.MESHFORGE_CONF_PATH", conf), \
             patch("utils.broker_profiles.atomic_write_text"), \
             patch("utils.broker_profiles.os.chmod"), \
@@ -726,6 +842,8 @@ def test_installer_partial_failure_says_the_password_file_already_changed(tmp_pa
     conf.parent.mkdir()
     p = create_private_profile(password="pw")
     with patch("utils.broker_profiles.os.geteuid", return_value=0), \
+            patch("utils.broker_profiles.pwd.getpwnam", return_value=MagicMock(pw_uid=111, pw_gid=116)), \
+            patch("utils.broker_profiles.os.chown"), \
             patch("utils.broker_profiles.MESHFORGE_CONF_PATH", conf), \
             patch("utils.broker_profiles.atomic_write_text",
                   side_effect=OSError(28, "No space left on device")), \

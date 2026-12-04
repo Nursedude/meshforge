@@ -427,9 +427,15 @@ def test_mosquitto_passwd_failure_text_is_scrubbed(tmp_path):
             patch("utils.broker_profiles.os.chmod"), \
             patch("utils.broker_profiles.os.geteuid", return_value=0, create=True), \
             patch("utils.broker_profiles.Path.mkdir"), \
-            patch("utils.broker_profiles.Path.exists", return_value=True):
+            patch("utils.broker_profiles.Path.exists", return_value=True), \
+            patch("utils.broker_profiles.pwd.getpwnam",
+                  return_value=MagicMock(pw_uid=111, pw_gid=116)), \
+            patch("utils.broker_profiles.os.chown"):
         out = bp.install_mosquitto_config(prof)
     assert "s3cret" not in repr(out), out
+    # it must have REACHED mosquitto_passwd (a missing broker user returns
+    # earlier and would pass this vacuously)
+    assert "mosquitto_passwd failed" in out[1], out
 
 
 # ---- Fable r2 pre_existing (operator 11-24: "i agree with your

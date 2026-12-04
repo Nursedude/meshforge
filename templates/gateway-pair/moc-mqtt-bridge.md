@@ -85,6 +85,10 @@ sudo python3 src/launcher_tui/main.py
 sudo cp examples/configs/broker-private.conf /etc/mosquitto/conf.d/meshforge.conf
 sudo mosquitto_passwd -c /etc/mosquitto/meshforge_passwd meshforge
 sudo cp examples/configs/broker-private-acl.conf /etc/mosquitto/meshforge_acl
+# mosquitto 2.x reads these AFTER dropping root to its own user: root-owned,
+# it cannot open them and exits (rc 13). Hand them to the broker, owner-only:
+sudo chown mosquitto:mosquitto /etc/mosquitto/meshforge_passwd /etc/mosquitto/meshforge_acl
+sudo chmod 0600 /etc/mosquitto/meshforge_passwd /etc/mosquitto/meshforge_acl
 
 # Enable and start
 sudo systemctl enable --now mosquitto

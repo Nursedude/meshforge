@@ -22,6 +22,7 @@ import ipaddress
 import json
 import logging
 import os
+import pwd
 import secrets
 import stat
 import string
@@ -790,6 +791,11 @@ def set_active_profile(name: str, profiles: Optional[Dict[str, BrokerProfile]] =
 # Mosquitto Service Management
 # =============================================================================
 
+# The user mosquitto drops to (its package creates it; the config may name
+# another with `user`, which the generated config never does).
+MOSQUITTO_RUN_USER = "mosquitto"
+
+
 def install_mosquitto_config(profile: BrokerProfile) -> Tuple[bool, str]:
     """Install mosquitto configuration files for a private broker.
 
@@ -820,7 +826,32 @@ def install_mosquitto_config(profile: BrokerProfile) -> Tuple[bool, str]:
             "Install with: sudo apt install mosquitto mosquitto-clients"
         )
 
+    # mosquitto 2.0 drops root to its run user as soon as mosquitto.conf is
+    # read, THEN opens password_file/acl_file; an unreadable one is fatal
+    # (measured 2.0.21: rc 13). Resolve that user BEFORE any write — and
+    # only when this install writes one of those files (anonymous writes none).
+    writes_passwd = bool(not profile.allow_anonymous
+                         and profile.username and profile.password)
+    writes_acl = bool(profile.acl_enabled and not profile.allow_anonymous)
+    broker = None
+    if writes_passwd or writes_acl:
+        try:
+            broker = pwd.getpwnam(MOSQUITTO_RUN_USER)
+        except KeyError:
+            return False, (
+                f"No '{MOSQUITTO_RUN_USER}' system user — the broker could "
+                f"not read its password/ACL files. Nothing installed. "
+                f"Reinstall the package: sudo apt install --reinstall mosquitto"
+            )
+
+    def _hand_to_broker(path: Path) -> None:
+        # the broker's own user, owner-only: it carries the account, and
+        # 2.0.x warns (future: refuses) on any other owner/group or mode
+        os.chown(str(path), broker.pw_uid, broker.pw_gid)
+        os.chmod(str(path), 0o600)
+
     passwd_written = False
+    acl_written = False
     try:
         # Ensure conf.d exists
         conf_dir.mkdir(parents=True, exist_ok=True)
@@ -831,7 +862,7 @@ def install_mosquitto_config(profile: BrokerProfile) -> Tuple[bool, str]:
         # with a blank password still gets a password_file line it never
         # had a file for — the TUI always generates a password)
         messages = []
-        if not profile.allow_anonymous and profile.username and profile.password:
+        if writes_passwd:
             passwd_path = Path("/etc/mosquitto/meshforge_passwd")
 
             # r3 #2/#3: `-c` ALWAYS — measured 2026-12-04 (2.0.21): `-b`
@@ -850,14 +881,16 @@ def install_mosquitto_config(profile: BrokerProfile) -> Tuple[bool, str]:
                     f"{scrub_secret(result.stderr.strip(), profile.password)}"
                 )
             passwd_written = True
-            os.chmod(str(passwd_path), 0o640)
+            _hand_to_broker(passwd_path)
             messages.append(f"Password file created: {passwd_path}")
 
         # Write ACL file if enabled
-        if profile.acl_enabled and not profile.allow_anonymous:
+        if writes_acl:
             acl_path = Path("/etc/mosquitto/meshforge_acl")
             acl_content = generate_mosquitto_acl(profile)
             atomic_write_text(acl_path, acl_content)
+            acl_written = True
+            _hand_to_broker(acl_path)
             messages.append(f"ACL file written to {acl_path}")
 
         conf_path = MESHFORGE_CONF_PATH
@@ -875,9 +908,16 @@ def install_mosquitto_config(profile: BrokerProfile) -> Tuple[bool, str]:
         return False, "mosquitto_passwd timed out"
     except OSError as e:
         # r3 #7: say what this run already changed
-        done = (" The password file was already updated (this profile's "
-                "account only); the listener config was not written."
-                if passwd_written else "")
+        changed = []
+        if passwd_written:
+            changed.append("the password file was already updated (this "
+                           "profile's account only)")
+        if acl_written:
+            changed.append("the ACL file was already replaced")
+        done = (f" {'; '.join(changed).capitalize()}; the listener config "
+                f"was not written. A changed file may still be root-only — "
+                f"re-run Install Mosquitto Config before restarting "
+                f"mosquitto, or it will not start." if changed else "")
         return False, f"File operation failed: {e}.{done}"
 
 

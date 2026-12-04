@@ -16,6 +16,7 @@
     "create_password": "sudo mosquitto_passwd -c /etc/mosquitto/meshforge_passwd meshforge",
     "config_file": "Copy examples/configs/broker-private.conf to /etc/mosquitto/conf.d/meshforge.conf",
     "acl_file": "Copy examples/configs/broker-private-acl.conf to /etc/mosquitto/meshforge_acl",
+    "hand_to_broker": "sudo chown mosquitto:mosquitto /etc/mosquitto/meshforge_passwd /etc/mosquitto/meshforge_acl && sudo chmod 0600 /etc/mosquitto/meshforge_passwd /etc/mosquitto/meshforge_acl  (mosquitto 2.x reads both AFTER dropping root; root-owned = rc 13)",
     "restart": "sudo systemctl restart mosquitto",
     "enable_boot": "sudo systemctl enable mosquitto"
   },

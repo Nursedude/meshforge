@@ -29,11 +29,11 @@ Please include:
 MeshForge's security measures are listed below. Read **Known gaps** first:
 it says where the installed defaults are weaker than this list suggests.
 
-### Known gaps (as of 0.7.0-beta, 2026-11-19)
+### Known gaps (as of 0.7.0-beta, 2026-12-04)
 
 | What | Where | Why it matters |
 |------|-------|----------------|
-| The map service listens on **all interfaces with no authentication** when installed | `scripts/install_noc.sh` systemd unit: `--host 0.0.0.0 --port 5000` (the code default is `127.0.0.1`; the installer overrides it) | Anyone who can reach the box can read the map and `/api/network/topology` (mesh routing structure). Transmit, journal and terrain endpoints are narrower: loopback plus the box's own /24 (and any `/etc/meshforge/trusted_networks` entries) — an IP check, not a login. Run it on a trusted LAN only, or change `--host` to `127.0.0.1` |
+| The map service listens on **all interfaces** when installed, and part of it answers **without a login** | `scripts/install_noc.sh` / `scripts/meshforge-map.service`: `--host 0.0.0.0 --port 5000` (the code default is `127.0.0.1`; the installer overrides it) | Three tiers. **Writes** (radio transmit and `toradio`, inbox send, map settings, restart, the fleet test runner) and the journal-log and raw-radio stream (`/fleet/logs`, `/api/v1/fromradio`) need an **operator login**, from a trusted client, carrying this page's Origin. **Message reads** (`/api/messages/queue`, `/api/messages/received`, `/api/inbox`) and terrain (`/api/los`, `/api/coverage`) need a trusted client: loopback, the /24 of every IPv4 address the box has when the map starts — a VPN or AREDN interface included — or a `/etc/meshforge/trusted_networks` entry. It is an IP check, not a login. **Everything else answers anyone who can reach port 5000 on any interface**, an AREDN mesh or a VPN included: the map, the node roster and positions, `/api/network/topology` (mesh routing structure), the radio's info, node list and channel names (`/api/radio/*`, `/json/nodes`, `/json/report`; each read reaches the radio), the other `/fleet` panes, and the delivery counters (message ids, sources, recipients and status notes; no message text). Every route but `/healthz` and `/metrics` refuses a request addressed to a public DNS name (DNS rebinding). This is deliberate for 0.8.0 — the LAN map is the product. To narrow it, firewall ports 5000 and 5001 to your LAN, or change `--host` to `127.0.0.1` |
 | The map's live-message **WebSocket (port 5001)** binds wherever the map does | `src/utils/map_data_service.py` (bind follows `--host`) | Same exposure as the map: every handshake passes the map's IP/Origin gate, not a login |
 | meshtasticd's TCP API (**4403**) and web server (**9443**) listen on all interfaces | meshtasticd's own behaviour; MeshForge presets in `templates/meshforge-presets/` turn the web server on | Anyone on your LAN can connect to the radio as a client. MeshForge itself talks to it on `127.0.0.1`; firewall these ports if your LAN is not trusted |
 | Mosquitto config **generated before 0.8.0 listens on all interfaces** | `/etc/mosquitto/conf.d/meshforge.conf` written by Broker Manager's "Install Mosquitto Config" | New configs listen on loopback only (`listener 1883 localhost`); the LAN listener is an explicit per-profile choice and is refused without a username and password. An older file keeps its address-less `listener 1883` line, which means every interface. The gateway-pair example `examples/configs/broker-private.conf` listens on the LAN on purpose, with a password required. Check with `grep -n '^listener' /etc/mosquitto/conf.d/meshforge.conf`; fix by re-running Install Mosquitto Config, then restarting mosquitto. The LAN listener is plain TCP: the radio's password crosses the LAN unencrypted |
@@ -88,7 +88,7 @@ All user input is validated before use:
 
 ### Network Security
 
-- Code defaults bind to `127.0.0.1`; the installer opens the map and broker to the LAN (see **Known gaps**)
+- Code defaults bind to `127.0.0.1`; the installer opens the map to the LAN on purpose, and generated broker configs listen on loopback unless a profile chooses the LAN (see **Known gaps**)
 - HTTPS for external API calls (NOAA SWPC, GitHub)
 - Local services (Prometheus, HamClock) use HTTP on localhost only
 - SSL certificate verification enabled by default in agent protocol

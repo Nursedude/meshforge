@@ -68,3 +68,29 @@ def test_broker_gap_names_the_loopback_default_and_the_upgraded_box_residual():
                    "grep -n '^listener' /etc/mosquitto/conf.d/meshforge.conf",
                    "re-running Install Mosquitto Config", "unencrypted"):
         assert needle in row, f"broker known-gap row no longer says {needle!r}"
+
+
+def test_map_gap_names_the_three_tiers_and_the_code_still_draws_them():
+    """SEC-3/C (operator 2026-12-04: "name it, keep 0.0.0.0"): the row said
+    writes were "an IP check, not a login" after the operator login landed —
+    a known-gap row that drifts from the gates misleads both ways. Pin the
+    row's tiers AND the code constants that make them true (hfm #5)."""
+    row = next(l for l in _known_gaps().splitlines()
+               if "map service listens" in l)
+    for needle in ("--host 0.0.0.0 --port 5000", "operator login",
+                   "an IP check, not a login", "any interface",
+                   "/api/network/topology", "public DNS name",
+                   "change `--host` to `127.0.0.1`",
+                   # Fable r2 #1: the trusted /24s are EVERY interface's
+                   "every IPv4 address the box has",
+                   "a VPN or AREDN interface included"):
+        assert needle in row, f"map known-gap row no longer says {needle!r}"
+    from utils._map_auth_endpoints import AuthEndpointsMixin as M
+    # every write but the session pair needs the login the row promises
+    assert M.SESSIONLESS_WRITES == frozenset({"/login", "/logout"})
+    assert {"/fleet/logs", "/api/v1/fromradio"} <= M.OPERATOR_GETS
+
+    # ... because the unit builds the trusted list from `hostname -I`
+    unit = (Path(__file__).resolve().parent.parent / "scripts"
+            / "meshforge-map.service").read_text(encoding="utf-8")
+    assert "hostname -I" in unit and "--host 0.0.0.0" in unit
