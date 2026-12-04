@@ -12,6 +12,9 @@ Feature-gated: requires the "fleet_management" deployment-profile flag.
 """
 
 import logging
+import subprocess
+import sys
+import time
 from pathlib import Path
 
 from backend import clear_screen
@@ -25,7 +28,11 @@ from commands.fleet_backup import (
     verify_backup,
     get_backup_base,
 )
-from utils.paths import get_real_user_home, MeshForgePaths
+from utils.paths import get_real_user_home, get_real_username, MeshForgePaths
+from utils.restore_drill import read_last_drill
+
+_DRILL_SCRIPT = Path(__file__).resolve().parents[3] / "scripts" / "restore_drill.py"
+_DRILL_TIMEOUT_S = 1800
 
 logger = logging.getLogger(__name__)
 
@@ -61,6 +68,7 @@ class FleetBackupHandler(BaseHandler):
                 ("list", "List Backups        View all backup archives"),
                 ("verify", "Verify Backup       Check archive integrity"),
                 ("status", "Fleet Status        Last backup per node"),
+                ("drill", f"Restore Drill       {_drill_label(read_last_drill())}"),
                 ("rotate", "Rotate Backups      Remove old archives"),
             ])
 
@@ -84,6 +92,7 @@ class FleetBackupHandler(BaseHandler):
                 "list": ("List Backups", self._list_backups),
                 "verify": ("Verify Backup", self._verify_backup),
                 "status": ("Fleet Status", self._fleet_status),
+                "drill": ("Restore Drill", self._restore_drill),
                 "rotate": ("Rotate Backups", self._rotate_backups),
                 "setup": ("Setup Fleet Config", self._setup_fleet_config),
             }
@@ -186,6 +195,40 @@ class FleetBackupHandler(BaseHandler):
                 "Verification Failed",
                 f"Archive: {archive.name}\n\n{result.message}\n{result.error or ''}",
             )
+
+    def _restore_drill(self):
+        """RESTORE-1: the last drill's verdict + age; optionally run one now."""
+        last = read_last_drill()
+        body = [last.line()]
+        body += [f"  {w}" for w in last.worst]
+        body += ["",
+                 "The drill proves the backups can bring this fleet back: the",
+                 "off-site memory / identity / vault copies decrypt and match, and",
+                 "every box's archive is on its peers, dry-runs through the restore,",
+                 "and holds the same identity keys as the live box. Read-only.",
+                 "",
+                 "Run it now? (~1-2 min; reaches every box over ssh)"]
+        if not self.ctx.dialog.yesno("Restore Drill", "\n".join(body), default_no=True):
+            return
+        argv = _drill_argv()
+        if argv is None:
+            self.ctx.dialog.msgbox("Restore Drill — not run",
+                                   "The TUI runs as root and no operator account could be "
+                                   "resolved to run the drill as. The drill never runs as root "
+                                   "(it would use root's ssh keys and own its result file).\n\n"
+                                   "Run it as your user:  python3 scripts/restore_drill.py")
+            return
+        self.ctx.dialog.infobox("Restore Drill", "Drilling every backup layer... (read-only)")
+        t0 = time.time()
+        try:
+            out, rc = _run_drill_bounded(argv)
+            title = _title_from_record(read_last_drill(), t0, rc)
+        except subprocess.TimeoutExpired as e:
+            out, title = (f"The drill did not finish in {_DRILL_TIMEOUT_S}s: {e.output}."
+                          ), "Restore Drill — UNKNOWN"
+        except OSError as e:
+            out, title = f"Could not start the drill: {e}", "Restore Drill — UNKNOWN"
+        self.ctx.dialog.textbox(title, out.strip() or "(no output)")
 
     def _fleet_status(self):
         """Show last backup date per node."""
@@ -314,6 +357,70 @@ class FleetBackupHandler(BaseHandler):
 
 # Avoid circular import — use local constant
 BACKUP_DIR_NAME = ".meshforge-fleet-backups"
+
+
+def _run_drill_bounded(argv):
+    """Run the drill; on timeout send TERM first (sudo relays it, the drill's
+    handler removes its tmpfs scratch) — a SIGKILL of sudo orphaned the drill,
+    which kept running and recorded a result after the TUI said UNKNOWN (r2)."""
+    # start_new_session: a hedge, not a fix. Review r3 believed sudo drops a TERM
+    # sent from its own process group; MEASURED 2026-12-03 on the manager (sudo
+    # 1.9.16p2, operator-run repro): TERM is relayed with OR without a new
+    # session. Kept for sudo builds/configs (use_pty) that may differ.
+    p = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                         stdin=subprocess.DEVNULL, text=True, start_new_session=True)
+    try:
+        out, _ = p.communicate(timeout=_DRILL_TIMEOUT_S)
+    except subprocess.TimeoutExpired as e:
+        p.terminate()
+        try:
+            p.communicate(timeout=60)
+            e.output = "stopped with TERM (the drill removes its scratch on TERM)"
+        except subprocess.TimeoutExpired:
+            p.kill()
+            p.communicate()
+            e.output = ("did not stop on TERM and was KILLED — its scratch may remain until "
+                        "the next drill sweeps it")
+        raise
+    return out or "", p.returncode
+
+
+def _title_from_record(last, t0: float, rc: int) -> str:
+    """The verdict the drill RECORDED for this run — never the exit code alone:
+    sudo errors and tracebacks exit 1 too (r3 F9)."""
+    # THIS run's record: finished after the run started (r6: an age window let a
+    # second run that failed at once show the previous verdict as its own)
+    if last.state == "ok" and last.finished is not None and last.finished >= t0:
+        return f"Restore Drill — {last.verdict}"
+    return f"Restore Drill — UNKNOWN (no result recorded; rc {rc})"
+
+
+def _drill_argv():
+    """The drill as the REAL user, never root (review r1: the launcher runs
+    the TUI under `exec sudo`). None when no non-root operator resolves."""
+    import os
+    base = [sys.executable, str(_DRILL_SCRIPT)]
+    if os.geteuid() != 0:
+        return base
+    import pwd
+    user = get_real_username()
+    try:
+        if not user or pwd.getpwnam(user).pw_uid == 0:
+            return None
+    except KeyError:                 # e.g. the literal "unknown" (r3 F9)
+        return None
+    return ["sudo", "-u", user, "-H", "--", *base]
+
+
+def _drill_label(last) -> str:
+    """Short menu label: the verdict and its age — never blank, never 'OK' by default."""
+    if last.state == "absent":
+        return "NEVER RUN"
+    if last.state == "unread":
+        return "result UNREADABLE"
+    if last.age_s is None:
+        return f"{last.verdict}, age UNKNOWN"
+    return f"{last.verdict} {last.age_s / 86400:.0f} d ago" + (" — STALE" if last.stale else "")
 
 
 def _format_size(size_bytes: int) -> str:

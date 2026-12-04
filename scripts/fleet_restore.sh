@@ -154,10 +154,15 @@ done
 # Pre-flight checks
 # ─────────────────────────────────────────────────────────────────
 
-# Must be root
-if [[ $EUID -ne 0 ]]; then
+# Must be root — EXCEPT a dry run of a local archive (RESTORE-1, operator
+# 2026-12-03): the preview and its verdict (0 / 3 INCOMPLETE / 2 UNKNOWN) come
+# from the archive's own record, and it writes nothing but its private temp dir
+# (tests/test_fleet_restore_dry_run.py). The monthly restore drill runs it this
+# way so an unattended drill never runs the restore script as root. --pull-from
+# stays root-only (ssh keys + a fixed /tmp path).
+if [[ $EUID -ne 0 ]] && ! { $DRY_RUN && [[ -z "$PULL_FROM" ]]; }; then
     echo -e "${RED}Error: This script must be run as root${NC}"
-    echo "Please run: sudo bash $0 ..."
+    echo "Please run: sudo bash $0 ...  (a local-archive --dry-run needs no root)"
     exit 1
 fi
 
@@ -431,54 +436,71 @@ echo -e "${CYAN}[1/6] Validating backup archive...${NC}"
 # Test archive integrity
 if ! tar -tzf "$ARCHIVE_PATH" &>/dev/null; then
     echo -e "${RED}Error: Archive is corrupted or not a valid gzip tarball${NC}"
-    exit 1
+    exit 4   # archive unusable (the drill: FAIL); 1 stays infrastructure/usage
 fi
 
 echo -e "  ${GREEN}+${NC} Archive integrity OK"
 
 # Extract to temp dir for inspection
-TMPDIR=$(mktemp -d "/tmp/meshforge-restore-XXXXXX")
-trap "rm -rf '$TMPDIR'" EXIT
+# Under the caller's $TMPDIR (default /tmp): the drill points it at a private
+# tmpfs dir so extracted key material never lands on the SD card.
+RESTORE_TMP=$(mktemp -d -t "meshforge-restore-XXXXXX")
+# chmod first: an archive can hold read-only dirs, and a failed rm under
+# set -e turned a clean dry-run into rc 1 and left the extraction behind (r3 F2)
+trap "chmod -R u+rwx '$RESTORE_TMP' 2>/dev/null; rm -rf '$RESTORE_TMP' || true" EXIT
 
-tar -xzf "$ARCHIVE_PATH" -C "$TMPDIR"
+# A failed extraction is a refusal (exit 1), never set -e's tar rc 2 — the
+# drill reads 2 as "cannot confirm the LIVE identity" (Fable r2).
+if ! tar -xzf "$ARCHIVE_PATH" -C "$RESTORE_TMP"; then
+    echo -e "${RED}Error: could not extract the archive${NC}" >&2
+    # 5 = a NON-root dry-run could not extract (a device node, an owner it may
+    # not set): a root restore might — UNKNOWN to the drill, never "refused".
+    # 4 = root could not extract it either: the archive is unusable.
+    [[ $EUID -ne 0 ]] && exit 5
+    exit 4
+fi
 
 # Find the extracted directory (should be {hostname}-{timestamp})
-EXTRACT_DIR=$(find "$TMPDIR" -mindepth 1 -maxdepth 1 -type d | head -1)
+EXTRACT_DIR=$(find "$RESTORE_TMP" -mindepth 1 -maxdepth 1 -type d | head -1)
 
 if [[ -z "$EXTRACT_DIR" || ! -d "$EXTRACT_DIR" ]]; then
     echo -e "${RED}Error: Archive does not contain expected directory structure${NC}"
-    exit 1
+    exit 4
 fi
 
 BACKUP_NAME=$(basename "$EXTRACT_DIR")
 
 # Read manifest
 if [[ -f "$EXTRACT_DIR/manifest.json" ]]; then
-    BACKUP_HOSTNAME=$(python3 -c "
-import json
-with open('${EXTRACT_DIR}/manifest.json') as f:
-    print(json.load(f).get('hostname', 'unknown'))
-" 2>/dev/null || echo "unknown")
-
-    BACKUP_TIMESTAMP=$(python3 -c "
-import json
-with open('${EXTRACT_DIR}/manifest.json') as f:
-    print(json.load(f).get('timestamp', 'unknown'))
-" 2>/dev/null || echo "unknown")
-
-    BACKUP_VERSION=$(python3 -c "
-import json
-with open('${EXTRACT_DIR}/manifest.json') as f:
-    print(json.load(f).get('meshforge_version', 'unknown'))
-" 2>/dev/null || echo "unknown")
-
-    BACKUP_ITEMS=$(python3 -c "
-import json
-with open('${EXTRACT_DIR}/manifest.json') as f:
-    m = json.load(f)
-    files = m.get('files', [])
-    print(f\"{len(files)} files, {m.get('total_size_bytes', 0)} bytes\")
-" 2>/dev/null || echo "unknown")
+    # The manifest path is passed as an ARGUMENT, never pasted into Python
+    # source: the archive's top-dir name is attacker-shaped (a peer store can
+    # hold any archive), and the monthly drill dry-runs peer copies unattended
+    # — a quote in that name used to run code (restore drill review r4).
+    # Values are flattened to one printable line each.
+    mapfile -t _MF < <(python3 - "$EXTRACT_DIR/manifest.json" 2>/dev/null <<'PYMANIFEST' || true
+import json, sys
+def one(v):
+    return "".join(c if c.isprintable() and c != "\\" else "?" for c in str(v))[:200] or "unknown"
+try:
+    with open(sys.argv[1]) as f:
+        m = json.load(f)
+    if not isinstance(m, dict):
+        raise ValueError
+except (OSError, ValueError):
+    for _ in range(4):
+        print("unknown")
+    sys.exit(0)
+files = m.get("files", [])
+print(one(m.get("hostname", "unknown")))
+print(one(m.get("timestamp", "unknown")))
+print(one(m.get("meshforge_version", "unknown")))
+print(one(f"{len(files) if isinstance(files, list) else 0} files, {m.get('total_size_bytes', 0)} bytes"))
+PYMANIFEST
+)
+    BACKUP_HOSTNAME="${_MF[0]:-unknown}"
+    BACKUP_TIMESTAMP="${_MF[1]:-unknown}"
+    BACKUP_VERSION="${_MF[2]:-unknown}"
+    BACKUP_ITEMS="${_MF[3]:-unknown}"
 
     echo -e "  ${GREEN}+${NC} Manifest found"
     echo ""

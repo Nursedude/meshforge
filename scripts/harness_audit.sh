@@ -403,6 +403,26 @@ else
     else F "deadman cron ($DEADMAN_PEER)" "missing from peer crontab"; fi
 fi
 
+# 8b. RESTORE-1 monthly restore drill (manager box = the heartbeat sender).
+# The drill is the READER of every backup layer; unscheduled, its last result
+# just ages into STALE on the TUI and nothing else says so (Fable r2 2026-12-03).
+# Install it with: (crontab -l; scripts/restore_drill.py --cron-line) | crontab -
+if [ "$_hb_sender" = 1 ]; then
+    # EXACTLY the documented line (one constant: restore_drill.py --cron-line).
+    # A grep for the script name read "wired" for --status / --no-off / an
+    # `|| true` tail / a disk MF_DRILL_SCRATCH / Feb 30 (Fable r4).
+    want="$(python3 "$REPO/scripts/restore_drill.py" --cron-line 2>/dev/null)"
+    if [ -z "$want" ]; then
+        U "restore drill cron" "restore_drill.py --cron-line gave nothing — cannot judge"
+    elif crontab -l 2>/dev/null | grep -Fxq -- "$want"; then
+        P "restore drill cron" "wired (exact line)"
+    else
+        F "restore drill cron" "the exact line is not installed — see: restore_drill.py --cron-line"
+    fi
+else
+    N "restore drill cron" "not a manager box; inert"
+fi
+
 # 9. session-notes size (rotation convention: archive when large)
 #
 # ⚠️ 2026-09-09: for months this leg reported ONLY the file's total size, and

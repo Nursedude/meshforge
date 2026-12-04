@@ -1974,6 +1974,61 @@
   "class": "other",
   "count": 1
  },
+ "src/utils/restore_drill.py::_fstype::open": {
+  "audited": "2026-12-03 RESTORE-1 line-audited: /proc/self/mounts (is the scratch dir tmpfs?), not the RNS config",
+  "class": "other",
+  "count": 1
+ },
+ "src/utils/restore_drill.py::load_fleet::read_text": {
+  "audited": "2026-12-03 RESTORE-1 line-audited: ~/.config/meshforge/fleet.json (peers + backup targets), not the RNS config",
+  "class": "other",
+  "count": 1
+ },
+ "src/utils/restore_drill.py::main::open": {
+  "audited": "2026-12-03 RESTORE-1 line-audited: opens the drill's own lock file for flock (mode w), not the RNS config",
+  "class": "other",
+  "count": 1
+ },
+ "src/utils/restore_drill.py::read_last_drill::read_text": {
+  "audited": "2026-12-03 RESTORE-1 line-audited: the drill's own result JSON (restore_drill.json), not the RNS config",
+  "class": "other",
+  "count": 1
+ },
+ "src/utils/restore_drill.py::scan_archive::open": {
+  "audited": "2026-12-03 RESTORE-1 line-audited: tarfile.open of a pulled fleet_backup archive (hashed, never extracted), not the RNS config",
+  "class": "other",
+  "count": 1
+ },
+ "src/utils/restore_drill.py::sha256_file::open": {
+  "audited": "2026-12-03 RESTORE-1 line-audited: hashes a pulled archive / the vault ciphertext+bundle (rb), not the RNS config",
+  "class": "other",
+  "count": 1
+ },
+ "src/utils/restore_drill.py::write_result::fdopen": {
+  "audited": "2026-12-03 RESTORE-1 line-audited: WRITES the drill's result JSON via mkstemp fd, not the RNS config",
+  "class": "other",
+  "count": 1
+ },
+ "src/utils/restore_drill_offsite.py::drill_identity::open": {
+  "audited": "2026-12-03 RESTORE-1 line-audited: tarfile.open of gpg's decrypt STREAM (hashed in memory), not the RNS config",
+  "class": "other",
+  "count": 1
+ },
+ "src/utils/restore_drill_offsite.py::drill_vault::open": {
+  "audited": "2026-12-03 RESTORE-1 line-audited: WRITES the age-decrypted bundle into the tmpfs scratch (wb), not the RNS config",
+  "class": "other",
+  "count": 1
+ },
+ "src/utils/restore_drill_offsite.py::drill_vault::read_text": {
+  "audited": "2026-12-03 RESTORE-1 line-audited: the fleet-vault clone's MANIFEST.txt, not the RNS config",
+  "class": "other",
+  "count": 1
+ },
+ "src/utils/restore_drill_offsite.py::git_blob_id::read_bytes": {
+  "audited": "2026-12-03 RESTORE-1 line-audited: memory-repo files, hashed to git blob ids (the memory dir holds no RNS config), not the RNS config",
+  "class": "other",
+  "count": 1
+ },
  "src/utils/rf_segments.py::load::read_text": {
   "audited": "r12 2026-11-22 module never names the RNS config (marker scan) \u2014 not line-audited",
   "class": "other",
