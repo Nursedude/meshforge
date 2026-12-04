@@ -31,6 +31,7 @@ _check_port, _check_udp_port, _check_systemd_service, _check_process_running, _H
 )
 
 from utils.cli import find_meshtastic_cli
+from utils.restore_drill import PASS as _DRILL_PASS, read_last_drill
 
 
 # ANSI colors
@@ -301,6 +302,74 @@ def get_system_resources():
     return resources
 
 
+BOX_LINE_MAX = 74   # an 80-column SSH terminal, after the 4-space indent (pane r1 F5)
+
+
+def fit_boxes(boxes, width=BOX_LINE_MAX):
+    """`FAIL: a, b, +2 more  ·  UNKNOWN: c, +1 more` — as many NAMES as fit
+    (the names are the point of the line), the rest COUNTED, never dropped."""
+    groups = [(v, list(b)) for v, b in boxes.items() if b]
+    shown = {v: len(b) for v, b in groups}
+
+    def render():
+        parts = []
+        for v, b in groups:
+            names = b[:shown[v]]
+            more = len(b) - len(names)
+            body = ", ".join(names + ([f"+{more} more"] if more else []))
+            parts.append(f"{v}: {body}")
+        return "  ·  ".join(parts)
+    line = render()
+    while len(line) > width and any(n > 0 for n in shown.values()):
+        v = max(shown, key=lambda k: shown[k])      # trim the longest list first
+        shown[v] -= 1
+        line = render()
+    return line
+
+
+def restore_drill_lines(last):
+    """The Backups section: the restore drill's verdict + age (+ the worst
+    finding when it is not a fresh PASS). Green ONLY for a fresh PASS."""
+    label = last.short()
+    if last.state == "absent":
+        if last.scheduled is True:          # the manager with no result: an ALARM, not "elsewhere"
+            return [f"  Restore drill: {C.err(label)}",
+                    "    " + C.dim("run: /opt/meshforge/scripts/restore_drill.py")]
+        if last.scheduled is None:
+            return [f"  Restore drill: {C.warn(label)}"]
+        return [f"  {C.dim('○')} Restore drill: " + C.dim(label)]
+    fresh_pass = last.state == "ok" and last.verdict == _DRILL_PASS and not last.stale \
+        and last.age_s is not None
+    if fresh_pass:
+        return [f"  Restore drill: {C.ok(label)}"]
+    paint = C.err if last.verdict == "FAIL" else C.warn
+    out = [f"  Restore drill: {paint(label)}"]
+    # WHICH boxes — the one thing a two-line pane can carry; detail is a command away
+    line = fit_boxes(last.boxes)
+    if line:
+        out.append("    " + line)
+    if last.state == "ok" and last.verdict != _DRILL_PASS:
+        out.append("    " + C.dim("details: /opt/meshforge/scripts/restore_drill.py --status"))
+    return out
+
+
+def restore_drill_section():
+    """Never lets the drill's reader break the pane: an error is UNKNOWN, said."""
+    try:
+        return restore_drill_lines(read_last_drill())
+    except Exception as e:  # noqa: BLE001 — the pane must render; the blindness is shown
+        return [f"  Restore drill: {C.warn(f'UNKNOWN — could not read the result ({type(e).__name__})')}"]
+
+
+def _restore_drill_json():
+    try:
+        last = read_last_drill()
+    except Exception as e:  # noqa: BLE001
+        return {"state": "error", "error": type(e).__name__}
+    return {"state": last.state, "verdict": last.verdict, "age_s": last.age_s, "stale": last.stale,
+            "finished": last.finished, "boxes": last.boxes, "scheduled_here": last.scheduled}
+
+
 def print_status(brief=False, as_json=False):
     """Print the full status display."""
 
@@ -325,6 +394,7 @@ def print_status(brief=False, as_json=False):
             'services': {k: v['status'] for k, v in services.items()},
             'ports': {'4403': port_4403, '9443': port_9443, '37428': port_37428},
             'resources': get_system_resources(),
+            'restore_drill': _restore_drill_json(),
         }
         print(json.dumps(data, indent=2))
         return
@@ -424,6 +494,11 @@ def print_status(brief=False, as_json=False):
                 print(f"  Temp:    {C.warn(resources['temp'])}")
             else:
                 print(f"  Temp:    {resources['temp']}")
+
+    # Backups: were they last PROVEN restorable? (RESTORE-1)
+    print(f"\n{C.BOLD}Backups:{C.NC}")
+    for ln in restore_drill_section():
+        print(ln)
 
     # Recent errors
     errors = get_recent_errors(3)

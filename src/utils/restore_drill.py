@@ -944,6 +944,40 @@ def write_result(res: DrillResult, home: Path) -> Path:
     return dest
 
 
+NO_RESULT_HERE = "no result on this box (the drill runs from the fleet manager)"
+NEVER_RECORDED = "NEVER RECORDED — this box runs the drill (cron) but holds no result"
+SCHEDULE_UNKNOWN = "no result on this box — could not read its crontab to tell if it should run the drill"
+
+
+def _crontab_lines() -> Optional[List[str]]:
+    """The REAL operator's crontab (under the TUI's sudo too); None = unreadable."""
+    argv = ["crontab", "-l"]
+    if os.geteuid() == 0:
+        from utils.paths import get_real_username
+        user = get_real_username()
+        if not user or user in ("root", "unknown"):
+            return None
+        argv += ["-u", user]
+    try:
+        r = subprocess.run(argv, capture_output=True, text=True, errors="replace", timeout=10,
+                           stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if r.returncode != 0:
+        return [] if "no crontab" in r.stderr.lower() else None
+    return r.stdout.splitlines()
+
+
+def drill_scheduled_here() -> Optional[bool]:
+    """Is THIS box the one that runs the drill? Its crontab carries the exact
+    line (the constant harness_audit 8b checks). The fact that turns a missing
+    result from "look at the manager" into an ALARM on the manager (pane r1 F1)."""
+    lines = _crontab_lines()
+    if lines is None:
+        return None
+    return CRON_LINE in (ln.strip() for ln in lines)
+
+
 @dataclass
 class LastDrill:
     state: str                 # "ok" | "absent" | "unread"
@@ -953,11 +987,27 @@ class LastDrill:
     counts: Dict[str, int] = field(default_factory=dict)
     worst: List[str] = field(default_factory=list)
     finished: Optional[float] = None
+    boxes: Dict[str, List[str]] = field(default_factory=dict)   # FAIL/UNKNOWN -> boxes (sorted)
+    scheduled: Optional[bool] = None    # absent only: does THIS box run the drill (its crontab)?
+
+    def short(self) -> str:
+        """THE short label every surface shows (TUI row, status pane) — one
+        wording, so they can never disagree. Only the fleet manager runs the
+        drill: "no result here" is said as exactly that, never "NEVER RUN"
+        (false for the fleet on the other boxes)."""
+        if self.state == "absent":
+            return {True: NEVER_RECORDED, False: NO_RESULT_HERE}.get(self.scheduled, SCHEDULE_UNKNOWN)
+        if self.state == "unread":
+            return "result UNREADABLE"
+        if self.age_s is None:
+            return f"{self.verdict}, age UNKNOWN"
+        # whole days, floored: rounding put "40 d ago" on BOTH sides of the stale bound
+        return f"{self.verdict} {int(self.age_s // 86400)} d ago" + (" — STALE" if self.stale else "")
 
     def line(self) -> str:
         """One line for a surface (TUI / honest_status)."""
         if self.state == "absent":
-            return "restore drill: NEVER RUN — no backup has been proven restorable"
+            return f"restore drill: {self.short()}"
         if self.state == "unread":
             return "restore drill: result UNREADABLE — UNKNOWN"
         if self.age_s is None:
@@ -976,8 +1026,8 @@ def read_last_drill(home: Optional[Path] = None, now: Optional[float] = None) ->
     try:
         d = json.loads((home / RESULT_REL).read_text())
     except FileNotFoundError:
-        return LastDrill("absent")
-    except (OSError, ValueError):
+        return LastDrill("absent", scheduled=drill_scheduled_here())
+    except (OSError, ValueError, RecursionError):
         return LastDrill("unread")
     try:
         checks = d["checks"]
@@ -986,6 +1036,8 @@ def read_last_drill(home: Optional[Path] = None, now: Optional[float] = None) ->
         if verdict not in VERDICTS or not isinstance(checks, list):
             raise ValueError
         vs = [c["verdict"] for c in checks]
+        if any(not isinstance(c.get(k), str) for c in checks for k in ("leg", "box", "detail")):
+            raise ValueError          # a box that is not a name is not a result (pane r1 F2)
         if any(v not in VERDICTS for v in vs) or not math.isfinite(finished):
             raise ValueError          # an unknown verdict / NaN stamp is not a result
         if overall(vs) != verdict:
@@ -993,15 +1045,20 @@ def read_last_drill(home: Optional[Path] = None, now: Optional[float] = None) ->
         counts = {v: vs.count(v) for v in (FAIL, UNKNOWN, WARN, PASS)}
         bad = [c for c in checks if c["verdict"] == FAIL] + \
               [c for c in checks if c["verdict"] == UNKNOWN]
-        worst = [f"{c['verdict']} {c['leg']} {c['box']}: {c['detail']}" for c in bad[:5]]
+        worst = [_printable(f"{c['verdict']} {c['leg']} {c['box']}: {c['detail']}") for c in bad[:5]]
         if len(bad) > 5:
             worst.append(f"(+{len(bad) - 5} more FAIL/UNKNOWN — restore_drill.py --status shows the first 5)")
+        # setup checks carry box "-": not a box (pane r1 F3); names are printable-only (F2)
+        boxes = {v: sorted({_printable(c["box"]) for c in checks
+                            if c["verdict"] == v and c["box"] not in ("-", "")}) for v in (FAIL, UNKNOWN)}
+        # a box that FAILs is not repeated under UNKNOWN
+        boxes[UNKNOWN] = [b for b in boxes[UNKNOWN] if b not in boxes[FAIL]]
     except (KeyError, TypeError, ValueError, AttributeError):
         return LastDrill("unread")
     age = now - finished
     age_s = None if age < -300 else max(age, 0.0)
     return LastDrill("ok", verdict, age_s, age_s is None or age_s > RESULT_STALE_S, counts, worst,
-                     finished)
+                     finished, {k: v for k, v in boxes.items() if v})
 
 
 # ── orchestration ──────────────────────────────────────────────────────────

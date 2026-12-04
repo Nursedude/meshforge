@@ -413,14 +413,9 @@ def _drill_argv():
 
 
 def _drill_label(last) -> str:
-    """Short menu label: the verdict and its age — never blank, never 'OK' by default."""
-    if last.state == "absent":
-        return "NEVER RUN"
-    if last.state == "unread":
-        return "result UNREADABLE"
-    if last.age_s is None:
-        return f"{last.verdict}, age UNKNOWN"
-    return f"{last.verdict} {last.age_s / 86400:.0f} d ago" + (" — STALE" if last.stale else "")
+    """Short menu label: the drill's ONE wording (LastDrill.short) — shared with
+    meshforge-status, so the two surfaces can never disagree."""
+    return last.short()
 
 
 def _format_size(size_bytes: int) -> str:

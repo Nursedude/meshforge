@@ -148,6 +148,7 @@ def _never_exec_the_real_drill(tmp_path_factory, monkeypatch):
     monkeypatch.setattr(rd.Transport, "sh", _no_net)
     monkeypatch.setattr(rd.Transport, "fetch", _no_net)
     monkeypatch.setattr(fleet_hosts, "resolve_fleet_hosts", lambda *a, **k: [])
+    monkeypatch.setattr(rd, "_crontab_lines", lambda: [])   # never the REAL crontab (ambient)
 
 
 @pytest.fixture
@@ -411,7 +412,7 @@ def _result(checks, finished=NOW):
 
 def test_read_last_drill_absent_says_never_run(tmp_path):
     last = rd.read_last_drill(tmp_path, NOW)
-    assert last.state == "absent" and "NEVER RUN" in last.line()
+    assert last.state == "absent" and "fleet manager" in last.line() and "NEVER" not in last.line()
 
 
 def test_read_last_drill_round_trip_and_age(tmp_path):
@@ -797,7 +798,7 @@ def _tui():
 
 
 @pytest.mark.parametrize("last,label", [
-    (rd.LastDrill("absent"), "NEVER RUN"),
+    (rd.LastDrill("absent", scheduled=False), rd.NO_RESULT_HERE),
     (rd.LastDrill("unread"), "result UNREADABLE"),
     (rd.LastDrill("ok", FAIL, 3 * 86400), "FAIL 3 d ago"),
     (rd.LastDrill("ok", PASS, 50 * 86400, stale=True), "PASS 50 d ago — STALE"),
