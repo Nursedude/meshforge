@@ -70,11 +70,16 @@ class TestApplyMqttToRadio:
         h.ctx = MagicMock()
         return h
 
-    def test_local_broker_cancelled_lan_ip_aborts(self):
+    def test_local_broker_applies_via_localhost_without_a_lan_ip_prompt(self):
+        """SEC-3/B (2026-12-04): this applies to meshtasticd on THIS box,
+        whose MQTT client reaches localhost (measured: journal 'Connecting
+        directly to MQTT server localhost' -> 'MQTT connected' against a
+        127.0.0.1-only broker). The old LAN-IP prompt is gone."""
         h = self._handler()
-        h.ctx.dialog.inputbox.return_value = None  # operator cancelled the IP
+        h.ctx.get_meshtastic_cli.return_value = None
         h._apply_mqtt_to_radio(create_private_profile())
-        h.ctx.get_meshtastic_cli.assert_not_called()  # aborted before apply
+        h.ctx.dialog.inputbox.assert_not_called()
+        h.ctx.get_meshtastic_cli.assert_called_once()
 
     def test_cli_missing_reports_and_offers_nothing(self):
         h = self._handler()

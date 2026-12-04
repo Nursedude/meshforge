@@ -1634,6 +1634,11 @@
   "class": "other",
   "count": 1
  },
+ "src/utils/broker_profiles.py::installed_listener::read_text": {
+  "audited": "SEC-3/B 2026-12-04 line-audited: reads /etc/mosquitto/conf.d/meshforge.conf (MESHFORGE_CONF_PATH), not the RNS config",
+  "class": "other",
+  "count": 1
+ },
  "src/utils/cascade_fingerprints.py::_read_proc_cmdline::open": {
   "audited": "r12 2026-11-22 line-audited: not the RNS config",
   "class": "other",

@@ -41,7 +41,7 @@ def test_known_gaps_names_every_installed_lan_listener():
     gaps = _known_gaps()
     # Measured 2026-11-19 on a fleet unit (ss -ltnp): the map process holds
     # 0.0.0.0:5000 (HTTP) AND 0.0.0.0:5001 (WebSocket, bind follows the map).
-    for needle in ("--port 5000", "5001", "bind_address", "MODE=\"0666\"",
+    for needle in ("--port 5000", "5001", "meshforge.conf", "MODE=\"0666\"",
                    "TCP Server"):
         assert needle in gaps, f"Known gaps no longer names {needle!r}"
 
@@ -56,3 +56,15 @@ def test_udev_gap_names_the_fix_and_the_upgraded_box_residual():
                    "grep 0666 /etc/udev/rules.d/99-meshtastic.rules",
                    "udevadm control --reload-rules"):
         assert needle in row, f"udev known-gap row no longer says {needle!r}"
+
+
+def test_broker_gap_names_the_loopback_default_and_the_upgraded_box_residual():
+    """SEC-3/B (2026-12-04): generated broker configs listen on loopback;
+    LAN is a per-profile choice refused without auth. Install never rewrote
+    an old file on its own, so the row must say how an operator finds and
+    fixes a pre-0.8.0 config — never read as "fixed" on a box that has one."""
+    row = next(l for l in _known_gaps().splitlines() if "meshforge.conf" in l)
+    for needle in ("listener 1883 localhost", "refused without a username and password",
+                   "grep -n '^listener' /etc/mosquitto/conf.d/meshforge.conf",
+                   "re-running Install Mosquitto Config", "unencrypted"):
+        assert needle in row, f"broker known-gap row no longer says {needle!r}"

@@ -18,6 +18,7 @@ Topic structure follows Meshtastic conventions:
 See: https://meshtastic.org/docs/software/integrations/mqtt/
 """
 
+import ipaddress
 import json
 import logging
 import os
@@ -76,9 +77,30 @@ class BrokerProfile:
     # Private broker specific
     allow_anonymous: bool = False
     acl_enabled: bool = True
+    # SEC-3/B (grill S1): the generated listener binds loopback unless the
+    # operator turned this on for a WiFi radio. A store written before the
+    # field existed loads False = loopback.
+    lan_listener: bool = False
     # Metadata
     description: str = ""
     is_active: bool = False
+
+    def __post_init__(self):
+        # r2 #6/#11 (hfm #3): values the author cannot have meant are refused
+        # at the parse boundary — TypeError makes _parse_raw keep the entry
+        # on disk, unshown — never a truthy "false" LAN listener or a port
+        # string carrying extra config lines
+        for f in ("lan_listener", "allow_anonymous", "acl_enabled"):
+            if not isinstance(getattr(self, f), bool):
+                raise TypeError(f"{f} must be true/false, got "
+                                f"{type(getattr(self, f)).__name__}")
+        for f in ("name", "broker_type", "host", "username", "password"):
+            if not isinstance(getattr(self, f), str):       # r3 #5
+                raise TypeError(f"{f} must be text, got "
+                                f"{type(getattr(self, f)).__name__}")
+        if (isinstance(self.port, bool) or not isinstance(self.port, int)
+                or not 1 <= self.port <= 65535):
+            raise TypeError("port must be an integer 1-65535")
 
     @property
     def topic_filter(self) -> str:
@@ -112,8 +134,8 @@ class BrokerProfile:
             "key": self.encryption_key,
             "use_tls": self.use_tls,
             "auto_reconnect": True,
-            "reconnect_delay": 2 if self.host in ("localhost", "127.0.0.1") else 5,
-            "max_reconnect_delay": 30 if self.host in ("localhost", "127.0.0.1") else 60,
+            "reconnect_delay": 2 if is_loopback_host(self.host) else 5,
+            "max_reconnect_delay": 30 if is_loopback_host(self.host) else 60,
         }
 
     def to_intent(self) -> Dict[str, Any]:
@@ -307,13 +329,11 @@ MOSQUITTO_CONF_TEMPLATE = """\
 # Listeners
 # =============================================================================
 
-# Plain TCP listener for local Meshtastic devices and MeshForge
-listener {port}
+# Plain TCP listener. {listener_note}
+# The address goes ON the listener line (mosquitto 2.x deprecates the old
+# bind_address option, which never addressed this listener line).
+listener {listener_spec}
 protocol mqtt
-
-# Bind to all interfaces (change to 127.0.0.1 for local-only)
-# For LAN gateway nodes, use 0.0.0.0
-bind_address {bind_address}
 
 # =============================================================================
 # Authentication
@@ -397,6 +417,69 @@ topic read $SYS/#
 """
 
 
+#: THE installed config path — install writes it, installed_listener reads it
+MESHFORGE_CONF_PATH = Path("/etc/mosquitto/conf.d/meshforge.conf")
+
+
+def installed_listener(path: Path = MESHFORGE_CONF_PATH) -> Tuple[str, str]:
+    """What the INSTALLED meshforge.conf listens on, read from the file.
+
+    The profile's ``lan_listener`` is INTENT; this is the installed fact
+    (a pre-0.8.0 file, or a toggle not yet installed, differ). Returns
+    (state, detail): "loopback" | "lan" | "absent" | "unreadable" |
+    "unknown" (no listener line). Any address-less or non-loopback
+    listener = "lan". It reads this one file only — other conf.d files can
+    add listeners of their own.
+    """
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except FileNotFoundError:
+        return "absent", str(path)
+    except OSError as e:
+        return "unreadable", f"{path}: {type(e).__name__}"
+    lines = []
+    for raw in text.splitlines():
+        tok = raw.split("#", 1)[0].split()
+        if tok and tok[0] == "listener":
+            lines.append(tok)
+    if not lines:
+        return "unknown", f"no listener line in {path}"
+    detail = "; ".join(" ".join(t) for t in lines)
+    for tok in lines:
+        if len(tok) < 3:
+            return "lan", detail            # no address = every interface
+        addr = tok[2]
+        if addr.startswith("/"):
+            continue                        # unix socket: this box only (r2 #4)
+        if not is_loopback_host(addr):
+            return "lan", detail
+    return "loopback", detail
+
+
+class BrokerConfigRefused(ValueError):
+    """A broker config MeshForge will not write (grill S1)."""
+
+
+def listener_refusal(profile: BrokerProfile) -> Optional[str]:
+    """Why this profile's broker config is refused, or None.
+
+    THE one rule (grill S1, operator 2026-11-03): a LAN listener without
+    authentication is refused — anonymous, or a missing username/password.
+    Loopback-only anonymous is allowed (only this box can connect).
+    """
+    if not profile.lan_listener:
+        return None
+    if profile.allow_anonymous:
+        return ("Refused: a LAN listener with anonymous access lets anyone "
+                "on the network read and inject mesh traffic. Turn anonymous "
+                "off (set a username and password), or keep the listener on "
+                "loopback.")
+    if not (profile.username or "").strip() or not (profile.password or "").strip():
+        return ("Refused: a LAN listener needs a username AND a password. "
+                "Set both, or keep the listener on loopback.")
+    return None
+
+
 def generate_mosquitto_conf(profile: BrokerProfile) -> str:
     """Generate mosquitto.conf content for a private broker profile.
 
@@ -405,6 +488,9 @@ def generate_mosquitto_conf(profile: BrokerProfile) -> str:
 
     Returns:
         String content for mosquitto.conf
+
+    Raises:
+        BrokerConfigRefused: listener_refusal() names a reason.
     """
     allow_anon = "true" if profile.allow_anonymous else "false"
 
@@ -415,14 +501,23 @@ def generate_mosquitto_conf(profile: BrokerProfile) -> str:
         password_file_line = "password_file /etc/mosquitto/meshforge_passwd"
         acl_file_line = "acl_file /etc/mosquitto/meshforge_acl"
 
-    # Mosquitto broker binds to all interfaces — intentional for gateway nodes
-    # that need to accept MQTT connections from mesh radios on the LAN.
-    # Change to "127.0.0.1" if only local clients connect.
-    bind_address = "0.0.0.0"
+    refusal = listener_refusal(profile)
+    if refusal:
+        raise BrokerConfigRefused(refusal)
+    if profile.lan_listener:
+        listener_spec = f"{profile.port}"
+        listener_note = ("LAN listener ON (operator choice, for WiFi radios): "
+                         "every interface, password required.")
+    else:
+        # "localhost" binds 127.0.0.1 AND ::1 — mosquitto's own default
+        # (measured 2026-12-04, mosquitto 2.0.21)
+        listener_spec = f"{profile.port} localhost"
+        listener_note = ("Loopback only (this box). Turn on the LAN listener "
+                         "in MeshForge's Broker Manager for a WiFi radio.")
 
     return MOSQUITTO_CONF_TEMPLATE.format(
-        port=profile.port,
-        bind_address=bind_address,
+        listener_spec=listener_spec,
+        listener_note=listener_note,
         allow_anonymous=allow_anon,
         password_file_line=password_file_line,
         acl_file_line=acl_file_line,
@@ -714,45 +809,49 @@ def install_mosquitto_config(profile: BrokerProfile) -> Tuple[bool, str]:
     if os.geteuid() != 0:
         return False, "Root privileges required. Run with sudo."
 
-    conf_dir = Path("/etc/mosquitto/conf.d")
+    refusal = listener_refusal(profile)
+    if refusal:                       # before any file is touched
+        return False, refusal
+
+    conf_dir = MESHFORGE_CONF_PATH.parent
     if not conf_dir.parent.exists():
         return False, (
             "Mosquitto not installed.\n"
             "Install with: sudo apt install mosquitto mosquitto-clients"
         )
 
+    passwd_written = False
     try:
         # Ensure conf.d exists
         conf_dir.mkdir(parents=True, exist_ok=True)
 
-        # Write mosquitto config
-        conf_path = conf_dir / "meshforge.conf"
-        conf_content = generate_mosquitto_conf(profile)
-        # Atomic: a torn mosquitto.conf can stop the broker from starting.
-        atomic_write_text(conf_path, conf_content)
-
-        messages = [f"Config written to {conf_path}"]
-
-        # Create password file if authenticated
+        # r2 #9: password file FIRST, listener config LAST — a failed
+        # mosquitto_passwd is the install's failure and no listener config
+        # is written after it (r3 #6: a hand-edited non-anonymous profile
+        # with a blank password still gets a password_file line it never
+        # had a file for — the TUI always generates a password)
+        messages = []
         if not profile.allow_anonymous and profile.username and profile.password:
             passwd_path = Path("/etc/mosquitto/meshforge_passwd")
 
-            # mosquitto_passwd creates/updates the password file
+            # r3 #2/#3: `-c` ALWAYS — measured 2026-12-04 (2.0.21): `-b`
+            # alone fails rc 1 on a missing file (no first install could
+            # succeed) and APPENDS on an existing one (an old username kept
+            # authenticating). `-c -b` writes exactly this profile's account.
             result = subprocess.run(
-                ["mosquitto_passwd", "-b", str(passwd_path),
+                ["mosquitto_passwd", "-c", "-b", str(passwd_path),
                  profile.username, profile.password],
                 capture_output=True, text=True, timeout=10
             )
-            if result.returncode == 0:
-                messages.append(f"Password file created: {passwd_path}")
-                # Set permissions
-                os.chmod(str(passwd_path), 0o640)
-            else:
-                messages.append(
+            if result.returncode != 0:
+                return False, (
                     # its usage/error text can echo its argv (review r1)
-                    f"Warning: mosquitto_passwd failed: "
+                    f"mosquitto_passwd failed — nothing installed: "
                     f"{scrub_secret(result.stderr.strip(), profile.password)}"
                 )
+            passwd_written = True
+            os.chmod(str(passwd_path), 0o640)
+            messages.append(f"Password file created: {passwd_path}")
 
         # Write ACL file if enabled
         if profile.acl_enabled and not profile.allow_anonymous:
@@ -761,12 +860,25 @@ def install_mosquitto_config(profile: BrokerProfile) -> Tuple[bool, str]:
             atomic_write_text(acl_path, acl_content)
             messages.append(f"ACL file written to {acl_path}")
 
+        conf_path = MESHFORGE_CONF_PATH
+        conf_content = generate_mosquitto_conf(profile)
+        # Atomic: a torn mosquitto.conf can stop the broker from starting.
+        atomic_write_text(conf_path, conf_content)
+        # r2 #8: no secret in it (password_file is a path) — world-readable
+        # so a viewer-mode TUI can SAY what is installed (installed_listener)
+        os.chmod(str(conf_path), 0o644)
+        messages.insert(0, f"Config written to {conf_path}")
+
         return True, "\n".join(messages)
 
     except subprocess.TimeoutExpired:
         return False, "mosquitto_passwd timed out"
     except OSError as e:
-        return False, f"File operation failed: {e}"
+        # r3 #7: say what this run already changed
+        done = (" The password file was already updated (this profile's "
+                "account only); the listener config was not written."
+                if passwd_written else "")
+        return False, f"File operation failed: {e}.{done}"
 
 
 def check_mosquitto_installed() -> Tuple[bool, str]:
@@ -831,12 +943,34 @@ def enable_mosquitto_at_boot() -> Tuple[bool, str]:
     return _enable_service('mosquitto', start=True)
 
 
+LOOPBACK_NAMES = ("localhost", "localhost.", "ip6-localhost", "ip6-loopback")
+
+
+def is_loopback_host(host: str) -> bool:
+    """THE loopback rule for broker hosts and listener addresses (profile
+    reconnect, S2 ask, installed_listener): a loopback NAME, or an address
+    that IS loopback (127.0.0.0/8, ::1 in any spelling) — never a prefix
+    match (r2 #3: "127.example.com" is a hostname)."""
+    h = (host or "").strip().lower()
+    if h in LOOPBACK_NAMES:
+        return True
+    if h.startswith("[") and h.endswith("]"):
+        h = h[1:-1]
+    try:
+        return ipaddress.ip_address(h).is_loopback
+    except ValueError:
+        return False
+
+
 def host_needs_lan_ip(profile: BrokerProfile) -> bool:
-    """True when the broker host is local — the radio connects over WiFi and
-    cannot reach 'localhost'/127.0.0.1, so the radio must use the host's LAN IP.
-    The in-app apply prompts for that IP; the display string shows a placeholder.
+    """True when the broker host is local — a WiFi radio cannot reach
+    'localhost', so it must use the host's LAN IP (and the broker needs its
+    LAN listener on — SEC-3/B). A meshtasticd radio on THIS box reaches
+    localhost directly, so the in-app apply (which configures only this
+    box's meshtasticd) never asks for a LAN IP; the command block shows a
+    placeholder for OTHER nodes' radios.
     """
-    return profile.host in ("localhost", "127.0.0.1")
+    return is_loopback_host(profile.host)
 
 
 def get_meshtastic_mqtt_setup_argv(

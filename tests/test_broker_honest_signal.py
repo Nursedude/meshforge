@@ -30,6 +30,16 @@ from monitoring import mqtt_settings as ms  # noqa: E402
 from mqtt_tui_seam import real_settings, write_failed  # noqa: E402
 
 
+@pytest.fixture(autouse=True)
+def _no_real_installed_listener():
+    """SEC-3/B r2 #10: the detail menu reads /etc/mosquitto/conf.d/
+    meshforge.conf — pin it; a verdict must not depend on this box."""
+    with patch("utils.broker_profiles.installed_listener",
+               return_value=("absent", "")):
+        yield
+
+
+
 def _make_broker():
     from handlers.broker import BrokerHandler
     h = BrokerHandler()
@@ -54,6 +64,7 @@ def _make_profile(name="meshforge_private", broker_type="private", is_active=Fal
     p.username = ""
     p.password = ""
     p.use_tls = False
+    p.lan_listener = False
     p.channel = "LongFast"
     p.region = "US"
     p.topic_filter = "msh/US/2/e/#"

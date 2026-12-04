@@ -14,6 +14,7 @@ import os
 import subprocess
 from backend import ARGV_SECRET_POSTURE, blank_secret
 
+from dataclasses import replace as replace_profile
 from typing import Optional
 
 from handler_protocol import BaseHandler
@@ -297,9 +298,11 @@ class BrokerHandler(BaseHandler):
                 f"Region: {profile.region}",
                 f"Topic: {profile.topic_filter}",
                 f"Active: {'Yes' if profile.is_active else 'No'}",
-                "",
-                profile.description,
             ]
+            if profile.broker_type == BrokerType.PRIVATE.value:
+                lines.append(self._listener_line(profile))
+                lines.append(self._installed_line(profile))
+            lines += ["", profile.description]
 
             choices = [
                 ("activate", "Set as Active Profile"),
@@ -310,6 +313,8 @@ class BrokerHandler(BaseHandler):
             if profile.broker_type == BrokerType.PRIVATE.value:
                 choices.append(("install", "Install Mosquitto Config"))
                 choices.append(("conf", "View mosquitto.conf"))
+                choices.append(("lan", "LAN listener: turn "
+                                + ("OFF" if profile.lan_listener else "ON")))
 
             choices.extend([
                 ("delete", "Delete Profile"),
@@ -346,12 +351,20 @@ class BrokerHandler(BaseHandler):
                 self._install_broker_config(profile)
 
             elif choice == "conf":
-                conf = generate_mosquitto_conf(profile)
-                self.ctx.dialog.msgbox(
-                    "mosquitto.conf Preview",
-                    conf,
-                    width=70
-                )
+                from utils.broker_profiles import BrokerConfigRefused
+                try:
+                    conf = generate_mosquitto_conf(profile)
+                except BrokerConfigRefused as e:
+                    self.ctx.dialog.msgbox("mosquitto.conf Refused", str(e))
+                else:
+                    self.ctx.dialog.msgbox(
+                        "mosquitto.conf Preview",
+                        conf,
+                        width=70
+                    )
+
+            elif choice == "lan":
+                self._toggle_lan_listener(name, profile, profiles)
 
             elif choice == "delete":
                 if profile.is_active:
@@ -370,6 +383,96 @@ class BrokerHandler(BaseHandler):
                         self._save_failed_text(),
                     )
                     break
+
+    @staticmethod
+    def _listener_line(profile) -> str:
+        """The profile SETTING only — never a reach claim (r3 #1: this line
+        said 'WiFi radios cannot reach it' under an installed LAN broker).
+        Reach is _reach_lines / _installed_line, read from the file."""
+        if profile.lan_listener:
+            return "Profile setting: LAN listener ON (password required)"
+        return "Profile setting: LAN listener OFF"
+
+    @staticmethod
+    def _installed_line(profile, installed=None) -> str:
+        """The INSTALLED listener, read from the file (review r1 #2) — the
+        profile's lan_listener is only intent. Unobservable says UNKNOWN,
+        never loopback (hfm #2)."""
+        from utils.broker_profiles import installed_listener
+        state, detail = installed if installed is not None else installed_listener()
+        if state == "absent":
+            return "Installed: no MeshForge broker config yet"
+        if state in ("unreadable", "unknown"):
+            return f"Installed: UNKNOWN ({detail})"
+        line = ("Installed: LAN (every interface)" if state == "lan"
+                else "Installed: loopback only")
+        if (state == "lan") != bool(profile.lan_listener):
+            line += (" — differs from the profile; Install Mosquitto Config "
+                     "to apply the profile")
+        return line
+
+    def _reach_lines(self, profile) -> list:
+        """THE reach rule for every screen that tells the operator whether
+        OTHER nodes can reach this box's broker (r2 #1: the Radio MQTT Setup
+        screen said LOOPBACK ONLY from intent under 'Installed: LAN'). Read
+        once from the installed file; intent never stands in for it."""
+        from utils.broker_profiles import installed_listener
+        installed = installed_listener()
+        state, detail = installed
+        lines = [self._installed_line(profile, installed)]
+        if state == "loopback":
+            lines += ["!! The installed config listens on LOOPBACK ONLY — radios on other",
+                      "   nodes cannot reach it. Turn on 'LAN listener' in this",
+                      "   profile's menu, then Install Mosquitto Config again."]
+        elif state == "absent":
+            lines += ["!! No MeshForge broker config is installed yet — nothing",
+                      "   here serves these commands. Install Mosquitto Config first."]
+        elif state in ("unknown", "unreadable"):
+            lines += ["!! Whether other nodes can reach this broker is UNKNOWN —",
+                      "   the installed config could not be read."]
+        return lines
+
+    def _toggle_lan_listener(self, name, profile, profiles) -> bool:
+        """Flip a profile's LAN listener on the operator's Yes
+        (grill S1). Returns True when the profile was saved in the new state.
+        The running broker changes only when its config is (re)installed —
+        said every time, never implied."""
+        from utils.broker_profiles import listener_refusal
+        target = not profile.lan_listener
+        if target:
+            probe = replace_profile(profile, lan_listener=True)
+            refusal = listener_refusal(probe)
+            if refusal:
+                self.ctx.dialog.msgbox("LAN Listener Refused", refusal)
+                return False
+            question = (
+                f"Turn ON the LAN listener for '{name}'?\n\n"
+                f"mosquitto will accept connections on port {profile.port} "
+                "from EVERY interface (WiFi radios on your LAN), with the "
+                "profile's username and password. Plain TCP: the password "
+                "crosses the LAN unencrypted.")
+        else:
+            question = (
+                f"Turn OFF the LAN listener for '{name}'?\n\n"
+                "Only programs on this box (and a meshtasticd radio here) "
+                "will reach the broker; WiFi radios on the LAN will not.")
+        if not self.ctx.dialog.yesno("LAN Listener", question, default_no=True):
+            return False
+        profile.lan_listener = target
+        profiles[name] = profile
+        ok = save_profiles(profiles)
+        self.ctx.report_action(
+            ok,
+            "LAN Listener",
+            f"Profile '{name}': {self._listener_line(profile)}.\n\n"
+            "The running broker is unchanged until you Install Mosquitto "
+            "Config again and restart mosquitto.",
+            "Save Failed",
+            self._save_failed_text(),
+        )
+        if not ok:
+            profile.lan_listener = not target
+        return ok
 
     def _setup_private_broker(self):
         """Guided setup for MeshForge private broker."""
@@ -450,6 +553,9 @@ class BrokerHandler(BaseHandler):
         )
 
         profiles = load_profiles()
+        prev = profiles.get("meshforge_private")
+        if prev is not None:   # r1 #3: a re-run keeps an earlier LAN choice
+            profile.lan_listener = bool(prev.lan_listener)
         for p in profiles.values():
             p.is_active = False
         profile.is_active = True
@@ -492,7 +598,9 @@ class BrokerHandler(BaseHandler):
             f"User: {username}\n"
             f"Password: {pw_said}\n"
             f"Channel: {channel}\n"
-            f"Region: {region}\n\n"
+            f"Region: {region}\n"
+            + "\n".join([self._listener_line(profile)] + self._reach_lines(profile))
+            + "\n\n"
             f"Configure your Meshtastic radio:\n\n{cmds}",
             "Save Failed",
             self._save_failed_text(),
@@ -666,13 +774,27 @@ class BrokerHandler(BaseHandler):
         if root_topic is None:
             return
 
+        # S2 (grill 2026-11-03): a password over plain TCP to a broker off
+        # this box ASKS, default No — not a refusal
+        from utils.broker_profiles import is_loopback_host
+        use_tls = int(port) == 8883          # the one TLS rule for this flow
+        if password and not use_tls and not is_loopback_host(host) and \
+                not self.ctx.dialog.yesno(
+                    "Password Sent Unencrypted",
+                    f"TLS is off (port {port}), so this profile sends your MQTT "
+                    f"password unencrypted to {host}:{port} — anyone on the path "
+                    "can read it.\n\nSave anyway?\n\n"
+                    "No = nothing saved (use port 8883 for TLS).",
+                    default_no=True):
+            return
+
         profile = create_custom_profile(
             name=name,
             host=host,
             port=int(port),
             username=username or "",
             password=password,
-            use_tls=(int(port) == 8883),
+            use_tls=use_tls,
             root_topic=root_topic,
             channel=channel,
             region=region,
@@ -798,6 +920,21 @@ class BrokerHandler(BaseHandler):
 
     def _install_broker_config(self, profile):
         """Install mosquitto config for a profile."""
+        from utils.broker_profiles import installed_listener
+        state, detail = installed_listener()
+        # r2 #2: an unobservable install may be LAN — ask then too
+        now = ({"lan": f"listens on the LAN ({detail})"}.get(state)
+               or f"could not be read ({detail}) — it may listen on the LAN")
+        if state in ("lan", "unknown", "unreadable") and not profile.lan_listener \
+                and not self.ctx.dialog.yesno(
+                "Broker Leaves the LAN",
+                f"The installed broker {now}. This "
+                f"profile's config listens on loopback only, so after the "
+                f"restart radios and gateways on OTHER boxes lose MQTT.\n\n"
+                f"Install anyway?\n\nNo = nothing written. To keep the LAN, "
+                f"turn on 'LAN listener' in the profile first.",
+                default_no=True):
+            return
         success, msg = install_mosquitto_config(profile)
 
         if success:
@@ -834,8 +971,8 @@ class BrokerHandler(BaseHandler):
             except (subprocess.TimeoutExpired, FileNotFoundError):
                 pass
 
-            from pathlib import Path
-            mf_conf = Path("/etc/mosquitto/conf.d/meshforge.conf")
+            from utils import broker_profiles as _bp   # r3 #8: ONE path (hfm #5)
+            mf_conf = _bp.MESHFORGE_CONF_PATH
             lines.append("")
             lines.append(f"MeshForge config: {'Installed' if mf_conf.exists() else 'Not installed'}")
 
@@ -967,6 +1104,12 @@ class BrokerHandler(BaseHandler):
             "",
             f"Active Profile: {active.display_name}",
             f"Broker: {active.host}:{active.port}",
+        ]
+        if active.broker_type == BrokerType.PRIVATE.value:
+            # SEC-3/B: these commands are for OTHER nodes' radios — say what
+            # the INSTALLED broker lets them reach, before the commands
+            lines += [""] + self._reach_lines(active)
+        lines += [
             "",
             "Run these commands on each gateway node to connect",  # in-domain-ok: cross-node — these configure OTHER gateway nodes' radios (over WiFi), not this box; this box's radio uses 'Apply to radio' (in_domain_principle.md)
             "the radio to your MQTT broker:",
@@ -1058,30 +1201,27 @@ class BrokerHandler(BaseHandler):
         (In-Domain/MF018) — replaces a shell-command block the operator used to
         copy out and type to configure the radio.
 
-        For a local broker the radio (on WiFi) cannot reach 'localhost', so we
-        prompt for the host's LAN IP. The device write goes through the
+        It configures meshtasticd on THIS box (`--host localhost`), whose MQTT
+        client reaches a local broker at localhost — no LAN-IP prompt (SEC-3/B).
+        The device write goes through the
         remediation surface (ratify -> apply -> honest report): each meshtastic
         CLI command runs with a timeout, and a nonzero exit is reported as a
         REAL failure — never a silent "configured". Commands are built from the
         broker_profiles SSOT (no drift with the displayed command block).
         """
         from utils.broker_profiles import (
-            get_meshtastic_mqtt_setup_argv, host_needs_lan_ip,
+            get_meshtastic_mqtt_setup_argv,
         )
 
-        host = None
-        if host_needs_lan_ip(profile):
-            host = self.ctx.dialog.inputbox(
-                "Radio MQTT Setup",
-                "The radio connects to the broker over WiFi and cannot reach "
-                "'localhost'. Enter the LAN IP (or hostname) of THIS machine "
-                "running mosquitto:",
-                init="",
-            )
-            if not host or not host.strip():
-                return  # cancelled / empty — nothing applied
-            host = host.strip()
-
+        # SEC-3/B: this writes through `--host localhost` = meshtasticd on
+        # THIS box, whose MQTT client runs here — a local broker is reached
+        # at localhost (measured 2026-12-04: journal "Connecting directly to
+        # MQTT server localhost" -> "MQTT connected" against a 127.0.0.1-only
+        # broker). No LAN IP, no LAN listener; OTHER nodes' radios are the
+        # Radio MQTT Setup screen's job.
+        # r2 #7: the argv sets mqtt.address only — name the host, never a
+        # port the radio is not given
+        target = profile.host
         cli = self.ctx.get_meshtastic_cli()
         if not cli:
             self.ctx.dialog.msgbox(
@@ -1090,7 +1230,7 @@ class BrokerHandler(BaseHandler):
                 "Radio Tools, then retry — the radio settings were NOT applied.")
             return
 
-        argv_cmds = get_meshtastic_mqtt_setup_argv(profile, host=host)
+        argv_cmds = get_meshtastic_mqtt_setup_argv(profile, host=None)
 
         from remediation import RemediationAction, propose_remediation
 
@@ -1117,13 +1257,14 @@ class BrokerHandler(BaseHandler):
                                           profile.password)[:200]
                     return (False,
                             f"Radio rejected: {scrub_secret(' '.join(cmd[3:6]), profile.password)}…\n{detail}")
-            return (True, "Radio MQTT settings applied — the radio will "
-                          "connect to the broker over WiFi.")
+            return (True, f"Radio MQTT settings applied — the radio will "
+                          f"connect to the broker at {target}.")
 
         propose_remediation(
             self.ctx, "Apply MQTT to Radio",
             f"Apply broker '{profile.name}' MQTT settings to the LOCAL radio "
-            f"now? Writes mqtt.* + channel uplink/downlink to the radio.",
+            f"(meshtasticd on this box) now? Its MQTT client will connect to "
+            f"{target}. Writes mqtt.* + channel uplink/downlink to the radio.",
             [RemediationAction(
                 label="Apply to radio now",
                 description="meshtastic --set mqtt.* + --ch-set uplink/downlink",
