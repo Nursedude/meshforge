@@ -1524,17 +1524,44 @@ def test_r13_r2_n2_the_floor_formula_holds_at_every_measured_length():
         assert sc._realloc_floor(case["len"]) == case["buflen"], case
 
 
-def test_r13_r2_n1_the_nul_fast_forward_matches_the_compiled_c():
-    """Fable r13 r2 N1: the NUL path's buflen was pinned by nothing (dropping
-    the counted-reads add survived). Per C-measured case: a line delivered
-    past the floor → UNKNOWN; otherwise lines + final buflen exactly as C."""
-    cases = _c_buflen_cases("nul_cases")
+def _gen_fixture_module():
+    """The generator's own recipe — writer and reader share ONE nul_input."""
+    import importlib.util
+    path = Path(__file__).resolve().parent.parent / "scripts" / "gen_mosquitto_buflen_fixture.py"
+    spec = importlib.util.spec_from_file_location("gen_mosquitto_buflen_fixture", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_r13_r3_the_fixture_was_generated_for_this_floor_and_grid():
+    """A fixture regenerated for another floor, or hand-edited off the grid,
+    is not the witness these tests assume."""
+    import json
+    doc = json.loads(_BUFLEN_FIXTURE.read_text())
+    gen = _gen_fixture_module()
+    assert doc["realloc_sure"] == sc._REALLOC_SURE
+    keys = ("lead", "first", "nulrun", "seg", "k", "tail")
+    assert [tuple(c[k] for k in keys) for c in doc["nul_cases"]] == \
+        [tuple(c[k] for k in keys) for c in gen.nul_grid()]
+    assert [c["len"] for c in doc["cases"]] == list(gen.NUL_FREE_LENS)
+
+
+@pytest.mark.parametrize("seg", [0, 1, 998, 999, 1000, 1001, 1999, 2000, 2001])
+def test_r13_r3_the_nul_fast_forward_matches_the_compiled_c(seg):
+    """Fable r13 r2 N1 + r3 F1: the NUL fast-forward's read count, swept over
+    the generator's grid (segment lengths at every 1000-byte boundary, counts
+    straddling the floor, tails, a lead line, a SKIPPED `#` NUL line). The
+    reader returning a line through a buffer past the floor → UNKNOWN (r3
+    F2: the port's predicate, not "the line was parsed"); otherwise lines +
+    final buflen exactly as the compiled C."""
+    gen = _gen_fixture_module()
+    cases = [c for c in _c_buflen_cases("nul_cases") if c["seg"] == seg]
+    assert cases
     raised = 0
     for c in cases:
-        lead = b"y" * c["lead"] + b"\n" if c["lead"] else b""
-        data = lead + b"a\x00" + b"z" * c["nulrun"] + b"\n" * c["nl"] + b"x" * c["tail"]
-        nul_line_delivered = c["lines"] > (1 if c["lead"] else 0)
-        if c["buflen"] > sc._REALLOC_SURE and nul_line_delivered:
+        data = gen.nul_input(c["lead"], c["first"], c["nulrun"], c["seg"], c["k"], c["tail"])
+        if c["returned_past"]:
             with pytest.raises(sc._ReaderOverflow):
                 sc._mosquitto_read(data)
             raised += 1
