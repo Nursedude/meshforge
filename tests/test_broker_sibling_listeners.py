@@ -1571,6 +1571,36 @@ def test_r13_r3_the_nul_fast_forward_matches_the_compiled_c(seg):
     assert 0 < raised < len(cases)          # both sides of the floor exercised
 
 
+@pytest.mark.parametrize("chunk", range(6))
+def test_r13_r4_seeded_random_inputs_match_the_compiled_c(chunk):
+    """Fable r13 r4 F1: a bounded grid leaves the counting unpinned one step
+    past its edge (8 wrong ports passed it). Seeded random inputs — several
+    NULs, a NUL past the first chunk, CR, long segments/tails/leads, a third
+    near the floor — measured on the compiled C. The sha256 proves the bytes
+    are the ones C measured (a different `random` fails here, loudly)."""
+    import hashlib
+    gen = _gen_fixture_module()
+    cases = _c_buflen_cases("random_cases")[chunk::6]
+    assert cases
+    for c in cases:
+        data = gen.random_input(c["seed"])
+        assert hashlib.sha256(data).hexdigest() == c["sha256"], \
+            f"seed {c['seed']}: this Python's random builds other bytes than C measured"
+        if c["returned_past"]:
+            with pytest.raises(sc._ReaderOverflow):
+                sc._mosquitto_read(data)
+            continue
+        lines, buflen = sc._mosquitto_read(data)
+        assert (buflen, len(lines)) == (c["buflen"], c["lines"]), c["seed"]
+
+
+def test_r13_r4_the_random_block_exercises_both_sides_of_the_floor():
+    gen = _gen_fixture_module()
+    cases = _c_buflen_cases("random_cases")
+    assert [c["seed"] for c in cases] == list(gen.RANDOM_SEEDS)
+    assert 0 < sum(c["returned_past"] for c in cases) < len(cases)
+
+
 def test_r12_a_bom_on_a_later_parsed_line_is_fatal_too(tmp_path):
     """N3: conf.c:2191-2192 for EVERY parsed line, not only the first."""
     etc, confd = _etc(tmp_path)
