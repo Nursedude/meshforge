@@ -1485,23 +1485,40 @@ def test_r12_the_realloc_floor_boundary():
         sc._mosquitto_lines(b"y" * 1500 + b"\na\x00\n" + b"\n" * m_ok + b"x")
 
 
+_BUFLEN_FIXTURE = Path(__file__).parent / "fixtures" / "mosquitto_reader_buflen.json"
+
+
+def _c_buflen_cases():
+    import json
+    return json.loads(_BUFLEN_FIXTURE.read_text())["cases"]
+
+
 def test_r12_the_realloc_floor_is_what_a_nul_free_max_file_reaches():
-    """The floor is not a guess: the biggest NUL-free file grows buflen to it."""
+    """The floor is not a guess: the biggest NUL-free file grows the PORT's
+    buflen to exactly it (r13 review: this used to pass for any floor)."""
     big = b"z" * sc._MAX_CONF_BYTES          # one unterminated line, the cap
-    assert sc._mosquitto_lines(big) == [big]  # delivered, no _ReaderOverflow
+    assert sc._mosquitto_read(big) == ([big], sc._REALLOC_SURE)
+
+
+def test_r13_n1_the_port_grows_its_buffer_exactly_as_the_compiled_c():
+    """Witness for the floor: final buflen + lines delivered, per length, as
+    mosquitto 2.0.21's own reader measured them (fixture _source)."""
+    for case in _c_buflen_cases():
+        lines, buflen = sc._mosquitto_read(b"z" * case["len"])
+        assert (buflen, len(lines)) == (case["buflen"], case["lines"]), case
 
 
 def test_r13_n1_the_realloc_floor_is_tight():
-    """Fable r13 N1: the floor is the MOST a NUL-free capped file grows the
-    buffer — measured on mosquitto 2.0.21's fgets_extending compiled verbatim
-    (gcc 14.2/glibc, 2026-12-05): 4,195,000 for a 4 MiB unterminated line AND
-    for the 999-byte-tail drop (its NULL read is that same last realloc). One
-    step past it is a buffer only a NUL line asks for: UNKNOWN, not sure."""
-    assert sc._REALLOC_SURE == 4_195_000
-    assert sc._REALLOC_SURE == sc._BUF_STEP * (sc._MAX_CONF_BYTES // sc._BUF_STEP + 1)
-    # entry 1000 + (m + 1) counted reads → 1000 * (m + 2) = 4,196,000
+    """Fable r13 N1: the floor is the MOST the compiled C grows the buffer on
+    any NUL-free file within the cap — derived from the C fixture, not from
+    the formula. One step past it only a NUL line asks: UNKNOWN."""
+    within = [c["buflen"] for c in _c_buflen_cases() if c["len"] <= sc._MAX_CONF_BYTES]
+    assert sc._REALLOC_SURE == max(within) == 4_195_000
+    # entry 1000 + (m + 1) counted reads → buflen 1000 * (m + 2): both sides
+    m = sc._REALLOC_SURE // 1000 - 2
+    assert sc._mosquitto_lines(b"a\x00\n" + b"\n" * m + b"x") == [b"a"]
     with pytest.raises(sc._ReaderOverflow):
-        sc._mosquitto_lines(b"a\x00\n" + b"\n" * 4194 + b"x")
+        sc._mosquitto_lines(b"a\x00\n" + b"\n" * (m + 1) + b"x")
 
 
 def test_r12_a_bom_on_a_later_parsed_line_is_fatal_too(tmp_path):

@@ -169,11 +169,13 @@ _BUF0 = _BUF_STEP = 1000
 #: C's int buflen (misc_mosq.c:274): past this the reader is undefined
 _INT_MAX = (1 << 31) - 1
 #: the largest buffer whose realloc we take as certain: EXACTLY the most a
-#: NUL-free file of _MAX_CONF_BYTES can grow it — 999 bytes, then 1000 per
-#: extension; a tail of 999 (mod 1000) adds the NULL read's realloc, which
-#: lands on the same step (measured on the compiled C: 4,195,000 both ways,
-#: Fable r13 N1). Only a NUL line asks more.
-_REALLOC_SURE = _BUF_STEP * (_MAX_CONF_BYTES // _BUF_STEP + 1)
+#: NUL-free file of _MAX_CONF_BYTES can grow it. A line of L bytes leaves
+#: buflen = 1000 * ((L + 1) // 1000 + 1) — the +1 is a 999 (mod 1000) tail's
+#: extra realloc before the NULL read that drops it — monotone in L, so the
+#: cap's own length is the max. Measured, not modelled: the compiled C over
+#: lengths 0..3100 + the cap's neighbours, tests/fixtures/
+#: mosquitto_reader_buflen.json (Fable r13 N1). Only a NUL line asks more.
+_REALLOC_SURE = _BUF_STEP * ((_MAX_CONF_BYTES + 1) // _BUF_STEP + 1)
 #: more parsed lines than any real mosquitto config: UNKNOWN, not seconds of
 #: per-line work downstream (Fable r12 N1: 4 MiB of "a\n" took 18.6 s, 662 MB)
 _MAX_CONF_LINES = 20000
@@ -184,7 +186,7 @@ class _ReaderOverflow(Exception):
     int) — whether it delivers the line is box-dependent: UNKNOWN."""
 
 
-def _mosquitto_lines(data: bytes) -> List[bytes]:
+def _mosquitto_read(data: bytes) -> Tuple[List[bytes], int]:
     """The lines mosquitto 2.0.21 hands its parser, byte for byte — a PORT of
     ``fgets_extending`` (lib/misc_mosq.c:247-282, glibc fgets semantics) and
     the conf.c:750-761 loop: a line is the buffer's C string (to its first
@@ -272,7 +274,12 @@ def _mosquitto_lines(data: bytes) -> List[bytes]:
         line = b"".join(parts).rstrip(b"\r\n")
         if line:
             out.append(line)
-    return out
+    return out, buflen          # buflen: the final buffer, as C leaves it
+
+
+def _mosquitto_lines(data: bytes) -> List[bytes]:
+    """The lines mosquitto parses (see _mosquitto_read)."""
+    return _mosquitto_read(data)[0]
 
 
 #: longest hit/detail text a screen gets — a 2 MiB port token never reaches
