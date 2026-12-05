@@ -430,7 +430,8 @@ def test_mosquitto_passwd_failure_text_is_scrubbed(tmp_path):
             patch("utils.broker_profiles.Path.exists", return_value=True), \
             patch("utils.broker_profiles.pwd.getpwnam",
                   return_value=MagicMock(pw_uid=111, pw_gid=116)), \
-            patch("utils.broker_profiles.os.chown"):
+            patch("utils.broker_profiles.os.chown"), \
+            patch("utils.broker_profiles.sibling_listeners", return_value=[]):   # pin: never the box's real /etc
         out = bp.install_mosquitto_config(prof)
     assert "s3cret" not in repr(out), out
     # it must have REACHED mosquitto_passwd (a missing broker user returns

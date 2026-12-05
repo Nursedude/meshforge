@@ -143,7 +143,8 @@ def _detail(store, name, menu, yes=(), installed=("absent", "")):
     # installed_listener pinned: never the real /etc file (ambient state)
     with patch("handlers.broker.load_profiles", side_effect=store.load), \
             patch("handlers.broker.save_profiles", side_effect=store.save), \
-            patch("utils.broker_profiles.installed_listener", return_value=installed):
+            patch("utils.broker_profiles.installed_listener", return_value=installed), \
+            patch("utils.broker_profiles.sibling_listeners", return_value=[]):
         h, ctx = _broker()
         ctx.dialog._menu_returns = list(menu) + ["back"]
         ctx.dialog._yesno_returns = list(yes)
@@ -328,6 +329,7 @@ def test_detail_menu_says_unknown_never_loopback_when_unobservable(state):
 
 def _install(profile, installed, yes=()):
     with patch("utils.broker_profiles.installed_listener", return_value=installed), \
+            patch("utils.broker_profiles.sibling_listeners", return_value=[]), \
             patch("handlers.broker.install_mosquitto_config",
                   return_value=(True, "written")) as inst:
         h, ctx = _broker()
@@ -428,6 +430,7 @@ def test_private_setup_summary_says_the_listener():
             patch("handlers.broker.check_mosquitto_installed", return_value=(True, "ok")), \
             patch("handlers.broker.os.geteuid", return_value=1000), \
             patch("utils.broker_profiles.installed_listener", return_value=("absent", "")), \
+            patch("utils.broker_profiles.sibling_listeners", return_value=[]), \
             patch.object(__import__("handlers.broker", fromlist=["x"]).BrokerHandler,
                          "_apply_profile_to_mqtt"):
         h, ctx = _broker()
@@ -457,7 +460,8 @@ def test_radio_setup_reach_comes_from_the_installed_file(installed, must, must_n
     p.is_active = True
     store = _Store({p.name: p})
     with patch("handlers.broker.load_profiles", side_effect=store.load), \
-            patch("utils.broker_profiles.installed_listener", return_value=installed):
+            patch("utils.broker_profiles.installed_listener", return_value=installed), \
+            patch("utils.broker_profiles.sibling_listeners", return_value=[]):
         h, ctx = _broker()
         h._radio_mqtt_setup()
     text = _calls(ctx, "msgbox", "Radio MQTT Setup")[0][1][1].lower()
@@ -755,7 +759,8 @@ def test_reach_warning_lines_are_pinned(installed, bang):
     satisfied by the Installed: line."""
     from handlers.broker import BrokerHandler
     h = BrokerHandler()
-    with patch("utils.broker_profiles.installed_listener", return_value=installed):
+    with patch("utils.broker_profiles.installed_listener", return_value=installed), \
+            patch("utils.broker_profiles.sibling_listeners", return_value=[]):   # pin: never the box's real /etc
         lines = h._reach_lines(create_private_profile(password="pw"))
     assert any(l.startswith(bang) for l in lines)
 
@@ -763,7 +768,8 @@ def test_reach_warning_lines_are_pinned(installed, bang):
 def test_reach_lan_has_no_warning():
     from handlers.broker import BrokerHandler
     with patch("utils.broker_profiles.installed_listener",
-               return_value=("lan", "listener 1883")):
+               return_value=("lan", "listener 1883")), \
+            patch("utils.broker_profiles.sibling_listeners", return_value=[]):
         lines = BrokerHandler()._reach_lines(create_private_profile(password="pw"))
     assert not [l for l in lines if l.startswith("!!")]
 

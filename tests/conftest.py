@@ -633,16 +633,27 @@ def _isolate_broker_profile_store(_per_test_isolation_dir):
     except Exception:            # minimal-deps profile — nothing to isolate
         pass
     path = _per_test_isolation_dir / "broker_profiles.json"
+    # SEC-3/B sibling scan (Fable r2 I-2, 2026-12-04): 15 tests read the box's
+    # real /etc/mosquitto (the manager box carries a live 01-meshanchor.conf on
+    # 1883; CI has no /etc/mosquitto). Unless a test patched
+    # MESHFORGE_CONF_PATH itself, the scan reads an empty tmp tree.
+    etc_confd = _per_test_isolation_dir / "etc-mosquitto" / "conf.d"
     saved = []
     for name in ("utils.broker_profiles", "src.utils.broker_profiles"):
         mod = sys.modules.get(name)
         if mod is None or not hasattr(mod, "_get_profiles_path"):
             continue
-        saved.append((mod, mod._get_profiles_path))
+        saved.append((mod, "_get_profiles_path", mod._get_profiles_path))
         mod._get_profiles_path = lambda _p=path: _p
+        if hasattr(mod, "_default_conf_dir"):
+            real = mod.MESHFORGE_CONF_PATH
+            saved.append((mod, "_default_conf_dir", mod._default_conf_dir))
+            mod._default_conf_dir = (
+                lambda _m=mod, _r=real, _t=etc_confd:
+                _t if _m.MESHFORGE_CONF_PATH == _r else _m.MESHFORGE_CONF_PATH.parent)
     yield
-    for mod, fn in saved:
-        mod._get_profiles_path = fn
+    for mod, attr, fn in saved:
+        setattr(mod, attr, fn)
 
 
 @pytest.fixture(autouse=True)

@@ -1629,6 +1629,11 @@
   "class": "other",
   "count": 1
  },
+ "src/utils/broker_profiles.py::_read_conf::read_text": {
+  "audited": "SEC-3/B sibling scan 2026-12-04 line-audited: reads /etc/mosquitto/mosquitto.conf + include_dir *.conf (mosquitto configs), not the RNS config",
+  "class": "other",
+  "count": 1
+ },
  "src/utils/broker_profiles.py::_read_store_full::open": {
   "audited": "r12 2026-11-22 module never names the RNS config (marker scan) \u2014 not line-audited",
   "class": "other",

@@ -209,6 +209,12 @@ class DialogBackend:
                     "ANSI escapes stripped from dialog args — fix the caller "
                     "(whiptail shows escapes as literal bytes)")
                 str_args = [_ANSI_RE.sub('', a) for a in str_args]
+            # A NUL cannot ride an argv (subprocess: ValueError) and no screen
+            # can show one: escape it so the dialog still opens and the text
+            # still names the item (Fable r5 I-1, a torn mosquitto.conf).
+            if any('\x00' in a for a in str_args):
+                logger.warning("NUL escaped in dialog args — fix the caller")
+                str_args = [a.replace('\x00', '\\x00') for a in str_args]
 
             # Build command as list args (safe, no shell needed)
             cmd_parts = [tool or self.backend] + str_args
