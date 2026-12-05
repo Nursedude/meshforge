@@ -198,7 +198,10 @@ def _mosquitto_read(data: bytes) -> Tuple[List[bytes], int]:
     CR/LF are stripped. Differential-tested against that C compiled verbatim
     (tests/fixtures/mosquitto_reader_golden.json). Consequences it carries
     exactly: a NUL can drop the rest of a file or only its own line; a final
-    unterminated line of 999 (mod 1000) bytes is dropped (Fable r7-r10)."""
+    unterminated line that exactly fills the buffer it entered with (E-1 +
+    1000k bytes, E = 1000 in a fresh file — so 999 (mod 1000) only there) is
+    dropped (Fable r7-r10; r13 r6 F1: a 999-byte tail after a 1500-byte line
+    is DELIVERED)."""
     out: List[bytes] = []
     n, pos, eof = len(data), 0, False
     buflen = _BUF0
