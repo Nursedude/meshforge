@@ -1008,8 +1008,8 @@ class BrokerHandler(BaseHandler):
             except (subprocess.TimeoutExpired, FileNotFoundError):
                 pass
 
-            from utils import broker_profiles as _bp   # r3 #8: ONE path (hfm #5)
-            mf_conf = _bp.MESHFORGE_CONF_PATH
+            from utils import mosquitto_conf_scan as _scan   # r3 #8: ONE path (hfm #5)
+            mf_conf = _scan.MESHFORGE_CONF_PATH
             lines.append("")
             lines.append(f"MeshForge config: {'Installed' if mf_conf.exists() else 'Not installed'}")
 

@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import sys
 import termios
+import unicodedata
 from pathlib import Path
 from typing import Tuple, Optional, List
 
@@ -21,6 +22,18 @@ logger = logging.getLogger(__name__)
 # whiptail/dialog never interpret ANSI escapes — they render as literal
 # bytes. Central sanitizer so no caller can leak them (2026-08-14 review F9).
 _ANSI_RE = re.compile(r'\x1b\[[0-9;?]*[A-Za-z]')
+
+
+def _is_raw_control(c: str) -> bool:
+    """A character a terminal must not get raw: C0/C1 controls (Cc) other
+    than newline and tab, lone surrogates (Cs — they raised UnicodeEncodeError
+    or became raw 0x80-0xFF bytes), line/paragraph separators (Zl/Zp), and
+    every format control (Cf: bidi overrides/isolates/marks, zero-width
+    space, BOM, tags — Fable r2 N-f, r3 F3) except the zero-width joiner,
+    which emoji node names need."""
+    if c in "\n\t\u200d":
+        return False
+    return unicodedata.category(c) in ("Cc", "Cf", "Cs", "Zl", "Zp")
 
 
 class DialogError(Exception):
@@ -215,6 +228,13 @@ class DialogBackend:
             if any('\x00' in a for a in str_args):
                 logger.warning("NUL escaped in dialog args — fix the caller")
                 str_args = [a.replace('\x00', '\\x00') for a in str_args]
+            # Any control character left — an ESC the strip could not match (a
+            # NUL split the sequence), C1 CSI \x9b, CR, BS, BEL — is shown
+            # escaped, never sent raw (Fable r6 N5 + r1 review). \n/\t stay.
+            # (The NUL stage above is kept for its warning — the witness.)
+            if any(_is_raw_control(c) for a in str_args for c in a):
+                str_args = [''.join(repr(c)[1:-1] if _is_raw_control(c) else c
+                                    for c in a) for a in str_args]
 
             # Build command as list args (safe, no shell needed)
             cmd_parts = [tool or self.backend] + str_args

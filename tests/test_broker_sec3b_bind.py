@@ -30,6 +30,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 
 from handler_test_utils import make_handler_context  # noqa: E402
 import utils.broker_profiles as bp  # noqa: E402
+import utils.mosquitto_conf_scan as sc  # noqa: E402
 from utils.broker_profiles import (  # noqa: E402
     BrokerProfile, create_custom_profile, create_private_profile,
     generate_mosquitto_conf,
@@ -144,7 +145,7 @@ def _detail(store, name, menu, yes=(), installed=("absent", "")):
     with patch("handlers.broker.load_profiles", side_effect=store.load), \
             patch("handlers.broker.save_profiles", side_effect=store.save), \
             patch("utils.broker_profiles.installed_listener", return_value=installed), \
-            patch("utils.broker_profiles.sibling_listeners", return_value=[]):
+            patch("utils.mosquitto_conf_scan.sibling_listeners", return_value=[]):
         h, ctx = _broker()
         ctx.dialog._menu_returns = list(menu) + ["back"]
         ctx.dialog._yesno_returns = list(yes)
@@ -329,7 +330,7 @@ def test_detail_menu_says_unknown_never_loopback_when_unobservable(state):
 
 def _install(profile, installed, yes=()):
     with patch("utils.broker_profiles.installed_listener", return_value=installed), \
-            patch("utils.broker_profiles.sibling_listeners", return_value=[]), \
+            patch("utils.mosquitto_conf_scan.sibling_listeners", return_value=[]), \
             patch("handlers.broker.install_mosquitto_config",
                   return_value=(True, "written")) as inst:
         h, ctx = _broker()
@@ -430,7 +431,7 @@ def test_private_setup_summary_says_the_listener():
             patch("handlers.broker.check_mosquitto_installed", return_value=(True, "ok")), \
             patch("handlers.broker.os.geteuid", return_value=1000), \
             patch("utils.broker_profiles.installed_listener", return_value=("absent", "")), \
-            patch("utils.broker_profiles.sibling_listeners", return_value=[]), \
+            patch("utils.mosquitto_conf_scan.sibling_listeners", return_value=[]), \
             patch.object(__import__("handlers.broker", fromlist=["x"]).BrokerHandler,
                          "_apply_profile_to_mqtt"):
         h, ctx = _broker()
@@ -461,7 +462,7 @@ def test_radio_setup_reach_comes_from_the_installed_file(installed, must, must_n
     store = _Store({p.name: p})
     with patch("handlers.broker.load_profiles", side_effect=store.load), \
             patch("utils.broker_profiles.installed_listener", return_value=installed), \
-            patch("utils.broker_profiles.sibling_listeners", return_value=[]):
+            patch("utils.mosquitto_conf_scan.sibling_listeners", return_value=[]):
         h, ctx = _broker()
         h._radio_mqtt_setup()
     text = _calls(ctx, "msgbox", "Radio MQTT Setup")[0][1][1].lower()
@@ -592,7 +593,7 @@ def _real_install(tmp_path, passwd_rc, chowns=None, broker_user=_BROKER_PW,
     with patch("utils.broker_profiles.os.geteuid", return_value=0), \
             patch("utils.broker_profiles.pwd.getpwnam", **lookup) as getpw, \
             patch("utils.broker_profiles.os.chown", side_effect=_chown), \
-            patch("utils.broker_profiles.MESHFORGE_CONF_PATH", conf), \
+            patch("utils.mosquitto_conf_scan.MESHFORGE_CONF_PATH", conf), \
             patch("utils.broker_profiles.atomic_write_text",
                   side_effect=lambda path, text: writes.append(str(path))), \
             patch("utils.broker_profiles.os.chmod",
@@ -760,7 +761,7 @@ def test_reach_warning_lines_are_pinned(installed, bang):
     from handlers.broker import BrokerHandler
     h = BrokerHandler()
     with patch("utils.broker_profiles.installed_listener", return_value=installed), \
-            patch("utils.broker_profiles.sibling_listeners", return_value=[]):   # pin: never the box's real /etc
+            patch("utils.mosquitto_conf_scan.sibling_listeners", return_value=[]):   # pin: never the box's real /etc
         lines = h._reach_lines(create_private_profile(password="pw"))
     assert any(l.startswith(bang) for l in lines)
 
@@ -769,7 +770,7 @@ def test_reach_lan_has_no_warning():
     from handlers.broker import BrokerHandler
     with patch("utils.broker_profiles.installed_listener",
                return_value=("lan", "listener 1883")), \
-            patch("utils.broker_profiles.sibling_listeners", return_value=[]):
+            patch("utils.mosquitto_conf_scan.sibling_listeners", return_value=[]):
         lines = BrokerHandler()._reach_lines(create_private_profile(password="pw"))
     assert not [l for l in lines if l.startswith("!!")]
 
@@ -825,7 +826,7 @@ def _passwd_argv(tmp_path):
     with patch("utils.broker_profiles.os.geteuid", return_value=0), \
             patch("utils.broker_profiles.pwd.getpwnam", return_value=MagicMock(pw_uid=111, pw_gid=116)), \
             patch("utils.broker_profiles.os.chown"), \
-            patch("utils.broker_profiles.MESHFORGE_CONF_PATH", conf), \
+            patch("utils.mosquitto_conf_scan.MESHFORGE_CONF_PATH", conf), \
             patch("utils.broker_profiles.atomic_write_text"), \
             patch("utils.broker_profiles.os.chmod"), \
             patch("utils.broker_profiles.subprocess.run",
@@ -850,7 +851,7 @@ def test_installer_partial_failure_says_the_password_file_already_changed(tmp_pa
     with patch("utils.broker_profiles.os.geteuid", return_value=0), \
             patch("utils.broker_profiles.pwd.getpwnam", return_value=MagicMock(pw_uid=111, pw_gid=116)), \
             patch("utils.broker_profiles.os.chown"), \
-            patch("utils.broker_profiles.MESHFORGE_CONF_PATH", conf), \
+            patch("utils.mosquitto_conf_scan.MESHFORGE_CONF_PATH", conf), \
             patch("utils.broker_profiles.atomic_write_text",
                   side_effect=OSError(28, "No space left on device")), \
             patch("utils.broker_profiles.os.chmod"), \
@@ -866,7 +867,7 @@ def test_status_screen_reads_the_one_conf_path_constant(tmp_path):
     MESHFORGE_CONF_PATH."""
     conf = tmp_path / "meshforge.conf"
     conf.write_text("listener 1883 localhost\n")
-    with patch("utils.broker_profiles.MESHFORGE_CONF_PATH", conf), \
+    with patch("utils.mosquitto_conf_scan.MESHFORGE_CONF_PATH", conf), \
             patch("handlers.broker.check_mosquitto_installed", return_value=(True, "ok")), \
             patch("handlers.broker.check_mosquitto_running", return_value=(True, "ok")), \
             patch("handlers.broker.subprocess.run",

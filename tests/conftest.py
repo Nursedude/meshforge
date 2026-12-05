@@ -630,6 +630,7 @@ def _isolate_broker_profile_store(_per_test_isolation_dir):
     """
     try:
         import utils.broker_profiles  # noqa: F401
+        import utils.mosquitto_conf_scan  # noqa: F401  (isolated below; r7 N-4)
     except Exception:            # minimal-deps profile — nothing to isolate
         pass
     path = _per_test_isolation_dir / "broker_profiles.json"
@@ -645,12 +646,17 @@ def _isolate_broker_profile_store(_per_test_isolation_dir):
             continue
         saved.append((mod, "_get_profiles_path", mod._get_profiles_path))
         mod._get_profiles_path = lambda _p=path: _p
-        if hasattr(mod, "_default_conf_dir"):
-            real = mod.MESHFORGE_CONF_PATH
-            saved.append((mod, "_default_conf_dir", mod._default_conf_dir))
-            mod._default_conf_dir = (
-                lambda _m=mod, _r=real, _t=etc_confd:
-                _t if _m.MESHFORGE_CONF_PATH == _r else _m.MESHFORGE_CONF_PATH.parent)
+
+    # the scan lives in utils.mosquitto_conf_scan since the MF025 split
+    for name in ("utils.mosquitto_conf_scan", "src.utils.mosquitto_conf_scan"):
+        mod = sys.modules.get(name)
+        if mod is None or not hasattr(mod, "_default_conf_dir"):
+            continue
+        real = mod.MESHFORGE_CONF_PATH
+        saved.append((mod, "_default_conf_dir", mod._default_conf_dir))
+        mod._default_conf_dir = (
+            lambda _m=mod, _r=real, _t=etc_confd:
+            _t if _m.MESHFORGE_CONF_PATH == _r else _m.MESHFORGE_CONF_PATH.parent)
     yield
     for mod, attr, fn in saved:
         setattr(mod, attr, fn)

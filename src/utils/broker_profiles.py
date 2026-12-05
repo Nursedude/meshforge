@@ -18,12 +18,10 @@ Topic structure follows Meshtastic conventions:
 See: https://meshtastic.org/docs/software/integrations/mqtt/
 """
 
-import ipaddress
 import json
 import logging
 import os
 import pwd
-import re
 import secrets
 import stat
 import string
@@ -44,6 +42,13 @@ from utils.mqtt_defaults import (
 
 from utils.paths import get_real_user_home, atomic_write_text, chown_to_operator
 from utils.service_check import check_service as _check_service, apply_config_and_restart as _apply_config_and_restart, enable_service as _enable_service
+from utils import mosquitto_conf_scan as _scan
+# the scan's public names, re-exported for callers that import them from here
+# (MESHFORGE_CONF_PATH and the private helpers are NOT: patch them on _scan)
+from utils.mosquitto_conf_scan import (  # noqa: F401
+    LOOPBACK_NAMES, UNREADABLE, installed_listener, is_loopback_host, port_claim,
+    port_claim_refusal,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -420,241 +425,6 @@ topic read $SYS/#
 """
 
 
-#: THE installed config path — install writes it, installed_listener reads it
-MESHFORGE_CONF_PATH = Path("/etc/mosquitto/conf.d/meshforge.conf")
-
-
-def installed_listener(path: Optional[Path] = None) -> Tuple[str, str]:
-    """What the INSTALLED meshforge.conf listens on, read from the file.
-
-    The profile's ``lan_listener`` is INTENT; this is the installed fact
-    (a pre-0.8.0 file, or a toggle not yet installed, differ). Returns
-    (state, detail): "loopback" | "lan" | "absent" | "unreadable" |
-    "unknown" (no listener line). Any address-less or non-loopback
-    listener = "lan". It reads this one file only — other conf.d files can
-    add listeners of their own. Default path resolved at CALL time through
-    _default_conf_dir() (Fable r3 P-1: a def-time default read the box's real
-    /etc in 8 tests).
-    """
-    path = path or (_default_conf_dir() / MESHFORGE_CONF_PATH.name)
-    try:
-        text = path.read_text(encoding="utf-8", errors="replace")
-    except FileNotFoundError:
-        return "absent", str(path)
-    except OSError as e:
-        return "unreadable", f"{path}: {type(e).__name__}"
-    lines = []
-    for raw in text.splitlines():
-        tok = raw.split("#", 1)[0].split()
-        if tok and tok[0] == "listener":
-            lines.append(tok)
-    if not lines:
-        return "unknown", f"no listener line in {path}"
-    detail = "; ".join(" ".join(t) for t in lines)
-    for tok in lines:
-        if len(tok) < 3:
-            return "lan", detail            # no address = every interface
-        addr = tok[2]
-        if addr.startswith("/"):
-            continue                        # unix socket: this box only (r2 #4)
-        if not is_loopback_host(addr):
-            return "lan", detail
-    return "loopback", detail
-
-
-#: a sibling_listeners line that is a READ FAILURE, not a measured listener
-UNREADABLE = "unreadable ("
-
-
-def _atoi(tok: str) -> Optional[int]:
-    """The port mosquitto reads from a token — C atoi: optional sign, leading
-    digits, the rest ignored (Fable r2 N-2, measured 2.0.21: ``038831``,
-    ``38832abc``, ``+38833`` each opened that port)."""
-    m = re.match(r"[+-]?([0-9]+)", tok)     # ASCII only: atoi (Fable r3 N-3)
-    return int(m.group(1)) if m and not tok.startswith("-") else None
-
-
-def _probe(p: Path) -> Tuple[str, str, Optional[Tuple[int, int]]]:
-    """THE one filesystem probe the scan makes, and it never raises (Fable r2
-    I-1, r3 I-1, r4 I-1: DirEntry.is_file / Path.exists / Path.resolve let
-    EACCES, ELOOP and an embedded NUL escape and crashed install + every TUI
-    screen). Returns (kind, reason, identity): kind "file"|"dir"|"other"|
-    "missing"|"error"; identity = (st_dev, st_ino) for "same directory"
-    checks, so no second call is needed. Follows symlinks, as mosquitto does."""
-    try:
-        st = os.stat(p)
-    except FileNotFoundError:
-        return "missing", "missing", None
-    except (OSError, ValueError) as e:      # ValueError: embedded NUL (torn write)
-        return "error", type(e).__name__, None
-    ident = (st.st_dev, st.st_ino)
-    if stat.S_ISREG(st.st_mode):
-        return "file", "", ident
-    if stat.S_ISDIR(st.st_mode):
-        return "dir", "is a directory", ident
-    return "other", "not a regular file", ident
-
-
-def _default_conf_dir() -> Path:
-    """The conf.d the scan reads when none is given — at CALL time, so a
-    patched MESHFORGE_CONF_PATH is honoured (tests/conftest.py isolates it)."""
-    return MESHFORGE_CONF_PATH.parent
-
-
-def _printable(s: str) -> str:
-    """Hit text the operator will SEE: a NUL or other control byte from a torn
-    file is escaped, never passed on (Fable r5 I-1: a NUL reached the dialog
-    argv and the named item became 'ValueError: embedded null byte')."""
-    return "".join(c if c.isprintable() else repr(c)[1:-1] for c in s)
-
-
-def _read_conf(path: Path) -> Tuple[Optional[str], List[Tuple[str, str]]]:
-    """THE one config-file read: (text, []) | (None, []) when missing |
-    (None, [UNREADABLE hit]). utf-8-sig: a BOM never hides a first-line
-    listener (r5 nit)."""
-    try:
-        return path.read_text(encoding="utf-8-sig", errors="replace"), []
-    except FileNotFoundError:
-        return None, []
-    except (OSError, ValueError) as e:
-        return None, [(str(path), f"{UNREADABLE}{type(e).__name__})")]   # unknown ≠ clear
-
-
-def _conf_lines(text: str) -> List[List[str]]:
-    """Tokens per line, comments cut. Split on newline ONLY: str.splitlines
-    also splits on \\f \\v \\x1c-\\x1e \\x85, which mosquitto does not (r5 nit)."""
-    return [raw.split("#", 1)[0].split() for raw in text.split("\n")]
-
-
-def _port_hits(path: Path, text: str, port: int) -> List[Tuple[str, str]]:
-    """``listener <port> …`` / legacy ``port <port>`` lines in one file."""
-    return [(str(path), " ".join(tok)) for tok in _conf_lines(text)
-            if len(tok) >= 2 and tok[0] in ("listener", "port") and _atoi(tok[1]) == port]
-
-
-def _include_targets(text: str) -> List[Path]:
-    """``include_dir`` targets — the rest of the line (a path may hold spaces, r2 N-3)."""
-    out = []
-    for raw in text.split("\n"):
-        parts = raw.split("#", 1)[0].strip().split(None, 1)
-        if len(parts) == 2 and parts[0] == "include_dir":
-            out.append(Path(parts[1].strip()))
-    return out
-
-
-def _scan_dir(d: Path, port: int, skip: Optional[str] = None
-              ) -> List[Tuple[str, str]]:
-    try:
-        with os.scandir(d) as it:
-            entries = sorted((e for e in it            # a bare ".conf" is not loaded
-                              if e.name.endswith(".conf") and e.name != ".conf"),
-                             key=lambda e: e.name)    # (mosquitto 2.0.21, r4 nit)
-    except FileNotFoundError:
-        return []                           # install creates it: nothing there
-    except (OSError, ValueError) as e:
-        return [(str(d), f"{UNREADABLE}{type(e).__name__})")]
-    hits: List[Tuple[str, str]] = []
-    for e in entries:
-        if e.name == skip:
-            continue                        # ours
-        p = Path(d) / e.name
-        kind, why, _ = _probe(p)
-        if kind != "file":                  # dangling / loop / dir / fifo / 000:
-            hits.append((str(p), f"{UNREADABLE}{why})"))   # mosquitto still tries it
-            continue
-        text, err = _read_conf(p)
-        hits += err if text is None else _port_hits(p, text, port)
-    return hits
-
-
-def sibling_listeners(port: int, conf_dir: Optional[Path] = None) -> List[Tuple[str, str]]:
-    """OTHER mosquitto configs that claim ``port`` — (path, line) pairs.
-
-    mosquitto loads mosquitto.conf and every ``include_dir`` *.conf: a second
-    listener on one port stops the broker ("Address already in use").
-    MEASURED 2026-12-04: the manager box carries MeshAnchor's live
-    conf.d/01-meshanchor.conf on 1883 (twin of MA f4b36f82, port review r2
-    M-3). Scans mosquitto.conf, conf_dir, and include_dir targets named in
-    mosquitto.conf (one level). A read failure is a hit whose line starts
-    with UNREADABLE — callers go through port_claim(), which keeps it apart
-    from a measured clash. ``os.scandir``, never ``Path.glob``: on Python 3.13
-    glob returns [] for an unreadable directory (measured), which reads clear.
-    Conservative: any listener on the port counts, whatever its address.
-    """
-    port = int(port)                        # a str port never matches (r3 N-5)
-    conf_dir = conf_dir or _default_conf_dir()
-    main = conf_dir.parent / "mosquitto.conf"
-    hits: List[Tuple[str, str]] = []
-    text: Optional[str] = None
-    kind, why, _ = _probe(main)
-    if kind == "file":                      # ONE read of main for both parses
-        text, hits = _read_conf(main)
-    elif kind != "missing":                 # a FIFO would block the screen (r5 nit)
-        hits = [(str(main), f"{UNREADABLE}{why})")]
-    if text is not None:
-        hits = _port_hits(main, text, port)
-    dirs = [conf_dir]
-    seen_ids = {_probe(conf_dir)[2]} - {None}   # same dir, other spelling: identity
-    for d in (_include_targets(text) if text is not None else []):
-        if not d.is_absolute():             # resolved against mosquitto's cwd (r2 N-4)
-            hits.append((f"{main}: include_dir {d}", f"{UNREADABLE}relative path)"))
-            continue
-        if d in dirs:
-            continue
-        kind, why, ident = _probe(d)
-        if kind != "dir":                   # mosquitto: fatal, rc 3 (r2 N-4)
-            hits.append((str(d), f"{UNREADABLE}include_dir {why})"))
-            continue
-        if ident in seen_ids:
-            continue
-        seen_ids.add(ident)
-        dirs.append(d)
-    for d in dirs:
-        hits += _scan_dir(d, port, MESHFORGE_CONF_PATH.name if d == conf_dir else None)
-    seen, out = set(), []                   # include_dir of main's own dir (r3 N-4)
-    for h in ((_printable(a), _printable(b)) for a, b in hits):
-        if h not in seen:
-            seen.add(h)
-            out.append(h)
-    return out
-
-
-def port_claim(port: int, conf_dir: Optional[Path] = None
-               ) -> Tuple[str, List[Tuple[str, str]]]:
-    """THE one read of who else holds ``port``: ("clear" | "clash" |
-    "unknown", hits). A measured listener wins over a read failure; a read
-    failure alone is UNKNOWN, never a clash and never clear (hfm #1/#2)."""
-    hits = sibling_listeners(port, conf_dir)
-    clashes = [h for h in hits if not h[1].startswith(UNREADABLE)]
-    if clashes:
-        return "clash", clashes
-    if hits:
-        return "unknown", hits
-    return "clear", []
-
-
-def port_claim_refusal(port: int, claim: Tuple[str, List[Tuple[str, str]]]
-                       ) -> Optional[str]:
-    """Install's refusal text for a claim, or None when the port is clear."""
-    state, hits = claim
-    if state == "clear":
-        return None
-    named = "\n".join(f"  {path}: {line}" for path, line in hits)
-    if state == "unknown":
-        return (f"Refused: whether another mosquitto config uses port {port} "
-                f"is UNKNOWN — could not be checked:\n{named}\n\nA second "
-                f"listener on one port stops mosquitto. Nothing installed. "
-                f"Resolve the item above, then install again.")
-    text = (f"Refused: another mosquitto config already uses port {port}:\n"
-            f"{named}\n\nTwo listeners on one port stop mosquitto with "
-            f"'Address already in use'. Nothing installed.\n")
-    if any(Path(p).name == "01-meshanchor.conf" for p, _ in hits):
-        text += ("01-meshanchor.conf is MeshAnchor's broker and may be in use: "
-                 "point this profile at it rather than removing it. ")
-    return text + ("Give this profile another port, or remove that listener "
-                   "first.")
-
-
 class BrokerConfigRefused(ValueError):
     """A broker config MeshForge will not write (grill S1)."""
 
@@ -1017,7 +787,7 @@ def install_mosquitto_config(profile: BrokerProfile) -> Tuple[bool, str]:
     if refusal:                       # before any file is touched
         return False, refusal
 
-    conf_dir = MESHFORGE_CONF_PATH.parent
+    conf_dir = _scan.MESHFORGE_CONF_PATH.parent
     if not conf_dir.parent.exists():
         return False, (
             "Mosquitto not installed.\n"
@@ -1095,7 +865,7 @@ def install_mosquitto_config(profile: BrokerProfile) -> Tuple[bool, str]:
             _hand_to_broker(acl_path)
             messages.append(f"ACL file written to {acl_path}")
 
-        conf_path = MESHFORGE_CONF_PATH
+        conf_path = _scan.MESHFORGE_CONF_PATH
         conf_content = generate_mosquitto_conf(profile)
         # Atomic: a torn mosquitto.conf can stop the broker from starting.
         atomic_write_text(conf_path, conf_content)
@@ -1183,25 +953,6 @@ def enable_mosquitto_at_boot() -> Tuple[bool, str]:
         return False, "Root privileges required. Run with sudo."
 
     return _enable_service('mosquitto', start=True)
-
-
-LOOPBACK_NAMES = ("localhost", "localhost.", "ip6-localhost", "ip6-loopback")
-
-
-def is_loopback_host(host: str) -> bool:
-    """THE loopback rule for broker hosts and listener addresses (profile
-    reconnect, S2 ask, installed_listener): a loopback NAME, or an address
-    that IS loopback (127.0.0.0/8, ::1 in any spelling) — never a prefix
-    match (r2 #3: "127.example.com" is a hostname)."""
-    h = (host or "").strip().lower()
-    if h in LOOPBACK_NAMES:
-        return True
-    if h.startswith("[") and h.endswith("]"):
-        h = h[1:-1]
-    try:
-        return ipaddress.ip_address(h).is_loopback
-    except ValueError:
-        return False
 
 
 def host_needs_lan_ip(profile: BrokerProfile) -> bool:
