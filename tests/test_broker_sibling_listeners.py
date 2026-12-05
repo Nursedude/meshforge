@@ -1491,6 +1491,19 @@ def test_r12_the_realloc_floor_is_what_a_nul_free_max_file_reaches():
     assert sc._mosquitto_lines(big) == [big]  # delivered, no _ReaderOverflow
 
 
+def test_r13_n1_the_realloc_floor_is_tight():
+    """Fable r13 N1: the floor is the MOST a NUL-free capped file grows the
+    buffer — measured on mosquitto 2.0.21's fgets_extending compiled verbatim
+    (gcc 14.2/glibc, 2026-12-05): 4,195,000 for a 4 MiB unterminated line AND
+    for the 999-byte-tail drop (its NULL read is that same last realloc). One
+    step past it is a buffer only a NUL line asks for: UNKNOWN, not sure."""
+    assert sc._REALLOC_SURE == 4_195_000
+    assert sc._REALLOC_SURE == sc._BUF_STEP * (sc._MAX_CONF_BYTES // sc._BUF_STEP + 1)
+    # entry 1000 + (m + 1) counted reads → 1000 * (m + 2) = 4,196,000
+    with pytest.raises(sc._ReaderOverflow):
+        sc._mosquitto_lines(b"a\x00\n" + b"\n" * 4194 + b"x")
+
+
 def test_r12_a_bom_on_a_later_parsed_line_is_fatal_too(tmp_path):
     """N3: conf.c:2191-2192 for EVERY parsed line, not only the first."""
     etc, confd = _etc(tmp_path)

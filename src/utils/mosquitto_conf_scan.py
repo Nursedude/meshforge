@@ -169,9 +169,11 @@ _BUF0 = _BUF_STEP = 1000
 #: C's int buflen (misc_mosq.c:274): past this the reader is undefined
 _INT_MAX = (1 << 31) - 1
 #: the largest buffer whose realloc we take as certain: EXACTLY the most a
-#: NUL-free file of _MAX_CONF_BYTES can grow it (one line: 999 bytes, then
-#: 1000 per extension, plus the NULL read at EOF) — only a NUL line asks more
-_REALLOC_SURE = _BUF_STEP * (_MAX_CONF_BYTES // _BUF_STEP + 2)
+#: NUL-free file of _MAX_CONF_BYTES can grow it — 999 bytes, then 1000 per
+#: extension; a tail of 999 (mod 1000) adds the NULL read's realloc, which
+#: lands on the same step (measured on the compiled C: 4,195,000 both ways,
+#: Fable r13 N1). Only a NUL line asks more.
+_REALLOC_SURE = _BUF_STEP * (_MAX_CONF_BYTES // _BUF_STEP + 1)
 #: more parsed lines than any real mosquitto config: UNKNOWN, not seconds of
 #: per-line work downstream (Fable r12 N1: 4 MiB of "a\n" took 18.6 s, 662 MB)
 _MAX_CONF_LINES = 20000
