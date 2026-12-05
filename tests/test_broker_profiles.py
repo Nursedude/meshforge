@@ -280,7 +280,11 @@ class TestMosquittoConfGeneration:
         assert "allow_anonymous false" in conf
         assert "password_file /etc/mosquitto/meshforge_passwd" in conf
         assert "acl_file /etc/mosquitto/meshforge_acl" in conf
-        assert "persistence true" in conf
+        # the stock main config owns persistence (duplicate = rc 3,
+        # tests/test_broker_conf_loads_under_stock.py)
+        directives = [l.split()[0] for l in conf.splitlines()
+                      if l.strip() and not l.lstrip().startswith("#")]
+        assert "persistence_location" not in directives
         assert "message_size_limit 4096" in conf
 
     def test_generate_anonymous_conf(self):

@@ -354,11 +354,12 @@ allow_anonymous {allow_anonymous}
 {acl_file_line}
 
 # =============================================================================
-# Persistence
+# Persistence — owned by the main /etc/mosquitto/mosquitto.conf
 # =============================================================================
-
-persistence true
-persistence_location /var/lib/mosquitto/
+# Debian/RPi OS's stock main config already sets persistence and
+# persistence_location before include_dir; setting persistence_location again
+# here stops mosquitto (rc 3 "Duplicate persistence_location", measured
+# 2026-12-04, 2.0.21). This file sets neither.
 
 # =============================================================================
 # Logging
