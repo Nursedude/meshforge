@@ -168,14 +168,18 @@ _MAX_CONF_BYTES = 4 * 1024 * 1024
 _BUF0 = _BUF_STEP = 1000
 #: C's int buflen (misc_mosq.c:274): past this the reader is undefined
 _INT_MAX = (1 << 31) - 1
-#: the largest buffer whose realloc we take as certain: EXACTLY the most a
-#: NUL-free file of _MAX_CONF_BYTES can grow it. A line of L bytes leaves
-#: buflen = 1000 * ((L + 1) // 1000 + 1) — the +1 is a 999 (mod 1000) tail's
-#: extra realloc before the NULL read that drops it — monotone in L, so the
-#: cap's own length is the max. Measured, not modelled: the compiled C over
-#: lengths 0..3100 + the cap's neighbours, tests/fixtures/
-#: mosquitto_reader_buflen.json (Fable r13 N1). Only a NUL line asks more.
-_REALLOC_SURE = _BUF_STEP * ((_MAX_CONF_BYTES + 1) // _BUF_STEP + 1)
+def _realloc_floor(n: int) -> int:
+    """The most a NUL-free file of at most ``n`` bytes grows mosquitto's line
+    buffer. A line of L bytes leaves buflen = 1000 * ((L + 1) // 1000 + 1) —
+    the +1 is a 999 (mod 1000) tail's extra realloc before the NULL read that
+    drops it — monotone in L, so L = n is the max. Measured, not modelled:
+    the compiled C, tests/fixtures/mosquitto_reader_buflen.json (r13 N1)."""
+    return _BUF_STEP * ((n + 1) // _BUF_STEP + 1)
+
+
+#: the largest buffer whose realloc we take as certain: EXACTLY what a
+#: NUL-free capped file needs. Only a NUL line asks more.
+_REALLOC_SURE = _realloc_floor(_MAX_CONF_BYTES)
 #: more parsed lines than any real mosquitto config: UNKNOWN, not seconds of
 #: per-line work downstream (Fable r12 N1: 4 MiB of "a\n" took 18.6 s, 662 MB)
 _MAX_CONF_LINES = 20000

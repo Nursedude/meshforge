@@ -1488,9 +1488,9 @@ def test_r12_the_realloc_floor_boundary():
 _BUFLEN_FIXTURE = Path(__file__).parent / "fixtures" / "mosquitto_reader_buflen.json"
 
 
-def _c_buflen_cases():
+def _c_buflen_cases(key="cases"):
     import json
-    return json.loads(_BUFLEN_FIXTURE.read_text())["cases"]
+    return json.loads(_BUFLEN_FIXTURE.read_text())[key]
 
 
 def test_r12_the_realloc_floor_is_what_a_nul_free_max_file_reaches():
@@ -1514,11 +1514,34 @@ def test_r13_n1_the_realloc_floor_is_tight():
     the formula. One step past it only a NUL line asks: UNKNOWN."""
     within = [c["buflen"] for c in _c_buflen_cases() if c["len"] <= sc._MAX_CONF_BYTES]
     assert sc._REALLOC_SURE == max(within) == 4_195_000
-    # entry 1000 + (m + 1) counted reads → buflen 1000 * (m + 2): both sides
-    m = sc._REALLOC_SURE // 1000 - 2
-    assert sc._mosquitto_lines(b"a\x00\n" + b"\n" * m + b"x") == [b"a"]
-    with pytest.raises(sc._ReaderOverflow):
-        sc._mosquitto_lines(b"a\x00\n" + b"\n" * (m + 1) + b"x")
+
+
+def test_r13_r2_n2_the_floor_formula_holds_at_every_measured_length():
+    """Fable r13 r2 N2: pinned as GENERAL, not only at the 4 MiB cap (where
+    dropping the inner +1 gives the same value): buflen is monotone in L, so
+    the floor of a cap of L bytes is the C's own buflen at L."""
+    for case in _c_buflen_cases():
+        assert sc._realloc_floor(case["len"]) == case["buflen"], case
+
+
+def test_r13_r2_n1_the_nul_fast_forward_matches_the_compiled_c():
+    """Fable r13 r2 N1: the NUL path's buflen was pinned by nothing (dropping
+    the counted-reads add survived). Per C-measured case: a line delivered
+    past the floor → UNKNOWN; otherwise lines + final buflen exactly as C."""
+    cases = _c_buflen_cases("nul_cases")
+    raised = 0
+    for c in cases:
+        lead = b"y" * c["lead"] + b"\n" if c["lead"] else b""
+        data = lead + b"a\x00" + b"z" * c["nulrun"] + b"\n" * c["nl"] + b"x" * c["tail"]
+        nul_line_delivered = c["lines"] > (1 if c["lead"] else 0)
+        if c["buflen"] > sc._REALLOC_SURE and nul_line_delivered:
+            with pytest.raises(sc._ReaderOverflow):
+                sc._mosquitto_read(data)
+            raised += 1
+            continue
+        lines, buflen = sc._mosquitto_read(data)
+        assert (buflen, len(lines)) == (c["buflen"], c["lines"]), c
+    assert 0 < raised < len(cases)          # both sides of the floor exercised
 
 
 def test_r12_a_bom_on_a_later_parsed_line_is_fatal_too(tmp_path):
