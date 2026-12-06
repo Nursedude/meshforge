@@ -121,3 +121,58 @@ def test_installed_listener_with_odd_whitespace_in_a_comment(tmp_path, text, wan
 ])
 def test_the_port_mosquitto_reads_is_claimed(tmp_path, text, port):
     assert _claim(tmp_path, text, port) == "clash"
+
+
+# --- r2 nits slice (Fable r2 on 07bfa018) ------------------------------------
+
+def test_r2n1_odd_whitespace_after_a_glued_hash_still_tears(tmp_path):
+    """N1: only a SPACE-led '#' token ends what is judged torn — `1883#<TAB>…`
+    is ONE token to strtok_r(" "): port 1883 (atoi), no host = every
+    interface (:1387, :1398). Kills the cut-at-any-'#' mutant."""
+    assert _installed(tmp_path, "listener 1883#\t127.0.0.1\n") == "unknown"
+    assert _claim(tmp_path, "listener 1883#\t127.0.0.1\n", 1884) == "unknown"
+
+
+@pytest.mark.parametrize("text, want", [
+    ("listener 1883 ::1%#x\n", "lan"),
+    ("bind_address ::1%#x\nlistener 1884 127.0.0.1\n", "lan"),
+    ("bind_address ::1%lo # lo\nlistener 1884 127.0.0.1\n", "lan"),
+    ("listener 1883 ::1\n", "loopback"),
+    ("bind_address ::1\nlistener 1884 127.0.0.1\n", "loopback"),
+])
+def test_r2n2_a_host_holding_hash_or_space_is_never_loopback(tmp_path, text, want):
+    """N2: ipaddress takes ANY scope id — is_loopback_host('::1%#x') is True,
+    so the r1 comment 'a host holding # is never loopback' was false. A
+    bound host carrying '#' or a space is not loopback at either site."""
+    assert _installed(tmp_path, text) == want
+
+
+@pytest.mark.parametrize("line", ["maximum_qos 2#x", "maximum_qos 02"])
+def test_r2n3_maximum_qos_is_read_through_atoi(tmp_path, line):
+    assert _installed(tmp_path, f"{line}\nlistener 1884 127.0.0.1\n") == "loopback"
+    assert _claim(tmp_path, line + "\n", 1883) == "clear"
+
+
+@pytest.mark.parametrize("line", ["listener #", "listener #x", "listener 0"])
+def test_r2n4_a_listener_with_no_port_is_unknown(tmp_path, line):
+    """N4: atoi('#') = 0; listener port 0 with no host token is refused
+    (:1401-1404 "must provide a Unix socket path"). Was UNKNOWN before the
+    r13 N3 cut changed `listener #`."""
+    assert _installed(tmp_path, line + "\n") == "unknown"
+    assert _claim(tmp_path, line + "\n", 1883) == "unknown"
+
+
+def test_r2n4_a_port_line_with_no_port(tmp_path):
+    """`port #` = atoi 0 < 1: refused (:1832). installed_listener says so;
+    port_claim still reads it as a default-listener OPENER on 1883 (clash —
+    Install refused either way). PRE-EXISTING (bare `port` read the same
+    before r13 N3) — named residual, pinned so a change is seen."""
+    assert _installed(tmp_path, "port #\n") == "unknown"
+    assert _claim(tmp_path, "port #\n", 1883) == "clash"
+
+
+def test_r2n4_port_zero_with_a_token_is_a_unix_socket_not_tcp(tmp_path):
+    """`listener # 1883` = port 0 + socket path '1883' (:1416-1418) — no TCP
+    listener, so never `lan` and never a 1883 clash."""
+    assert _installed(tmp_path, "listener # 1883\n") == "loopback"
+    assert _claim(tmp_path, "listener # 1883\n", 1883) == "clear"

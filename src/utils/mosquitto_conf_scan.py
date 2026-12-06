@@ -34,6 +34,29 @@ def is_loopback_host(host: str) -> bool:
         return False
 
 
+def _bound_loopback(host: str) -> bool:
+    """is_loopback_host for an address mosquitto BINDS from a config token.
+    ipaddress takes ANY scope id (``::1%#x`` reads loopback), but a host
+    holding ``#`` or whitespace is comment text mosquitto kept in the token
+    (r13 N3) — never a loopback bind (Fable r2 N2: numeric getaddrinfo fails
+    on every such shape; bind_address then refuses the config, :925-927)."""
+    return not re.search(r"[#\s]", host) and is_loopback_host(host)
+
+
+def _no_port(tok: List[str]) -> bool:
+    """A ``listener`` / ``port`` line mosquitto REFUSES for want of a port:
+    no value (:1482, :2366), ``listener`` atoi 0 with no host token — a
+    ``#…`` one is dropped, :1399 — (:1401 "port 0 must provide a Unix socket
+    path"), ``port`` atoi < 1 (:1832). C atoi: no digits = 0 (Fable r2 N4)."""
+    if len(tok) < 2:
+        return True
+    v = _atoi(tok[1])
+    v = 0 if v is None else v
+    if tok[0] == "port":
+        return v < 1
+    return v == 0 and (len(tok) < 3 or tok[2].startswith("#"))
+
+
 #: THE installed config path — install writes it, installed_listener reads it
 MESHFORGE_CONF_PATH = Path("/etc/mosquitto/conf.d/meshforge.conf")
 
@@ -66,17 +89,20 @@ def installed_listener(path: Optional[Path] = None) -> Tuple[str, str]:
          if tok and not torn and tok[0] in ("listener", "port", "bind_address")]
         + ([dl.opener] if dl.opener and dl.opener.split()[0] not in ("port", "bind_address")
            else [])))
-    if any(len(tok) < 2 for tok in clean):
-        return "unknown", _clip(_printable(   # conf.c:1482 "Empty listener value": fatal
-            f"a listener line in {path} has no port — mosquitto refuses this config"))
+    if any(_no_port(tok) for tok, torn in lines
+           if not torn and tok[:1] in (["listener"], ["port"])):
+        return "unknown", _clip(_printable(   # :1482 / :1401 / :1832 — all fatal
+            f"a listener/port line in {path} has no port — mosquitto refuses this config"))
     for tok in clean:                       # a MEASURED lan wins over a torn line (r2 N-b)
         if len(tok) < 3:
             return "lan", shown             # no address = every interface
+        if _atoi(tok[1]) in (0, None):      # port 0 + a token = a unix socket path
+            continue                        # (:1416), never TCP (r2 N4)
         # conf.c:1399 drops a host token STARTING with '#' (every interface);
-        # such a token is never loopback below either, so no branch (r13 N3)
-        if not tok[2].startswith("/") and not is_loopback_host(tok[2]):   # "/…" = unix socket (r2 #4)
+        # _bound_loopback reads any '#' host as not loopback (r2 N2)
+        if not tok[2].startswith("/") and not _bound_loopback(tok[2]):   # "/…" = unix socket (r2 #4)
             return "lan", shown
-    if dl.opener and (not dl.hosts or not all(is_loopback_host(h) for h in dl.hosts)):
+    if dl.opener and (not dl.hosts or not all(_bound_loopback(h) for h in dl.hosts)):
         return "lan", shown                 # the DEFAULT listener (r2 I-2, r3 F1, r4)
     if len(clean) < len(listeners) or dl.torn:
         return "unknown", _printable(   # one torn rule with the scan (r1 review)
@@ -475,8 +501,9 @@ def _conf_lines(text: str) -> List[Tuple[List[str], bool]]:
             body = ""               # start; mid-line it stays in the token (r13 N3)
         # torn is judged up to the first SPACE-separated '#…' token: past it no
         # one-token reader reads (listener drops it, :1399), and a whole-rest
-        # reader's verdict cannot turn on it (a host holding '#' is never
-        # loopback; cafile & co open on any value) — review r1 I1
+        # reader's verdict cannot turn on it (_bound_loopback refuses any host
+        # holding '#' — Fable r2 N2: ipaddress alone takes '::1%#x'; cafile &
+        # co open on any value) — review r1 I1
         cut = _COMMENT_TOKEN.search(body)
         head = body[:cut.start()] if cut else body
         torn = "\x00" in head or bool(_ODD_WS.search(head))
@@ -608,7 +635,7 @@ def _port_hits(path: Path, lines: List[Tuple[List[str], bool]], port: int
             continue
         if tok[0] == "bind_address":
             continue
-        if len(tok) < 2:                    # a listener / port with no port: fatal
+        if _no_port(tok):                   # a listener / port with no port: fatal
             hits.append((str(path), f"{UNREADABLE}no port: {line})"))
             continue
         v = _atoi(tok[1])

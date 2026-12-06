@@ -366,7 +366,10 @@ def test_unknown_refusal_gives_no_permissions_advice():
 def test_unicode_digits_are_not_a_port(tmp_path):
     etc, confd = _etc(tmp_path)
     (confd / "a.conf").write_text("listener ١٨٨٣\n", encoding="utf-8")
-    assert bp.port_claim(1883, confd) == ("clear", [])
+    # never port 1883 — C atoi reads 0, and listener 0 with no socket path is
+    # REFUSED (conf.c:1401): UNKNOWN, not clear (r13 N3 r2 N4)
+    state, hits = bp.port_claim(1883, confd)
+    assert state == "unknown" and "no port" in hits[0][1]
 
 
 def test_include_dir_of_mains_own_dir_reports_each_hit_once(tmp_path):
