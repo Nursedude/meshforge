@@ -379,18 +379,32 @@ def test_r3_strtok_spaces_is_strtok(tail):
     assert sc._strtok_spaces(tail) == re.findall("[^ ]+", tail)
 
 
+_FLOOR_X = 5          # measured worst new/floor 2.42 idle, 2.70 at 4-core load
+_JITTER_S = 0.02      # timer/GC slack for the ~4 ms shapes (`tabs`)
+
+
 @pytest.mark.parametrize("shape", sorted(_DENSE))
 def test_r3_strtok_spaces_is_bounded_on_every_dense_shape(shape):
     """R3-1 important: one TAB sent every token through findall (0.32-0.39 s).
-    Measured on the Pi 5 after the fold: worst 0.10 s (2026-12-05). This pins
-    the DEADLINE (half the 1.0 s scan budget, best of 3) — it would NOT catch
-    findall's 3x again; 3 other exact C-level tokenizers measured no better
-    (the cost is ~1-2M token objects). Past the deadline the scan reads
-    UNKNOWN: slowness loses a verdict, never gains one."""
+    r4 N2: the old pin was ABSOLUTE (< half the 1.0 s deadline, ~3.5x headroom
+    on the Pi 5) — a slower box or loaded CI could fail it, and it could NOT
+    catch findall again. Now RELATIVE to the C floor on the SAME machine and
+    tail: `tail.split(" ")`, which the tokenizer cannot beat by much and
+    findall does not approach (findall/floor 15x on hash_tab_then_tokens).
+    Machine speed cancels; measured 2026-12-06 Pi 5: new/floor <= 2.42 idle,
+    <= 2.70 with 4 cores busy. Interleaved best-of-5 so both sides see the
+    same load. The scan's own 1 s deadline stays the runtime net: past it the
+    scan reads UNKNOWN — slowness loses a verdict, never gains one."""
     import time
     tail = _DENSE[shape]()
-    best = min(_timed(sc._strtok_spaces, tail, time) for _ in range(3))
-    assert best < sc._SCAN_DEADLINE_S / 2, f"{shape}: {best:.3f} s"
+    new, floor = [], []
+    for _ in range(5):
+        new.append(_timed(sc._strtok_spaces, tail, time))
+        floor.append(_timed(lambda s: s.split(" "), tail, time))
+    bound = _FLOOR_X * min(floor) + _JITTER_S
+    assert min(new) < bound, (
+        f"{shape}: {min(new):.3f} s vs bound {bound:.3f} s "
+        f"(floor {min(floor):.3f} s)")
 
 
 def _timed(f, arg, time):
