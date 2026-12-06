@@ -118,10 +118,13 @@ def installed_listener(path: Optional[Path] = None) -> Tuple[str, str]:
         if len(tok) < 3:
             return "lan", shown             # no address = every interface
         if _atoi(tok[1]) in (0, None):      # port 0 + a token = a unix socket path
-            continue                        # (:1416), never TCP (r2 N4)
-        # conf.c:1399 drops a host token STARTING with '#' (every interface);
-        # _bound_loopback reads any '#' host as not loopback (r2 N2)
-        if not tok[2].startswith("/") and not _bound_loopback(tok[2]):   # "/…" = unix socket (r2 #4)
+            continue                        # (:1473-1474), never TCP (r2 N4)
+        # port > 0: the token is the TCP bind HOST, even "/run/m.sock"
+        # (:1473-1478 — only port 0 makes it a socket path; the old "/…"
+        # exception read that loopback, Fable r2-r4). conf.c:1399 drops a
+        # host token STARTING with '#' (every interface); _bound_loopback
+        # reads any '#' host as not loopback (r2 N2)
+        if not _bound_loopback(tok[2]):
             return "lan", shown
     if dl.opener and (not dl.hosts or not all(_bound_loopback(h) for h in dl.hosts)):
         return "lan", shown                 # the DEFAULT listener (r2 I-2, r3 F1, r4)

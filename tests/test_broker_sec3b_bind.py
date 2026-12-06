@@ -517,6 +517,30 @@ def test_installed_listener_r2_forms(tmp_path, body, state):
     assert bp.installed_listener(f)[0] == state
 
 
+@pytest.mark.parametrize("body,state", [
+    ("listener 1883 /run/m.sock\n", "lan"),
+    ("listener 1883 /run/m.sock\nlistener 1884 127.0.0.1\n", "lan"),
+    ("listener 1883 /run/m.sock #\t\nlistener #x \t#127.0.0.1\n", "lan"),  # Fable r4 repro
+    ("listener #x \t#127.0.0.1\n", "loopback"),        # control: the repro's line 2
+    ("listener 0 /run/m.sock\n", "loopback"),          # port 0: a socket path (:1474)
+    ("listener 0 /run/m.sock\nlistener 1883 127.0.0.1\n", "loopback"),
+])
+def test_a_path_after_a_nonzero_port_is_a_tcp_host_not_a_socket(tmp_path, body, state):
+    """SEC-3/B r2-r4 pre-existing: mosquitto 2.0.21 conf.c:1473-1478 makes the
+    token a unix socket path ONLY when the port is 0; otherwise it is the TCP
+    bind HOST (`cur_listener->host = token`). `listener 1883 /run/m.sock` read
+    loopback — an unearned safe verdict. Now the one non-numeric-host rule
+    (r2 #3 `127.example.com` → lan): a host the scan cannot prove loopback
+    reads lan — never under-report. Known over-report, BY that rule: glibc
+    getaddrinfo("/run/m.sock") = EAI_NONAME (measured 2026-12-06), so
+    net.c:724-727 fails the listener and mosquitto.c:366-370 exits — no
+    broker. Resolution-aware UNKNOWN for EVERY non-numeric host is a separate
+    design call (code-review r1 N1), not this fix."""
+    f = tmp_path / "meshforge.conf"
+    f.write_text(body)
+    assert bp.installed_listener(f)[0] == state
+
+
 @pytest.mark.parametrize("user,pw", [("", "pw"), (" ", " "), ("meshforge", "  ")])
 def test_lan_refusal_needs_real_credentials(user, pw):
     """r2 #5 + M04: blank-after-strip is no credential."""
