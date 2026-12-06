@@ -50,7 +50,7 @@ Rows `fc9aac4c` … `198cae5c` were written 2026-12-06 (NOT the deploying sessio
 
 ## Rulings on gaps (operator words only)
 
-_None yet._ **Owed (12-06):** `fc9aac4c` (docs-only deploy, no FULL run found) and `c79e5c80` (exit 1, twin-SHA ordering; no recorded re-run) — each superseded by a later exit-0 deploy that carries it; accept or reject in your words.
+- **2026-12-06 09:34 HST — operator (WH6GXZ), verbatim: "accept both gaps"** → `fc9aac4c` ACCEPTED (docs-only deploy, no FULL run; superseded by `55d0a149` exit 0) · `c79e5c80` ACCEPTED (exit 1, twin-SHA ordering; superseded by `bb5fb087` exit 0, twin 1/1). Same message: "yes build the gate" (soak-row gate).
 
 ## On cut day (12-09 or later)
 

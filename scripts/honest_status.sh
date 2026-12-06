@@ -461,6 +461,19 @@ else
   sha_drift_verdict "fleet SHA drift" "$HEAD" "$REPO" ""
 fi
 
+# 1b. REL-1 soak rows (operator 2026-12-06 "yes build the gate"): every fleet
+# deploy since an OPEN ledger's t0 has a row — 13 went unwritten 12-04→12-06
+# because the rule had no reader. Logic + tests: scripts/soak_rows_check.py.
+timeout 120 "$PY" "$REPO/scripts/soak_rows_check.py" --repo "$REPO" --hosts $PEERS \
+  >"$HS_TMP/soak_rows.out" 2>"$HS_TMP/soak_rows.err"; sr_rc=$?
+sr_note="$(tail -n 1 "$HS_TMP/soak_rows.out")"     # the verdict line: stdout only
+[ -n "$sr_note" ] || sr_note="$(tail -n 1 "$HS_TMP/soak_rows.err")"
+case $sr_rc in
+  0) ok  "soak rows" "$sr_note" ;;
+  1) bad "soak rows" "$sr_note — write the rows: .claude/plans/rel1_*_soak.md" ;;
+  *) unk "soak rows" "${sr_note:-no output} (rc $sr_rc)" ;;
+esac
+
 # 2a. TWIN fleet SHA drift — the SISTER repo's own boxes (2026-09-09).
 #
 # WHY THIS LEG EXISTS. The leg above is scoped to $REPO (MeshForge), so
