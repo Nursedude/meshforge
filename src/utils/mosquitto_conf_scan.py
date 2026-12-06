@@ -43,18 +43,36 @@ def _bound_loopback(host: str) -> bool:
     return not re.search(r"[#\s]", host) and is_loopback_host(host)
 
 
-def _no_port(tok: List[str]) -> bool:
-    """A ``listener`` / ``port`` line mosquitto REFUSES for want of a port:
-    no value (:1482, :2366), ``listener`` atoi 0 with no host token — a
-    ``#…`` one is dropped, :1399 — (:1401 "port 0 must provide a Unix socket
-    path"), ``port`` atoi < 1 (:1832). C atoi: no digits = 0 (Fable r2 N4)."""
+#: _port_refusal's one NON-refusal reason: outside C int, atoi is undefined
+#: (glibc aarch64 reads 4294969179 as 1883 — Fable r2 F2, measured). It may
+#: open a real port: never "refused", never hides a measured lan (hfm #5)
+PORT_UNDEFINED = "port outside C int — what mosquitto's atoi reads there is undefined"
+
+
+def _port_refusal(tok: List[str]) -> Optional[str]:
+    """THE refused-port-value rule — why mosquitto REFUSES this ``listener`` /
+    ``port`` line's port, or None when it reads one. Pinned mosquitto 2.0.21
+    conf.c: no value (:1482, :2366); ``listener`` atoi < 0 or > 65535 (:1389,
+    WITH_UNIX_SOCKETS) or 0 with no host token — a ``#…`` one is dropped,
+    :1399 — (:1403); ``port`` atoi < 1 or > 65535 (:1833). C atoi: no digits
+    = 0 (Fable r2 N4); outside C int it is undefined — UNKNOWN, never guessed
+    (r6 N3) — PORT_UNDEFINED, the one reason that is NOT a refusal. A refused
+    config starts no listener. installed_listener asks what IS bound, so a
+    refusal on a non-torn line (a torn one is UNKNOWN unless a lan is
+    measured — Fable r2 F3) makes it UNKNOWN even beside a measured lan;
+    port_claim asks what would clash once the config loads, so a measured
+    listener still wins there (code-review r1: two questions, two orders)."""
     if len(tok) < 2:
-        return True
+        return "no port"
     v = _atoi(tok[1])
     v = 0 if v is None else v
-    if tok[0] == "port":
-        return v < 1
-    return v == 0 and (len(tok) < 3 or tok[2].startswith("#"))
+    if not -(1 << 31) <= v < (1 << 31):
+        return PORT_UNDEFINED
+    if not (1 if tok[0] == "port" else 0) <= v <= 65535:
+        return "invalid port value"
+    if tok[0] == "listener" and v == 0 and (len(tok) < 3 or tok[2].startswith("#")):
+        return "port 0 without a Unix socket path"   # :1403's own words
+    return None
 
 
 #: THE installed config path — install writes it, installed_listener reads it
@@ -89,10 +107,13 @@ def installed_listener(path: Optional[Path] = None) -> Tuple[str, str]:
          if tok and not torn and tok[0] in ("listener", "port", "bind_address")]
         + ([dl.opener] if dl.opener and dl.opener.split()[0] not in ("port", "bind_address")
            else [])))
-    if any(_no_port(tok) for tok, torn in lines
-           if not torn and tok[:1] in (["listener"], ["port"])):
-        return "unknown", _clip(_printable(   # :1482 / :1401 / :1832 — all fatal
-            f"a listener/port line in {path} has no port — mosquitto refuses this config"))
+    why = [(_port_refusal(tok), tok) for tok, torn in lines
+           if not torn and tok[:1] in (["listener"], ["port"])]
+    refused = next((f"{w}: {' '.join(tok)}" for w, tok in why
+                    if w and w != PORT_UNDEFINED), None)
+    if refused:                             # :1389 / :1403 / :1833 — all fatal;
+        return "unknown", _shown(           # _shown: O(_CLIP), never O(line) (r1)
+            f"{path}: mosquitto refuses this config — {refused}")
     for tok in clean:                       # a MEASURED lan wins over a torn line (r2 N-b)
         if len(tok) < 3:
             return "lan", shown             # no address = every interface
@@ -104,6 +125,10 @@ def installed_listener(path: Optional[Path] = None) -> Tuple[str, str]:
             return "lan", shown
     if dl.opener and (not dl.hosts or not all(_bound_loopback(h) for h in dl.hosts)):
         return "lan", shown                 # the DEFAULT listener (r2 I-2, r3 F1, r4)
+    undefined = next((" ".join(tok) for w, tok in why if w == PORT_UNDEFINED), None)
+    if undefined:                           # after every measured lan (Fable r2 F2)
+        return "unknown", _shown(     # reason BEFORE the token: the clip cuts digits (R3-2)
+            f"{path}: {PORT_UNDEFINED} — UNKNOWN: {undefined}")
     if len(clean) < len(listeners) or dl.torn:
         return "unknown", _printable(   # one torn rule with the scan (r1 review)
             f"a listener/port/bind_address line in {path} holds whitespace "
@@ -480,6 +505,19 @@ _ODD_WS = re.compile(r"[^\S ]")
 _COMMENT_TOKEN = re.compile(r"(?:^| )#")
 
 
+def _strtok_spaces(s: str) -> List[str]:
+    """strtok_r(s, " ") — runs of non-space; a TAB stays inside its token.
+    THE one past-cut tokenizer (its cost moved twice: r2 F1 a per-space list,
+    43 MB / 0.15 s; r3 R3-1 findall, 0.32-0.39 s on tab-dense 4 MiB tails).
+    Only spaces: str.split() agrees and is C. Else filter over split(" "):
+    measured Pi 5 worst 0.10 s on 4 MiB (old split() was 0.02-0.06 s — a wrong
+    tokenizing, bought back at ≤0.08 s of the 1.0 s scan deadline); pinned on
+    every dense shape in tests/test_mosquitto_conf_hash.py."""
+    if not _ODD_WS.search(s):
+        return s.split()
+    return list(filter(None, s.split(" ")))
+
+
 def _conf_lines(text: str) -> List[Tuple[List[str], bool]]:
     """(tokens, torn) per line — THE one line rule for every reader (r1
     review: two NUL rules drifted). A ``#`` comments out a line only at its
@@ -507,7 +545,15 @@ def _conf_lines(text: str) -> List[Tuple[List[str], bool]]:
         cut = _COMMENT_TOKEN.search(body)
         head = body[:cut.start()] if cut else body
         torn = "\x00" in head or bool(_ODD_WS.search(head))
-        out.append((body.replace("\x00", " ").split(), torn))
+        # past the cut, tokens split on SPACE only, as strtok_r(" ") does:
+        # `listener #<TAB>1883` is ONE token '#\t1883' — port 0, no socket
+        # path, refused (:1403) — never port 0 + path '1883' (Fable r1 N3)
+        body = body.replace("\x00", " ")
+        toks = body[:cut.start()].split() if cut else body.split()
+        if cut:
+            tail = body[cut.start():]
+            toks += _strtok_spaces(tail)
+        out.append((toks, torn))
     return out
 
 
@@ -568,8 +614,9 @@ class _DefaultListener(NamedTuple):
     ports: Tuple[int, ...]      # every legacy port value; () = 1883
     unsure: Optional[str]       # a security opener when per_listener is unknown
     torn: bool                  # a torn port / bind_address / opener line
-    torn_port: bool = False     # a torn `port` line: the only torn line that can
-    #                             move the default port (non-author read of r7)
+    torn_port: bool = False     # a torn or REFUSED `port` line: the only line that
+    #                             leaves the default port unmeasured (r7 read)
+    port_refused: Optional[str] = None   # first REFUSED or undefined `port` line
 
 
 def _default_listener(lines: List[Tuple[List[str], bool]],
@@ -579,7 +626,7 @@ def _default_listener(lines: List[Tuple[List[str], bool]],
     so it follows the source's own list, _OPENERS). ``per_listener`` None =
     not knowable from this file (installed_listener): a security opener
     before the first listener is then UNKNOWN."""
-    opener = unsure = None
+    opener = unsure = refused = None
     hosts: List[str] = []
     ports: List[int] = []
     torn, scoped, torn_port = False, True, False
@@ -595,6 +642,13 @@ def _default_listener(lines: List[Tuple[List[str], bool]],
                 torn = True
                 torn_port = torn_port or name == "port"
                 continue
+            why = _port_refusal(tok) if name == "port" else None
+            if why:
+                torn_port = True        # port unmeasured either way
+                refused = refused or " ".join(tok)
+                if why == PORT_UNDEFINED:   # may open SOME port (Fable r2 F2)
+                    opener = opener or " ".join(tok)
+                continue                # refused: opens nothing
             opener = opener or " ".join(tok)
             v = _atoi(val) if name == "port" else None
             if v is not None:
@@ -614,13 +668,14 @@ def _default_listener(lines: List[Tuple[List[str], bool]],
                 unsure = unsure or name
         elif keep is None or _opener_value(name, val) not in keep:
             opener = opener or " ".join(tok)
-    return _DefaultListener(opener, tuple(hosts), tuple(ports), unsure, torn, torn_port)
+    return _DefaultListener(opener, tuple(hosts), tuple(ports), unsure, torn, torn_port,
+                            refused)
 
 
 def _port_hits(path: Path, lines: List[Tuple[List[str], bool]], port: int
                ) -> List[Tuple[str, str]]:
     """``listener <port> …`` lines in one file. A torn listener / port /
-    bind_address line, or a port outside C int range, is UNKNOWN (an
+    bind_address line, or a port _port_refusal refuses, is UNKNOWN (an
     UNREADABLE hit), never clear and never a measured clash. The DEFAULT
     listener (``port``, ``bind_address``, _OPENERS) spans files:
     sibling_listeners reads it once over all of them. ``lines`` = the
@@ -635,13 +690,10 @@ def _port_hits(path: Path, lines: List[Tuple[List[str], bool]], port: int
             continue
         if tok[0] == "bind_address":
             continue
-        if _no_port(tok):                   # a listener / port with no port: fatal
-            hits.append((str(path), f"{UNREADABLE}no port: {line})"))
-            continue
-        v = _atoi(tok[1])
-        if v is not None and not -(1 << 31) <= v < (1 << 31):
-            hits.append((str(path), f"{UNREADABLE}port out of range: {line})"))
-        elif v == port and tok[0] == "listener":
+        why = _port_refusal(tok)            # a refused config: fatal, UNKNOWN
+        if why:
+            hits.append((str(path), f"{UNREADABLE}{why}: {line})"))
+        elif _atoi(tok[1]) == port and tok[0] == "listener":
             hits.append((str(path), line))
     return hits
 
@@ -828,6 +880,7 @@ def sibling_listeners(port: int, conf_dir: Optional[Path] = None) -> List[Tuple[
         parsed += t
     per_listener = any(_per_listener_settings(ls) for _, ls in parsed)   # global (r4 I-1)
     opener, hosts, ports, torn_at, port_torn = None, set(), set(), None, False
+    refused = None
     for p, ls in parsed:                    # ONE default listener over all files
         dl = _default_listener(ls, per_listener)
         opener = opener or (dl.opener and (str(p), dl.opener))
@@ -835,6 +888,7 @@ def sibling_listeners(port: int, conf_dir: Optional[Path] = None) -> List[Tuple[
         ports.update(dl.ports)
         torn_at = torn_at or (str(p) if dl.torn else None)
         port_torn = port_torn or dl.torn_port
+        refused = refused or (dl.port_refused and (str(p), dl.port_refused))
     for p, ls in parsed:
         hits += _port_hits(p, ls, port)
     # mosquitto parses include_dir files INLINE (:1326-1349), so which `port`
@@ -845,7 +899,13 @@ def sibling_listeners(port: int, conf_dir: Optional[Path] = None) -> List[Tuple[
     # `port 1884<TAB>x` is 1884 to mosquitto, unknown to us). ONLY a port line:
     # a torn opener / bind_address cannot move the port (non-author read of r7)
     partial = unread or port_torn
-    if opener and port in cand and partial and not ports:
+    if opener and port in cand and refused and not ports:   # MEASURED, not unread (r1)
+        why = _port_refusal(refused[1].split(" "))
+        said = (why if why == PORT_UNDEFINED else f"mosquitto refuses ({why})")
+        hits.append((opener[0], f"{UNREADABLE}its port is UNKNOWN: {said} — "   # reason
+                                f"{refused[0]}: '{refused[1]}'; {opener[1]} opens "   # first
+                                "mosquitto's default listener)"))                     # (R3-2)
+    elif opener and port in cand and partial and not ports:
         hits.append((opener[0], f"{UNREADABLE}{opener[1]} opens mosquitto's default "
                                 f"listener — on port {port} unless a file the scan "
                                 "could not read sets 'port')"))   # r6 F2: ASSUMED

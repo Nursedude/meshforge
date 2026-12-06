@@ -369,7 +369,7 @@ def test_unicode_digits_are_not_a_port(tmp_path):
     # never port 1883 — C atoi reads 0, and listener 0 with no socket path is
     # REFUSED (conf.c:1401): UNKNOWN, not clear (r13 N3 r2 N4)
     state, hits = bp.port_claim(1883, confd)
-    assert state == "unknown" and "no port" in hits[0][1]
+    assert state == "unknown" and "Unix socket path" in hits[0][1]
 
 
 def test_include_dir_of_mains_own_dir_reports_each_hit_once(tmp_path):
@@ -627,7 +627,7 @@ def test_n3_a_port_past_int_range_is_unknown_not_guessed(tmp_path, tok):
     etc, confd = _etc(tmp_path)
     (confd / "a.conf").write_text(f"listener {tok}\n")
     state, hits = bp.port_claim(1883, confd)
-    assert state == "unknown" and "port out of range" in hits[0][1]
+    assert state == "unknown" and sc.PORT_UNDEFINED in hits[0][1]
 
 
 def test_r1_every_probe_kind_but_file_and_missing_is_unreadable(tmp_path):
