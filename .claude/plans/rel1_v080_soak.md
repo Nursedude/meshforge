@@ -45,6 +45,7 @@ in writing below. Do not fill a row from memory: quote the run's time, HEAD, and
 | 12-06 00:51 (10/10) | `198cae5c` | X + one refused-port rule at every reader | 12-06 00:53→01:30 · **exit 0**, 9/9 PASS, suite 34,134 (notes; not re-run) | operator TUI drill VERIFIED on screen ~02:0x |
 | 12-06 03:11 (fleet_sync 03:11:52 rc 0 → fleet_pull rc 0, 10/10) | `711cc9aa` | X + tokenizer timing pin relative to the machine's C floor (test only); CI 47651238316 ✓ | 12-06 03:13→03:49 · **exit 0**, 9/9 PASS, suite 34,134 (this author, rc from file) | — |
 | 12-06 08:34 (fleet_sync 08:34:29 rc 0 → fleet_pull rc 0, 10/10) | `7c0e4be1` | X + a path after a nonzero listener port is a TCP host (SEC-3/B); CI 47683673528 ✓ | 12-06 08:36→09:12 · **exit 0**, 9/9 PASS, suite 34,140 (this author, rc from file) | — |
+| 12-06 12:04 (t0 12:04:40, fleet_sync rc 0 → fleet_pull rc 0, 10/10; moc4 reflog 12:05:14) | `24cbd35e` | X + soak-row gate (honest_status leg 1b, harness only); CI 47705069962 ✓ | 12-06 12:06→12:42 · **exit 0**, 9/10 PASS + 1 WARN (dependency findings: installed 42, `~/.meshforge-dep-ADVISORY` mtime 09:42 — after the 7c0e4be1 run, not this deploy), suite 34,163; soak rows leg first live run PASS 25/25 (this author, rc from file) | — |
 
 Rows `fc9aac4c` … `198cae5c` were written 2026-12-06 (NOT the deploying session — the same-session rule was missed for 13 deploys). Deploy list = every box's git reflog (10/10 per SHA, read 12-06); runs quoted from the deploying sessions' handoff notes.
 

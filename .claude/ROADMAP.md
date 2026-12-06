@@ -160,7 +160,7 @@ product, `--days 7` logged in each handoff (a measure, not a gate; operator 11-1
 
 
 - **BIC-2** [MF][MA] S+F twin→MA — per-leg delivery truth, shown per message, UNKNOWN first-class (= 1.0 gate 3)
-  30-DAY (by 11-24), NARROWED (operator 11-10): `/inbox` broadcast heard-by, UNKNOWN shown, echo-fold fix + unknown-state default (`INBOX-T` F1/F2/F11); never "delivered". A FLEET truth. DMs + bridged legs: design the cross-process ack path first, then a new date. MA after. Done: provenance § BIC-2. Left: DM view phone acceptance (`plans/bic2_dm_delivery_design_2026_11_25.md`; ack window re-measure), rc1 30-day soak, MA twin, bridged legs.
+  Left: DM view phone acceptance (`plans/bic2_dm_delivery_design_2026_11_25.md`; ack window re-measure), rc1 30-day soak, MA twin, bridged legs. Done + 11-10 scope: provenance § BIC-2.
   Observe before alarming: counters first, then a soak baseline (pass rule: gate 3).
   Counters live MF+MA + the MF-first twin-fix list: provenance § BIC-2 (moved verbatim 2026-11-14, MF012).
   INBOX-2 FOLDED IN (operator 11-14): steps 1-3 (`f97e053f`) wired (heard-by live 11-15). Queue detail: provenance 11-16. Accept on the operator's phone, never on tests alone.
@@ -170,6 +170,8 @@ product, `--days 7` logged in each handoff (a measure, not a gate; operator 11-1
   v0.8.0-beta = first GitHub Release (rule 3). 12-01: known-issues release, no cherry-picks (`compatibility.md`); 12-01: gate-5 virtual END leg PASS mesh→RNS (gate 5 row); 12-02: X = `3fb0ddb0` (operator: wait for the gateway-carrying X), soak to 12-08 23:35, cut ≥12-09 — one row per deploy in `plans/rel1_v080_soak.md`.
 - **SEC-3** [MF][MA] S+F twin→MA — security slice gating REL-1's v0.8.0 tag (= gate 10): every high finding fixed or named in known issues
   Op 12-03 "go with your take in order"; absorbs SEC-2 + MQTT-SEC. Findings, order A→B→C: provenance 12-03.
+- **COMPUTE-1** [MF] S+F — distribute compute: VolcanoAI coordinates, radio-less workers compute, radios stay production; a result counts only for its tree + env (op 12-06)
+  Phases 0-4, failover drill = END, evidence: provenance 12-06 COMPUTE-1.
 - **MAP-H** [MF] S+F — map never draws healthy when blind; H16+H12 11-20; H4a 11-21 (`e8c82d8d`); H4 measured 11-27; H5, H9-retired 12-01; next CoreScope. `plans/maps_audit_2026_11_06.md`
 - **EVAL-PF** [MF][MA] F — planted-fault benchmark per model, END-graded: the evidence for the harness's second purpose (README "How it's built")
   Grilled 11-13 (30 Q): `plans/eval_pf_grilling_2026_11_13.md`; cases + keys OFF-repo. Grades a fresh session, harness ON vs OFF; +1/0/−1. ACCEPT slice 1: one model, both arms, n=3, case 1 + null = 12 scored rows; every plant pre-checked + restore verified; wrapper log only allowlisted; refusal test in CI; a hand-fed wrong answer scores −1. Order Q29; Fable review by running before the first score. ⚠️ RNS AI-dataset clause.
