@@ -505,6 +505,8 @@ class _DefaultListener(NamedTuple):
     ports: Tuple[int, ...]      # every legacy port value; () = 1883
     unsure: Optional[str]       # a security opener when per_listener is unknown
     torn: bool                  # a torn port / bind_address / opener line
+    torn_port: bool = False     # a torn `port` line: the only torn line that can
+    #                             move the default port (non-author read of r7)
 
 
 def _default_listener(lines: List[Tuple[List[str], bool]],
@@ -517,7 +519,7 @@ def _default_listener(lines: List[Tuple[List[str], bool]],
     opener = unsure = None
     hosts: List[str] = []
     ports: List[int] = []
-    torn, scoped = False, True
+    torn, scoped, torn_port = False, True, False
     for tok, t in lines:
         if not tok:
             continue
@@ -528,6 +530,7 @@ def _default_listener(lines: List[Tuple[List[str], bool]],
         if name in ("port", "bind_address"):
             if t:
                 torn = True
+                torn_port = torn_port or name == "port"
                 continue
             opener = opener or " ".join(tok)
             v = _atoi(val) if name == "port" else None
@@ -546,7 +549,7 @@ def _default_listener(lines: List[Tuple[List[str], bool]],
                 unsure = unsure or name
         elif keep is None or val not in keep:
             opener = opener or " ".join(tok)
-    return _DefaultListener(opener, tuple(hosts), tuple(ports), unsure, torn)
+    return _DefaultListener(opener, tuple(hosts), tuple(ports), unsure, torn, torn_port)
 
 
 def _port_hits(path: Path, lines: List[Tuple[List[str], bool]], port: int
@@ -702,7 +705,7 @@ def sibling_listeners(port: int, conf_dir: Optional[Path] = None) -> List[Tuple[
         # chars <= bytes (surrogateescape keeps 1 byte per raw byte): a long
         # str is long in bytes without encoding it (r7 F1)
         if len(raw) >= _PATH_MAX or len(os.fsencode(raw)) >= _PATH_MAX:
-            hits.append((f"{main}: include_dir {raw[:_CLIP]}",
+            hits.append((f"{main}: include_dir {raw}",   # _shown clips: count stays true
                          f"{UNREADABLE}path longer than PATH_MAX ({_PATH_MAX} bytes) — "
                          "mosquitto cannot open it)"))
             undecided = True
@@ -758,22 +761,24 @@ def sibling_listeners(port: int, conf_dir: Optional[Path] = None) -> List[Tuple[
         hits += h
         parsed += t
     per_listener = any(_per_listener_settings(ls) for _, ls in parsed)   # global (r4 I-1)
-    opener, hosts, ports, torn_at = None, set(), set(), None
+    opener, hosts, ports, torn_at, port_torn = None, set(), set(), None, False
     for p, ls in parsed:                    # ONE default listener over all files
         dl = _default_listener(ls, per_listener)
         opener = opener or (dl.opener and (str(p), dl.opener))
         hosts.update(dl.hosts)
         ports.update(dl.ports)
         torn_at = torn_at or (str(p) if dl.torn else None)
+        port_torn = port_torn or dl.torn_port
     for p, ls in parsed:
         hits += _port_hits(p, ls, port)
     # mosquitto parses include_dir files INLINE (:1326-1349), so which `port`
     # is parsed last is not the scan order: EVERY port named is a candidate —
     # the safe side (Fable r5 I-2); none named = 1883 (:464-467)
     cand = ports or {1883}
-    # PARTIAL: a file went unread, or a port / bind_address line was read but
-    # torn (r7 F2: `port 1884<TAB>x` is 1884 to mosquitto, unknown to us)
-    partial = unread or torn_at is not None
+    # PARTIAL: a file went unread, or a `port` line was read but torn (r7 F2:
+    # `port 1884<TAB>x` is 1884 to mosquitto, unknown to us). ONLY a port line:
+    # a torn opener / bind_address cannot move the port (non-author read of r7)
+    partial = unread or port_torn
     if opener and port in cand and partial and not ports:
         hits.append((opener[0], f"{UNREADABLE}{opener[1]} opens mosquitto's default "
                                 f"listener — on port {port} unless a file the scan "
@@ -783,7 +788,8 @@ def sibling_listeners(port: int, conf_dir: Optional[Path] = None) -> List[Tuple[
             f"port {port} if it is the last 'port' mosquitto parses"
         hits.append((opener[0], f"{opener[1]} (opens mosquitto's default listener, "
                                 f"{which}, {', '.join(sorted(hosts)) or 'every interface'}"
-                                f"{' as far as read' if partial else ''})"))   # r7 F3
+                                f"{' as far as read' if unread or torn_at else ''})"))   # r7 F3:
+    # the HOSTS caveat: a torn bind_address (or any torn line) may hold one
     elif torn_at and port in cand:
         hits.append((torn_at, f"{UNREADABLE}torn default-listener line)"))
     # deduped RAW in _kept (r3 N-4: include_dir of main's own dir); never

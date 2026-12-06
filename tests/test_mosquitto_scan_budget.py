@@ -790,3 +790,66 @@ def test_n2_r7_a_too_long_only_include_never_reads_as_conf_d_unloaded(tmp_path):
     hits = sc.sibling_listeners(1883, confd)
     assert not any("never loads" in h[1] for h in hits), hits
     assert any("could not be judged" in h[1] for h in hits), hits
+
+
+# ── non-author read of the r7 fold (operator 2026-12-05: "Fix, re-read, then deploy")
+
+@pytest.mark.parametrize("body", [
+    "bind_address 0.0.0.0\nmount_point a\tb\n",      # torn OPENER beside a clean one
+    "cafile /x\ncertfile /a\x0bb\n",
+    "cafile /x\nbind_address 1.2.3.4\tx\n",           # torn bind_address: not the port
+], ids=["torn-opener", "torn-opener-vt", "torn-bind-address"])
+def test_n2_r7b_only_a_torn_port_line_makes_the_port_partial(tmp_path, body):
+    """Every file read, no `port` anywhere: 1883 is not in doubt — a torn
+    opener / bind_address cannot move it. The clash is MEASURED."""
+    etc, confd = _etc(tmp_path)
+    (confd / "a.conf").write_text(body)
+    state, hits = sc.port_claim(1883, confd)
+    assert state == "clash", hits
+    assert not any("could not read" in h[1] for h in hits), hits
+    # …but the HOSTS are not fully known: a torn line may be the bind_address
+    row = [h for h in hits if "default listener" in h[1]][0][1]
+    assert row.endswith(" as far as read)"), row
+
+
+def test_n2_r7b_one_measured_port_beside_a_torn_opener_is_definite(tmp_path):
+    etc, confd = _etc(tmp_path)
+    (confd / "a.conf").write_text("port 1883\ncafile /x\nmount_point a\tb\n")
+    state, hits = sc.port_claim(1883, confd)
+    row = [h for h in hits if "default listener" in h[1]][0][1]
+    assert state == "clash" and "port 1883, " in row and "if it is the last" not in row, row
+
+
+def test_n2_r7b_a_too_long_target_never_becomes_a_path(tmp_path):
+    """'Refused before ANY work' — moving the check after Path()/strip passed
+    every test (non-author read, NIT 3)."""
+    etc, confd = _etc(tmp_path)
+    (etc / "mosquitto.conf").write_text(f"include_dir {confd}\ninclude_dir /" + "a/" * 2048 + "\n")
+    real = sc.Path
+
+    def guarded(*a):
+        assert all(len(str(x)) < 4096 for x in a), "a PATH_MAX+ target became a Path"
+        return real(*a)
+    with patch.object(sc, "Path", guarded):
+        hits = sc.sibling_listeners(1883, confd)
+    assert any("PATH_MAX" in h[1] for h in hits), hits
+
+
+def test_n2_r7b_a_refused_targets_shown_count_is_true(tmp_path):
+    """NIT 4: the path was clipped BEFORE _shown, so '+N chars' undercounted."""
+    etc, confd = _etc(tmp_path)
+    raw = "/" + "a/" * 2048
+    (etc / "mosquitto.conf").write_text(f"include_dir {confd}\ninclude_dir {raw}\n")
+    main = etc / "mosquitto.conf"
+    full = f"{main}: include_dir {raw}"
+    hit = [h for h in sc.sibling_listeners(1883, confd) if "PATH_MAX" in h[1]][0]
+    assert hit[0] == full[:sc._CLIP] + f"… (+{len(full) - sc._CLIP} chars)", hit[0][-30:]
+
+
+def test_n2_r7b_a_torn_port_in_an_earlier_file_still_counts(tmp_path):
+    """Second non-author read: 'last file wins' (port_torn = dl.torn_port)
+    passed every test yet read a false 1883 clash for this two-file shape."""
+    etc, confd = _etc(tmp_path)
+    (confd / "a.conf").write_text("port 1884\tx\n")
+    (confd / "b.conf").write_text("cafile /x\n")
+    assert sc.port_claim(1883, confd)[0] == "unknown"
