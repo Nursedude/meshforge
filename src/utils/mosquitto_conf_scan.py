@@ -72,6 +72,8 @@ def installed_listener(path: Optional[Path] = None) -> Tuple[str, str]:
     for tok in clean:                       # a MEASURED lan wins over a torn line (r2 N-b)
         if len(tok) < 3:
             return "lan", shown             # no address = every interface
+        # conf.c:1399 drops a host token STARTING with '#' (every interface);
+        # such a token is never loopback below either, so no branch (r13 N3)
         if not tok[2].startswith("/") and not is_loopback_host(tok[2]):   # "/…" = unix socket (r2 #4)
             return "lan", shown
     if dl.opener and (not dl.hosts or not all(is_loopback_host(h) for h in dl.hosts)):
@@ -448,11 +450,18 @@ def _read_conf(path: Path, budget: Optional[_ScanBudget] = None
 #: whitespace mosquitto does NOT split on: its tokenizer is strtok(" ")
 #: (BELIEVED from mosquitto conf.c, not measured against the daemon)
 _ODD_WS = re.compile(r"[^\S ]")
+#: a '#' that STARTS a token — strtok_r splits on " " only (conf.c:764)
+_COMMENT_TOKEN = re.compile(r"(?:^| )#")
 
 
 def _conf_lines(text: str) -> List[Tuple[List[str], bool]]:
-    """(tokens, torn) per line, comments cut — THE one line rule for every
-    reader (r1 review: two NUL rules drifted). Split on newline ONLY:
+    """(tokens, torn) per line — THE one line rule for every reader (r1
+    review: two NUL rules drifted). A ``#`` comments out a line only at its
+    start (conf.c:752); MID-line it is token text, and each directive's
+    consumer reads it as conf.c does (r13 N3: ``listener 1883 127.0.0.1#x``
+    binds host ``127.0.0.1#x``). An INDENTED ``#`` line reads as a comment
+    here; mosquitto refuses it as "Unknown configuration variable" (:2192)
+    — a refused config, not modelled (r9 F4 class). Split on newline ONLY:
     str.splitlines also splits on \\f \\v \\x1c-\\x1e \\x85, which mosquitto
     does not (r5 nit). mosquitto drops trailing space/tab/CR and (BELIEVED,
     Fable r2 N-e: it may reject a leading tab instead — either way no LAN
@@ -461,8 +470,16 @@ def _conf_lines(text: str) -> List[Tuple[List[str], bool]]:
     (``listener 1883\\r127.0.0.1`` is ONE token to mosquitto: no address)."""
     out = []
     for raw in text.split("\n"):
-        body = raw.split("#", 1)[0].lstrip(" \t").rstrip(" \t\r")
-        torn = "\x00" in body or bool(_ODD_WS.search(body))
+        body = raw.lstrip(" \t").rstrip(" \t\r")
+        if body.startswith("#"):    # conf.c:752 — '#' is a comment ONLY at the line
+            body = ""               # start; mid-line it stays in the token (r13 N3)
+        # torn is judged up to the first SPACE-separated '#…' token: past it no
+        # one-token reader reads (listener drops it, :1399), and a whole-rest
+        # reader's verdict cannot turn on it (a host holding '#' is never
+        # loopback; cafile & co open on any value) — review r1 I1
+        cut = _COMMENT_TOKEN.search(body)
+        head = body[:cut.start()] if cut else body
+        torn = "\x00" in head or bool(_ODD_WS.search(head))
         out.append((body.replace("\x00", " ").split(), torn))
     return out
 
@@ -492,6 +509,25 @@ _SECURITY_OPENERS = {
     "password_file": None, "psk_file": None, "auth_plugin": None, "plugin": None,
     "allow_zero_length_clientid": ("true", "1"),
 }
+
+
+#: _OPENERS read through atoi (:1651 max_connections, :1658 conf__parse_int
+#: for max_qos/maximum_qos): `max_qos 2#x` / `max_qos 02` ARE 2 (r13 N3)
+_INT_OPENERS = ("max_connections", "max_qos", "maximum_qos")
+
+
+def _opener_value(name: str, val: str) -> str:
+    """The value mosquitto compares, as a string _OPENERS can hold: atoi for
+    the int directives (no digits = 0, C atoi), the raw token otherwise."""
+    if name not in _INT_OPENERS:
+        return val
+    v = _atoi(val)
+    v = 0 if v is None else v
+    if not -(1 << 31) <= v < (1 << 31):         # atoi undefined: never guessed —
+        return val                              # the raw token opens (review r1 I2)
+    if name == "max_connections" and v < 0:     # :1652 clamps every negative
+        v = -1
+    return str(v)
 
 
 def _per_listener_settings(lines: List[Tuple[List[str], bool]]) -> bool:
@@ -537,7 +573,9 @@ def _default_listener(lines: List[Tuple[List[str], bool]],
             if v is not None:
                 ports.append(v)
             elif name == "bind_address" and val:
-                hosts.append(val)
+                # conf__parse_string (:2386): the WHOLE rest of the line, so
+                # `bind_address 127.0.0.1 # lo` is that one host (r13 N3)
+                hosts.append(" ".join(tok[1:]))
             continue
         if not scoped or (name not in _OPENERS and name not in _SECURITY_OPENERS):
             continue
@@ -547,7 +585,7 @@ def _default_listener(lines: List[Tuple[List[str], bool]],
         elif name in _SECURITY_OPENERS and not per_listener:
             if per_listener is None and (keep is None or val not in keep):
                 unsure = unsure or name
-        elif keep is None or val not in keep:
+        elif keep is None or _opener_value(name, val) not in keep:
             opener = opener or " ".join(tok)
     return _DefaultListener(opener, tuple(hosts), tuple(ports), unsure, torn, torn_port)
 
@@ -583,8 +621,9 @@ def _port_hits(path: Path, lines: List[Tuple[List[str], bool]], port: int
 
 def _include_targets(text: str) -> List[str]:
     """``include_dir`` targets — the rest of the line (a path may hold spaces,
-    r2 N-3). A ``#`` is a comment only at the line start (BELIEVED, mosquitto
-    conf.c): a mid-line ``#`` stays in the path. Only a trailing CR is
+    r2 N-3). A ``#`` is a comment only at the line start (conf.c:752, READ
+    r13 N3): a mid-line ``#`` stays in the path — a path mosquitto then tries
+    to open, so the scan keeps UNKNOWN rather than model that open. Only a trailing CR is
     trimmed — str.strip() ate NBSP/FF/… and scanned a different directory
     (Fable r3 F2); sibling_listeners reports a path with ``#`` or edge/odd
     whitespace UNKNOWN rather than guess. RAW strings: the caller measures
