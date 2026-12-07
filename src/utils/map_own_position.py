@@ -19,9 +19,10 @@ Contract (honest_failure_modes #1/#2/#6):
   by ``HOLD_S`` on a monotonic clock, then reads ``unobserved``;
 - never observed → ``unobserved``: unknown is not "no position".
 """
+import re
 import threading
 import time
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 STATES = ("positioned", "no_position", "own_row_absent")
 
@@ -49,6 +50,88 @@ def own_row_by_num(interface: Any, num: int) -> Optional[Dict[str, Any]]:
             if _is_own(row):
                 return row
     return None
+
+
+_CANON_ID = re.compile(r"^![0-9a-fA-F]{8}$")
+
+
+def wire_rows(interface: Any, own_num: Optional[int]) -> Tuple[List[Tuple[str, Dict[str, Any]]], List[Tuple[str, int]]]:
+    """``interface.nodes`` re-keyed by the WIRE node number where the
+    sender-supplied ``user.id`` key lies (Fable r3 N5).
+
+    - a canonical ``!xxxxxxxx`` key that disagrees with the row's own ``num``
+      is a CONFLICT: the num-derived id wins (returned in ``conflicts`` so the
+      caller witnesses it);
+    - one row object (or one id) is yielded once — after a spoof the library
+      holds the sender's row under two keys;
+    - this radio's own row, pushed out of ``nodes`` by a spoof, is recovered
+      by number (``own_row_by_num``);
+    - a non-canonical key (no num to judge it by) keeps today's rule.
+    """
+    rows: List[Tuple[str, Dict[str, Any]]] = []
+    conflicts: List[Tuple[str, int]] = []
+    seen_obj, seen_key = set(), set()
+    nodes = getattr(interface, "nodes", None)
+    items = nodes.items() if isinstance(nodes, dict) else ()
+    claimed: List[int] = []
+    for key, row in items:
+        num = row.get("num") if isinstance(row, dict) else None
+        k = key
+        if _valid_num(num):
+            # Fable r4-1 F1: the number decides the id WHENEVER it is valid —
+            # any key spelling (``mesh_!x``, uppercase) that names another id
+            # is a conflict; never only "canonical-looking" keys.
+            k = "!%08x" % num
+            named = _claimed_num(key)
+            if named is not None and named != num:
+                conflicts.append((key, num))
+                claimed.append(named)
+        kk = k.lower() if isinstance(k, str) else k
+        if id(row) in seen_obj or kk in seen_key:
+            continue
+        seen_obj.add(id(row))
+        seen_key.add(kk)
+        rows.append((k, row))
+    # recover by NUMBER every row a spoof pushed out of ``nodes``: this
+    # radio's own, and each node whose id a sender claimed (r4-1 N1)
+    for want in ([own_num] if _valid_num(own_num) else []) + claimed:
+        if ("!%08x" % want) in seen_key:
+            continue
+        row = own_row_by_num(interface, want)
+        if row is not None and id(row) not in seen_obj:
+            seen_obj.add(id(row))
+            seen_key.add("!%08x" % want)
+            rows.append(("!%08x" % want, row))
+    return rows, conflicts
+
+
+def _claimed_num(key: Any) -> Optional[int]:
+    """The node number a ``user.id`` key NAMES (``!xxxxxxxx``, ``mesh_!x``,
+    any case), or None when it names none."""
+    if not isinstance(key, str):
+        return None
+    s = key[5:] if key.startswith("mesh_") else key
+    return int(s[1:], 16) if _CANON_ID.match(s) else None
+
+
+_WARNED: set = set()
+
+
+def first_sighting(key: str, num: int) -> bool:
+    """True the first time this (key, num) conflict is seen in this process —
+    the caller WARNs once, then logs at DEBUG (bounded; never silent: the
+    WARNING is the witness, re-armed if the set ever fills)."""
+    k = (key, num)
+    if k in _WARNED:
+        return False
+    if len(_WARNED) >= 512:
+        _WARNED.clear()
+    _WARNED.add(k)
+    return True
+
+
+def _valid_num(num: Any) -> bool:
+    return isinstance(num, int) and not isinstance(num, bool) and 0 < num < 0xFFFFFFFF
 
 
 class OwnPositionWitness:

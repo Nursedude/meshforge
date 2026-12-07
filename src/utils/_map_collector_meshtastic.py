@@ -350,8 +350,19 @@ class MeshtasticDataCollectorMixin:
             self_id = self._own_node_id(interface)
             # the SAME window the page names for Meshtastic markers (review 11-08 F4)
             online_threshold = self.get_source_threshold_seconds("meshtastic")
-            total = len(interface.nodes)
-            for node_id, node_data in interface.nodes.items():
+            # MAP-H (Fable r3 N5): ids from the WIRE num, never the
+            # sender-supplied user.id key; one row once; own row recovered.
+            from utils.map_own_position import first_sighting, wire_rows
+            from utils.own_radio import num_from_interface
+            rows, conflicts = wire_rows(interface, num_from_interface(interface)[0])
+            for key, num in conflicts:
+                log = logger.warning if first_sighting(key, num) else logger.debug
+                log(
+                    "%s: nodedb key %s (a NODEINFO user.id) disagrees with its "
+                    "row's node number !%08x — drawn under the number (spoofed or "
+                    "cloned user.id)", source, key, num)
+            total = len(rows)
+            for node_id, node_data in rows:
                 feature = self._parse_tcp_node(node_id, node_data, now, online_threshold)
                 if feature:
                     if post_feature is not None:
