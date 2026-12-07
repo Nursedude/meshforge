@@ -18,6 +18,7 @@ Spent = an UNREADABLE hit (UNKNOWN); a clash read before that still wins.
 """
 import gc
 import os
+import re
 import sys
 import time
 import warnings
@@ -462,13 +463,17 @@ HOSTILE = [
 
 
 def _mount_of(path):
-    """(fstype, options) of the mount holding ``path`` — longest prefix wins."""
-    best = ("?", "?", "")
+    """(fstype, options) of the mount holding ``path`` — the deepest mount
+    point that is a PATH ancestor (not a string prefix); /proc/self/mounts
+    octal-escapes space, tab, newline and backslash."""
+    p, best = str(path), ("?", "?", "")
     try:
         with open("/proc/self/mounts") as f:
             for line in f:
                 _dev, mnt, fstype, opts = line.split()[:4]
-                if str(path).startswith(mnt) and len(mnt) >= len(best[2]):
+                mnt = re.sub(r"\\([0-7]{3})", lambda m: chr(int(m.group(1), 8)), mnt)
+                under = p == mnt or p.startswith(mnt.rstrip("/") + "/")
+                if under and len(mnt) >= len(best[2]):
                     best = (fstype, opts, mnt)
     except OSError as e:
         return (f"unreadable: {type(e).__name__}", "")
@@ -476,19 +481,44 @@ def _mount_of(path):
 
 
 @contextmanager
+def runner_heap_frozen():
+    """Keep the test RUNNER's heap out of a timed scan. gc.freeze() moves
+    every object alive now to the permanent generation, which no collection
+    walks; what the scan allocates is still collected and still timed.
+    MEASURED: gen2 over 4 M objects 0.518 s -> 0.0 s frozen (Pi 5, 3.13); on
+    CI one unfrozen gen2 cost 2.2611 s inside the 20k-empty-conf scan. No
+    gc.collect() first: on CI that is the same ~2 s, per case; garbage frozen
+    here is collected after unfreeze(). Never unfreezes what someone else
+    froze: inside an existing freeze it adds to it and leaves it in place.
+
+    NOT covered (named residual): a PRODUCT caller scans with its own heap
+    unfrozen, so a gen2 pause there is still one uninterruptible step the
+    deadline cannot cut. Its size is the caller's heap, not the scan's; the
+    TUI/install callers' heap size is UNMEASURED here."""
+    owned = gc.get_freeze_count() == 0
+    gc.freeze()
+    try:
+        yield
+    finally:
+        if owned:
+            gc.unfreeze()
+
+
+@contextmanager
 def scan_timeline():
     """Where a scan's wall time went, for the failure message (CI flake
     2026-12-07: 20k-empty-conf 1.634 s / 1.598 s on CI only — local 3.13 on
     tmpfs scans it in 0.08 s; the deadline is checked before every entry, so
-    ~0.6 s sat in ONE step). Records every budget clock read (wall + CPU), so
-    the longest gap between deadline checks is named with its CPU share, plus
-    each GC pause by generation: a GC pause is CPU in a gap, a filesystem or
-    scheduler stall is wall without CPU."""
+    ~0.6 s sat in ONE step). Records every budget clock read, so the longest
+    gap between deadline checks is named, plus each GC pause by generation:
+    gc_max == max_gap wall is a GC pause; cpu far below wall is a filesystem
+    or scheduler stall. One monotonic read per budget read (the per-read CPU
+    clock it first carried cost ~35 ms on a 0.08 s scan, measured)."""
     reads, pauses, started = [], [], {}
 
     def clock():
         t = time.monotonic()
-        reads.append((t, time.process_time()))
+        reads.append(t)
         return t
 
     def on_gc(phase, info):
@@ -503,16 +533,17 @@ def scan_timeline():
         with patch.object(sc, "_now", clock):
             yield out
     finally:
+        end = time.monotonic()
         gc.callbacks.remove(on_gc)
-        out["wall"] = round(time.monotonic() - w0, 4)
+        out["wall"] = round(end - w0, 4)
         out["cpu"] = round(time.process_time() - c0, 4)
-        gaps = [(b[0] - a[0], b[1] - a[1], i) for i, (a, b) in enumerate(zip(reads, reads[1:]))]
+        gaps = [(b - a, i) for i, (a, b) in enumerate(zip(reads, reads[1:]))]
         if gaps:
-            w, c, i = max(gaps)
-            out["max_gap"] = {"wall": round(w, 4), "cpu": round(c, 4),
-                              "at_read": i, "of_reads": len(reads)}
+            w, i = max(gaps)
+            out["max_gap"] = {"wall": round(w, 4), "at_read": i, "of_reads": len(reads)}
         if reads:
-            out["before_first_read"] = round(reads[0][0] - w0, 4)
+            out["before_first_read"] = round(reads[0] - w0, 4)
+            out["after_last_read"] = round(end - reads[-1], 4)
         out["gc"] = {g: (sum(1 for x, _ in pauses if x == g),
                          round(sum(p for x, p in pauses if x == g), 4))
                      for g in (0, 1, 2)}
@@ -525,10 +556,11 @@ def test_n2_every_hostile_shape_ends_fast_and_never_clear(tmp_path, name, build,
     b0 = time.monotonic()
     build(etc, confd, tmp_path)
     built = round(time.monotonic() - b0, 3)
-    t0 = time.monotonic()
-    with scan_timeline() as tl:
-        state, hits = sc.port_claim(1883, confd)
-    elapsed = time.monotonic() - t0
+    with runner_heap_frozen():          # the bound is the SCAN's, not pytest's heap
+        t0 = time.monotonic()
+        with scan_timeline() as tl:
+            state, hits = sc.port_claim(1883, confd)
+        elapsed = time.monotonic() - t0
     assert state == want, (name, before, state, hits[:3])
     # the 1 s deadline + one uninterruptible step; 2.00 s was r5's 2× case
     # a str message: pytest saferepr-truncates a tuple/dict one to "..."
@@ -543,6 +575,46 @@ def test_n2_every_hostile_shape_ends_fast_and_never_clear(tmp_path, name, build,
         warnings.warn(f"slow hostile-shape scan: {report}", stacklevel=1)
     assert elapsed < 1.5, report
     assert all(len(a) + len(b) < 2 * sc._CLIP + 100 for a, b in hits)
+
+
+def _planted_full_collection_s(confd):
+    """Seconds of the ONE gen2 collection planted inside a scan of confd."""
+    real, planted = sc._probe, []
+
+    def probe(p):
+        if not planted:
+            planted.append(True)
+            gc.collect()
+        return real(p)
+    with patch.object(sc, "_probe", probe), scan_timeline() as tl:
+        sc.port_claim(1883, confd)
+    assert planted and tl["gc"][2][0] >= 1, tl
+    return tl["gc"][2][1]
+
+
+def test_n2_the_timed_scan_never_pays_for_the_runners_heap(tmp_path):
+    """CI 2026-12-07 (run 47911590104): ONE gen2 collection over pytest's
+    mid-suite heap took 2.2611 s inside the 20k-empty-conf scan — the whole
+    of its longest gap between budget reads; the scan's own work was ms. The
+    hostile-shape bound measures the SCAN, so the timed window freezes the
+    heap the runner built before it; collections of what the scan allocates
+    still count."""
+    etc, confd = _etc(tmp_path)
+    for i in range(5):
+        (confd / f"{i}.conf").write_text("persistence true\n")
+    # stands in for the runner's heap: ~40 MB; a full collection over it is
+    # 0.074 s on a Pi 5 (measured), so the 10 ms floor leaves room for a
+    # runner several times faster
+    ballast = [[] for _ in range(500_000)]
+    try:
+        unfrozen = _planted_full_collection_s(confd)
+        assert unfrozen >= 0.01, ("control: the ballast must make a full "
+                                  "collection measurable", unfrozen)
+        with runner_heap_frozen():
+            frozen = _planted_full_collection_s(confd)
+    finally:
+        del ballast
+    assert frozen < unfrozen / 10, (frozen, unfrozen)
 
 
 def test_n2_r2_targets_not_judged_never_read_as_conf_d_unloaded(tmp_path):
