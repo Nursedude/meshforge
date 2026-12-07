@@ -19,7 +19,7 @@ These features have been used in actual mesh deployments with physical radios an
 
 | Category | Capabilities |
 |----------|-------------|
-| **TUI Interface** | Installer, service control, device config wizard, gateway config, diagnostics — <!--STAT:handlers-->88<!--/STAT--> handlers via registry pattern |
+| **TUI Interface** | Installer, service control, device config wizard, gateway config, diagnostics — <!--STAT:handlers-->89<!--/STAT--> handlers via registry pattern |
 | **Radio Management** | Install/configure meshtasticd, LoRa presets, channels (the PRIMARY channel is renamed/re-keyed only on an explicit confirm), Pi SPI HATs and CH341 USB LoRa sticks |
 | **RF Engineering** | Link budget, Fresnel zone, path loss, site planning, space weather (NOAA), Cython-optimized |
 | **AI Diagnostics** | Offline knowledge base (20+ topics), rule-based troubleshooting, confidence scoring |
@@ -164,7 +164,7 @@ and how proven it is — never plans.
 ### Testing Reality Check
 
 MeshForge's automated tests (run `python3 -m pytest tests/ --co -q` for the
-live count — never a hand-typed number here) span <!--STAT:testfiles-->751<!--/STAT--> test files. However, automated tests
+live count — never a hand-typed number here) span <!--STAT:testfiles-->752<!--/STAT--> test files. However, automated tests
 validate code paths with mocks — they do not replace field testing. The following
 features have strong unit test coverage but have **not been run with real services
 and radios** in a live deployment:

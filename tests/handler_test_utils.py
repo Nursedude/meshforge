@@ -90,6 +90,11 @@ class FakeDialog:
             return self._checklist_returns.pop(0)
         return []
 
+    def textbox_text_columns(self, width=None):
+        """Mirror backend.textbox_text_columns: what a 78-wide box shows on
+        an 80-column terminal (no terminal here, so the default box)."""
+        return 78 - 4 if width is None else width - 4
+
     def textbox(self, title, text, **kwargs):
         """Mirror backend.textbox(title, text): show read-only scrollable text."""
         self._reject_ansi(title, text)

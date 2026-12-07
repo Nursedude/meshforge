@@ -149,6 +149,7 @@ def get_all_handlers() -> List[Type]:
     from handlers.ai_tools import AIToolsHandler
     from handlers.auto_review import AutoReviewHandler
     from handlers.db_audit import DBAuditHandler
+    from handlers.compute_workers import ComputeWorkersHandler
     from handlers.platform_posture import PlatformPostureHandler
     from handlers.delivery import DeliveryHandler
     from handlers.system_tools import SystemToolsHandler
@@ -158,6 +159,7 @@ def get_all_handlers() -> List[Type]:
         AIToolsHandler,
         AutoReviewHandler,
         DBAuditHandler,
+        ComputeWorkersHandler,
         PlatformPostureHandler,
         DeliveryHandler,
         SystemToolsHandler,

@@ -32,6 +32,7 @@ import os
 import re
 import shlex
 import signal
+import stat
 import subprocess
 import sys
 import threading
@@ -80,11 +81,26 @@ def _write_atomic(path: Path, text: str) -> None:
     os.replace(tmp, path)
 
 
+def _absent_for_real(path: Path) -> None:
+    """Raise unless ``path`` is absent because NOTHING is there. A dangling
+    or looping symlink, or a non-directory, at the path or any ancestor
+    means the file is unreachable — reading that as "no workers" or "no job
+    judged yet" is the absence-as-evidence defect (Fable r3 N7, r4 N2)."""
+    for p in (path, *path.parents):
+        if p.is_symlink() and not p.exists():
+            raise ValueError(f"{p}: symlink that resolves to nothing")
+        if p != path and p.exists() and not p.is_dir():
+            raise NotADirectoryError(f"{p}: not a directory")
+
+
 def load_workers(path=None) -> dict:
     path = path or config_path()
     if not path.exists():
+        _absent_for_real(path)   # else unreachable, never "no workers"
         return {}
     data = json.loads(path.read_text())
+    if not isinstance(data, dict):
+        raise ValueError(f"{path}: top level is not an object")
     workers = data.get("workers")
     if not isinstance(workers, dict):
         raise ValueError(f"{path}: 'workers' is not an object")
@@ -235,13 +251,29 @@ def _read_records():
     ``seq`` — never the wall-clock job id (RTC-less boxes step backward)."""
     d = records_dir()
     good, bad = [], 0
-    for p in (d.glob("*.json") if d.exists() else ()):
+    try:
+        # listdir, not glob: glob SWALLOWS a permission error or a regular
+        # file in the way, and every row would read "no job judged yet"
+        # (Fable r3 P4). Only a truly absent dir means "no records".
+        names = sorted(os.listdir(d))
+    except FileNotFoundError:
+        _absent_for_real(d)
+        names = []
+    for p in (d / n for n in names if n.endswith(".json")):
         try:
+            # a FIFO or device named *.json would block read_text forever
+            # and freeze the pane to its timeout (Fable r4 N8)
+            if not stat.S_ISREG(p.lstat().st_mode):
+                raise ValueError("not a regular file")
             rec = json.loads(p.read_text())
-            if not isinstance(rec.get("seq"), int):
+            seq = rec.get("seq")
+            # bool IS an int in Python — `seq: true` is not a sequence number
+            if not isinstance(seq, int) or isinstance(seq, bool):
                 raise ValueError("no seq")
-            good.append((rec["seq"], p, rec))
-        except (ValueError, OSError, AttributeError):
+            good.append((seq, p, rec))
+        except (ValueError, OSError, AttributeError, RecursionError):
+            # RecursionError: one pathologically nested file is counted,
+            # never a crash that hides every worker (Fable r2 N4)
             bad += 1
     good.sort(key=lambda t: t[0])
     return good, bad
@@ -256,9 +288,20 @@ def _record(job: cj.Job, verdict: cj.Verdict, note: str = "") -> Path:
         "reasons": verdict.reasons, "counts": verdict.counts, "note": note,
         "judged_at": int(time.time())}, sort_keys=True))
     # r4 N4: prune OTHERS only, counted after the write — a verdict never
-    # unlinks itself, and exactly KEEP_LOCAL_RECORDS remain
-    others = [old for _, old, _r in _read_records()[0] if old != p]
-    for old in others[:max(0, len(others) + 1 - KEEP_LOCAL_RECORDS)]:
+    # unlinks itself. Fable r6: never a worker's NEWEST record either — a
+    # busy worker pruning a quiet one's last verdict made it read "no job
+    # judged yet". The oldest UNPROTECTED records go first; KEEP_LOCAL_RECORDS
+    # remain (more only if there are more workers than that).
+    recs = _read_records()[0]
+    newest = {}
+    for _s, old, r in recs:
+        try:
+            newest[r["job"]["worker"]] = old
+        except (KeyError, TypeError):
+            pass
+    keep = set(newest.values())
+    others = [old for _, old, _r in recs if old != p and old not in keep]
+    for old in others[:max(0, len(recs) - KEEP_LOCAL_RECORDS)]:
         old.unlink(missing_ok=True)
     return p
 
@@ -420,36 +463,161 @@ def run_job(name, commit_rev, tests, timeout_s, *, wait=threading.Event().wait):
         _prune_remote(host, root)
 
 
-def status() -> str:
+def _safe(value) -> str:
+    """THE one escape for every field status prints. Records carry WORKER
+    text (a witness key name lands raw in a refusal reason) and the worker is
+    the party the verdict distrusts. Pinned against the REAL consumer, the
+    whiptail textbox (Fable r3): it turns a literal backslash-n into a line
+    break and word-wraps on spaces. So only printable ASCII minus backslash
+    passes; any whitespace becomes ONE space; everything else prints as
+    <U+XXXX>. Worker text can then never break, start or indent a line."""
+    out = []
+    for ch in str(value):
+        if " " <= ch <= "~" and ch != "\\":
+            out.append(ch)
+        elif ch.isspace():
+            out.append(" ")
+        else:
+            out.append(f"<U+{ord(ch):04X}>")
+    return re.sub(" {2,}", " ", "".join(out)).strip()
+
+
+def _clip(line: str, w: int) -> str:
+    return line if len(line) <= w else line[:w - 3] + "..."
+
+
+def _field(label, text, width: int, max_lines: int = 1) -> list:
+    """A labelled field, hard-wrapped HERE so the textbox never wraps it.
+    Every line starts with THIS function's prefix (label or the "|"
+    continuation), so a wrapped chunk of worker text can never begin a drawn
+    line, and so can never pass for a row or a verdict line."""
+    # cut the RAW text first: escaping only grows it, so this bounds the
+    # work one huge worker string can cost every status call (Fable r5)
+    text = _safe(str(text)[:width * max_lines])
+    # ASCII markers only: under a C/POSIX locale whiptail draws non-ASCII
+    # as byte garbage (Fable r5).
+    cont = "    | "
+    first = f"    {label}: " if label else cont
+    out, prefix = [], first
+    while text and len(out) < max_lines:
+        room = width - len(prefix)
+        out.append(prefix + text[:room])
+        text, prefix = text[room:], cont
+    if text:
+        out[-1] = out[-1][:-3] + "..."
+    return out or [first.rstrip()]
+
+
+def status(width: int = cj.STATUS_WIDTH) -> str:
+    """Every line starts with a fixed prefix of THIS function and is at most
+    ``width`` wide — the CALLER's screen width, never a guess (Fable r4: a
+    narrower box re-wraps a fixed width); a verdict line holds only the
+    closed vocabulary."""
+    if not cj.MIN_STATUS_WIDTH <= width <= cj.MAX_STATUS_WIDTH:
+        raise ValueError(f"width {width} outside "
+                         f"{cj.MIN_STATUS_WIDTH}..{cj.MAX_STATUS_WIDTH}")
     workers = load_workers()
-    if not workers:
-        return ("compute: no workers configured — every job runs on this box "
-                f"(enroll one: {Path(__file__).name} enroll NAME --ssh HOST "
-                "--python REL --root REL)")
     recs, bad = _read_records()
-    last = {}
+    last, orphans = {}, 0
     for _seq, _p, rec in recs:
         try:
-            last[rec["job"]["worker"]] = rec
+            # every field the lines below read is checked HERE, so one
+            # malformed record is counted, never a KeyError for all (r1 N2);
+            # an outcome outside the closed vocabulary is unreadable (F2 N7b)
+            job = rec["job"]
+            if not (isinstance(job["job_id"], str)
+                    and rec["outcome"] in cj.OUTCOMES):
+                raise TypeError("job_id/outcome")
+            if job["worker"] not in workers:
+                orphans += 1    # said, never silently dropped
+                continue
+            last[job["worker"]] = rec
         except (KeyError, TypeError):
             bad += 1
-    head = f"compute: {len(workers)} worker(s)"
+    # Fixed lines are written to survive the minimum width whole (Fable r6):
+    # every one of them is <= cj.MIN_STATUS_WIDTH.
+    if workers:
+        lines = [f"compute: {len(workers)} worker(s)"]
+    else:
+        cfg = config_path()
+        lines = ["compute: no workers configured",
+                 "! every job runs on this box",
+                 "    config "
+                 f"({'lists none' if cfg.exists() else 'no such file'}):",
+                 *_field(None, cfg, width, 4),
+                 "    enroll: compute_job.py enroll NAME",
+                 "    | --ssh HOST --python REL --root REL"]
     if bad:
-        head += f" · ⚠ {bad} unreadable record(s) not counted"
-    lines = [head]
-    for n, w in sorted(workers.items()):
+        lines += [f"! {bad} unreadable record(s) not counted",
+                  "! a row may hide a newer verdict"]
+    if orphans:
+        lines.append(f"! {orphans} record(s) for workers not enrolled")
+    for n, w in sorted(workers.items(), key=lambda kv: str(kv[0])):
+        lines.append(f"  {_safe(n) or '(blank name)'}")
+        if not isinstance(w, dict):
+            lines.append("    ! config entry is not an object")
+            lines += _field("config", config_path(), width, 3)
+            continue
         d = last.get(n)
-        tail = (f"last job {d['job']['job_id']} → {d['outcome']}"
-                if d else "no job judged yet")
-        lines.append(f"  {n} ({w.get('ssh')}) · {w.get('interpreter')} · env "
-                     f"{str(w.get('env_fingerprint'))[:12]} · {tail}")
-    return "\n".join(lines)
+        lines.append(f"    verdict: {d['outcome']}" if d
+                     else "    verdict: none - no job judged yet")
+        if d:
+            lines += _detail(d, width)
+            lines += _field("job", d["job"]["job_id"], width)
+            lines += _env_drift(d["job"], w, width)
+        lines += _field("ssh", f"{w.get('ssh')} - env "
+                        f"{str(w.get('env_fingerprint'))[:12]}", width)
+        lines += _field("python", w.get("interpreter"), width, 2)
+    return "\n".join(_clip(ln, width) for ln in lines)
+
+
+def _env_drift(job, worker, width: int) -> list:
+    """A verdict counts only for the env it was judged under. When the
+    worker was re-enrolled since, the row's verdict is about an env that is
+    no longer there — say so, never pair it silently with the new one
+    (Fable r6). Compared on the fingerprint the JOB carried."""
+    judged = job.get("env_fingerprint") if isinstance(job, dict) else None
+    if not isinstance(judged, str) or not judged:
+        return ["    ! judged env not recorded"]
+    if judged == worker.get("env_fingerprint"):
+        return []
+    return ["    ! judged under another env:",
+            *_field(None, f"{judged[:12]} (enrolled now: "
+                    f"{str(worker.get('env_fingerprint'))[:12]})", width, 2)]
+
+
+def _detail(rec, width: int) -> list:
+    """Lines under the verdict. An ACCEPTED fail carries no reasons by design
+    (verify() builds it with []) — its detail is what failed, from the counts
+    (r1 N1). A refusal or unjudged job carries the judge's reasons."""
+    outcome = rec["outcome"]
+    if outcome == "pass":
+        return []
+    if outcome == "fail":
+        c = rec.get("counts")
+        if not isinstance(c, dict):
+            return ["    counts: (not recorded)"]
+        return _field("counts", f"{c.get('tests')} tests, {c.get('failures')} "
+                      f"failed, {c.get('errors')} errors, {c.get('skipped')} "
+                      "skipped", width, 2)
+    return _field("why", _why(rec), width, 4)
+
+
+def _why(rec, limit=400) -> str:
+    """The judge's reasons as raw text: a bare 'refused' sends the operator
+    out of the app to learn why (MF018). Cut BEFORE escaping, so one huge
+    worker-sent key costs bounded work (Fable r3 N8)."""
+    reasons = rec.get("reasons")
+    if not isinstance(reasons, list) or not reasons:
+        return "(no reason recorded)"
+    return "; ".join(str(r)[:limit] for r in reasons[:20])[:limit]
 
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("status")
+    s = sub.add_parser("status")
+    s.add_argument("--width", type=int, default=cj.STATUS_WIDTH)
     e = sub.add_parser("enroll")
     e.add_argument("name")
     e.add_argument("--ssh", required=True)
@@ -463,7 +631,7 @@ def main(argv=None) -> int:
     a = ap.parse_args(argv)
     try:
         if a.cmd == "status":
-            _say(status())
+            _say(status(a.width))
             return 0
         if a.cmd == "enroll":
             ent = enroll(a.name, a.ssh, a.python, a.root)

@@ -98,6 +98,21 @@ class Job:
         return cls(**d)
 
 
+#: The closed outcome vocabulary — the writer (Verdict) and every reader of a
+#: verdict record share THIS constant (honest_failure_modes #5/#7).
+ACCEPTED_OUTCOMES = ("pass", "fail")
+OUTCOMES = ACCEPTED_OUTCOMES + ("refused", "unjudged")
+
+#: Widest line `compute_job.py status` prints. Its consumer is the TUI's
+#: whiptail textbox (backend.textbox: at least 78 columns; ~74 of text inside
+#: the frame) — a longer line WRAPS there, and a wrap is how a worker's text
+#: once drew a forged row (Fable r3). Kept under the frame with margin.
+STATUS_WIDTH = 70
+#: The widths `status --width` honours. The TUI pane refuses below the
+#: minimum instead of drawing; both sides read THIS (honest_failure_modes #5).
+MIN_STATUS_WIDTH, MAX_STATUS_WIDTH = 40, 400
+
+
 @dataclass
 class Verdict:
     # "pass" | "fail" (accepted) · "refused" · "unjudged" (write-ahead: the
@@ -108,7 +123,7 @@ class Verdict:
 
     @property
     def accepted(self) -> bool:
-        return self.outcome in ("pass", "fail")
+        return self.outcome in ACCEPTED_OUTCOMES
 
     def line(self) -> str:
         if not self.accepted:

@@ -242,6 +242,12 @@ jobs:
           pip freeze
           echo "::endgroup::"
 
+      - name: Install whiptail (screen tests draw on the real textbox)
+        # tests/test_compute_handler.py renders panes through the REAL
+        # whiptail on a pty — the only test that sees what the operator sees
+        # (COMPUTE-1, Fable r3-r6). It FAILS, not skips, on CI without it.
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq whiptail
+
       - name: Run tests
         id: pytest
         shell: bash

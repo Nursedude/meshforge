@@ -14,7 +14,7 @@ live ``menu_items()`` byte-for-byte. ``lifecycle: True`` handlers stay
 EAGER (their on_startup/on_shutdown cannot run if imported lazily).
 """
 
-# 88 handlers · 123 menu actions (derived from get_all_handlers(), never hand-edited).
+# 89 handlers · 124 menu actions (derived from get_all_handlers(), never hand-edited).
 
 HANDLER_MANIFEST = [
     {
@@ -135,6 +135,17 @@ HANDLER_MANIFEST = [
         "error": None,
         "menu_items": [
             ('channels', 'Channel Config      Meshtastic channels', None),
+        ],
+    },
+    {
+        "handler_id": 'compute_workers',
+        "module": 'handlers.compute_workers',
+        "class_name": 'ComputeWorkersHandler',
+        "menu_section": 'fleet',
+        "lifecycle": False,
+        "error": None,
+        "menu_items": [
+            ('compute_workers', 'Compute Workers     Enrolled workers; last verdict each', None),
         ],
     },
     {

@@ -456,7 +456,8 @@ def test_r1_records_order_survives_a_backward_clock(monkeypatch, tmp_path):
     j_old_clock = _job(job_id="20240101T000000-aaaaaaaaaaaa-02", worker="pro")
     cli._record(j_new, cj.Verdict("pass", [], None))
     cli._record(j_old_clock, cj.Verdict("refused", ["x"], None))  # clock stepped back
-    assert "20240101T000000-aaaaaaaaaaaa-02 → refused" in cli.status()
+    s = cli.status()
+    assert "verdict: refused" in s and "job: 20240101T000000-aaaaaaaaaaaa-02" in s
 
 
 def test_r1_unreadable_record_is_counted_not_silently_skipped(monkeypatch,
@@ -784,6 +785,26 @@ def test_r4_n4_a_verdict_record_never_prunes_itself(monkeypatch, tmp_path):
     p = cli._record(mine, cj.Verdict("pass", [], None))
     assert p.exists()
     assert len(list(cli.records_dir().glob("*.json"))) == cli.KEEP_LOCAL_RECORDS
+
+
+def test_f6_pruning_never_takes_a_quiet_workers_last_verdict(monkeypatch,
+                                                            tmp_path):
+    """Fable r6: 50 pass records for a busy worker pruned a quiet worker's
+    last FAIL, and the pane then said 'no job judged yet' for it."""
+    cli = _cli(monkeypatch, tmp_path)
+    cli.save_workers({"pro": {"ssh": "a", "env_fingerprint": ENV},
+                      "pilina": {"ssh": "b", "env_fingerprint": ENV}})
+    cli._record(_job(job_id="pilina-0001", worker="pilina"),
+                cj.Verdict("fail", [], {"tests": 9, "failures": 2,
+                                        "errors": 0, "skipped": 0}))
+    for i in range(cli.KEEP_LOCAL_RECORDS + 5):
+        cli._record(_job(job_id=f"pro-{i:04d}", worker="pro"),
+                    cj.Verdict("pass", [], None))
+    s = cli.status()
+    assert s.split("  pilina\n", 1)[1].startswith("    verdict: fail"), s
+    # the bound still holds: exactly KEEP_LOCAL_RECORDS, pilina's among them
+    assert len(list(cli.records_dir().glob("*.json"))) == \
+        cli.KEEP_LOCAL_RECORDS
 
 
 def test_r4_n5_prune_garbage_never_discards_a_verdict(monkeypatch, tmp_path):

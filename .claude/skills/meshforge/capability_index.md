@@ -10,13 +10,13 @@
 > X?", grep this file for the capability, then open the handler under
 > `src/launcher_tui/handlers/`.
 
-**88 handlers · 123 menu actions · 12 sections** (all derived from `get_all_handlers()`, never hardcoded).
+**89 handlers · 124 menu actions · 12 sections** (all derived from `get_all_handlers()`, never hardcoded).
 
 A non-empty **Flag** names the deployment-profile feature that gates the action. Gated does NOT mean hidden: when the feature is off the row is still SHOWN, marked `[off]`, and refuses to run with an explanation naming the profile (`HandlerRegistry.mark_label` / `OFF_MARK`). Nothing is removed from the menu — someone new to the domain cannot go looking for a capability they have never been shown. Blank = never gated.
 
 **Truth** says how the action's HONESTY is checked (`tests/test_tui_success_truth_sweep.py`, `launcher_tui/action_truth.py`): `sweep` = dispatched on every commit with every external DEAD and required to render a word of uncertainty; `local-only` = declared to consult no external (the why is in `action_truth.py`); `⚠️ false-ok` = a FROZEN baseline finding — renders a confident screen with nothing to be confident about. The baseline only shrinks.
 
-**Live** says whether the action was ever checked against a LIVE answer (`launcher_tui/live_truth.py`): `✓ date box` = verified end to end; `◐` = partially (the entry's scope says what was NOT covered); blank = never checked live. The Truth column proves honesty with everything dead; this one records correctness with everything alive. 40 action(s) have an entry — a blank is the honest default, not a failure.
+**Live** says whether the action was ever checked against a LIVE answer (`launcher_tui/live_truth.py`): `✓ date box` = verified end to end; `◐` = partially (the entry's scope says what was NOT covered); blank = never checked live. The Truth column proves honesty with everything dead; this one records correctness with everything alive. 41 action(s) have an entry — a blank is the honest default, not a failure.
 
 ## `about`
 
@@ -79,6 +79,7 @@ A non-empty **Flag** names the deployment-profile feature that gates the action.
 
 | Action tag | Description | Flag | Truth | Live | Handler |
 |---|---|---|---|---|---|
+| `compute_workers` | Compute Workers — Enrolled workers; last verdict each |  | sweep | ◐ 2026-12-07 dev/manager box | ComputeWorkersHandler |
 | `fleet_backup` | Fleet Backup — Backup fleet state (no restore here) | `fleet_management` | sweep |  | FleetBackupHandler |
 | `fleet_posture` | Fleet Posture — Declared state; declare/power off/resume |  | sweep |  | FleetPostureHandler |
 | `fleet_membership` | Fleet Membership — Declare standalone, or fleet + host list |  | sweep |  | FleetProvisionHandler |

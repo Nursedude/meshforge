@@ -425,6 +425,16 @@ LIVE_VERIFIED: Dict[Action, Dict[str, str]] = {
         "partial": True,
         "evidence": "live render + ls -la",
     },
+    ("fleet", "compute_workers"): {
+        "date": "2026-12-07", "box": "dev/manager box",
+        "scope": "live config + records drawn by the REAL whiptail textbox (78x22 on a "
+                 "private 24x80 pty, tests/_whiptail_screen.py): 1 worker, verdict: pass, "
+                 "job 20261207T052436-…, env 6cd53830d6ac, interpreter. NOT launched from "
+                 "the interactive TUI menu; no refused record existed live, so the why "
+                 "lines were seen only on planted records",
+        "partial": True,
+        "evidence": "provenance 2026-12-07 COMPUTE-1 TUI row (quoted render)",
+    },
     ("system", "starlink_status"): {
         "date": "2026-09-26", "box": "dev/manager box",
         "scope": "latency/drop/obstruction agree with mini's independent uplink reading the "

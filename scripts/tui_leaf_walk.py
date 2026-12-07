@@ -173,6 +173,11 @@ ALLOWLIST: dict[tuple[str, str], str] = {
         "and calls audit_db() per utils.db_inventory spec: sqlite3 "
         "'file:…?mode=ro' URI (no journal_mode conversion, no PRAGMA "
         "writes) + stat. The same audit CLAUDE.md has run by hand for months.",
+    ("fleet", "compute_workers"):
+        "handlers/compute_workers.py — read 2026-12-07: one child process "
+        "`compute_job.py status` (stdin DEVNULL, 30 s timeout) that reads "
+        "compute_workers.json + the local verdict records. No ssh, no "
+        "enroll/run, no writes. Failure renders UNKNOWN in a textbox.",
     ("rf_sdr", "sdr_watch"):
         "handlers/sdr_watch.py (53) -> utils.sdr_view load/render (541): "
         "json/stat reads of the meshforge-sdr timer's JSONL. No subprocess, "
@@ -520,6 +525,9 @@ class ScriptedDialog:
     def msgbox(self, title, text, height=None, width=None):
         self._note("msgbox", title, text); return None
     def infobox(self, title, text): self._note("infobox", title, text); return None
+    def textbox_text_columns(self, width=None):
+        # the backend's answer for a 78-wide box on an 80-col terminal
+        return 74 if width is None else width - 4
     def textbox(self, title, text, height=None, width=None):
         self._note("textbox", title, text); return None
     def editbox(self, title, file_path, height=None, width=None):

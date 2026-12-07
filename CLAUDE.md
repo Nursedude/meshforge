@@ -107,7 +107,7 @@ git config core.hooksPath .githooks
 
 **TUI Pattern**: Handler Registry (Protocol + BaseHandler + TUIContext). Each menu action is a self-contained handler in `handlers/` dispatched by `handler_registry.py`.
 
-`src/launcher_tui/handlers/` holds <!--STAT:handlers-->88<!--/STAT--> handlers (sentinel; action
+`src/launcher_tui/handlers/` holds <!--STAT:handlers-->89<!--/STAT--> handlers (sentinel; action
 count: SSOT `.claude/skills/meshforge/capability_index.md`). MeshCore lives in `gateway/meshcore_handler.py`.
 
 > Full architecture: `.claude/foundations/domain_architecture.md`

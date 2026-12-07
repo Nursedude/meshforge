@@ -164,6 +164,8 @@ class DialogBackend:
             cols = os.get_terminal_size().columns
         except (ValueError, OSError):
             return w
+        if cols <= 0:   # a 0x0 tty (serial console) reports no size, not a
+            return w    # 0-column one (Fable r6, COMPUTE-1)
         return max(40, min(w, cols - 2))
 
     def _run(self, args: List[str], timeout: Optional[int] = None, *,
@@ -620,6 +622,21 @@ class DialogBackend:
             raise DialogError(f"editbox '{title}' failed: {output.strip()[:300]}")
         return None
 
+    #: Columns a --textbox frame, padding and scrollbar take from its width:
+    #: measured on whiptail (newt 0.52) — a 78-wide box shows 74 characters,
+    #: the 75th wraps (COMPUTE-1 Fable r4, 2026-12-07).
+    TEXTBOX_FRAME_COLS = 4
+
+    def _textbox_width(self, width: int = None) -> int:
+        return self._fit_width(width if width is not None else max(self.width, 78))
+
+    def textbox_text_columns(self, width: int = None) -> int:
+        """Characters per line ``textbox`` shows WITHOUT wrapping, on the
+        terminal as it is now. A screen that must not wrap (a line whose start
+        carries meaning) renders to this, never to a guessed constant — on a
+        phone SSH or split pane the box is narrower than 78."""
+        return self._textbox_width(width) - self.TEXTBOX_FRAME_COLS
+
     def textbox(self, title: str, text: str, height: int = None,
                 width: int = None) -> None:
         """Show read-only, scrollable text IN-APP (whiptail/dialog --textbox).
@@ -632,10 +649,20 @@ class DialogBackend:
         """
         import tempfile
         h = height if height is not None else max(self.height, 22)
-        w = self._fit_width(width if width is not None else max(self.width, 78))
+        try:   # a box taller than the tty is drawn centred and CLIPPED: its
+            # first lines sit off-screen and scrolling never brings them
+            # back (a pane's first verdict row, Fable r5)
+            lines = os.get_terminal_size().lines
+            if lines > 0:   # 0x0 tty = size unknown (Fable r6)
+                h = max(8, min(h, lines - 2))
+        except (ValueError, OSError):
+            pass
+        w = self._textbox_width(width)
         fd, tmp = tempfile.mkstemp(suffix='.txt', prefix='meshforge_log_')
         try:
-            with os.fdopen(fd, 'w') as f:
+            # UTF-8 whatever the locale: a legacy charset raised out of
+            # the caller on any non-ASCII text (Fable r5)
+            with os.fdopen(fd, 'w', encoding='utf-8', errors='replace') as f:
                 f.write(text if text else "(no output)")
             code, _ = self._run(['--title', title, '--scrolltext',
                                  '--textbox', tmp, str(h), str(w)])

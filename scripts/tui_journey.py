@@ -192,6 +192,9 @@ class JourneyDialog:
     def msgbox(self, title, text, height=None, width=None):
         _rec("msgbox", title, text); _next("msgbox", title); return None
     def infobox(self, title, text): _rec("infobox", title, text); return None
+    def textbox_text_columns(self, width=None):
+        # the backend's answer for a 78-wide box on an 80-col terminal
+        return 74 if width is None else width - 4
     def textbox(self, title, text, height=None, width=None):
         _rec("textbox", title, text); _next("textbox", title); return None
     def editbox(self, title, file_path, height=None, width=None):

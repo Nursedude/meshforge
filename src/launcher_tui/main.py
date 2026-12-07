@@ -121,7 +121,9 @@ SECTION_ORDERINGS = {
     # reproduce another one like it, watch them all, then protect the state.
     # A newcomer who does not yet know the vocabulary can still read the path.
     "fleet": [
-        "fleet_membership", "fleet_provision", "fleet_watchers", "fleet_posture",
+        "fleet_membership", "fleet_provision", "fleet_watchers",
+        # watching the fleet includes what its compute workers last judged
+        "compute_workers", "fleet_posture",
         "noc_grants", "fleet_backup",
     ],
     "system": [
@@ -1103,7 +1105,7 @@ class MeshForgeLauncher:
             if not self._registry.dispatch("system", choice):
                 self._notify_unwired(choice)
 
-    # --- Submenu: Fleet (7) ---
+    # --- Submenu: Fleet (8) ---
 
     def _fleet_menu(self):
         """Fleet - Membership, architecture, watchers, backup.
