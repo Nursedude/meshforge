@@ -16,6 +16,7 @@ entries, include targets — and the guard is the HOSTILE-SHAPE TABLE below:
 every shape any round measured, each must end fast and never read clear.
 Spent = an UNREADABLE hit (UNKNOWN); a clash read before that still wins.
 """
+import gc
 import os
 import sys
 import time
@@ -459,16 +460,79 @@ HOSTILE = [
 ]
 
 
+def _mount_of(path):
+    """(fstype, options) of the mount holding ``path`` — longest prefix wins."""
+    best = ("?", "?", "")
+    try:
+        with open("/proc/self/mounts") as f:
+            for line in f:
+                _dev, mnt, fstype, opts = line.split()[:4]
+                if str(path).startswith(mnt) and len(mnt) >= len(best[2]):
+                    best = (fstype, opts, mnt)
+    except OSError as e:
+        return (f"unreadable: {type(e).__name__}", "")
+    return best[:2]
+
+
+@contextmanager
+def scan_timeline():
+    """Where a scan's wall time went, for the failure message (CI flake
+    2026-12-07: 20k-empty-conf 1.634 s / 1.598 s on CI only — local 3.13 on
+    tmpfs scans it in 0.08 s; the deadline is checked before every entry, so
+    ~0.6 s sat in ONE step). Records every budget clock read (wall + CPU), so
+    the longest gap between deadline checks is named with its CPU share, plus
+    each GC pause by generation: a GC pause is CPU in a gap, a filesystem or
+    scheduler stall is wall without CPU."""
+    reads, pauses, started = [], [], {}
+
+    def clock():
+        t = time.monotonic()
+        reads.append((t, time.process_time()))
+        return t
+
+    def on_gc(phase, info):
+        if phase == "start":
+            started["t"] = time.monotonic()
+        elif "t" in started:
+            pauses.append((info["generation"], time.monotonic() - started.pop("t")))
+    out = {}
+    gc.callbacks.append(on_gc)
+    w0, c0 = time.monotonic(), time.process_time()
+    try:
+        with patch.object(sc, "_now", clock):
+            yield out
+    finally:
+        gc.callbacks.remove(on_gc)
+        out["wall"] = round(time.monotonic() - w0, 4)
+        out["cpu"] = round(time.process_time() - c0, 4)
+        gaps = [(b[0] - a[0], b[1] - a[1], i) for i, (a, b) in enumerate(zip(reads, reads[1:]))]
+        if gaps:
+            w, c, i = max(gaps)
+            out["max_gap"] = {"wall": round(w, 4), "cpu": round(c, 4),
+                              "at_read": i, "of_reads": len(reads)}
+        if reads:
+            out["before_first_read"] = round(reads[0][0] - w0, 4)
+        out["gc"] = {g: (sum(1 for x, _ in pauses if x == g),
+                         round(sum(p for x, p in pauses if x == g), 4))
+                     for g in (0, 1, 2)}
+        out["gc_max"] = round(max((p for _, p in pauses), default=0.0), 4)
+
+
 @pytest.mark.parametrize("name,build,want,before", HOSTILE, ids=[h[0] for h in HOSTILE])
 def test_n2_every_hostile_shape_ends_fast_and_never_clear(tmp_path, name, build, want, before):
     etc, confd = _etc(tmp_path)
+    b0 = time.monotonic()
     build(etc, confd, tmp_path)
+    built = round(time.monotonic() - b0, 3)
     t0 = time.monotonic()
-    state, hits = sc.port_claim(1883, confd)
+    with scan_timeline() as tl:
+        state, hits = sc.port_claim(1883, confd)
     elapsed = time.monotonic() - t0
     assert state == want, (name, before, state, hits[:3])
     # the 1 s deadline + one uninterruptible step; 2.00 s was r5's 2× case
-    assert elapsed < 1.5, (name, before, elapsed)
+    # a str message: pytest saferepr-truncates a tuple/dict one to "..."
+    assert elapsed < 1.5, f"{name} ({before}): {elapsed:.3f} s — " + repr(
+        {"build_s": built, **tl, "fs": _mount_of(tmp_path)})
     assert all(len(a) + len(b) < 2 * sc._CLIP + 100 for a, b in hits)
 
 
