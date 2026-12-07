@@ -20,6 +20,7 @@ import gc
 import os
 import sys
 import time
+import warnings
 from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import patch
@@ -531,8 +532,16 @@ def test_n2_every_hostile_shape_ends_fast_and_never_clear(tmp_path, name, build,
     assert state == want, (name, before, state, hits[:3])
     # the 1 s deadline + one uninterruptible step; 2.00 s was r5's 2× case
     # a str message: pytest saferepr-truncates a tuple/dict one to "..."
-    assert elapsed < 1.5, f"{name} ({before}): {elapsed:.3f} s — " + repr(
+    report = f"{name} ({before}): {elapsed:.3f} s — " + repr(
         {"build_s": built, **tl, "fs": _mount_of(tmp_path)})
+    # a PASSING near miss is a measurement too: CI passed 20k-empty-conf
+    # under the bound at a ~2.1 s test total (run 47904802602) and printed
+    # nothing. Past the deadline by more than the chain cases overshoot it
+    # by design (1.005-1.009 s, measured locally), the timeline rides the
+    # warnings summary, which CI prints on a green run.
+    if elapsed > sc._SCAN_DEADLINE_S + 0.15:
+        warnings.warn(f"slow hostile-shape scan: {report}", stacklevel=1)
+    assert elapsed < 1.5, report
     assert all(len(a) + len(b) < 2 * sc._CLIP + 100 for a, b in hits)
 
 
