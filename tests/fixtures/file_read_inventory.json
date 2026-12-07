@@ -1679,6 +1679,31 @@
   "class": "other",
   "count": 1
  },
+ "src/utils/compute_worker_agent.py::env_fingerprint::read_text": {
+  "audited": "COMPUTE-1 2026-12-06 line-audited: reads the job dir (job.json, junit.xml), the agent file itself (sha256), a dist RECORD, *.pth on sys.path \u2014 never the RNS config",
+  "class": "other",
+  "count": 1
+ },
+ "src/utils/compute_worker_agent.py::run::read_bytes": {
+  "audited": "COMPUTE-1 2026-12-06 line-audited: reads the job dir (job.json, junit.xml), the agent file itself (sha256), a dist RECORD, *.pth on sys.path \u2014 never the RNS config",
+  "class": "other",
+  "count": 1
+ },
+ "src/utils/compute_worker_agent.py::run::read_text": {
+  "audited": "COMPUTE-1 2026-12-06 line-audited: reads the job dir (job.json, junit.xml), the agent file itself (sha256), a dist RECORD, *.pth on sys.path \u2014 never the RNS config",
+  "class": "other",
+  "count": 1
+ },
+ "src/utils/compute_worker_agent.py::self_sha256::read_bytes": {
+  "audited": "COMPUTE-1 2026-12-06 line-audited: reads the job dir (job.json, junit.xml), the agent file itself (sha256), a dist RECORD, *.pth on sys.path \u2014 never the RNS config",
+  "class": "other",
+  "count": 1
+ },
+ "src/utils/compute_worker_agent.py::site_fingerprint::read_bytes": {
+  "audited": "COMPUTE-1 2026-12-06 line-audited: reads the job dir (job.json, junit.xml), the agent file itself (sha256), a dist RECORD, *.pth on sys.path \u2014 never the RNS config",
+  "class": "other",
+  "count": 1
+ },
  "src/utils/config_drift.py::_get_rnsd_config_from_proc::read_bytes": {
   "audited": "r12 2026-11-22 line-audited: not the RNS config",
   "class": "other",
