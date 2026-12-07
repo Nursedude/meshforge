@@ -1596,6 +1596,8 @@
                 </div>
                 <div id="sources-list" class="sources-list"></div>
             </div>
+            <!-- MAP-H: this box's own radio reports no position (from /api/status) -->
+            <div id="own-position-note" role="status" style="display:none;font-size:10px;color:#ffb74d;padding:4px 0;"></div>
 
             <!-- Federation (Issue #49 follow-up): aggregate peer fleet directories -->
             <div class="sources-section" id="federation-section" style="display: none;">
@@ -5656,8 +5658,10 @@
     async function refreshSourceHealth() {
         try {
             const resp = await fetch('/api/status');
-            if (!resp.ok) return;
+            if (!resp.ok) { markOwnPositionOutdated(); return; }
             const data = await resp.json();
+            // first: a later renderer throwing must not freeze this note
+            renderOwnPosition(data.own_radio_position);
             const diagnostics = data.source_diagnostics || {};
             for (const [network, sources] of Object.entries(SOURCE_MAP)) {
                 applyHealthBadge(network, computeHealth(diagnostics, sources));
@@ -5665,8 +5669,40 @@
             renderSourcesList(diagnostics, data);
             renderClawCards(data);
         } catch (e) {
+            markOwnPositionOutdated();
             console.debug('Source health fetch failed:', e);
         }
+    }
+
+    // MAP-H: say when THIS box's own radio reports no position (12-02: the
+    // map drew no self marker and said nothing). Only 'no_position' draws the
+    // note; positioned / unobserved / unobservable / an old server remove it —
+    // unknown is not "no position". A held reading says its age.
+    function renderOwnPosition(op) {
+        const el = document.getElementById('own-position-note');
+        if (!el) return;
+        el.dataset.outdated = '';
+        if (!op || typeof op !== 'object' || op.state !== 'no_position') {
+            el.style.display = 'none';
+            el.textContent = '';
+            return;
+        }
+        const id = typeof op.own_id === 'string' ? op.own_id : 'this radio';
+        const age = Number(op.observed_age_s);
+        const held = op.held === true && Number.isFinite(age)
+            ? ` (last reading ${Math.round(age / 60)} min ago, held)` : '';
+        el.textContent = `📍 This box's radio (${id}) reports no position in its own node record${held} — `
+            + 'the map cannot place it. '
+            + 'Set a fixed position or enable GPS on the radio.';
+        el.style.display = 'block';
+    }
+
+    // A shown note whose feed stopped answering says so (never frozen as current).
+    function markOwnPositionOutdated() {
+        const el = document.getElementById('own-position-note');
+        if (!el || el.style.display === 'none' || el.dataset.outdated === '1') return;
+        el.dataset.outdated = '1';
+        el.textContent += ' (status feed not answering — this note may be outdated)';
     }
 
     // T2.3: render the collapsible Data Sources list. Always update the

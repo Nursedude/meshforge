@@ -102,16 +102,32 @@ class MeshtasticDataCollectorMixin:
             return True
 
     def _collect_meshtasticd(self) -> List[Dict]:
+        """Collect nodes from meshtasticd (body: ``_collect_meshtasticd_body``).
+        A raise still marks the own-position reading held (Fable r2 F2)."""
+        try:
+            return self._collect_meshtasticd_body()
+        except Exception as e:
+            from utils.map_own_position import witness_for
+            witness_for(self).missed(f"collect_error ({e.__class__.__name__})")
+            raise
+
+    def _collect_meshtasticd_body(self) -> List[Dict]:
         """Collect nodes from meshtasticd.
 
         Uses configurable host/port (default: localhost:4403 TCP, 9443 HTTP).
         """
         host = self.get_meshtasticd_host()
+        # MAP-H own-position witness: every early return below says WHY this
+        # cycle has no own-radio reading (review: a silent return let a
+        # 30-min-old reading read as fresh). Only the TCP drain observes.
+        from utils.map_own_position import witness_for
+        own_witness = witness_for(self)
 
         # Strategy 1: HTTP /json/nodes — ESP32-over-WiFi hosts only (#76);
         # meshtasticd 404s it, so on a Pi the TCP leg below is the real path.
         features = self._collect_via_http(host)
         if features:
+            own_witness.missed("via_http (no own-radio row read)")
             self._record_diagnostic(
                 "meshtasticd",
                 attempted=self._total_nodes_seen or len(features),
@@ -137,6 +153,7 @@ class MeshtasticDataCollectorMixin:
                 reason_if_zero="deferred_to_gateway",  # == map_source_reasons.DEFERRED_TO_GATEWAY (test-pinned)
                 notes="meshforge-gateway active — :4403 single-consumer (#17); nodes via MQTT",
             )
+            own_witness.missed("deferred_to_gateway")
             return []
 
         # Is the daemon there at all? Asked through the connection manager, not
@@ -152,6 +169,7 @@ class MeshtasticDataCollectorMixin:
                 reason_if_zero="unreachable",
                 notes=f"{host}:{port} closed",
             )
+            own_witness.missed("unreachable")
             return []
 
         features = self._collect_via_tcp_interface()
@@ -376,7 +394,9 @@ class MeshtasticDataCollectorMixin:
         Returns ``(features, total_nodes, timed_out)``.
         """
         result = {"features": [], "no_position": [], "total": 0,
-                  "lock_contended": False}
+                  "lock_contended": False, "own": None}
+        from utils.map_own_position import witness_for
+        own_witness = witness_for(self)
 
         def _worker():
             # Full lifecycle under the connection-manager lock. acquire_lock
@@ -395,10 +415,16 @@ class MeshtasticDataCollectorMixin:
                     result["features"] = feats
                     result["no_position"] = no_pos
                     result["total"] = total
+                    try:
+                        result["own"] = self._judge_own_position(interface)
+                    except Exception as je:  # noqa: BLE001 — named, nodes still publish
+                        result["own"] = f"judge_error ({je.__class__.__name__})"
                 finally:
                     safe_close_interface(interface)
             except Exception as e:  # noqa: BLE001 — degraded source, not fatal
                 logger.debug("%s interface collection error: %s", source, e)
+                if not isinstance(result["own"], tuple):  # Fable r2 F4: say which
+                    result["own"] = f"connect_or_drain_error ({e.__class__.__name__})"
             finally:
                 manager.release_lock()
 
@@ -420,6 +446,7 @@ class MeshtasticDataCollectorMixin:
                 notes=(f"nodedb sync exceeded {timeout:.0f}s — abandoned; "
                        "worker cleans up + holds lock in background"),
             )
+            own_witness.missed("collect_timeout")
             return [], 0, True
         if result["lock_contended"]:
             # A prior cycle's worker still holds the connection lock — almost
@@ -436,11 +463,46 @@ class MeshtasticDataCollectorMixin:
                 reason_if_zero="lock_contended",
                 notes="prior collect still holds the connection lock (wedged daemon?)",
             )
+            own_witness.missed("lock_contended")
             return [], 0, True
         # Clean join — publish from THIS thread. The worker never touches self's
         # mutable lists, so this is the only writer (no interleave, #8).
         self._nodes_without_position.extend(result["no_position"])
+        own = result["own"]
+        if isinstance(own, tuple):
+            own_witness.observe(*own)
+        else:  # a reason string (never None past a clean join, but never silent)
+            own_witness.missed(own or "no own-radio reading this cycle")
         return result["features"], result["total"], False
+
+    def _judge_own_position(self, interface):
+        """``(own_id, state)`` for THIS box's radio, or a REASON string when it
+        cannot judge. Judged only on the handshake id over the local TCP radio
+        (``utils.own_radio``'s one rule) -- the localNode fallback that tags
+        map rows never judges. A permanent reason (serial / remote host) is
+        named apart from a passing one (review nit)."""
+        from utils.own_radio import interface_is_this_box_radio, num_from_interface
+        from utils.map_own_position import own_row_by_num
+        if not interface_is_this_box_radio(interface):
+            return "not_local_tcp_radio (serial or remote host: never judged)"
+        num, _attr = num_from_interface(interface)
+        if num is None:
+            return "no_handshake_id"
+        own_id = self._canonical_meshtastic_id("", num)
+        # Fable r2 F1: the row is found by its NODE NUMBER, never by the
+        # nodes-dict key (= user.id, sender-supplied on a NODEINFO packet), and
+        # judged by the SAME position rule that draws every marker.
+        row = own_row_by_num(interface, num)
+        if row is None:
+            return (own_id, "own_row_absent")
+        feat = self._parse_tcp_node(own_id, row, time.time(),
+                                    self.get_source_threshold_seconds("meshtastic"))
+        return (own_id, "positioned" if feat else "no_position")
+
+    def get_own_position(self):
+        """MAP-H: does this box's own radio report a position? (tri-state)"""
+        from utils.map_own_position import witness_for
+        return witness_for(self).snapshot()
 
     def _collect_via_tcp_interface(self) -> List[Dict]:
         """Collect nodes using the meshtastic Python TCP interface.

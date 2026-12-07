@@ -505,6 +505,27 @@ class DashboardHandler(BaseHandler):
             else:
                 results.append(("MapDataCollector", "WARN", "0 nodes returned"))
                 print("      \033[0;33mWARN\033[0m - 0 nodes (check meshtasticd connection)")
+            # MAP-H: the same own-radio reading the map page shows; an error
+            # reads unobservable and never touches the collector's own verdict
+            from utils.map_own_position import status_block
+            op = status_block(collector)
+            # a held reading says so (Fable r2 F6) — never shown as current
+            held = (f" (held: last reading {op.get('observed_age_s')}s ago, "
+                    f"{op.get('last_miss_reason')})" if op.get("held") else "")
+            if op.get("state") == "no_position":
+                results.append(("Own radio position", "WARN",
+                                f"{op.get('own_id')} reports no position{held} — set a "
+                                "fixed position or enable GPS"))
+                print(f"      \033[0;33mWARN\033[0m - this radio ({op.get('own_id')}) "
+                      f"reports no position{held}: set a fixed position or enable GPS")
+            elif op.get("state") == "positioned":
+                print(f"      \033[0;32mOK\033[0m - this radio reports a position{held}")
+            elif op.get("state") == "own_row_absent":
+                print(f"      own radio position: {op.get('own_id')} is not in its own "
+                      "node list yet (nodedb still syncing?)")
+            else:
+                print(f"      own radio position: {op.get('state')} "
+                      f"({op.get('last_miss_reason') or 'no reading from this box radio'})")
         except Exception as e:
             results.append(("MapDataCollector", "FAIL", str(e)[:50]))
             print(f"      \033[0;31mFAIL\033[0m - {e}")

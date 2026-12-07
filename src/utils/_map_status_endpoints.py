@@ -327,6 +327,11 @@ class StatusEndpointsMixin:
             except Exception as e:
                 logger.debug(f"Failed to summarize nodes_without_position: {e}")
 
+        # MAP-H: does THIS box's own radio report a position? (12-02: the map
+        # drew no self marker and said nothing; four hand reads found why.)
+        from utils.map_own_position import status_block as own_position_status_block
+        status["own_radio_position"] = own_position_status_block(self.collector)
+
         # Federation health (Issue #49 follow-up). Surfaces per-peer
         # status so monitoring can alert on stale federation: a peer
         # in `consecutive_failures > 3` for >5min means we're missing

@@ -148,7 +148,15 @@ class CollectDeadlineMixin:
             "attempted": 0, "yielded": 0, "reason_if_zero": "collect_timeout",
             "notes": notes, "latency_ms": 0,
         }
+        self._own_position_deadline_miss(source)
         return []
+
+    def _own_position_deadline_miss(self, source: str) -> None:
+        """MAP-H (Fable r2 F3): a skipped/abandoned meshtasticd source is a
+        cycle with no own-radio reading — say so, never read as current."""
+        if source == "meshtasticd":
+            from utils.map_own_position import witness_for
+            witness_for(self).missed("collect_deadline")
 
     def _bounded_source(self, source: str, run_inline):
         """Run ``run_inline()`` (the timed+isolated source body) within what is
@@ -193,6 +201,7 @@ class CollectDeadlineMixin:
         if t.is_alive():
             sink.abandoned = True
             late[source] = t
+            self._own_position_deadline_miss(source)
             spent_ms = int((time.monotonic() - started) * 1000)
             logger.warning("map source %r exceeded its %.1fs budget (%s; deadline %.0fs) — "
                            "published without it this cycle", source, budget,
