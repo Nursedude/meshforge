@@ -1,7 +1,6 @@
 """Emoji utility with fallback support for Raspberry Pi OS terminals"""
 
 import os
-import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -57,36 +56,6 @@ def _is_raspberry_pi():
             cpuinfo = f.read().lower()
             return 'raspberry' in cpuinfo or 'bcm' in cpuinfo
     except (FileNotFoundError, IOError):
-        pass
-
-    return False
-
-
-def install_emoji_fonts():
-    """Install emoji fonts on Debian/Raspberry Pi OS
-
-    Returns:
-        bool: True if fonts were installed successfully
-    """
-    if not shutil.which('apt-get'):
-        return False
-
-    try:
-        # Update package list and install fonts
-        subprocess.run(
-            ['apt-get', 'update', '-qq'],
-            capture_output=True, timeout=60
-        )
-        result = subprocess.run(
-            ['apt-get', 'install', '-y', 'fonts-noto-color-emoji'],
-            capture_output=True, timeout=120
-        )
-
-        if result.returncode == 0:
-            # Refresh font cache
-            subprocess.run(['fc-cache', '-f', '-v'], capture_output=True, timeout=60)
-            return True
-    except (subprocess.SubprocessError, FileNotFoundError, OSError):
         pass
 
     return False

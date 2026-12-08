@@ -807,19 +807,16 @@ class LoRaConfigurator:
 
             # Check if pipx is available
             if not shutil.which('pipx'):
-                console.print("[dim]Installing pipx first...[/dim]")
-                try:
-                    result = subprocess.run(
-                        ['sudo', 'apt', 'install', '-y', 'pipx'],
-                        capture_output=True, text=True, timeout=120
-                    )
-                    if result.returncode != 0:
-                        console.print(f"[red]Failed to install pipx: {result.stderr}[/red]")
-                        return False
-                    console.print("[green]pipx installed[/green]")
-                except Exception as e:
-                    console.print(f"[red]Error installing pipx: {e}[/red]")
+                console.print("[dim]Installing pipx first (this can take a few minutes)...[/dim]")
+                # The shared installer (never raises): was a private 120 s
+                # `sudo apt install` with no stale-index retry (review r1, 12-08).
+                from utils.apt_packages import apt_install
+                ok, out = apt_install('pipx')
+                if not ok:
+                    console.print("[red]Failed to install pipx:[/red]")
+                    console.print(out[-1500:], markup=False)
                     return False
+                console.print("[green]pipx installed[/green]")
 
             # Install meshtastic CLI - run as real user if we're under sudo
             try:

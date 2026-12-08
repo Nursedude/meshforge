@@ -69,6 +69,29 @@ class ServiceState(Enum):
     NOT_NEEDED = "not_needed"  # For usb-direct mode where no daemon runs
 
 
+#: The only flags an apt install_command may carry: apt_install always
+#: passes -y itself, so anything else would be silently dropped. The
+#: structural guard (tests/test_apt_install_one_path.py) imports this.
+APT_ROUTABLE_FLAGS = ('-y',)
+_APT_BINARIES = ('apt', 'apt-get', 'aptitude')
+
+
+def is_apt_install_command(cmd: List[str]) -> bool:
+    """Any apt-family install, whatever its prefix (sudo, env, a full path)."""
+    return 'install' in cmd and any(os.path.basename(t) in _APT_BINARIES for t in cmd)
+
+
+def routable_apt_packages(cmd: List[str]) -> Optional[List[str]]:
+    """Package names of an exact ``apt-get install [-y] names…`` command, else None."""
+    if len(cmd) < 3 or cmd[0] != 'apt-get' or cmd[1] != 'install':
+        return None
+    from utils.apt_packages import _PACKAGE_RE  # ONE package-name rule
+    names = [t for t in cmd[2:] if t not in APT_ROUTABLE_FLAGS]
+    if not names or any(not _PACKAGE_RE.match(t) or '..' in t for t in names):
+        return None
+    return names
+
+
 @dataclass
 class ServiceConfig:
     """Configuration for a managed service."""
@@ -1257,6 +1280,28 @@ class ServiceOrchestrator:
                             if not pip_result.ok:
                                 logger.error(
                                     f"Failed to install {name}: {pip_result.detail}")
+                                success = False
+                            continue
+
+                        # apt-get install goes through the ONE shared apt
+                        # installer (600 s budget, sudo when not root, the
+                        # stale-index update + retry) — never a private copy.
+                        if is_apt_install_command(cmd):
+                            from utils.apt_packages import apt_install
+                            packages = routable_apt_packages(cmd)
+                            if packages is None:
+                                # A shape apt_install cannot carry exactly
+                                # (sudo prefix, `apt`, an option with a value,
+                                # a version pin): refused and SAID, never run
+                                # raw and never silently reshaped.
+                                apt_ok, apt_out = False, (
+                                    f"unsupported install_command {cmd} — use "
+                                    f"'apt-get', 'install', {', '.join(map(repr, APT_ROUTABLE_FLAGS))}, <names>")
+                            else:
+                                apt_ok, apt_out = apt_install(*packages)
+                            if not apt_ok:
+                                logger.error(
+                                    f"Failed to install {name}: {apt_out[-500:]}")
                                 success = False
                             continue
 

@@ -96,7 +96,8 @@ def test_ensure_pip_recovers_via_apt_as_root():
         r = ensure_pip("python3")
     assert r.ok
     assert "apt" in r.detail.lower()
-    assert rec.ran("apt-get install -y python3-pip")
+    # via utils.apt_packages: env/dpkg options sit between "-y" and the name
+    assert rec.ran("apt-get install -y") and rec.ran("python3-pip")
 
 
 def test_ensure_pip_fails_loud_with_actionable_detail():
@@ -271,3 +272,18 @@ def test_check_import_ok_and_fail():
 def test_pipresult_is_truthy():
     assert bool(PipResult(True)) is True
     assert bool(PipResult(False)) is False
+
+
+def test_ensure_pip_failure_detail_names_the_apt_reason():
+    """The apt step's own reason reaches the caller, not only the log (Fable r2, 12-08)."""
+    rec = Recorder([
+        (lambda s: "-m pip --version" in s, CP(1, "", "No module named pip")),
+        (lambda s: "ensurepip" in s, CP(1)),
+        (lambda s: "apt-get" in s, CP(100, "", "E: Could not get lock /var/lib/dpkg/lock-frontend")),
+    ])
+    with patch("utils.pip_install.subprocess.run", rec), \
+         patch("utils.pip_install.os.geteuid", return_value=0), \
+         patch("utils.pip_install.shutil.which", return_value="/usr/bin/apt-get"):
+        r = ensure_pip("python3")
+    assert not r.ok
+    assert "Could not get lock" in r.detail

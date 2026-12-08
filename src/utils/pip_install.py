@@ -229,17 +229,18 @@ def ensure_pip(
     # Step 3: apt (only as root; apt installs pip for the system python3).
     is_root = getattr(os, "geteuid", lambda: 1)() == 0
     have_apt = shutil.which("apt-get") is not None
+    apt_failure = ""
     if allow_apt and is_root and have_apt:
-        try:
-            r = subprocess.run(
-                ["apt-get", "install", "-y", "python3-pip"],
-                capture_output=True,
-                text=True,
-                timeout=_APT_TIMEOUT,
-            )
-            log.info("apt-get install python3-pip exit=%s", r.returncode)
-        except (subprocess.SubprocessError, OSError) as exc:
-            log.debug("apt-get install python3-pip raised: %s", exc)
+        # The shared apt installer (never raises; adds the stale-index
+        # update + retry a fresh image needs). Success is still judged by
+        # _pip_works below, not by apt's exit code.
+        from utils.apt_packages import apt_install
+        apt_ok, apt_out = apt_install("python3-pip", timeout=_APT_TIMEOUT)
+        log.info("apt-get install python3-pip ok=%s %s", apt_ok,
+                 "" if apt_ok else apt_out[-300:])
+        if not apt_ok:
+            # the step that failed, SAID (Fable r2 nit 5, 12-08)
+            apt_failure = f" apt-get install python3-pip failed: {apt_out[-300:]}"
         version = _pip_works(py)
         if version:
             return PipResult(True, stdout=version, returncode=0,
@@ -256,6 +257,7 @@ def ensure_pip(
     )
     if allow_apt and not is_root:
         guidance += " (apt auto-install was skipped because this is not running as root.)"
+    guidance += apt_failure
     log.error(guidance)
     return PipResult(False, detail=guidance, returncode=None)
 

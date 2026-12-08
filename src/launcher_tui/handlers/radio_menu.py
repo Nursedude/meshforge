@@ -280,14 +280,19 @@ class RadioMenuHandler(BaseHandler):
 
         try:
             if not shutil.which('pipx'):
-                print("Installing pipx...\n")
-                result = subprocess.run(
-                    ['apt-get', 'install', '-y', 'pipx'],
-                    timeout=60
-                )
-                if result.returncode != 0:
-                    print("\nFailed to install pipx.")
-                    print("Relaunch MeshForge in Admin mode and retry from this menu.")
+                # The shared installer: was a private 60 s timeout here,
+                # short enough to SIGKILL apt mid-dpkg and leave the lock held.
+                from utils.apt_packages import apt_install
+                print("Installing pipx (this can take a few minutes)...\n")
+                ok, out = apt_install('pipx')
+                if not ok:
+                    print("\nFailed to install pipx:")
+                    print(out[-1500:])
+                    if os.geteuid() != 0:
+                        # only a permissions cause is fixed by Admin mode;
+                        # apt's own reason is printed above (Fable r2 nit 7)
+                        print("\nIf apt was refused permission, relaunch MeshForge "
+                              "in Admin mode and retry from this menu.")
                     self.ctx.wait_for_enter()
                     return
 

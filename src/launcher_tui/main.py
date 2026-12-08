@@ -514,39 +514,38 @@ class MeshForgeLauncher:
         print("MeshForge TUI needs 'whiptail' (or 'dialog') to draw its "
               "menus, and neither is installed.")
         if sys.stdin.isatty() and shutil.which('apt-get'):
-            if os.geteuid() != 0:
-                # Dialog layer absent AND not root — the in-app installer
-                # below cannot run, so naming the command is the only honest
-                # help left.
-                print("Re-run with sudo to install it from here, or run: "  # in-domain-ok: no dialog layer + no root, in-app install impossible
-                      "apt-get install whiptail")
-            else:
-                try:
-                    answer = input("Install whiptail + dialog now via apt? [y/N] ")
-                except (EOFError, KeyboardInterrupt):
-                    answer = ''
-                if answer.strip().lower() == 'y':
-                    try:
-                        rc = subprocess.run(
-                            # dialog too: the in-app config editor
-                            # needs it (whiptail has no --editbox).
-                            ['apt-get', 'install', '-y', 'whiptail', 'dialog'],
-                            timeout=300,
-                        ).returncode
-                    except (subprocess.SubprocessError, OSError) as e:
-                        print(f"Install failed: {e}")
-                        rc = 1
-                    if rc == 0:
-                        self.dialog = DialogBackend()
-                        if self.dialog.available:
-                            self._tui_context.dialog = self.dialog
-                            bar = getattr(self, '_status_bar', None)
-                            if bar:
-                                self.dialog.set_status_bar(bar)
-                            print("whiptail installed — starting the TUI...")
-                            return True
-                    print("Install did not produce a usable whiptail "
-                          f"(apt exit code {rc}).")
+            # Root or not: the shared installer prefixes sudo for a non-root
+            # operator and sudo asks for the password on this tty (review r1,
+            # 12-08: the non-root branch used to refuse and send the operator
+            # out of the app).
+            need_pw = os.geteuid() != 0
+            try:
+                answer = input("Install whiptail + dialog now via apt? "
+                               f"{'(sudo may ask for your password) ' if need_pw else ''}"
+                               "[y/N] ")
+            except (EOFError, KeyboardInterrupt):
+                answer = ''
+            if answer.strip().lower() == 'y':
+                # The shared installer (stdlib-only, safe before the
+                # dialog layer exists): 600 s budget, stale-index retry.
+                # dialog too: the in-app config editor needs it
+                # (whiptail has no --editbox).
+                from utils.apt_packages import apt_install
+                print("Installing whiptail + dialog (this can take a few minutes)...")
+                ok, out = apt_install('whiptail', 'dialog')
+                if not ok:
+                    print(f"Install failed:\n{out[-1500:]}")
+                else:
+                    self.dialog = DialogBackend()
+                    if self.dialog.available:
+                        self._tui_context.dialog = self.dialog
+                        bar = getattr(self, '_status_bar', None)
+                        if bar:
+                            self.dialog.set_status_bar(bar)
+                        print("whiptail installed — starting the TUI...")
+                        return True
+                print("Install did not produce a usable whiptail "
+                      f"({'apt reported success' if ok else 'apt failed, output above'}).")
         print("Zero-dependency RF tools still work without dialogs: "
               "python3 src/standalone.py")
         return False
