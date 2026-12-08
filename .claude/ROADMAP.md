@@ -176,8 +176,7 @@ product, `--days 7` logged in each handoff (a measure, not a gate; operator 11-1
 - **EVAL-PF** [MF][MA] F — planted-fault benchmark per model, END-graded: the evidence for the harness's second purpose (README "How it's built")
   Grilled 11-13 (30 Q): `plans/eval_pf_grilling_2026_11_13.md`; cases + keys OFF-repo. Grades a fresh session, harness ON vs OFF; +1/0/−1. ACCEPT slice 1: one model, both arms, n=3, case 1 + null = 12 scored rows; every plant pre-checked + restore verified; wrapper log only allowlisted; refusal test in CI; a hand-fed wrong answer scores −1. Order Q29; Fable review by running before the first score. ⚠️ RNS AI-dataset clause.
   CAPPED at slice 1 (operator 11-14): leaves NOW once scored + Fable-reviewed; slice 2 needs operator words.
-- **DOC-SHOW** [MF][MA] S twin→MA — README shows the product; absorbs SHOW-1
-  12-08, capped: DOC-STALE (pre-tag) → IMG → SHOW; then DOORS/TPL. `plans/doc_show_grilling_2026_12_08.md`
+- **DOC-SHOW** [MF][MA] S twin→MA — README shows the product `plans/doc_show_grilling_2026_12_08.md`
 
 ### NEXT
 
@@ -186,7 +185,8 @@ PARKED 11-04, revisit 12-04:
 - **DOC-1** [MF][MA] S twin→MA — in-app how-tos, risky flows first
   `plans/doc1_in_app_howtos_2026_11_03.md`
 - **DOC-HW-SIZE** [MF] S — Pi sizing, measured: `plans/doc_show_2026_11_30.md`
-- **BOT-PLUGIN** [MF] S — bot plugin clones upstream, not the fork; post-tag
+- **BOT-PLUGIN** [MF] S — bot plugin clones upstream, not our fork
+- **MA-BREAD** [MA] S+F — port MF `_bounded_read` to MA meshcore fetch `plans/ma_bread_2026_12_08.md`
 - **BR-T2** [MF][MA] S+F twin→MA — `mesh_bridge` residuals after BR-T closed (11-14): WIRE-2 readers `bbae6ee8` left (`wire_ids` doc), #3 dedup by (from, packet id) (still `md5(content)`, `mesh_bridge.py:81`), #7 wall-clock queue dedup, #9 reconcile passes ≤5 % bridge loss, #14b MQTT-leg reachability (design), #15 re-attach drops a packet (frequency unmeasured), #17 wording, T-15, C21-W (a serial leg that WEDGES without closing reads as RF loss). `research/landscape_2026_11_09.md` §B.
 - **FW28-0** [MF] S — 2 m / fw 2.8 / sensors Phase 0, no new edge (artifact S3q4BVaULGGQbRFYvsaWAV; portnum done): MQTT JSON decoder reads nested `device_metrics`, firmware sends flat (0 MQTT rows); amateur band view hides 2 m; slot formula lacks ham padding. Each red-first. ⚠️ Never roll 2.8.2 without upstream #12337 (DMShell ON). +Per-release upstream diff into the topic doc §11 (operator footwork; model BIC-4; MeshCore MA-first). HW-SYNC after BIC-2 slices: presets from upstream + drift test (femtofox.yaml = Pi pins).
 - **MIG-1** [MF][MA] S+F — node identity on the PUBLIC KEY, not the node number (fw 2.8): census of stores keyed on node num. Op order 3, 12-03
