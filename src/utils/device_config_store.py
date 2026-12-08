@@ -26,7 +26,7 @@ import yaml
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from utils.paths import MeshForgePaths, atomic_write_text
+from utils.paths import MeshForgePaths, atomic_write_text, path_present
 
 logger = logging.getLogger(__name__)
 
@@ -66,9 +66,11 @@ class DeviceConfigUnreadable(OSError):
 
 
 def _load_strict() -> Dict[str, Any]:
-    """Like load_device_config, but a present-and-unreadable file RAISES."""
+    """Like load_device_config, but a present-and-unreadable file RAISES.
+    path_present, not exists(): Python 3.14's exists() returns False on
+    EACCES, which read an untraversable store as "nothing stored"."""
     path = _get_config_path()
-    if not path.exists():
+    if not path_present(path):
         return {}
     try:
         data = yaml.safe_load(path.read_text())
