@@ -1,92 +1,109 @@
-.TH MESHFORGE 1 "January 2026" "MeshForge 0.4.6-beta" "User Commands"
+.TH MESHFORGE 1 "December 2026" "MeshForge 0.7.0-beta" "User Commands"
 .SH NAME
-meshforge \- Mesh Network Operations Center for Meshtastic and Reticulum
+meshforge \- Mesh Operations Center for Meshtastic, Reticulum (RNS) and MQTT meshes
 .SH SYNOPSIS
 .B meshforge
-[\fIOPTIONS\fR]
+[\fICOMMAND\fR] [\fIOPTIONS\fR]
 .SH DESCRIPTION
 .B MeshForge
-is a Network Operations Center that bridges Meshtastic and Reticulum (RNS) mesh networks. It provides unified monitoring, configuration, and AI-powered diagnostics for LoRa mesh networks.
+is a Mesh Operations Center: one terminal interface over meshes that cannot hear each other (Meshtastic, Reticulum, MQTT), with a gateway that bridges them through RNS and says, per message, what it can and cannot see.
+The interface is a TUI (whiptail/dialog menus) that works over SSH. There is no desktop interface.
 .SH COMMANDS
 .TP
 .B meshforge
-Launch the interface wizard (auto-detects best UI)
+With no command, open the NOC launcher menu (or the TUI, if that preference was saved) and start the NOC services.
 .TP
-.B meshforge-gtk
-Launch GTK4 desktop interface
+.B meshforge tui
+Open the TUI directly, skipping the launcher menu and service startup.
+.TP
+.B meshforge-noc
+NOC orchestrator (same as \fBmeshforge noc\fR), e.g. \fB\-\-status\fR.
+.TP
+.B meshforge-status
+One-shot terminal status (same as \fBmeshforge status\fR).
+.TP
+.B meshforge-lora
+LoRa configuration helper (same as \fBmeshforge lora\fR).
 .TP
 .B meshforge-web
-Launch web dashboard (default: http://localhost:8880)
+Show the meshtasticd web client URL (https on port 9443).
 .TP
-.B meshforge-cli
-Launch rich CLI interface
+.B meshforge-map
+Live NOC map server control: \fBstart\fR, \fBstop\fR, \fBrestart\fR, \fBstatus\fR, \fBurl\fR, \fBenable\fR, \fBdisable\fR. The map serves on port 5000.
+.TP
+.B meshforge maps \fR[\fIFILE\fR]
+Generate a coverage map as HTML (default: coverage_map.html).
+.TP
+.B meshforge prometheus \fR[\fIPORT\fR]
+Start the Prometheus metrics server (default port 9090).
+.TP
+.B meshforge help
+Show the command list.
 .SH OPTIONS
+With no command, these options go to the launcher.
 .TP
-.B \-\-help
-Show help message and exit
+.B \-\-tui
+Open the TUI directly, skipping the menu.
+.TP
+.B \-\-profile \fINAME\fR
+Use a deployment profile (radio_maps, monitor, meshcore, gateway, field, full).
+.TP
+.B \-\-no\-services
+Skip NOC service startup.
+.TP
+.B \-\-status
+Show service status and exit.
+.TP
+.B \-\-verify\-install
+Run post-install verification.
+.TP
+.B \-\-setup
+Run the first-time setup wizard.
+.TP
+.B \-\-wizard
+Reset the saved auto-launch preference and show the menu.
+.TP
+.B \-\-daemon
+Start headless.
 .TP
 .B \-\-version
-Show version number and exit
-.SH INTERFACES
+Show the version and exit.
 .TP
-.B TUI (Terminal User Interface)
-Best for SSH and headless systems. Uses whiptail/dialog for raspi-config style menus.
-.TP
-.B GTK4 Desktop
-Full graphical interface with panels for gateway, nodes, maps, and configuration.
-.TP
-.B Web Dashboard
-Browser-based interface accessible at http://localhost:8880. Supports authentication.
-.TP
-.B Standalone
-Zero-dependency mode for minimal installations.
-.SH FEATURES
-.TP
-.B Gateway Bridge
-Bidirectional message routing between Meshtastic and Reticulum networks.
-.TP
-.B AI Diagnostics
-Intelligent symptom analysis with rule-based (standalone) or Claude-powered (PRO) diagnostics.
-.TP
-.B RF Tools
-Free space path loss, Fresnel zone, link budget calculations.
-.TP
-.B Coverage Maps
-Generate interactive HTML maps with node positions and coverage estimation.
-.TP
-.B Service Management
-Start, stop, restart meshtasticd with live log viewing.
+.B \-\-help
+Show help and exit.
+.SH STANDALONE RF TOOLS
+.B python3 src/standalone.py
+runs the RF calculators (link budget, Fresnel zone, path loss) with no install and no dependencies.
 .SH FILES
 .TP
-.I ~/.config/meshforge/gateway.json
-User gateway configuration
+.I ~/.config/meshforge/
+User configuration, including \fIdeployment.json\fR (the deployment profile) and \fIgateway.json\fR.
+.TP
+.I ~/.config/meshforge/logs/
+TUI logs, always at DEBUG level.
 .TP
 .I /etc/meshtasticd/config.d/
-Active hardware configurations
+Active meshtasticd hardware configuration.
 .TP
 .I /etc/meshtasticd/available.d/
-Available hardware templates
+Available hardware templates.
 .TP
 .I /opt/meshforge/
-Installation directory (when installed via install.sh)
+Installation directory (\fBscripts/install_noc.sh\fR).
 .SH ENVIRONMENT
 .TP
-.B ANTHROPIC_API_KEY
-Set to enable PRO mode with Claude AI diagnostics
-.TP
 .B SUDO_USER
-Used to determine real user home directory when running with sudo
+Used to find the real user's home directory when run with sudo.
+.TP
+.B ANTHROPIC_API_KEY
+Optional. Enables Claude-assisted diagnostics; the offline diagnostics need no key.
 .SH EXAMPLES
 .TP
-Launch with auto-detection:
-.B sudo meshforge
+Open the TUI:
+.B meshforge tui
 .TP
-Start web dashboard on all interfaces:
-.B sudo python3 src/main_web.py --host 0.0.0.0
-.TP
-Run as systemd service:
-.B sudo systemctl enable meshforge
-.B sudo systemctl start meshforge
+Check the map server:
+.B meshforge-map status
 .SH BUGS
 Report bugs at: https://github.com/Nursedude/meshforge/issues
 .SH AUTHOR

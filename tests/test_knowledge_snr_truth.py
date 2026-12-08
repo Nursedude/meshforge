@@ -62,7 +62,16 @@ def test_absolute_classification_entry_says_what_it_is():
     assert "absolute" in entry.lower() and "-17.5" in entry
 
 
-def test_visual_guide_does_not_show_the_retired_scale():
+def test_docs_do_not_show_the_retired_scale():
+    # Was pinned to docs/VISUAL_GUIDE.md, which DOC-STALE deleted (12-08,
+    # it showed the removed GTK UI); the retired scale must not reappear in
+    # ANY doc, so the guard now covers all of docs/.
+    import importlib.util
     import pathlib
-    vg = pathlib.Path(__file__).resolve().parent.parent / "docs" / "VISUAL_GUIDE.md"
-    assert "SNR -10 to -5 dB: Weak" not in vg.read_text()
+    spec = importlib.util.spec_from_file_location(
+        "test_doc_stale", pathlib.Path(__file__).resolve().parent / "test_doc_stale.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    files = mod.iter_doc_files()  # the shared docs/ walker, one suffix set
+    hits = [str(p) for p in files if "SNR -10 to -5 dB: Weak" in p.read_text(errors="ignore")]
+    assert not hits, hits

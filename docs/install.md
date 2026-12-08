@@ -73,7 +73,7 @@ scripts/meshanchor-launcher.sh
 
 ### Deployment Profiles
 
-MeshForge supports 5 deployment profiles. Install only the dependencies you need:
+MeshForge supports 6 deployment profiles. Install only the dependencies you need:
 
 | Profile | Services Needed | Install | Use Case |
 |---------|----------------|---------|----------|
@@ -81,6 +81,7 @@ MeshForge supports 5 deployment profiles. Install only the dependencies you need
 | `monitor` | (none) | `pip install -r requirements/core.txt -r requirements/mqtt.txt` | MQTT packet analysis |
 | `meshcore` | (none) | `pip install -r requirements/core.txt` + meshcore | MeshCore companion radio |
 | `gateway` | meshtasticd, rnsd | `pip install -r requirements/core.txt -r requirements/rns.txt -r requirements/mqtt.txt` | Meshtastic <> RNS bridge |
+| `field` | meshtasticd, rnsd | `pip install -r requirements/core.txt -r requirements/rns.txt -r requirements/maps.txt` | Off-grid EMCOMM kit: Meshtastic + RNS + tactical, no broker |
 | `full` | meshtasticd, rnsd, mosquitto | `pip install -r requirements.txt` | Everything |
 
 ```bash
