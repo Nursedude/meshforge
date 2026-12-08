@@ -196,3 +196,13 @@ parent, each blamed commit tested `merge-base --is-ancestor <c> 3fb0ddb0`; files
   X's `broker_profiles.py` has no config scan).
 
 The 27 auto-listed entries stay as the script prints them.
+
+**2026-12-08 09:24 HST — operator (WH6GXZ), verbatim: "yes, add it as a known issue"** — found live in the BIC-2 DM phone drill (send 09:21, packet `0xc068375a` to kiai, delivered + acked 2.0 s, phone-accepted).
+
+**KEEP (X carried it — DM slice 1 `044db71c` is an ancestor of X; the phantom itself BELIEVED for X, not reproduced on an X tree):**
+- A DM you send from `/inbox` can also appear as a separate conversation with YOUR OWN radio (its node id) — the radio's uplink copy of your own send, stored as an incoming DM. The sent row in the real conversation is correct and its delivery state is unaffected; ignore the own-radio thread. Fix queued after v0.8.0 (fold the DM echo by the radio's own packet id, as broadcasts already are).
+
+**2026-12-08 09:25 HST — operator (WH6GXZ): "yes, stage the no-ack-seen one too"** — found live in the same BIC-2 DM drill: two DMs to a SHORT_TURBO node from a LongFast box (06:50 `0xc0683757`, 08:42 `0xc0683759`) were refused by the sender's own radio; 4 such refusals on that box since 11-20 (journal count).
+
+**KEEP (X carried it — DM slice 1 `044db71c` is an ancestor of X):**
+- A DM to a node your radio has never heard directly (for example one on another preset, reached only through a bridge) is refused by your own radio — it has no public key to encrypt to — but `/inbox` shows "no ack seen", as if it went out unanswered. Check: `journalctl -u meshtasticd | grep 'refusing to send legacy DM'`. Workaround: DM nodes your radio hears on its own preset; channel messages still cross the bridge. Fix queued after v0.8.0 (the row reads the radio's refusal by packet id and says "failed — no public key").
