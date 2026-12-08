@@ -171,3 +171,28 @@ named here, fixed in the next release):
 - On a one-box install, "heard by" says it cannot see hearings — it needs other
   fleet boxes listening.
 - "Heard by" says WHEN each box heard a send, not how well (no SNR or hops recorded).
+
+## Known issues — operator rulings on the "check" / "judge by hand" entries (through `36c3fe42`)
+
+**2026-12-08 03:19 HST — operator (WH6GXZ), verbatim: "yes accepted go"** — on the proposed rulings below
+(proposed by Opus 5.5 from the `release_known_issues.py 3fb0ddb0` run at 01:0x). Cut day judges only
+entries AFTER `36c3fe42`. Method: plain `git blame -w` (no -M/-C) of each fix's removed lines on its
+parent, each blamed commit tested `merge-base --is-ancestor <c> 3fb0ddb0`; files `git cat-file -e 3fb0ddb0:<f>`.
+
+**KEEP (X carried it):**
+- `bb5fb087` — Broker setup can pick a port another mosquitto config already uses; mosquitto then fails
+  to start. Check `grep -r listener /etc/mosquitto/` before installing. (X writes `listener <port>` to
+  `conf.d/meshforge.conf` unchecked; MA saw it live 12-04; BELIEVED for MF X, not reproduced on an X tree.)
+
+**DROP (written reasons):**
+- `6fdefbb5` ("check") — X's TUI rotation used the SAME keep-N-by-mtime policy as X's `do_rotate`
+  (`ls -t`) and skipped `latest`; the `-gap`/complete-archive semantics it broke are post-X
+  (`8767dc7a`..`40b16242`). Residual NOT this fix: mtime order forgeable on RTC-less Pis (hfm #6).
+- `a6edec15` ("check") — plain blame 0 X lines / 11 post-X; `-C10` matched copies of short X lines.
+- `d1678de2` — 0 X lines / 26 post-X (`--arm-decision`, `install_backup_timer.sh` post-X).
+- `92472d3d` — insertion-only; X has no `-gap` archives / exit 2.
+- `43c497f3`, `36aeb57c`, `75d77f34`, `e7cd9a27`, `31f8f42f` — touch only files absent from X.
+- `617e88eb`, `5c7dbf0f`, `07bfa018`, `67d628b1` — touch only `mosquitto_conf_scan.py` (absent from X;
+  X's `broker_profiles.py` has no config scan).
+
+The 27 auto-listed entries stay as the script prints them.
