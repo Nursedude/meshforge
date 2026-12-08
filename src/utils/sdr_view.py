@@ -24,7 +24,7 @@ import time
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple
 
-from utils.paths import MeshForgePaths
+from utils.paths import MeshForgePaths, path_present
 
 CADENCE_S = 300                 # meshforge-sdr.timer
 STALE_AFTER_S = 3 * CADENCE_S   # witness: older than this = STALE
@@ -109,17 +109,19 @@ def _tail(path: Path, want: int) -> List[bytes]:
 def load(path: Optional[Path] = None, limit: int = HISTORY_ROWS * 2) -> Tuple[str, List[Dict]]:
     """(state, rows parsed from the newest `limit` LINES — garbled lines are
     skipped, so possibly fewer rows). state: ok | absent | unreadable.
-    Reaches into `.1`. Never raises OSError: even `exists()` can raise on an
-    unreadable parent directory (review 3 #8, Python 3.13)."""
+    Reaches into `.1`. Never raises OSError: an unreadable parent directory
+    is "unreadable" (review 3 #8). path_present, NOT exists(): Python 3.14's
+    exists() RETURNS False on PermissionError (3.13 raised), which read a
+    blocked history as "absent" and silently skipped `.1` (2026-12-07)."""
     path = path or jsonl_path()
     try:
-        if not path.exists():
+        if not path_present(path):
             return "absent", []
         lines = _tail(path, limit)
         rotated = path.with_suffix(path.suffix + ".1")
-        if len(lines) < limit and rotated.exists():
+        if len(lines) < limit and path_present(rotated):
             lines = _tail(rotated, limit - len(lines)) + lines
-    except OSError:
+    except (OSError, ValueError):   # ValueError: os.stat on an embedded NUL (Fable r3)
         return "unreadable", []
     rows = []
     for ln in lines:

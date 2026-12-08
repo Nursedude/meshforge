@@ -74,6 +74,29 @@ def get_real_username() -> str:
     return os.environ.get('USER', 'unknown')
 
 
+def path_present(path, *, follow_symlinks: bool = True) -> bool:
+    """Strict existence for a reader that REPORTS state (absent / denied /
+    unreadable): True = present, False ONLY when the path is missing (ENOENT,
+    ENOTDIR). Every other OSError RAISES — PermissionError, ELOOP, EIO.
+
+    Why not the pathlib existence test: Python 3.14 made it RETURN False on
+    a PermissionError (3.13 raised it; measured 2026-12-07, 3.13.5 vs
+    3.14.10), so a reader mapping that False to a missing-state turned an untraversable
+    directory into "first run, nothing there" on the 3.14 workers. A symlink
+    loop (ELOOP) raises too — a broken link is not "no file" (3.13's exists()
+    called it absent; decided otherwise here). ``follow_symlinks=False``
+    tests the link itself (lstat), e.g. probing for a free backup name.
+    """
+    try:
+        if follow_symlinks:
+            os.stat(path)
+        else:
+            os.lstat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    return True
+
+
 def root_owned_chain(path, home, lstat=None) -> list:
     """Every ROOT-OWNED real directory (or the path itself) from ``path`` up
     to — NOT including — ``home``, nearest first.

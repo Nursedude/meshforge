@@ -52,7 +52,7 @@ import numpy as np  # noqa: E402
 
 from utils import sdr_analysis as sa  # noqa: E402
 from utils import sdr_view  # noqa: E402
-from utils.paths import MeshForgePaths  # noqa: E402
+from utils.paths import MeshForgePaths, path_present  # noqa: E402
 
 SCHEMA = 1
 # One writer, two receivers (2026-10-05). set_device() rebinds these for the
@@ -486,9 +486,11 @@ def load_references(d: Path) -> Tuple[Dict[float, np.ndarray], str]:
     catch (review #3), and an unreadable reference must never read as 0 dB.
     """
     f = d / f"reference_g{GAIN_B}.npz"
-    if not f.exists():
-        return {}, "absent"
     try:
+        # path_present, NOT exists(): Python 3.14's exists() RETURNS False on
+        # PermissionError → "absent"; a blocked reference is unreadable (12-07)
+        if not path_present(f):
+            return {}, "absent"
         with np.load(f) as z:
             return {float(k): z[k] for k in z.files}, "ok"
     except Exception:

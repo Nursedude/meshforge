@@ -147,11 +147,32 @@ def test_nonsense_schema_version_is_unreadable(tmp_path, sv):
 
 
 def test_unreadable_parent_stays_inside_the_contract(tmp_path, monkeypatch):
-    def boom(self):
+    # the existence probe is _present (stat) since 2026-12-07 — Python 3.14's
+    # Path.exists() no longer raises, it RETURNS False (read as absent)
+    def boom(path, **kw):
         raise PermissionError("denied")
-    monkeypatch.setattr(type(tmp_path), "exists", boom)
+    monkeypatch.setattr(ms, "_present", boom)
     r = ms.load(tmp_path)
     assert r.state == "unreadable" and "PermissionError" in r.error
+
+
+def test_blocked_parent_is_unreadable_under_py314_exists(tmp_path, monkeypatch):
+    """Python 3.14's Path.exists() RETURNS False on EACCES (3.13 raised):
+    a blocked store must still read unreadable, never absent (12-07)."""
+    import os
+    if os.geteuid() == 0:
+        pytest.skip("root traverses a 0000 dir")
+    monkeypatch.setattr(Path, "exists", lambda self, *, follow_symlinks=True:
+                        os.path.exists(self) if follow_symlinks else os.path.lexists(self))
+    d = tmp_path / "cfg"
+    d.mkdir()
+    (d / ms.FILENAME).write_text("{}")
+    os.chmod(d, 0o000)
+    try:
+        r = ms.load(d)
+        assert r.state == "unreadable" and "PermissionError" in r.error
+    finally:
+        os.chmod(d, 0o700)
 
 
 def test_load_fills_the_optional_fields(tmp_path):

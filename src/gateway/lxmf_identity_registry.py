@@ -33,6 +33,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional
 
+from utils.paths import path_present
+
 REGISTRY_FILENAME = "lxmf_identities.json"
 LAB_PEERS_FILENAME = "lab_peers"
 SCHEMA = "lxmf_identities/v1"
@@ -126,9 +128,12 @@ def load_registry(config_dir: Optional[Path] = None) -> IdentityRegistry:
         return IdentityRegistry(state=STATE_UNREADABLE, error=f"no config dir: {e}")
     entries = _read_lab_peers(d / LAB_PEERS_FILENAME)
     path = d / REGISTRY_FILENAME
-    if not path.exists():
-        return IdentityRegistry(state=STATE_ABSENT, entries=entries)
     try:
+        # path_present, NOT exists(): Python 3.14's exists() RETURNS False on
+        # PermissionError (→ ABSENT); 3.13's raised it OUT of this "Never
+        # raises" function (2026-12-07). Now a blocked path is UNREADABLE.
+        if not path_present(path):
+            return IdentityRegistry(state=STATE_ABSENT, entries=entries)
         doc = json.loads(path.read_text(encoding="utf-8"))
         ids = doc.get("identities") if isinstance(doc, dict) else None
         if not isinstance(ids, dict):

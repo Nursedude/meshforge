@@ -18,6 +18,7 @@ import json
 import os
 import stat
 import sys
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -168,6 +169,50 @@ def test_4_untraversable_dir_is_denied_and_the_menu_opens(store):
     finally:
         os.chmod(store.parent, 0o700)
     assert list(json.loads(store.read_text())["profiles"]) == ["a"]
+
+
+@pytest.mark.skipif(ROOT, reason="root traverses a 0000 dir")
+def test_4b_untraversable_dir_is_denied_under_py314_exists(store, monkeypatch):
+    """Python 3.14 changed ``Path.exists()`` to RETURN False on a
+    PermissionError (3.13 raised it) — measured 2026-12-07, 3.13.5 vs 3.14.10.
+    #4 leaned on the raise, so on 3.14 (the pilina + meshforge-pro workers) an
+    unreadable store read ``absent`` = "first run, no profiles": a degraded
+    state mapped onto a healthy-looking one. Pin the 3.14 semantics on ANY
+    interpreter so the guard cannot depend on which Python runs the suite."""
+    monkeypatch.setattr(Path, "exists", _py314_exists)
+    _write(store, {"a": _raw("a")})
+    os.chmod(store.parent, 0o000)
+    try:
+        assert store.exists() is False            # the 3.14 trap is live
+        st = bp.profile_store_status()
+        assert st.state == "denied"
+        # names the BLOCKING dir, not "owner unknown" (review r1)
+        assert f"mode 0 on {store.parent}" in st.detail, st.detail
+        assert load_profiles() == {}
+        assert bp.save_profiles({}) is False
+        h, ctx = _tui(menu=["back"])               # the TUI path too (review r1)
+        h._broker_menu()
+        (menu,) = _menus(ctx)
+        assert "NOT ACCESSIBLE" in menu[1]
+        assert "reset" not in [k for k, _ in menu[2]]
+    finally:
+        os.chmod(store.parent, 0o700)
+    assert list(json.loads(store.read_text())["profiles"]) == ["a"]
+
+
+def _py314_exists(self, *, follow_symlinks=True):
+    """Python 3.14 Path.exists(): never raises; EACCES reads False."""
+    return os.path.exists(self) if follow_symlinks else os.path.lexists(self)
+
+
+def test_4c_symlink_loop_store_is_unreadable_not_absent(store):
+    """DECIDED (review r1 nit): a self-looping link is broken, not "no file".
+    3.13's exists() called ELOOP absent; path_present raises, so the store
+    reads unreadable — saves refuse, Reset moves the link aside."""
+    store.symlink_to(store)
+    st = bp.profile_store_status()
+    assert st.state == "unreadable", st
+    assert "symbolic links" in st.detail or "ELOOP" in st.detail or "Errno 40" in st.detail
 
 
 # ── #5 the main menu names an unloaded active profile ──────────────────────

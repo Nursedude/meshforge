@@ -168,11 +168,27 @@ def _normalized(intent: Dict[str, Any]) -> Dict[str, Any]:
     return {**OPTIONAL, **intent}
 
 
+def _present(path: Path, *, follow_symlinks: bool = True) -> bool:
+    """Strict existence — the stdlib-only twin of ``utils.paths.path_present``
+    (this file may not import it; tests pin both to one errno table). False
+    ONLY for a missing path; EACCES/ELOOP/EIO RAISE. Not ``Path.exists()``:
+    Python 3.14 made it RETURN False on PermissionError (3.13 raised;
+    measured 2026-12-07), which read a blocked store as absent."""
+    try:
+        if follow_symlinks:
+            os.stat(path)
+        else:
+            os.lstat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    return True
+
+
 def _read(path: Path) -> Tuple[Optional[Any], Optional[str], bool]:
     """(data, error, exists). Every step — the existence check included —
     stays inside the contract (a PermissionError on a parent is an error)."""
     try:
-        if not path.exists():
+        if not _present(path):
             return None, None, False
         text = path.read_text(encoding="utf-8")
     except (OSError, ValueError) as e:
@@ -361,7 +377,8 @@ def _hand_to_dir_owner(path: Path, config_dir: Path) -> Optional[str]:
 def _free_backup(config_dir: Path) -> Path:
     for n in range(1, 1000):
         cand = config_dir / f"{FILENAME}.unreadable.{n}"
-        if not cand.exists():
+        # lstat: a dangling-symlink backup name is TAKEN, never overwritten
+        if not _present(cand, follow_symlinks=False):
             return cand
     raise OSError(f"{config_dir}: 999 unreadable-file backups already kept; "
                   "clear some before saving again")

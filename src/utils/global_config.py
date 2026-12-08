@@ -28,7 +28,7 @@ import logging
 from pathlib import Path
 from typing import Any, Dict, Optional
 
-from utils.paths import get_real_user_home
+from utils.paths import get_real_user_home, path_present
 
 logger = logging.getLogger(__name__)
 
@@ -96,12 +96,16 @@ def read_own_node_id(path: Optional[Path] = None) -> Dict[str, Any]:
     p = global_config_path() if path is None else Path(path)
     unset = {"state": "unset", "num": None, "why": ""}
     try:
-        if not p.exists():
+        # path_present, NOT exists(): Python 3.14's exists() RETURNS False on
+        # PermissionError, which read a blocked global.ini as "unset" (12-07)
+        if not path_present(p):
             return unset
         parser = _own_id_parser()
         with open(p, encoding="utf-8-sig") as fh:     # a BOM is not a fault (r2 N4)
             parser.read_file(fh)
-    except (OSError, UnicodeDecodeError, configparser.Error) as e:
+    # ValueError ⊃ UnicodeDecodeError, and os.stat raises it on an embedded
+    # NUL (Fable r3) — still "never raises"
+    except (OSError, ValueError, configparser.Error) as e:
         return {"state": "unreadable", "num": None,
                 "why": f"{p.name} unreadable: {type(e).__name__}"}
     mine = [sec for sec in parser.sections() if _is_meshtastic(sec)]

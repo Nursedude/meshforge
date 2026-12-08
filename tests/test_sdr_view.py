@@ -203,10 +203,12 @@ def test_class_d_shows_exactly_top_d_lines_plus_the_strongest_clean_line():
 
 
 def test_load_reports_unreadable_even_when_exists_itself_fails(tmp_path, monkeypatch):
-    """Review 3 #8: Path.exists() raises PermissionError on an unreadable
-    parent (Python 3.13) — load() must still say `unreadable`, never raise."""
+    """Review 3 #8: the existence probe raises PermissionError on an
+    unreadable parent — load() must still say `unreadable`, never raise.
+    (2026-12-07: the probe is path_present now; 3.14's exists() no longer
+    raises, see the py314 test below.)"""
     p = tmp_path / "interference.jsonl"
-    monkeypatch.setattr(type(p), "exists", lambda self: (_ for _ in ()).throw(PermissionError(13, "denied")))
+    monkeypatch.setattr(v, "path_present", lambda *a, **k: (_ for _ in ()).throw(PermissionError(13, "denied")))
     assert v.load(p) == ("unreadable", [])
 
 
@@ -532,3 +534,23 @@ def test_a_reset_before_an_analysis_change_still_counts(rtl_writer):
     rtl_writer.rows[-1]["analysis"] = "new"
     t = v.render("ok", rtl_writer.rows, now=NOW)
     assert "Auto USB reset: 1 in the 3 runs read" in t and "recovered" in t
+
+
+@pytest.mark.skipif(__import__("os").geteuid() == 0, reason="root traverses a 0000 dir")
+def test_untraversable_dir_is_unreadable_under_py314_exists(tmp_path, monkeypatch):
+    """Python 3.14's Path.exists() RETURNS False on EACCES (3.13 raised) —
+    load() read a blocked history as "absent" (2026-12-07). Pinned on any
+    interpreter by giving Path.exists the 3.14 semantics."""
+    import os
+    monkeypatch.setattr(Path, "exists", lambda self, *, follow_symlinks=True:
+                        os.path.exists(self) if follow_symlinks else os.path.lexists(self))
+    d = tmp_path / "hist"
+    d.mkdir()
+    p = d / "interference.jsonl"
+    p.write_text('{"a": 1}\n')
+    os.chmod(d, 0o000)
+    try:
+        assert p.exists() is False                 # the 3.14 trap is live
+        assert v.load(p)[0] == "unreadable"
+    finally:
+        os.chmod(d, 0o700)

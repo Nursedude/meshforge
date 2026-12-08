@@ -578,3 +578,205 @@ class TestReticulumClientConfigdir:
             with pytest.raises(RuntimeError, match="symlink"):
                 up.ReticulumPaths.ensure_rns_client_configdir()
         assert not target.exists()  # the symlink target was never written
+
+
+# ── path_present: strict existence (Python 3.14 exists() swallows EACCES) ────
+# 2026-12-07: 3.13.5 Path.exists() RAISED PermissionError under a 0000 dir;
+# 3.14.10 RETURNS False. Readers that did `if not p.exists(): return "absent"`
+# reported a blocked store as "first run, nothing there" on the 3.14 workers.
+
+_ROOT = os.geteuid() == 0
+
+
+def py314_exists(self, *, follow_symlinks=True):
+    """Python 3.14's Path.exists() semantics on ANY interpreter: never
+    raises, an EACCES reads False (os.path.exists/lexists swallow OSError)."""
+    return os.path.exists(self) if follow_symlinks else os.path.lexists(self)
+
+
+def test_path_present_true_false_on_plain_states(tmp_path):
+    from utils.paths import path_present
+    f = tmp_path / "f"
+    f.write_text("x")
+    assert path_present(f) is True
+    assert path_present(tmp_path / "missing") is False
+    assert path_present(f / "under-a-file") is False          # ENOTDIR = absent
+
+
+@pytest.mark.skipif(_ROOT, reason="root traverses a 0000 dir")
+def test_path_present_raises_on_untraversable_dir_under_py314_semantics(tmp_path, monkeypatch):
+    from utils.paths import path_present
+    monkeypatch.setattr(Path, "exists", py314_exists)
+    d = tmp_path / "d"
+    d.mkdir()
+    (d / "f").write_text("x")
+    os.chmod(d, 0o000)
+    try:
+        assert (d / "f").exists() is False        # the 3.14 trap, reproduced
+        with pytest.raises(PermissionError):
+            path_present(d / "f")
+    finally:
+        os.chmod(d, 0o700)
+
+
+def test_path_present_symlink_loop_raises_and_lstat_mode_sees_links(tmp_path):
+    from utils.paths import path_present
+    loop = tmp_path / "loop"
+    loop.symlink_to(loop)
+    with pytest.raises(OSError):                  # ELOOP: broken, not absent
+        path_present(loop)
+    assert path_present(loop, follow_symlinks=False) is True
+    dangling = tmp_path / "dangling"
+    dangling.symlink_to(tmp_path / "nowhere")
+    assert path_present(dangling) is False
+    assert path_present(dangling, follow_symlinks=False) is True
+
+
+#: Known sites of the class NOT yet converted — FROZEN, may only SHRINK
+#: (Fable r2, 2026-12-07). Keyed by (file, stripped probe line), not line
+#: numbers. The os.path ones swallow EACCES on EVERY Python (not 3.14-only)
+#: and feed watchdog INERT — they need their own pass, not a blind swap.
+#: COUNTED per (file, stripped probe line) — two identical probe lines in one
+#: file are two sites, so a NEW identical one is caught and fixing one of
+#: three shrinks the count (Fable r3: a set masked both). 8 sites today.
+EXISTS_ABSENT_BASELINE = {
+    ("src/monitoring/traffic_pulse.py", "if path is None or not path.exists():"): 2,
+    ("src/utils/user_unit_templates.py", "if not path.exists():"): 1,
+    ("src/utils/watchdog_probes_aredn.py", "if not os.path.exists(path):"): 1,
+    ("src/utils/watchdog_probes_gateway_lxmf.py", "if not os.path.exists(path):"): 3,
+    ("scripts/provision_role.py", "elif not tpl.is_file():"): 1,
+}
+
+# a probe may carry follow_symlinks=; the state may sit up to 2 lines BEFORE
+# the probe (`state = "absent"` then `if p.exists():`) or 3 after (Fable r3)
+_PROBE = (r"\.(exists|is_file|is_dir)\((follow_symlinks=\w+)?\)"
+          r"|os\.path\.(exists|isfile|isdir|lexists)\(")
+_STATE = r"""["'][a-z_]*(absent|unset)["']|\b[A-Z_]*ABSENT\b|\bUNSET\b"""
+
+
+def _exists_absent_sites():
+    import collections
+    import re
+    root = Path(__file__).resolve().parent.parent
+    probe, state = re.compile(_PROBE), re.compile(_STATE)
+    hits = collections.Counter()
+    for top in ("src", "scripts"):
+        for py in sorted((root / top).rglob("*.py")):
+            lines = py.read_text(encoding="utf-8", errors="replace").splitlines()
+            for i, line in enumerate(lines):
+                if not probe.search(line.split("#", 1)[0]):
+                    continue
+                window = [l.split("#", 1)[0] for l in lines[max(0, i - 2):i + 4]]
+                if any(state.search(w) for w in window):
+                    hits[(str(py.relative_to(root)), line.strip())] += 1
+    return hits
+
+
+def test_no_reader_maps_exists_false_to_absent():
+    """Guard (widened after Fable r2): an existence probe — Path.exists /
+    is_file / is_dir or os.path.exists / isfile / isdir / lexists — within 3
+    lines of an absent/unset state (a string like "absent"/"db_absent"/
+    "unset" or a constant like ABSENT/STATE_ABSENT/UNSET), in src/ or
+    scripts/. Those probes return False on EACCES (Path.* since Python 3.14,
+    os.path.* always), so a BLOCKED path reports absent. Use
+    utils.paths.path_present. MEASURED on the pre-fix tree: flags 5 of the 7
+    sites fixed 12-07. BLIND to (by construction): a state held in a variable
+    (global_config's `return unset`), a returned exists-flag mapped later
+    (mqtt_settings._read), state words outside this vocabulary — the
+    per-reader matrix above pins those known ones."""
+    hits = _exists_absent_sites()
+    new = sorted(f"{k} ×{n - EXISTS_ABSENT_BASELINE.get(k, 0)}"
+                 for k, n in hits.items() if n > EXISTS_ABSENT_BASELINE.get(k, 0))
+    assert not new, ("existence probe feeding an absent/unset state (EACCES "
+                     f"reads False) — use utils.paths.path_present: {new}")
+
+
+def test_exists_absent_baseline_only_shrinks():
+    """A baseline count above today's was FIXED (or moved): lower it in
+    EXISTS_ABSENT_BASELINE so the list cannot silently re-admit a site."""
+    hits = _exists_absent_sites()
+    stale = sorted(f"{k}: baseline {n}, now {hits.get(k, 0)}"
+                   for k, n in EXISTS_ABSENT_BASELINE.items() if hits.get(k, 0) < n)
+    assert not stale, f"lower/remove fixed sites in EXISTS_ABSENT_BASELINE: {stale}"
+
+
+# ── every state reader: a BLOCKED path is never "absent" (Fable r2, 12-07) ───
+
+def _blocked(tmp_path, name, content=b"x"):
+    """A real file under a 0000 dir; returns (dir, file)."""
+    d = tmp_path / "blocked"
+    d.mkdir()
+    f = d / name
+    f.write_bytes(content)
+    os.chmod(d, 0o000)
+    return d, f
+
+
+def _reader_cases():
+    import importlib.util
+    from monitoring import mqtt_settings as ms
+    from gateway import lxmf_identity_registry as reg
+    from utils import global_config as gc
+    script = Path(__file__).resolve().parent.parent / "scripts" / "sdr_interference.py"
+    spec = importlib.util.spec_from_file_location("sdr_interference_t", script)
+    si = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(si)
+    return [
+        ("mqtt_settings.load", ms.FILENAME,
+         lambda d, f: ms.load(d).state, "unreadable"),
+        ("lxmf_identity_registry.load_registry", reg.REGISTRY_FILENAME,
+         lambda d, f: reg.load_registry(d).state, reg.STATE_UNREADABLE),
+        ("global_config.read_own_node_id", "global.ini",
+         lambda d, f: gc.read_own_node_id(f)["state"], "unreadable"),
+        ("sdr_interference.load_references", f"reference_g{si.GAIN_B}.npz",
+         lambda d, f: si.load_references(d)[1], "unreadable"),
+    ]
+
+
+@pytest.mark.skipif(_ROOT, reason="root traverses a 0000 dir")
+@pytest.mark.parametrize("case", range(4))
+def test_blocked_path_is_unreadable_not_absent_under_py314(tmp_path, monkeypatch, case):
+    """Python 3.14's Path.exists() RETURNS False on EACCES (3.13 raised) —
+    each of these read a blocked file as absent/unset (Fable r2, run).
+    Pinned on ANY interpreter by giving Path.exists the 3.14 semantics."""
+    name, fname, read, want = _reader_cases()[case]
+    monkeypatch.setattr(Path, "exists", py314_exists)
+    d, f = _blocked(tmp_path, fname)
+    try:
+        assert f.exists() is False                 # the 3.14 trap is live
+        assert read(d, f) == want, name
+    finally:
+        os.chmod(d, 0o700)
+
+
+@pytest.mark.parametrize("impl", ["paths", "mqtt_settings"])
+def test_strict_existence_twins_share_one_errno_table(tmp_path, impl):
+    """mqtt_settings may import the stdlib only, so it carries a TWIN of
+    path_present; both must answer every state identically (hfm #5)."""
+    if impl == "paths":
+        from utils.paths import path_present as present
+    else:
+        from monitoring.mqtt_settings import _present as present
+    f = tmp_path / "f"
+    f.write_text("x")
+    assert present(f) is True
+    assert present(tmp_path / "missing") is False
+    assert present(f / "under-a-file") is False
+    loop = tmp_path / "loop"
+    loop.symlink_to(loop)
+    with pytest.raises(OSError):
+        present(loop)
+    assert present(loop, follow_symlinks=False) is True
+    dangling = tmp_path / "dangling"
+    dangling.symlink_to(tmp_path / "nowhere")
+    assert present(dangling) is False
+    assert present(dangling, follow_symlinks=False) is True
+    if not _ROOT:
+        d = tmp_path / "d"
+        d.mkdir()
+        os.chmod(d, 0o000)
+        try:
+            with pytest.raises(PermissionError):
+                present(d / "x")
+        finally:
+            os.chmod(d, 0o700)

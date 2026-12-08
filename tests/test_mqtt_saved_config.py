@@ -250,8 +250,10 @@ def test_invalid_saved_types_read_as_unreadable_in_the_daemon(tmp_path, connect_
 
 
 def test_permission_error_on_exists_stays_in_the_contract(tmp_path):
+    # the probe is ms._present (stat) since 2026-12-07: Python 3.14's
+    # Path.exists() returns False instead of raising (Fable r3)
     p = tmp_path / "mqtt_nodeless.json"
-    with patch.object(type(p), "exists", side_effect=PermissionError("denied")):
+    with patch.object(ms, "_present", side_effect=PermissionError("denied")):
         saved, err = load_saved_mqtt_config(p)
     assert saved is None and err and "PermissionError" in err
 

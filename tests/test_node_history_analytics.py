@@ -288,3 +288,24 @@ def test_a_growing_mesh_counts_its_early_snapshots(db):
     _obs(db, rows)
     hours = nha.health_timeline(db, now=NOW)["hours"]
     assert sum(h["snapshots"] for h in hours) >= 4      # was: the first ~3 read none
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root traverses a 0000 dir")
+@pytest.mark.parametrize("fn", [nha.health_timeline, nha.link_trends, nha.predictive, nha.coverage])
+def test_untraversable_dir_is_unreadable_under_py314_exists(tmp_path, monkeypatch, fn):
+    """Python 3.14's Path.exists() RETURNS False on EACCES (3.13 raised) —
+    a blocked DB read as "absent" (2026-12-07). Pinned on any interpreter."""
+    from pathlib import Path
+    monkeypatch.setattr(Path, "exists", lambda self, *, follow_symlinks=True:
+                        os.path.exists(self) if follow_symlinks else os.path.lexists(self))
+    d = tmp_path / "share"
+    d.mkdir()
+    p = d / "node_history.db"
+    p.write_bytes(b"x")
+    os.chmod(d, 0o000)
+    try:
+        assert p.exists() is False                 # the 3.14 trap is live
+        res = fn(p, now=NOW)
+        assert res["state"] == "unreadable" and res["error"]
+    finally:
+        os.chmod(d, 0o700)

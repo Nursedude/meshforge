@@ -40,7 +40,8 @@ from utils.mqtt_defaults import (
     MESHTASTIC_PUBLIC_USERNAME,
 )
 
-from utils.paths import get_real_user_home, atomic_write_text, chown_to_operator
+from utils.paths import (get_real_user_home, atomic_write_text, chown_to_operator,
+                         path_present)
 from utils.service_check import check_service as _check_service, apply_config_and_restart as _apply_config_and_restart, enable_service as _enable_service
 from utils import mosquitto_conf_scan as _scan
 # the scan's public names, re-exported for callers that import them from here
@@ -548,26 +549,38 @@ def _read_store(path: Path) -> Tuple[ProfileStoreStatus, Dict[str, Any]]:
     return status, raw
 
 
+def _who_blocks(path: Path) -> str:
+    """Owner + mode of the store, or — when the store itself cannot even be
+    stat'ed (an untraversable parent) — of the nearest ancestor that CAN be,
+    named, since that directory is what the operator must fix (review r1)."""
+    import pwd
+    for cand in (path, *path.parents):
+        try:
+            st = cand.stat()
+        except OSError:
+            continue
+        try:
+            owner = pwd.getpwuid(st.st_uid).pw_name
+        except KeyError:
+            owner = str(st.st_uid)
+        where = "" if cand == path else f" on {cand}"
+        return f"owner {owner}, mode {st.st_mode & 0o777:o}{where}"
+    return "owner unknown"
+
+
 def _read_store_full(path: Path) -> Tuple[ProfileStoreStatus, Dict[str, Any], Dict[str, Any]]:
     """(status, raw profile dicts by name, unknown top-level keys)."""
     try:
-        # r9 #4: inside the try — exists() RAISES on an untraversable dir
-        if not path.exists():
+        # r9 #4: inside the try. path_present, NOT path.exists(): Python 3.14
+        # made exists() RETURN False on PermissionError (3.13 raised), so an
+        # untraversable dir read "absent" = first run, no profiles. A
+        # PermissionError falls through to "denied"; ELOOP/EIO to "unreadable".
+        if not path_present(path):
             return ProfileStoreStatus("absent"), {}, {}
         with open(path) as f:
             data = json.load(f)
-    except PermissionError as e:
-        try:
-            st = path.stat()
-            import pwd
-            try:
-                owner = pwd.getpwuid(st.st_uid).pw_name
-            except KeyError:
-                owner = str(st.st_uid)
-            who = f"owner {owner}, mode {st.st_mode & 0o777:o}"
-        except OSError:
-            who = "owner unknown"
-        return ProfileStoreStatus("denied", f"permission denied ({who})"), {}, {}
+    except PermissionError:
+        return ProfileStoreStatus("denied", f"permission denied ({_who_blocks(path)})"), {}, {}
     except (ValueError, OSError) as e:   # JSONDecodeError/UnicodeDecodeError ⊂ ValueError
         return ProfileStoreStatus("unreadable", f"{type(e).__name__}: {e}"), {}, {}
     # r10 F4: an object with NO "profiles" key is not a profile store — it
@@ -701,7 +714,11 @@ def reset_unreadable_profile_store() -> Optional[Path]:
     if _read_store(path)[0].state != "unreadable":
         return None
     n = 1
-    while (backup := path.with_name(f"{path.name}.unreadable.{n}")).exists():
+    # path_present (lstat), NOT exists(): on 3.14 a PermissionError read as
+    # "name free" and os.rename silently REPLACED an older backup (passwords).
+    # Raising here = the handler's "Reset Failed — nothing changed".
+    while path_present(backup := path.with_name(f"{path.name}.unreadable.{n}"),
+                       follow_symlinks=False):
         n += 1
     os.rename(path, backup)
     _tighten_mode(backup)                 # r8 F7: the backup holds passwords

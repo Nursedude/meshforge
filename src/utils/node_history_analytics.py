@@ -43,7 +43,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from utils.db_helpers import connect_tuned
-from utils.paths import get_real_user_home
+from utils.paths import get_real_user_home, path_present
 
 DEFAULT_WINDOW_H = 48          # node_observations retention default is 48 h
 TREND_EDGE_H = 6               # compare the first vs last 6 h of the window
@@ -63,8 +63,13 @@ def default_db_path() -> Path:
 def _open(db_path: Optional[Path]):
     """(state, conn_or_error). Never creates the file."""
     path = Path(db_path) if db_path is not None else default_db_path()
-    if not path.exists():
-        return "absent", str(path)
+    # path_present, NOT exists(): Python 3.14's exists() RETURNS False on
+    # PermissionError (3.13 raised) — a blocked DB read as "absent" (12-07)
+    try:
+        if not path_present(path):
+            return "absent", str(path)
+    except (OSError, ValueError) as e:   # ValueError: embedded NUL (Fable r3)
+        return "unreadable", str(e)      # OSError's text already names the path
     conn = None
     try:
         conn = connect_tuned(f"file:{path}?mode=ro", uri=True)
