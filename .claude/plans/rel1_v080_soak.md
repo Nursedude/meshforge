@@ -65,6 +65,10 @@ Rows `fc9aac4c` … `198cae5c` were written 2026-12-06 (NOT the deploying sessio
 1. Re-read CI for X; confirm every row above is exit 0 or ruled.
 2. `python3 scripts/release_known_issues.py 3fb0ddb0` → settle every "check" / "judge by hand".
 3. Extend `rel1_changelog_v0.8.0_draft.md` from `94ee48f2` (11-24) to X; add "Known issues in this release".
+   — 12-08 01:1x: extension to X already done (`7292c4b4`); all 84 cited SHAs are ancestors of X; the
+   post-X SEC-3/A "no longer 0666" claim was REMOVED and replaced by "Security gaps this release still
+   has" (udev 0666 / broker 0.0.0.0 / map 0.0.0.0, hand-fixes checked against X's code) = gate 10 by
+   NAMING. Remaining: paste the script's K list, settle its "check" + "judge by hand" entries.
 4. Release commit = X + `src/__version__.py` + changelog → CI green for that SHA → candidate tag →
    `gh workflow run stranger_drill.yml --ref <candidate> -f gateway=yes -f installer_args=--force-native`.
 5. Tag + GitHub Release = **ASK THE OPERATOR FIRST**.

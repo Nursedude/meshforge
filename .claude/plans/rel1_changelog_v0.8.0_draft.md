@@ -6,6 +6,9 @@ X = `3fb0ddb0`, 11-25 → 12-01: 110 commits, 73 feat/fix/security, test/harness
 Every line below names its commit so the release page can be re-derived.
 "Known issues in this release" is NOT hand-written: cut day runs
 `scripts/release_known_issues.py 3fb0ddb0` and pastes its output (5ecbd557).
+Every cited commit is an ancestor of X (84/84, `git merge-base --is-ancestor`, 12-08 01:1x);
+a post-X fix belongs ONLY under "Security gaps" / "Known issues", never as a shipped change
+(12-08: a SEC-3/A "no longer 0666" bullet from 414fd292 had been added here — v0.8.0 does not carry it).
 ⚠️ Draft for the operator's edit — wording is mine, facts are from commit subjects only
 (BELIEVED until each is re-checked against the shipped behaviour).
 
@@ -123,12 +126,27 @@ Every line below names its commit so the release page can be re-derived.
 - Grafana removed (dashboards, installer, wildcard CORS endpoints). (fc1fbbdd)
 - RNS storage handed to rnsd's own user, symlink-safe — no more 0777/0666. (1377d17c, 5503d7da, e5154e0f)
 - MPTCP disabled via a sysctl drop-in installed by update.sh. (ba1ce93e)
-- **New installs no longer open Meshtastic radios to every local user.** The
-  installer writes radio udev rules as `0660` with a group (`dialout`, `spi`),
-  not `0666`, and adds the operator to `dialout` even when RNS is skipped. An
-  upgraded box (or one MeshAnchor installed first) keeps its old rule file, and the meshtasticd package's Meshtoad
-  rule and MeshAnchor's MeshCore rule are still `0666`: SECURITY.md "Known
-  gaps" has the check and the one-line fix. (SEC-3/A)
+
+### Security gaps this release still has (read before installing)
+
+This release is X exactly as the fleet ran it. These three were found and
+named in SECURITY.md "Known gaps" before X; the fixes landed on `main`
+AFTER X, so **v0.8.0 does not carry them** (roadmap SEC-3 = 1.0 gate 10:
+named here, fixed in the next release):
+
+- **Radio udev rules are `0666`.** The installer lets any local user talk to
+  a USB/SPI radio. Check: `grep MODE /etc/udev/rules.d/99-meshtastic.rules`.
+  Fix by hand: change every `MODE="0666"` to `MODE="0660"` (the `GROUP=` is
+  already there), `sudo usermod -aG dialout $USER` (log out and back in), then
+  `sudo udevadm control --reload && sudo udevadm trigger`. (fixed on `main`: 414fd292)
+- **A generated Mosquitto config listens on every interface**
+  (`bind_address 0.0.0.0`). Fine for a gateway that takes MQTT from LAN
+  radios; otherwise change it to `bind_address 127.0.0.1` and restart
+  mosquitto. (fixed on `main`: 7ee1201c, bb5fb087 — loopback unless you choose LAN)
+- **The map listens on every interface with no login** (`--host 0.0.0.0`,
+  port 5000 + WebSocket 5001). Read-only map data; transmit endpoints are
+  limited to loopback and the box's own /24. Kept by design for a LAN map;
+  run it on a trusted LAN or set `--host 127.0.0.1` in the unit.
 
 - **Passwords are typed masked and never shown.** Every MQTT password, broker
   setup and custom channel key prompt shows stars; MeshForge keeps no stored copy
