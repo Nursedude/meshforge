@@ -730,7 +730,18 @@ class MeshtasticdConfigHandler(BaseHandler):
             except OSError as e:
                 purge_note = (f"\n\nWARNING: a stored password could not be "
                               f"removed ({type(e).__name__}).")
-            saved = load_device_config()
+            try:
+                saved = load_device_config()
+            except OSError as e:                # DeviceConfigUnreadable is one
+                why = str(e) if isinstance(e, DeviceConfigUnreadable) else type(e).__name__
+                self.ctx.dialog.msgbox("Warning",
+                    f"meshtasticd restarted.\n\n{msg}\n\n"
+                    f"Saved device settings could not be read ({why}) —\n"
+                    "they were NOT re-applied. The radio may be on defaults.\n"
+                    "Fix or remove device_config.yaml in the MeshForge config\n"
+                    "dir, then re-set via Radio Presets / Owner Name."
+                    f"{purge_note}")
+                return
 
             if not saved:
                 self.ctx.dialog.msgbox("Success", f"meshtasticd restarted.\n\n{msg}{purge_note}")

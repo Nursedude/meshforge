@@ -44,20 +44,15 @@ def _get_config_path() -> Path:
 
 
 def load_device_config() -> Dict[str, Any]:
-    """Load saved device settings from disk.
+    """Load saved device settings from disk — tri-state, ONE reader.
 
-    Returns:
-        Dict of saved settings, or empty dict if no file or parse error.
+    Absent (or empty) -> {}; present -> the mapping; present-and-unreadable
+    -> RAISES (DeviceConfigUnreadable for a parse/shape fault, OSError when
+    the path cannot be probed or read). It used to answer {} for all three,
+    so a restart replayed a damaged store as "no saved settings" and the
+    operator's lora/owner settings were silently never re-applied (hfm #1/#2).
     """
-    path = _get_config_path()
-    if not path.exists():
-        return {}
-    try:
-        data = yaml.safe_load(path.read_text())
-        return data if isinstance(data, dict) else {}
-    except Exception as e:
-        logger.warning("Failed to read device config store: %s", e)
-        return {}
+    return _load_strict()
 
 
 class DeviceConfigUnreadable(OSError):
@@ -66,8 +61,8 @@ class DeviceConfigUnreadable(OSError):
 
 
 def _load_strict() -> Dict[str, Any]:
-    """Like load_device_config, but a present-and-unreadable file RAISES.
-    path_present, not exists(): Python 3.14's exists() returns False on
+    """The store's one reader (load_device_config is its public name): a
+    present-and-unreadable file RAISES. path_present, not exists(): Python 3.14's exists() returns False on
     EACCES, which read an untraversable store as "nothing stored"."""
     path = _get_config_path()
     if not path_present(path):
@@ -198,21 +193,18 @@ def forget_secret_settings() -> List[str]:
     return removed
 
 
-def clear_device_config() -> bool:
-    """Remove the saved device config file.
-
-    Returns:
-        True if removed or didn't exist.
-    """
-    path = _get_config_path()
-    try:
-        if path.exists():
-            path.unlink()
-            logger.info("Cleared device config store")
-        return True
-    except Exception as e:
-        logger.error("Failed to clear device config: %s", e)
-        return False
+def _replay_section(config: Dict[str, Any], name: str,
+                    results: List[str]) -> Tuple[Dict[str, Any], bool]:
+    """A section to replay: absent/bare -> ({}, True); a mapping -> itself;
+    any other shape is NAMED in results and fails the replay (it raised
+    AttributeError, read by the TUI as "Restart failed")."""
+    section = config.get(name)
+    if section is None:
+        return {}, True
+    if isinstance(section, dict):
+        return section, True
+    results.append(f"{name}: not a settings list — NOT re-applied")
+    return {}, False
 
 
 def apply_saved_config(cli=None) -> Tuple[bool, str]:
@@ -226,7 +218,13 @@ def apply_saved_config(cli=None) -> Tuple[bool, str]:
     Returns:
         Tuple of (all_succeeded: bool, summary_message: str)
     """
-    config = load_device_config()
+    try:
+        config = load_device_config()
+    except DeviceConfigUnreadable as e:
+        return False, f"Saved device settings could not be read ({e}) — NOT re-applied"
+    except OSError as e:
+        return False, (f"Saved device settings could not be read "
+                       f"({type(e).__name__}) — NOT re-applied")
     if not config:
         return True, "No saved device settings to apply"
 
@@ -241,7 +239,8 @@ def apply_saved_config(cli=None) -> Tuple[bool, str]:
     all_ok = True
 
     # Apply LoRa settings
-    lora = config.get('lora', {})
+    lora, ok = _replay_section(config, 'lora', results)
+    all_ok = all_ok and ok
     if lora.get('modem_preset'):
         ok = _apply_setting(cli, 'lora.modem_preset', str(lora['modem_preset']))
         results.append(f"modem_preset={lora['modem_preset']}: {'OK' if ok else 'FAILED'}")
@@ -263,7 +262,8 @@ def apply_saved_config(cli=None) -> Tuple[bool, str]:
         all_ok = all_ok and ok
 
     # Apply owner settings
-    owner = config.get('owner', {})
+    owner, ok = _replay_section(config, 'owner', results)
+    all_ok = all_ok and ok
     if owner.get('long_name'):
         ok = _apply_owner(cli, owner['long_name'], short=False)
         results.append(f"long_name={owner['long_name']}: {'OK' if ok else 'FAILED'}")
@@ -275,7 +275,8 @@ def apply_saved_config(cli=None) -> Tuple[bool, str]:
         all_ok = all_ok and ok
 
     # Apply MQTT settings
-    mqtt = config.get('mqtt', {})
+    mqtt, ok = _replay_section(config, 'mqtt', results)
+    all_ok = all_ok and ok
     if 'enabled' in mqtt:
         val = 'true' if mqtt['enabled'] else 'false'
         ok = _apply_setting(cli, 'mqtt.enabled', val)

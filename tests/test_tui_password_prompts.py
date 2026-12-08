@@ -481,8 +481,8 @@ def test_forget_removes_only_what_is_there_and_writes_only_then(store):
 
 
 def test_forget_never_overwrites_an_unreadable_store(store):
-    """load_device_config reads a damaged file as {} — writing then would
-    destroy it (hfm #1)."""
+    """A damaged store read as {} and written back would be destroyed
+    (hfm #1) — the forget path refuses instead."""
     from utils import device_config_store as dcs
     store.write_text("mqtt: [unclosed\n")
     before = store.read_bytes()

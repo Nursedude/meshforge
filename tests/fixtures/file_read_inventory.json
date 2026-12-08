@@ -1774,11 +1774,6 @@
   "class": "other",
   "count": 1
  },
- "src/utils/device_config_store.py::load_device_config::read_text": {
-  "audited": "r12 2026-11-22 line-audited: not the RNS config",
-  "class": "other",
-  "count": 1
- },
  "src/utils/device_scanner.py::DeviceScanner._enrich_usb_device::read_text": {
   "audited": "r12 2026-11-22 module never names the RNS config (marker scan) \u2014 not line-audited",
   "class": "other",
