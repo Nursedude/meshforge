@@ -482,7 +482,25 @@ class TestFailsFastWhenThereIsNoDish:
     The cure is a cheap TCP pre-check plus a curl ``--connect-timeout``:
     ``--max-time`` bounds the whole transfer, so without a connect timeout an
     unroutable address spends all of it in SYN retries.
+
+    Curl is PINNED present (2026-12-07): ``_grpc_call`` checks curl BEFORE
+    reachability, so on a curl-less box (the pilina compute worker) every
+    test here read "unsupported" and never reached the path it pins — the
+    same un-pinned-machine-state defect, one layer down. The path is fake
+    and never executed: every test that gets past the probe stubs
+    ``subprocess.run``.
     """
+
+    FAKE_CURL = "/nonexistent/curl-pinned-by-test"
+
+    @pytest.fixture(autouse=True)
+    def _curl_present(self, monkeypatch):
+        import utils.starlink_dish as sd
+        real_which = sd.shutil.which
+        monkeypatch.setattr(
+            sd.shutil, "which",
+            lambda name, *a, **k: (self.FAKE_CURL if name == "curl"
+                                   else real_which(name, *a, **k)))
 
     def test_unreachable_host_never_reaches_the_subprocess(self, monkeypatch):
         """Deterministic, not timing-based: prove the expensive path is not
@@ -531,8 +549,25 @@ class TestFailsFastWhenThereIsNoDish:
 
         monkeypatch.setattr(sd.subprocess, "run", capture)
         sd.get_dish_status()
+        assert seen["cmd"][0] == self.FAKE_CURL   # the pinned curl, not ambient
         assert "--connect-timeout" in seen["cmd"]
         assert "--max-time" in seen["cmd"]
+
+    def test_real_missing_curl_branch_reads_unsupported(self, monkeypatch):
+        """The class pins curl PRESENT; this one drives the REAL absent branch
+        of ``_grpc_call`` (review r1). The other unsupported test stubs
+        ``_grpc_call`` with its own copy of the error text, so a reworded
+        message would silently turn a curl-less box into "unreachable"."""
+        import utils.starlink_dish as sd
+        monkeypatch.setattr(sd.shutil, "which", lambda *a, **k: None)
+
+        def forbidden(*a, **k):
+            raise AssertionError("nothing may run or probe without curl")
+
+        monkeypatch.setattr(sd, "_dish_reachable", forbidden)
+        monkeypatch.setattr(sd.subprocess, "run", forbidden)
+        assert sd.get_dish_status().state == "unsupported"
+        assert sd.get_obstruction_map(timeout=20).state == "unsupported"
 
     def test_reachability_probe_uses_connect_ex_not_exceptions(self):
         """An absent host must be a return value, not a raise — otherwise the
