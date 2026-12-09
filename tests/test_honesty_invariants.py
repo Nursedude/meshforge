@@ -857,7 +857,10 @@ DROPIN_PROVENANCE: dict = {
                                "meshtasticd's next start.",
     "journald.conf.d":         "95-meshforge-journal-cap (SystemMaxUse=1G; 95 so it sorts after the hand-placed "
                                "40-rpi-volatile-storage / 90-meshforge-persistent): INSTALLED by update.sh "
-                               "(restarts journald when it changes); rolled to all 10 boxes by hand 2026-10-13.",
+                               "(restarts journald when it changes); rolled to all 10 boxes by hand 2026-10-13. "
+                               "96-meshforge-journal-volatile (Storage=volatile: journal in RAM, SD write "
+                               "budget 2026-12-08): INSTALLED by update.sh after the 95 block; fleet roll is "
+                               "a separate step (fleet deploys do not run update.sh); lab Pi only so far.",
     "tmp.mount.d":             "meshforge-size (/tmp tmpfs capped at an absolute size; stock is 50% of RAM = the "
                                "user slice's MemoryMax -> the 2026-11-29 OOM): HAND-DEPLOYED per box, size is "
                                "per-box RAM -- the lab Pi only so far (3G, 2026-11-30, operator); NOT in update.sh "

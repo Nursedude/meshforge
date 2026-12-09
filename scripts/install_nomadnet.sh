@@ -484,6 +484,6 @@ if run_user_systemctl is-active nomadnet >/dev/null 2>&1; then
     exit 0
 else
     echo "WARN: nomadnet.service did not become active within 5s." >&2
-    echo "  Inspect: journalctl --user -u nomadnet -n 50 --no-pager" >&2
+    echo "  Inspect: journalctl --user-unit=nomadnet -n 50 --no-pager" >&2
     exit 4
 fi

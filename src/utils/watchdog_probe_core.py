@@ -986,11 +986,13 @@ def _journal_user_unit_has_lines(
 
 JOURNAL_DIRS = ("/var/log/journal", "/run/log/journal")
 JOURNAL_HEAD_BUDGET_S = 15.0
+JOURNAL_CONTINUOUS_GAP_S = 300.0  # frozen tail this close to the RAM head = continuous
 _monotonic = time.monotonic     # patched by tests; durations never wall-clock
 
 
-def _list_boots_first(journalctl_path, files, timeout):
-    """``(status, head)`` for one ``--list-boots`` over ``files``.
+def _list_boots_first(journalctl_path, files, timeout, key="first_entry", agg=min):
+    """``(status, head)`` for one ``--list-boots`` over ``files``
+    (``key="last_entry", agg=max`` gives the TAIL instead).
 
     ``status`` says WHY, because the caller's label depends on it (second
     non-author read of R4: a missing binary and a timeout both used to count
@@ -1015,11 +1017,11 @@ def _list_boots_first(journalctl_path, files, timeout):
         return "refused", None
     try:
         boots = json.loads(proc.stdout or "")
-        firsts = [int(b["first_entry"]) for b in boots
-                  if isinstance(b, dict) and b.get("first_entry")]
+        firsts = [int(b[key]) for b in boots
+                  if isinstance(b, dict) and b.get(key)]
     except (ValueError, TypeError, KeyError):
         return "ok", None
-    return "ok", (min(firsts) / 1e6 if firsts else None)
+    return "ok", (agg(firsts) / 1e6 if firsts else None)
 
 
 _QUERY_LABEL = {"timeout": "timed out", "nobinary": "journalctl unavailable"}
@@ -1030,6 +1032,7 @@ def _journal_head_ts(
     *,
     uid: Optional[int] = None,
     journal_dirs=JOURNAL_DIRS,
+    runtime_dirs=None,
     witness: Optional[dict] = None,
 ) -> Optional[float]:
     """Epoch seconds of the OLDEST retained entry in ``uid``'s USER journal.
@@ -1077,24 +1080,72 @@ def _journal_head_ts(
         for pat in (f"user-{u}.journal", f"user-{u}@*.journal",
                     f"user-{u}.journal~", f"user-{u}@*.journal~")
         for f in glob.glob(os.path.join(d, "*", pat)))
+    deadline = _monotonic() + JOURNAL_HEAD_BUDGET_S
+    # Journal in RAM (96-meshforge-journal-volatile, 2026-12-08): journald
+    # writes ONLY under /run, in one file (SplitMode=uid is persistent-only),
+    # and the user-<uid> files left in /var are a FROZEN past. Their head
+    # would read "covers the window" across the gap — the masked truncation
+    # this function exists to name (non-author review). The runtime head is
+    # the truth unless the frozen files reach up to it (a switch without a
+    # reboot: continuous). A tail that can't be read → the runtime head
+    # (over-reports truncation, never masks it). Residual: the first minute
+    # of a PERSISTENT boot, before journald flushes /run, reads like this.
+    if runtime_dirs is None:    # the REAL runtime dir only; tests pass theirs
+        runtime_dirs = [d for d in journal_dirs if d == "/run/log/journal"]
+    rt = sorted(f for d in runtime_dirs
+                for pat in ("*.journal", "*.journal~")
+                for f in glob.glob(os.path.join(d, "*", pat)))
+    if rt:
+        # A runtime read that fails NEVER falls through to the frozen files
+        # (r2: that re-opened the mask). The witness names why; None.
+        rt_head = _head_over(journalctl_path, rt, deadline, w)
+        if rt_head is None:
+            if not (w["query"] or w["unreadable"] or w["unasked"]):
+                w["query"] = "returned no entries"
+            return None
+        frozen = [f for f in files if f not in rt]
+        tail = None
+        left = deadline - _monotonic()
+        if frozen and left > 0:
+            _s, tail = _list_boots_first(journalctl_path, frozen, left,
+                                         key="last_entry", agg=max)
+        # Continuous only when the frozen tail sits within the gap on EITHER
+        # side: a RAM head stamped BEFORE the tail is a clock that went
+        # backward across a reboot (hfm #6), not continuity.
+        if tail is None or abs(rt_head - tail) > JOURNAL_CONTINUOUS_GAP_S:
+            w["runtime"] = True
+            return rt_head
     if not files:
         return None
-    deadline = _monotonic() + JOURNAL_HEAD_BUDGET_S
-    status, head = _list_boots_first(journalctl_path, files,
-                                     JOURNAL_HEAD_BUDGET_S)
+    head = _head_over(journalctl_path, files, deadline, w)
+    if head is None and rt and w["unasked"]:
+        w["runtime"] = True     # r3: frozen head unaskable → RAM head, not silence
+        return rt_head
+    return head
+
+
+def _head_over(journalctl_path, files, deadline, w):
+    """Oldest entry over ``files`` within ONE shared ``deadline``: a batch
+    read, then (on a REFUSED batch only) each file alone. ``w`` counts
+    unreadable/unasked files and names a query-level failure."""
+    left = deadline - _monotonic()
+    if left <= 0:
+        w["unasked"] += len(files)
+        return None
+    status, head = _list_boots_first(journalctl_path, files, left)
     if status == "ok":
         return head
     if status != "refused":
         w["query"] = _QUERY_LABEL[status]
         return None
     if len(files) == 1:
-        w["unreadable"] = 1         # asked alone (it IS the batch), refused
+        w["unreadable"] += 1        # asked alone (it IS the batch), refused
         return None
     heads = []
     for i, f in enumerate(files):
         left = deadline - _monotonic()
         if left <= 0:
-            w["unasked"] = len(files) - i
+            w["unasked"] += len(files) - i
             break
         status, h = _list_boots_first(journalctl_path, [f], left)
         if status == "ok":
@@ -1104,7 +1155,7 @@ def _journal_head_ts(
             w["unreadable"] += 1
         else:
             w["query"] = _QUERY_LABEL[status]
-            w["unasked"] = len(files) - i - 1
+            w["unasked"] += len(files) - i - 1
             break
     return min(heads) if heads else None
 

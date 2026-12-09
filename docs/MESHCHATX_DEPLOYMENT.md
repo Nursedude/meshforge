@@ -117,8 +117,8 @@ systemctl --user restart meshchatx
 systemctl --user stop meshchatx
 
 # Logs
-journalctl --user -u meshchatx -f
-journalctl --user -u meshchatx -n 100 --no-pager
+journalctl --user-unit=meshchatx -f
+journalctl --user-unit=meshchatx -n 100 --no-pager
 
 # Audit current install state
 sudo bash /opt/meshforge/scripts/install_meshchatx.sh --check
@@ -178,7 +178,7 @@ few seconds to finish startup; refresh after 5-10 seconds. If it persists,
 check the journal:
 
 ```bash
-journalctl --user -u meshchatx -n 50 --no-pager
+journalctl --user-unit=meshchatx -n 50 --no-pager
 ```
 
 Common causes: another process is already on `:8000`, the wrapper exited 87
@@ -225,7 +225,7 @@ operator act, one box at a time, via the installer. If a box ever wants it,
 the order that was planned for the original rollout still holds:
 
 1. **Test-bed Pi** (full profile, designated for staged rollouts) — install
-   first, run `--check`, soak 24-48h watching `journalctl --user -u meshchatx`
+   first, run `--check`, soak 24-48h watching `journalctl --user-unit=meshchatx`
    for restart-loop signal.
 2. **Operator-monitor Pi** (the box with a physical display) — second
    install. The on-box browser is the actual "friendly UX" demo

@@ -470,7 +470,7 @@ class FleetEndpointsMixin:
         "rnsd":            ("system", "Reticulum daemon"),
         "meshtasticd":     ("system", "Meshtastic radio daemon"),
         "mosquitto":       ("system", "MQTT broker"),
-        # User-scope units (journalctl --user -u <unit>)
+        # User-scope units (journalctl --user-unit=<unit>)
         "meshforge-tracer":     ("user", "Lab tracer (10-min fire)"),
         "meshforge-echo":       ("user", "Lab echo responder"),
         "meshforge-synth-soak": ("user", "Lab synth soak (hourly fire)"),

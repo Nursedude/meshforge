@@ -182,7 +182,12 @@ class TestDependencyCauseIsNamed:
         rc, out, calls = _run(tmp_path, deps="dep.service", user=True,
                               journal=("USER_UNIT=gw.service JOB_TYPE=start "
                                        "JOB_RESULT=dependency\n"))
-        assert "--user" in calls and "USER_UNIT=gw.service" in calls, calls
+        # 2026-12-08: never `journalctl --user` — it opens only user-<uid>
+        # files, which a journal in RAM never writes; the USER_UNIT= field
+        # match finds the user manager's record in either storage mode.
+        jcalls = [c for c in calls.splitlines() if "JOB_RESULT=dependency" in c]
+        assert jcalls and all("--user" not in c for c in jcalls), calls
+        assert "USER_UNIT=gw.service" in calls, calls
         assert "start cancelled: a dependency failed (journal)" in out, out
 
     def test_a_healthy_unit_never_queries_the_journal(self, tmp_path):

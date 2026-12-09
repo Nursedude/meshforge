@@ -481,7 +481,7 @@ def check_service(
 
             if status_text == "failed":
                 journal_hint = (
-                    f"journalctl --user -u {systemd_name}"
+                    f"journalctl --user-unit={systemd_name}"
                     if user else f"journalctl -u {systemd_name}"
                 )
                 return ServiceStatus(

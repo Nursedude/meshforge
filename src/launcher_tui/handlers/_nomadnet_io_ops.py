@@ -385,7 +385,7 @@ class NomadNetIOOpsMixin:
         print()
 
         # Service journal (last 20)
-        print("--- systemd --user -u nomadnet (last 20) ---")
+        print("--- nomadnet user unit journal (last 20) ---")
         journal = self._capture_user_journal(tail=20)
         if journal:
             for line in journal.splitlines():
@@ -424,10 +424,10 @@ class NomadNetIOOpsMixin:
         self.ctx.wait_for_enter()
 
     def _show_user_journal(self) -> None:
-        """Show ``journalctl --user -u nomadnet -n 50`` in-pane (Class 3)."""
+        """Show the nomadnet user unit's last 50 journal lines in-pane (Class 3)."""
         out = self._capture_user_journal(tail=50)
         self.ctx.dialog.textbox(
-            "journalctl --user -u nomadnet (last 50)",
+            "nomadnet user unit journal (last 50)",
             out if out else "(no entries — unit may not be installed / linger off)",
         )
 
@@ -491,18 +491,16 @@ class NomadNetIOOpsMixin:
             pass
 
     def _capture_user_journal(self, tail: int = 50) -> str:
-        """Return ``journalctl --user -u nomadnet -n <tail>`` stdout.
+        """Return the last ``tail`` lines of the operator's nomadnet user unit.
 
-        Honors sudo context via the service-ops mixin so the journal
-        comes from the real user's session bus.
+        Read by FIELD match for the OPERATOR's uid (``user_unit_match``):
+        ``--user -u`` shows a frozen past on a journal in RAM, and
+        ``--user-unit=`` filters on root's uid under sudo (r4 2026-12-08).
         """
-        # Delegate to service_ops if available (preferred — handles sudo).
-        capture_fn = getattr(self, '_capture_journal_via_service_ops', None)
-        if capture_fn is not None:
-            return capture_fn(tail=tail)
+        from ._service_ops_common import user_unit_match
         try:
             res = subprocess.run(
-                ['journalctl', '--user', '-u', 'nomadnet',
+                ['journalctl', *user_unit_match('nomadnet'),
                  '-n', str(tail), '--no-pager'],
                 capture_output=True, text=True, timeout=15,
             )

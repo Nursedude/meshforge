@@ -12,6 +12,7 @@ for up to 10 minutes (audit B2/B3's class; full Q4 treatment pending).
 """
 
 import logging
+import os
 import subprocess
 
 logger = logging.getLogger(__name__)
@@ -61,6 +62,36 @@ def run_command_report(ctx, cmd, name, timeout=600, tail=2400,
     return rc
 
 
+def journal_uid() -> int:
+    """The OPERATOR's uid for user-unit journal matches: SUDO_USER's under
+    sudo (the normal TUI launch), else our own."""
+    if os.geteuid() == 0:
+        name = os.environ.get("SUDO_USER", "")
+        if name and name != "root":
+            try:
+                import pwd
+                return pwd.getpwnam(name).pw_uid
+            except KeyError:
+                pass
+    return os.getuid()
+
+
+def user_unit_match(unit, uid=None):
+    """journalctl FIELD terms for a USER unit — the ONE builder (seam).
+
+    Never ``--user -u`` (opens only user-<uid> files, which a journal in RAM
+    never writes: measured lab Pi 2026-12-08) and never ``--user-unit=``
+    (filters on the CALLER's uid: under sudo, the normal TUI launch, it
+    matched nothing — measured 2026-10-08, operator 14 lines / root 0).
+    These are the groups journalctl itself builds for ``--user-unit``."""
+    u = unit if "." in unit else f"{unit}.service"
+    uid = journal_uid() if uid is None else uid
+    return [f"_SYSTEMD_USER_UNIT={u}", f"_UID={uid}", "+",
+            f"USER_UNIT={u}", f"_UID={uid}", "+",
+            f"COREDUMP_USER_UNIT={u}", f"_UID={uid}", "_UID=0", "+",
+            f"OBJECT_SYSTEMD_USER_UNIT={u}", f"_UID={uid}", "_UID=0"]
+
+
 def journal_tail_text(unit=None, lines=50, user=False, since=None,
                       priority=None, quiet=False, no_hostname=False,
                       timeout=10, empty_text="(journal empty for this query)"):
@@ -76,9 +107,14 @@ def journal_tail_text(unit=None, lines=50, user=False, since=None,
     it must never read as a quiet/clean journal (honest_failure_modes #2).
     """
     cmd = ['journalctl']
-    if user:
-        cmd.append('--user')
-    if unit:
+    # A user unit is read by FIELD match for the OPERATOR's uid (see
+    # user_unit_match): never `--user` (frozen past on a journal in RAM) nor
+    # `--user-unit=` (root's uid under sudo).
+    if user and unit:
+        cmd += user_unit_match(unit)
+    elif user:
+        cmd.append(f'_UID={journal_uid()}')
+    elif unit:
         cmd += ['-u', unit]
     cmd += ['-n', str(lines), '--no-pager']
     if since:

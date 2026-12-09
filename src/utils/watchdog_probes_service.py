@@ -1193,7 +1193,7 @@ def probe_nomadnet_crashloop(
                 f"is stuck auto-restarting — likely exit 75 from the rnstatus "
                 f"boot-gate (rnsd not hosting), or exit 87 rpc_key mismatch. "
                 f"probe_service_inactive is blind to user units. Check: "
-                f"`journalctl --user -u {user_unit} -n 50` and "
+                f"`journalctl --user-unit={user_unit} -n 50` and "
                 f"`systemctl --user status {user_unit}`. Recovery: fix the "
                 f"start-pre gate / rpc_key, then "
                 f"`systemctl --user restart {user_unit}`. "

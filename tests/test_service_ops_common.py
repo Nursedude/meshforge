@@ -109,7 +109,10 @@ class TestJournalTailText:
         with patch('subprocess.run',
                    side_effect=lambda cmd, **kw: seen.update(cmd=cmd) or _Proc(0, "x")):
             soc.journal_tail_text('meshchatx', user=True)
-        assert seen['cmd'][1] == '--user'
+        # 2026-12-08: a user unit is a FIELD match for the operator's uid —
+        # `--user` reads a frozen past on a journal in RAM (measured, lab Pi).
+        assert seen['cmd'][1] == '_SYSTEMD_USER_UNIT=meshchatx.service'
+        assert not any(a.startswith('--user') for a in seen['cmd'])
 
     def test_unreadable_never_reads_as_quiet(self):
         # honest_failure_modes #2: a failed observation must not look like

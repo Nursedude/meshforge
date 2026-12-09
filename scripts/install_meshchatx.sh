@@ -701,10 +701,10 @@ if run_user_systemctl is-active meshchatx >/dev/null 2>&1 && [[ "${bound}" == "y
     exit 0
 elif run_user_systemctl is-active meshchatx >/dev/null 2>&1; then
     echo "WARN: meshchatx.service is active but :8000 is NOT bound after 20s — active-and-deaf." >&2
-    echo "  Inspect: journalctl --user -u meshchatx -n 50 --no-pager ; ss -ltnp | grep 8000" >&2
+    echo "  Inspect: journalctl --user-unit=meshchatx -n 50 --no-pager ; ss -ltnp | grep 8000" >&2
     exit 4
 else
     echo "WARN: meshchatx.service did not become active within 20s." >&2
-    echo "  Inspect: journalctl --user -u meshchatx -n 50 --no-pager" >&2
+    echo "  Inspect: journalctl --user-unit=meshchatx -n 50 --no-pager" >&2
     exit 4
 fi

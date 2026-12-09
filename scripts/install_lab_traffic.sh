@@ -160,4 +160,4 @@ done
 
 echo
 echo "Done. Tail the echo log:"
-echo "  journalctl --user -u meshforge-echo --since '1 min ago' --no-pager"
+echo "  journalctl --user-unit=meshforge-echo --since '1 min ago' --no-pager"

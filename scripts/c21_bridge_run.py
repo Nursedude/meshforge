@@ -717,7 +717,7 @@ def _detach(unit: str, argv: List[str]) -> int:
     r = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
     print((r.stdout + r.stderr).strip())
     if r.returncode == 0:
-        print(f"started {unit}; follow: journalctl --user -u {unit} -f")
+        print(f"started {unit}; follow: journalctl --user-unit={unit} -f")
     return r.returncode
 
 

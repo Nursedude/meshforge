@@ -141,3 +141,15 @@ Verdict there: "not today; yes from 12-09 if six release items close, none chang
   Lost by design: cross-reboot logs, `--list-boots`, the weekly timer verdict's lookback (`watchdog_probe_core` user-journal head).
 - **Open:** fleet history sink — pilina (NVMe, behind moc1's AREDN hAP, desktop install) vs pro (2 TB SSD, wired);
   reachability from the fleet UNKNOWN. Template + update.sh + test owed before any second box.
+- **Operator 12-08 ~21:2x HST:** fleet journal history sink = **pro** ("your call" → pro: wired LAN, 2 TB SSD). pilina keeps
+  its desktop (operator uses it) and stays a COMPUTE-1 worker to relieve VolcanoAI. Base Uno nodes on pilina = OPTIONAL.
+  The lab Pi carries the Axiometa board (own plan: `research/axiometa_2026_11_15.md`); the operator develops on it.
+- **Repeat lab window (21:37, 600 s, 192 entries):** box 1.27 GB/day, journald 0.00 — reproduces 21:02's 1.21 / 0.00.
+- **Operator 12-08 ~22:3x:** base Unos on pilina = a BENCH rig (not on air); history transport = **SSH PULL from pro**, lab Pi
+  first (no new listener; key via a new `journal` grant kind through `box_truth_grant.py`, forced command = journal export only).
+- **TOUCH pro 22:34:57 HST:** `apt-get install systemd-journal-remote` (262.2-1; created user/group 967). Nothing enabled or
+  started (remote socket/service, upload, gatewayd all disabled/inactive; 0 listeners on 19532). Smoke: 50 entries export →
+  `systemd-journal-remote -o <tmp>` → 50 read back, last `__REALTIME` identical (resume by `--since=@ts` viable); tmp removed.
+  Revert: `sudo apt-get purge systemd-journal-remote`.
+- **Template shipped (this commit, NOT rolled):** `96-meshforge-journal-volatile.conf` via update.sh; lab Pi still runs the
+  hand-placed 128M variant until its next update.sh/roll.

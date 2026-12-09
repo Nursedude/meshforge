@@ -37,17 +37,10 @@ def _operator_known() -> bool:
 
 
 def _journal_uid() -> int:
-    """The OPERATOR's uid for user-unit journal matches: SUDO_USER's under
-    sudo (the normal TUI launch), else our own."""
-    if os.geteuid() == 0:
-        name = os.environ.get("SUDO_USER", "")
-        if name and name != "root":
-            try:
-                import pwd
-                return pwd.getpwnam(name).pw_uid
-            except KeyError:
-                pass
-    return os.getuid()
+    """The OPERATOR's uid for user-unit journal matches (one impl:
+    ``_service_ops_common.journal_uid``; this name stays patchable)."""
+    from ._service_ops_common import journal_uid
+    return journal_uid()
 
 
 class LogsHandler(BaseHandler):
@@ -191,10 +184,8 @@ class LogsHandler(BaseHandler):
             add(f"OBJECT_SYSTEMD_UNIT={u}.service", "_UID=0")
 
         def add_user(u):
-            add(f"_SYSTEMD_USER_UNIT={u}.service", f"_UID={uid}")
-            add(f"USER_UNIT={u}.service", f"_UID={uid}")
-            add(f"COREDUMP_USER_UNIT={u}.service", f"_UID={uid}", "_UID=0")
-            add(f"OBJECT_SYSTEMD_USER_UNIT={u}.service", f"_UID={uid}", "_UID=0")
+            from ._service_ops_common import user_unit_match
+            add(*user_unit_match(u, uid))   # one builder (seam), its "+" kept
 
         for unit in self.MESH_UNITS:
             sys_p = service_unit_presence(unit)

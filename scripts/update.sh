@@ -393,6 +393,31 @@ if [[ -f "$JD_CAP_TMPL" ]]; then
     fi
 fi
 
+# Deploy the journald in-RAM drop-in. A persistent journal cost ~95 KB of SD
+# writes per entry (2026-12-08: 4.3 GB/day on a Pi 5) against the 1-2 GB/day
+# per-box write budget. 96- sorts after the 95 cap, so it wins; removing it
+# restores the 1G persistent journal. Lost: logs across a reboot. Runs AFTER
+# the cap block so a fresh box never ends on the persistent setting.
+JD_RAM_TMPL="$INSTALL_DIR/templates/systemd/journald.conf.d/96-meshforge-journal-volatile.conf"
+JD_RAM_DST="/etc/systemd/journald.conf.d/96-meshforge-journal-volatile.conf"
+if [[ -f "$JD_RAM_TMPL" ]]; then
+    if ! cmp -s "$JD_RAM_TMPL" "$JD_RAM_DST"; then
+        mkdir -p "$(dirname "$JD_RAM_DST")"
+        cp "$JD_RAM_TMPL" "$JD_RAM_DST"
+        chmod 644 "$JD_RAM_DST"
+        systemctl restart systemd-journald 2>/dev/null || true
+        echo -e "  ${GREEN}✓ journald in RAM (Storage=volatile; SD writes from logs ~0; journald restarted)${NC}"
+    else
+        echo -e "  ${GREEN}✓ journald in-RAM drop-in already current${NC}"
+    fi
+elif [[ -f "$JD_RAM_DST" ]]; then
+    # Template withdrawn from the repo = revert: without this branch the boxes
+    # that already have it would stay in RAM while the repo says otherwise.
+    rm -f "$JD_RAM_DST"
+    systemctl restart systemd-journald 2>/dev/null || true
+    echo -e "  ${YELLOW}↺ journald in-RAM drop-in withdrawn (back to the persistent journal; journald restarted)${NC}"
+fi
+
 # Deploy the no-MPTCP sysctl drop-in. CVE-2026-98432 (2026-10-31): the fleet
 # uses no MPTCP, and the published exploit needs an MPTCP listener. Applies
 # this one file immediately; no service restart.

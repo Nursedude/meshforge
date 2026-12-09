@@ -110,7 +110,7 @@ def fetch_unit_logs(
         # `_SYSTEMD_USER_UNIT=<unit>.service` field match. Works
         # without sudo for any user in the `adm` or `systemd-journal`
         # group (default on Debian/Bookworm). Avoids the gotcha that
-        # `journalctl --user -u <unit>` requires the user journal to
+        # `journalctl --user-unit=<unit>` requires the user journal to
         # be persistent (`Storage=persistent`), which the fleet
         # doesn't enable — it's in-memory only and rotates with
         # systemd-user restart.

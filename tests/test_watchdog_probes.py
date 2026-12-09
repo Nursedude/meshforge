@@ -12044,6 +12044,22 @@ class TestUnjudgedNamesUnreadableJournalFiles:
         assert "journal unreadable (2 file(s))" in r, r
         assert "journal starts" not in r, r
 
+    def test_a_journal_in_ram_says_it_is_by_design(self, tmp_path):
+        import time
+        head = self.NOW - 2 * self.DAY
+        r = self._reason(tmp_path, (head, {"runtime": True}))
+        date = time.strftime("%Y-%m-%d", time.localtime(head))
+        assert f"journal starts {date} (journal in RAM)" in r, r
+
+    def test_budget_ran_out_says_so(self, tmp_path):
+        # r3 (journal in RAM): head None with ONLY unasked rendered nothing.
+        r = self._reason(tmp_path, (None, {"unasked": 1}))
+        assert "journal not read in time (1 file(s))" in r, r
+
+    def test_an_empty_runtime_journal_says_so(self, tmp_path):
+        r = self._reason(tmp_path, (None, {"query": "returned no entries"}))
+        assert "journal query returned no entries" in r, r
+
     def test_query_failure_is_named(self, tmp_path):
         r = self._reason(tmp_path, (None, {"query": "timed out"}))
         assert "journal query timed out" in r, r
@@ -12069,6 +12085,187 @@ class TestUnjudgedNamesUnreadableJournalFiles:
         r = self._reason(tmp_path, (self.NOW - 6 * self.DAY, {}))
         assert "journal starts" in r, r
         assert "unreadable" not in r, r
+
+
+class TestJournalHeadWithJournalInRam:
+    """2026-12-08 non-author review of the in-RAM journal drop-in: under
+    Storage=volatile journald writes ONLY under /run (one file — SplitMode=uid
+    is persistent-only), and the user-<uid> files left in /var are frozen.
+    Their old head read "the journal covers the window" across the gap, so
+    the unjudged-timer line went silent: the masked truncation it names."""
+
+    @staticmethod
+    def _run(monkeypatch, tmp_path, var=None, run=None, runtime=True):
+        import subprocess as sp
+        import utils.watchdog_probe_core as core
+        spans = {}
+        for root, files in (("var", var or {}), ("run", run or {})):
+            d = tmp_path / root / "m"
+            d.mkdir(parents=True, exist_ok=True)
+            for name, span in files.items():
+                (d / name).write_text("")
+                spans[str(d / name)] = span
+
+        def fake_run(cmd, **kw):
+            assert kw.get("timeout")
+            files = [cmd[i + 1] for i, a in enumerate(cmd) if a == "--file"]
+            if any(spans[f] == "timeout" for f in files):
+                raise sp.TimeoutExpired(cmd, kw["timeout"])
+            if any(spans[f] is None for f in files):
+                return sp.CompletedProcess(cmd, 1, "", "Failed to open files")
+            boots = [{"first_entry": int(spans[f][0] * 1e6),
+                      "last_entry": int(spans[f][1] * 1e6)} for f in files]
+            return sp.CompletedProcess(cmd, 0, json.dumps(boots), "")
+        monkeypatch.setattr(core.subprocess, "run", fake_run)
+        w = {}
+        kw = {"runtime_dirs": (str(tmp_path / "run"),)} if runtime else {}
+        ts = core._journal_head_ts(
+            uid=1000, journal_dirs=(str(tmp_path / "var"), str(tmp_path / "run")),
+            witness=w, **kw)
+        return ts, w
+
+    def test_after_a_reboot_the_ram_head_is_the_start(self, monkeypatch, tmp_path):
+        ts, w = self._run(monkeypatch, tmp_path,
+                          var={"user-1000.journal": (1000, 2000)},
+                          run={"system.journal": (10000, 20000)})
+        assert ts == 10000 and w.get("runtime") is True
+
+    def test_switch_without_reboot_is_continuous(self, monkeypatch, tmp_path):
+        # The frozen tail ends 100 s before the RAM head: one history.
+        ts, _ = self._run(monkeypatch, tmp_path,
+                          var={"user-1000.journal": (1000, 9900)},
+                          run={"system.journal": (10000, 20000)})
+        assert ts == 1000
+
+    def test_no_user_files_on_disk_still_answers(self, monkeypatch, tmp_path):
+        ts, _ = self._run(monkeypatch, tmp_path,
+                          run={"system.journal": (10000, 20000)})
+        assert ts == 10000
+
+    def test_unreadable_frozen_tail_over_reports_never_masks(self, monkeypatch,
+                                                             tmp_path):
+        ts, w = self._run(monkeypatch, tmp_path,
+                          var={"user-1000.journal": None},
+                          run={"system.journal": (10000, 20000)})
+        assert ts == 10000 and w.get("runtime") is True
+
+    def test_persistent_box_unchanged(self, monkeypatch, tmp_path):
+        ts, w = self._run(monkeypatch, tmp_path,
+                          var={"user-1000.journal": (1000, 20000)})
+        assert ts == 1000 and "runtime" not in w
+
+    # --- r2 (Fable, by running): a failed RUNTIME read fell through to the
+    # frozen head; mutants of the tail/gap/default wiring all survived. ---
+
+    def test_runtime_timeout_never_falls_through_to_frozen(self, monkeypatch,
+                                                           tmp_path):
+        ts, w = self._run(monkeypatch, tmp_path,
+                          var={"user-1000.journal": (1000, 2000)},
+                          run={"system.journal": "timeout"})
+        assert ts is None and w["query"] == "timed out"
+
+    def test_one_bad_runtime_archive_is_retried_and_counted(self, monkeypatch,
+                                                            tmp_path):
+        ts, w = self._run(monkeypatch, tmp_path,
+                          var={"user-1000.journal": (1000, 2000)},
+                          run={"system.journal": (10000, 20000),
+                               "system@x.journal~": None})
+        assert ts == 10000 and w["unreadable"] == 1 and w.get("runtime")
+
+    def test_tail_is_the_newest_frozen_file(self, monkeypatch, tmp_path):
+        # Rotated user files are the normal shape: the tail is their MAX.
+        ts, _ = self._run(monkeypatch, tmp_path,
+                          var={"user-1000@a.journal": (1000, 5000),
+                               "user-1000.journal": (5000, 9900)},
+                          run={"system.journal": (10000, 20000)})
+        assert ts == 1000
+
+    def test_a_gap_beyond_the_tolerance_is_a_gap(self, monkeypatch, tmp_path):
+        ts, w = self._run(monkeypatch, tmp_path,
+                          var={"user-1000.journal": (1000, 9600)},
+                          run={"system.journal": (10000, 20000)})
+        assert ts == 10000 and w.get("runtime")
+
+    def test_ram_head_before_the_frozen_tail_is_a_clock_step(self, monkeypatch,
+                                                             tmp_path):
+        # hfm #6: an RTC-less boot stamped behind the switch is not continuity.
+        ts, w = self._run(monkeypatch, tmp_path,
+                          var={"user-1000.journal": (1000, 9000)},
+                          run={"system.journal": (5000, 20000)})
+        assert ts == 5000 and w.get("runtime")
+
+    def test_every_call_stays_inside_one_shared_budget(self, monkeypatch,
+                                                       tmp_path):
+        import subprocess as sp
+        import utils.watchdog_probe_core as core
+        t, given = [0.0], []
+        for root, name in (("var", "user-1000.journal"), ("run", "system.journal")):
+            (tmp_path / root / "m").mkdir(parents=True)
+            (tmp_path / root / "m" / name).write_text("")
+
+        def fake_run(cmd, **kw):
+            given.append((t[0], kw["timeout"]))
+            t[0] += 6.0
+            return sp.CompletedProcess(
+                cmd, 0, '[{"first_entry":10000000000,"last_entry":10000000000}]', "")
+        monkeypatch.setattr(core.subprocess, "run", fake_run)
+        monkeypatch.setattr(core, "_monotonic", lambda: t[0])
+        core._journal_head_ts(uid=1000, journal_dirs=(str(tmp_path / "var"),),
+                              runtime_dirs=(str(tmp_path / "run"),), witness={})
+        assert len(given) >= 2
+        for at, timeout in given:
+            assert timeout <= core.JOURNAL_HEAD_BUDGET_S - at + 1e-9, given
+
+    def test_an_empty_runtime_read_is_never_silent(self, monkeypatch, tmp_path):
+        import subprocess as sp
+        import utils.watchdog_probe_core as core
+        (tmp_path / "run" / "m").mkdir(parents=True)
+        (tmp_path / "run" / "m" / "system.journal").write_text("")
+        monkeypatch.setattr(core.subprocess, "run",
+                            lambda cmd, **kw: sp.CompletedProcess(cmd, 0, "[]", ""))
+        w = {}
+        ts = core._journal_head_ts(uid=1000, journal_dirs=(str(tmp_path / "var"),),
+                                   runtime_dirs=(str(tmp_path / "run"),), witness=w)
+        assert ts is None and w["query"] == "returned no entries"
+
+    def test_frozen_head_out_of_budget_returns_the_ram_head(self, monkeypatch,
+                                                            tmp_path):
+        # r3: continuous tail, then no budget left for the frozen head: the
+        # RAM head (over-report), never None with only `unasked` set.
+        import subprocess as sp
+        import utils.watchdog_probe_core as core
+        t = [0.0]
+        for root, name in (("var", "user-1000.journal"), ("run", "system.journal")):
+            (tmp_path / root / "m").mkdir(parents=True)
+            (tmp_path / root / "m" / name).write_text("")
+
+        def fake_run(cmd, **kw):
+            t[0] += 7.5             # runtime read + tail read eat the budget
+            return sp.CompletedProcess(
+                cmd, 0, '[{"first_entry":10000000000,"last_entry":10000000000}]', "")
+        monkeypatch.setattr(core.subprocess, "run", fake_run)
+        monkeypatch.setattr(core, "_monotonic", lambda: t[0])
+        w = {}
+        ts = core._journal_head_ts(uid=1000, journal_dirs=(str(tmp_path / "var"),),
+                                   runtime_dirs=(str(tmp_path / "run"),), witness=w)
+        assert ts == 10000 and w["unasked"] == 1 and w["runtime"] is True
+
+    def test_the_default_reads_the_real_runtime_dir(self, monkeypatch):
+        # Pins the production wiring without reading this box's /run.
+        import glob
+        import utils.watchdog_probe_core as core
+        seen = []
+        monkeypatch.setattr(glob, "glob", lambda p: seen.append(p) or [])
+        core._journal_head_ts(uid=1000)
+        assert "/run/log/journal/*/*.journal" in seen
+        assert "/run/log/journal" in core.JOURNAL_DIRS
+
+    def test_default_runtime_dir_is_only_the_real_one(self, monkeypatch, tmp_path):
+        # A test tree's own "run" dir must not be read as /run/log/journal.
+        ts, w = self._run(monkeypatch, tmp_path, runtime=False,
+                          var={"user-1000.journal": (1000, 2000)},
+                          run={"system.journal": (10000, 20000)})
+        assert ts == 1000 and "runtime" not in w
 
 
 class TestProbePassesTheOperatorUidToTheHead:

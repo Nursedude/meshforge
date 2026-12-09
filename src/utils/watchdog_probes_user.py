@@ -289,11 +289,15 @@ def probe_user_timer_unit_failing(
                     return f"journal query {w['query']}"
                 if w.get("unreadable"):
                     return f"journal unreadable ({w['unreadable']} file(s))"
+                if w.get("unasked"):    # r3: the budget ran out — say so
+                    return f"journal not read in time ({w['unasked']} file(s))"
                 return None
             if head <= now - window_s:
                 return None     # the journal covers the window: not the cause
             started = time.strftime("%Y-%m-%d", time.localtime(head))
             basis = []
+            if w.get("runtime"):    # the RAM head (cap or boot: not told apart)
+                basis.append("journal in RAM")
             if w.get("unreadable"):
                 basis.append(f"{w['unreadable']} file(s) unreadable")
             if w.get("unasked"):
@@ -454,7 +458,7 @@ def probe_user_timer_unit_failing(
                 f"can't judge it) and it never crashloops "
                 f"(nomadnet_crashloop can't either). Check: "
                 f"`systemctl --user status <unit>` and "
-                f"`journalctl --user -u <unit> -n 50`; a job whose inputs went "
+                f"`journalctl --user-unit=<unit> -n 50`; a job whose inputs went "
                 f"missing (config/peers file absent) exits nonzero every "
                 f"cadence forever without paging anyone. "
                 f"(The 2026-07-12→19 kiai lab_peers class: a week of silence.)"
