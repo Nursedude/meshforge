@@ -5,6 +5,10 @@ on:
     branches: [main, develop]
   pull_request:
     branches: [main]
+  # REL-1: a release commit sits on X, on no branch main/develop CI watches —
+  # `gh workflow run ci.yml --ref <release ref>` runs CI on exactly that SHA.
+  # The release commit must carry this trigger too (the run uses the ref's file).
+  workflow_dispatch:
 
 # Least-privilege default for every job; the test job widens
 # pull-requests for its PR-comment failure diagnostic.
