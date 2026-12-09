@@ -123,3 +123,21 @@ Verdict there: "not today; yes from 12-09 if six release items close, none chang
   runs code from a tree the operator user owns: on a one-operator Pi that user already has sudo, so the gain is
   small; it matters on multi-user boxes or if that tree is tampered with). Operator direction instead: make what
   we have work better — weather by lat/lon, local alerts, reliability (`research/bot_lehua_improvement_2026_11_14.md`).
+
+## 12-08 ~21:1x HST — SD writes re-measured; budget + journald experiment (operator: "start with journald, budget 1-2 GB/day")
+- **Correction:** the 0.33 GB/day map figure was ONE 120 s window; the map's process-lifetime average is 2.1 GB/day
+  (VolcanoAI) / 1.9 (moc1). The "11-13 GB/day" was the whole card, not the map.
+- **Whole-card, since boot (12-08):** VolcanoAI 23.2 · moc 15.9 · moc1 13.0 · moc3 12.0 · moc2 6.7 · moc5 5.9 ·
+  moc4 5.7 · kiai 4.9 · lab 3.3 · lehua 2.5 GB/day (all SD). pro 37.7 (2 TB SATA SSD), pilina 59.3 (NVMe) — unattributed.
+- **Writers (process lifetime write_bytes; upper bounds):** VolcanoAI — dev sessions ~15.8, journald 5.5, timers+cron ~9,
+  rnsd 2.75 (rewrites 14 MB packet_hashlist), map 0.3-2.1. moc1 — journald 7.4, cron 2.0, maps 1.9.
+- **Load is not the issue:** loadavg 0.19 (VolcanoAI) / 0.25 (moc1) on 4 cores; io pressure < 1%.
+- **journald amplification:** 15.0 MB / 155 entries / 300 s = ~95 KB of SD per entry (VolcanoAI).
+- **NEW GATE (operator):** product write budget 1-2 GB/day per box, measured with dev load excluded.
+- **Lab experiment, meshforge-lab (touch, reversible):** installed `/etc/systemd/journald.conf.d/96-meshforge-journal-volatile.conf`
+  (Storage=volatile, RuntimeMaxUse=128M) + restarted systemd-journald at 21:02:33 HST; journald logged "Runtime Journal … max 128M".
+  Before (10 min, 183 entries): box 2.49 GB/day, journald 1.09. After (590 s, 189 entries): box **1.21**, journald **0.00**.
+  n=1 window each — repeat before calling it. Revert: rm the file; restart systemd-journald.
+  Lost by design: cross-reboot logs, `--list-boots`, the weekly timer verdict's lookback (`watchdog_probe_core` user-journal head).
+- **Open:** fleet history sink — pilina (NVMe, behind moc1's AREDN hAP, desktop install) vs pro (2 TB SSD, wired);
+  reachability from the fleet UNKNOWN. Template + update.sh + test owed before any second box.
