@@ -1919,6 +1919,11 @@
   "class": "other",
   "count": 1
  },
+ "src/utils/journal_pull_view.py::where::open": {
+  "audited": "2026-12-09 reads ~/.config/meshforge/journal_pull/center (one ssh alias, regex-checked) — never the RNS config",
+  "class": "other",
+  "count": 1
+ },
  "src/utils/map_data_service.py::_apply_extra_trusted_networks::open": {
   "audited": "r12 2026-11-22 module never names the RNS config (marker scan) \u2014 not line-audited",
   "class": "other",

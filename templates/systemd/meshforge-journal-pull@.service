@@ -1,0 +1,42 @@
+[Unit]
+# CENTER-side journal pull (SSH-pull slice; operator 12-08: history sink =
+# meshforge-pro, transport = SSH PULL from pro, no new listener). One instance
+# per box: `systemctl --user enable --now meshforge-journal-pull@meshforge-lab`.
+# Installed ONLY by scripts/journal_pull_key_install.py (run on the manager),
+# which also grants the box (kind journal) and writes the pull ssh config.
+# The box answers with scripts/journal_export_readonly.sh — nothing else.
+# Not part of update.sh's user-unit glob on purpose: this runs on the center
+# only, never on a fleet box.
+Description=MeshForge journal pull from %i (ssh, read-only, center side)
+After=network-online.target
+Wants=network-online.target
+# A box that is down must never stop the retries for good.
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/meshforge
+# -I: the script puts the repo's src/ on sys.path itself; nothing from the env.
+ExecStart=/usr/bin/python3 -I /opt/meshforge/scripts/journal_pull.py %i
+# Every disconnect exits 1; come back with a growing delay (30 s → 15 min).
+Restart=always
+RestartSec=30
+RestartSteps=6
+RestartMaxDelaySec=15min
+# SIGTERM ends the ssh stream; the relay then closes journal-remote's stdin,
+# waits for it to write the rest and saves its cursor. mixed: ONLY the relay
+# gets SIGTERM — the default (control-group) would kill journal-remote with
+# entries still in its pipe and every routine stop would read as a break
+# (round 1). Stragglers still get SIGKILL at TimeoutStopSec.
+KillMode=mixed
+TimeoutStopSec=150
+Nice=10
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=-%h/.local/share/meshforge/journal_pull
+PrivateTmp=true
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=default.target

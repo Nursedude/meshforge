@@ -759,6 +759,10 @@ TEMPLATE_PROVENANCE: dict = {
     # on every box; the operator enables @claw02 per the claw runbook, and
     # fleet_sync.sh + update.sh try-restart the instance on code change.
     "meshforge-mini-dudeai-claw@.service": ("installer", "update.sh"),
+    # CENTER-only (the journal history sink, meshforge-pro, operator 12-08):
+    # the pull installer copies it into the center's ~/.config/systemd/user/
+    # and enables @<box> on --start. Never on a fleet box (not -user-suffixed).
+    "meshforge-journal-pull@.service":    ("installer", "journal_pull_key_install.py"),
     "meshtasticd-mudp-guard.service":      ("installer", "update.sh"),
     "meshtasticd-mudp-guard.timer":        ("installer", "update.sh"),
     # ── update.sh `*-user.service` glob (verified: filename ends -user.service) ──

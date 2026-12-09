@@ -6,6 +6,8 @@ ON A TARGET BOX (who may read me):
   add --pubkey '<line>' --center NAME   plan; with --confirm <fp last 8> it writes
       [--kind eval-pf]                  the EVAL-PF lab key: forced command = the
                                         read-only eval wrapper (comment eval-pf:NAME)
+      [--kind journal]                  a center's journal PULL key: forced command =
+                                        journal_export_readonly.sh (comment journal:NAME)
   revoke --fp SHA256:...                plan; with --confirm <fp last 8> it removes the key
                                         from BOTH authorized_keys files (--force for a line
                                         that is not one of ours)
@@ -43,8 +45,9 @@ from utils import box_truth_grants as bg  # noqa: E402
 from utils import box_truth_reader as br  # noqa: E402
 from utils.paths import get_real_user_home  # noqa: E402
 
-EXPORT_PATH = str(Path(os.path.realpath(__file__)).parent / bt.EXPORT_BASENAME)
-EVAL_PATH = str(Path(os.path.realpath(__file__)).parent / bt.EVAL_BASENAME)
+def path_for(kind: str) -> str:
+    """The program a grant of ``kind`` runs: beside this CLI (GRANT_SPECS)."""
+    return str(Path(os.path.realpath(__file__)).parent / bt._kind_ok(kind).basename)
 
 
 def _registry_expect(alias):
@@ -65,8 +68,22 @@ def cmd_list(home, _a):
     for r in rows:
         warn = ("  ⚠ FOREIGN — mentions the export but is NOT a restricted grant; "
                 "it may be UNRESTRICTED (revoke --fp … --force)") if r["foreign"] else ""
-        print(f"{r['fingerprint']}  {(r.get('kind') or '?'):<7} {r['comment']:<24} last read {_when(r['last_read_ts'])}"
-              f" from {r['last_read_src'] or '-'}  [{r['file']}:{r['line']}"
+        spec = bt.GRANT_SPECS.get(r.get("kind") or "")
+        if spec is not None and spec.audit_log:
+            # this kind's program never writes the box_truth witness: point at
+            # its own audit, never print a false 'last read never' (round 1)
+            # the WRAPPER's app writes the log (it hardcodes its own state
+            # dir) — name it from the grant's program path, not from whichever
+            # app runs this listing (Fable r3: a dual-app box named a file
+            # nothing writes)
+            prog = r.get("export") or ""
+            owner = os.path.basename(os.path.dirname(os.path.dirname(prog))) or app.CONFIG_DIRNAME
+            seen = f"reads audited in ~/.local/state/{owner}/{spec.audit_log}"
+        else:
+            seen = (f"last read {_when(r['last_read_ts'])}"
+                    f" from {r['last_read_src'] or '-'}")
+        print(f"{r['fingerprint']}  {(r.get('kind') or '?'):<7} {r['comment']:<24} {seen}"
+              f"  [{r['file']}:{r['line']}"
               f"{' from=' + r['from'] if r['from'] else ''}]{warn}")
     return 0
 
@@ -79,7 +96,7 @@ def cmd_add(home, a):
               f"(this is {app.APP} at {app.INSTALL_DIR})")
         return 1
     plan = bg.plan_add(home, a.pubkey, center=a.center,
-                       export_path=EVAL_PATH if a.kind == bt.KIND_EVAL else EXPORT_PATH,
+                       export_path=path_for(a.kind),
                        from_=a.from_, kind=a.kind)
     print(plan.render())
     if plan.problems:
@@ -163,7 +180,8 @@ def main(argv=None):
     p.add_argument("--confirm", default=None)
     p.add_argument("--kind", choices=bt.GRANT_KINDS, default=bt.KIND_NOC,
                    help="noc (default): the box_truth export; eval-pf: the "
-                        "read-only EVAL-PF lab wrapper")
+                        "read-only EVAL-PF lab wrapper; journal: a center's "
+                        "journal pull (journal_export_readonly.sh)")
     p = sub.add_parser("revoke")
     p.add_argument("--fp", required=True)
     p.add_argument("--force", action="store_true")

@@ -33,8 +33,9 @@ from utils import box_truth_app as app
 from utils.box_truth_collect import last_reads, witness_path
 
 AK_FILES = ("authorized_keys", "authorized_keys2")   # sshd -T default, measured
-DEFAULT_EXPORT = app.INSTALL_DIR + "/scripts/" + bt.EXPORT_BASENAME
-DEFAULT_EVAL_WRAPPER = app.INSTALL_DIR + "/scripts/" + bt.EVAL_BASENAME
+def default_program(kind: str) -> str:
+    """The installed program a grant of ``kind`` runs (from GRANT_SPECS)."""
+    return app.INSTALL_DIR + "/scripts/" + bt._kind_ok(kind).basename
 _NOT_SHELLS = ("nologin", "false")
 
 
@@ -156,7 +157,7 @@ def _export_in(options: str) -> Optional[str]:
     if i < 0:
         return None
     for part in options[i + 9:].split():
-        if part.endswith((bt.EXPORT_BASENAME, bt.EVAL_BASENAME)):
+        if part.endswith(bt.GRANT_BASENAMES):
             return part
     return None
 
@@ -217,7 +218,7 @@ def preflight(home: Path, export_path: str, *, shell: Optional[str] = None,
                         "forced command through it, so the grant could never answer")
     if not (os.path.isfile(export_path) and os.access(export_path, os.X_OK)):
         problems.append(f"export {export_path} missing or not executable")
-    interp = bt.PYTHON if kind == bt.KIND_NOC else bt.BASH
+    interp = bt._kind_ok(kind).interp
     if not os.access(interp, os.X_OK):
         problems.append(f"{interp} not executable")
     return problems, notes
@@ -310,7 +311,11 @@ def plan_add(home: Path, pubkey: str, *, center: str, export_path: Optional[str]
     target = ssh_dir(home) / AK_FILES[0]
     plan = Plan("add", target)
     if export_path is None:
-        export_path = DEFAULT_EVAL_WRAPPER if kind == bt.KIND_EVAL else DEFAULT_EXPORT
+        try:
+            export_path = default_program(kind)
+        except bt.KeyRejected as e:
+            plan.problems.append(str(e))
+            return plan
     try:
         key = bt.parse_noc_pubkey(pubkey, kind=kind)
         plan.fingerprint = key.fingerprint

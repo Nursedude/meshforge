@@ -70,22 +70,80 @@ PYTHON = "/usr/bin/python3"
 #: exactly like the NOC export. Adding a kind = a new row here + its own
 #: command shape below; every consumer switching on kind must handle it.
 EVAL_BASENAME = "eval_pf_readonly.sh"
+#: JOURNAL (SSH-pull slice, operator 12-08: history sink = the center, SSH
+#: PULL, no new listener): a third closed kind. Its forced command streams
+#: this box's journal in export format and nothing else.
+JOURNAL_BASENAME = "journal_export_readonly.sh"
 BASH = "/bin/bash"
 KIND_NOC = "noc"
 KIND_EVAL = "eval-pf"
-GRANT_KINDS = (KIND_NOC, KIND_EVAL)
+KIND_JOURNAL = "journal"
 
 KEYTYPE = "ssh-ed25519"
-_COMMENT_RE = re.compile(r"^noc:[A-Za-z0-9._-]{1,64}$")
-_EVAL_COMMENT_RE = re.compile(r"^eval-pf:[A-Za-z0-9._-]{1,64}$")
 _FP_RE = re.compile(r"^SHA256:[A-Za-z0-9+/]{43}$")
-_EXPORT_PATH_RE = re.compile(r"^/[A-Za-z0-9._/-]+/" + re.escape(EXPORT_BASENAME) + "$")
-_EVAL_PATH_RE = re.compile(r"^/[A-Za-z0-9._/-]+/" + re.escape(EVAL_BASENAME) + "$")
 
 
-def _kind_ok(kind: str) -> None:
-    if kind not in GRANT_KINDS:
+@dataclass(frozen=True)
+class GrantKind:
+    """One closed grant kind — the ONE table every reader and writer of a
+    kind derives from (hfm #5/#7: a consumer that switched on kind with
+    `if noc … else` read every new kind as the last one). Adding a kind = a
+    row in GRANT_SPECS; nothing else may branch on a kind's name."""
+    name: str
+    basename: str
+    #: which module constant names the interpreter, read at CALL time so a
+    #: test (or a box) that moves it is measured, never a stale copy
+    interp_attr: str
+    interp_flags: str
+    #: the file this kind's program audits each request to, under
+    #: ~/.local/state/<app>/ (the app dir comes from box_truth_app — this
+    #: module is byte-identical in both apps), or None when its reads land
+    #: in the box_truth witness (noc)
+    audit_log: Optional[str] = None
+
+    @property
+    def interp(self) -> str:
+        return globals()[self.interp_attr]
+
+    def prefix(self) -> str:
+        return self.interp + (f" {self.interp_flags}" if self.interp_flags else "")
+
+    @property
+    def comment_re(self) -> "re.Pattern":
+        return re.compile("^" + re.escape(self.name) + r":[A-Za-z0-9._-]{1,64}$")
+
+    @property
+    def path_re(self) -> "re.Pattern":
+        # \Z, not $: `$` also matches before a trailing newline (Fable r3)
+        return re.compile(r"^/[A-Za-z0-9._/-]+/" + re.escape(self.basename) + r"\Z")
+
+    def options_re(self) -> "re.Pattern":
+        """EXACTLY the options build_grant_line writes for this kind (optional
+        from=). Anything else that mentions a grant program is `foreign`
+        (review A F3)."""
+        return re.compile(
+            r'^restrict,(?:from="[0-9A-Fa-f.:/*?,]+",)?command="' + re.escape(self.prefix())
+            + r" /[A-Za-z0-9._/-]+/" + re.escape(self.basename) + " " + re.escape(GRANT_ARG)
+            + r' (SHA256:[A-Za-z0-9+/]{43}) </dev/null"$')
+
+
+GRANT_SPECS = {
+    KIND_NOC: GrantKind(KIND_NOC, EXPORT_BASENAME, "PYTHON", "-I"),
+    KIND_EVAL: GrantKind(KIND_EVAL, EVAL_BASENAME, "BASH", "",
+                         "eval_pf_readonly.log"),
+    KIND_JOURNAL: GrantKind(KIND_JOURNAL, JOURNAL_BASENAME, "BASH", "",
+                            "journal_export_readonly.log"),
+}
+GRANT_KINDS = tuple(GRANT_SPECS)
+#: every program a grant line may name — a line mentioning one that is not
+#: EXACTLY a grant is FOREIGN
+GRANT_BASENAMES = tuple(s.basename for s in GRANT_SPECS.values())
+
+
+def _kind_ok(kind: str) -> "GrantKind":
+    if kind not in GRANT_SPECS:
         raise KeyRejected(f"grant kind {kind!r} unknown — one of {', '.join(GRANT_KINDS)}")
+    return GRANT_SPECS[kind]
 _FROM_RE = re.compile(r"^[0-9A-Fa-f.:/*?,]+$")
 _KEYTYPES = ("ssh-ed25519", "ssh-rsa", "ssh-dss", "ecdsa-sha2-",
              "sk-ssh-ed25519@", "sk-ecdsa-sha2-")
@@ -128,7 +186,7 @@ def parse_noc_pubkey(text: str, kind: str = KIND_NOC) -> NocKey:
     ``ssh-ed25519 <base64> <kind>:<name>`` (``noc:`` by default; ``eval-pf:``
     for an EVAL-PF lab key); anything else is refused with the reason. Never
     returns a key it would not write."""
-    _kind_ok(kind)
+    spec = _kind_ok(kind)
     if not isinstance(text, str) or not text.strip():
         raise KeyRejected("empty paste")
     if text.endswith("\n"):
@@ -147,7 +205,7 @@ def parse_noc_pubkey(text: str, kind: str = KIND_NOC) -> NocKey:
         raise KeyRejected(f"expected exactly '<type> <base64> {kind}:<name>' — "
                           "the comment is required and may not contain spaces")
     _t, b64, comment = parts
-    if not (_COMMENT_RE if kind == KIND_NOC else _EVAL_COMMENT_RE).match(comment):
+    if not spec.comment_re.match(comment):
         raise KeyRejected(f"comment {comment[:70]!r} refused — must match "
                           f"{kind}:" + "[A-Za-z0-9._-]{1,64}")
     try:
@@ -169,18 +227,15 @@ def parse_noc_pubkey(text: str, kind: str = KIND_NOC) -> NocKey:
 def export_command(export_path: str, fingerprint: str, kind: str = KIND_NOC) -> str:
     """The forced command (B1, B2, B4): the grant's fingerprint bound in,
     stdin closed by the user's shell. ``noc``: isolated Python running the
-    export. ``eval-pf``: bash running the read-only lab wrapper."""
-    _kind_ok(kind)
-    path_re, base = ((_EXPORT_PATH_RE, EXPORT_BASENAME) if kind == KIND_NOC
-                     else (_EVAL_PATH_RE, EVAL_BASENAME))
-    if not path_re.match(export_path or ""):
+    export. ``eval-pf`` / ``journal``: bash running that kind's read-only
+    wrapper. The shape comes from GRANT_SPECS alone."""
+    spec = _kind_ok(kind)
+    if not spec.path_re.match(export_path or ""):
         raise KeyRejected(f"export path {export_path!r} must be an absolute "
-                          f"path ending in {base}")
+                          f"path ending in {spec.basename}")
     if not _FP_RE.match(fingerprint or ""):
         raise KeyRejected(f"fingerprint {fingerprint!r} malformed")
-    if kind == KIND_NOC:
-        return f"{PYTHON} -I {export_path} {GRANT_ARG} {fingerprint} </dev/null"
-    return f"{BASH} {export_path} {GRANT_ARG} {fingerprint} </dev/null"
+    return f"{spec.prefix()} {export_path} {GRANT_ARG} {fingerprint} </dev/null"
 
 
 def build_grant_line(key: NocKey, export_path: str, *,
@@ -242,19 +297,6 @@ def _split_options(line: str) -> Tuple[str, str]:
     return line, ""
 
 
-#: EXACTLY the options build_grant_line writes (optional from=). Anything
-#: else that mentions the export is `foreign` (review A F3).
-_GRANT_OPTIONS = re.compile(
-    r'^restrict,(?:from="[0-9A-Fa-f.:/*?,]+",)?command="' + re.escape(PYTHON)
-    + r" -I /[A-Za-z0-9._/-]+/" + re.escape(EXPORT_BASENAME) + " " + re.escape(GRANT_ARG)
-    + r' (SHA256:[A-Za-z0-9+/]{43}) </dev/null"$')
-#: EXACTLY the EVAL-PF line build_grant_line(kind="eval-pf") writes.
-_EVAL_GRANT_OPTIONS = re.compile(
-    r'^restrict,(?:from="[0-9A-Fa-f.:/*?,]+",)?command="' + re.escape(BASH)
-    + r" /[A-Za-z0-9._/-]+/" + re.escape(EVAL_BASENAME) + " " + re.escape(GRANT_ARG)
-    + r' (SHA256:[A-Za-z0-9+/]{43}) </dev/null"$')
-
-
 def parse_authorized_keys_line(line: str) -> Optional[AuthorizedKey]:
     """Parse one ``authorized_keys`` line, or None for blank / comment /
     unparseable. Never raises."""
@@ -274,17 +316,19 @@ def parse_authorized_keys_line(line: str) -> Optional[AuthorizedKey]:
     fp = fingerprint_of_blob(blob)
     comment = parts[2] if len(parts) > 2 else ""
     grant_fp = kind = None
-    for k, rx, crx in ((KIND_NOC, _GRANT_OPTIONS, _COMMENT_RE),
-                       (KIND_EVAL, _EVAL_GRANT_OPTIONS, _EVAL_COMMENT_RE)):
-        m = rx.match(options)
+    for spec in GRANT_SPECS.values():
+        m = spec.options_re().match(options)
         if m and m.group(1) == fp:
-            # The eval kind is ALSO bound to its comment, so a key granted as
-            # one kind can never be read back as the other.
-            if k == KIND_EVAL and not crx.match(comment):
+            # Every kind but the original noc is ALSO bound to its comment
+            # (eval-pf and journal share the interpreter: only path AND
+            # comment together tell them apart), so a key granted as one kind
+            # can never be read back as another. noc keeps its historical
+            # shape: lines already on boxes must read back unchanged.
+            if spec.name != KIND_NOC and not spec.comment_re.match(comment):
                 break
-            grant_fp, kind = m.group(1), k
+            grant_fp, kind = m.group(1), spec.name
             break
-    foreign = grant_fp is None and (EXPORT_BASENAME in options or EVAL_BASENAME in options)
+    foreign = grant_fp is None and any(b in options for b in GRANT_BASENAMES)
     return AuthorizedKey(options=options, keytype=parts[0], blob_b64=parts[1],
                          comment=comment,
                          fingerprint=fp, grant_fp=grant_fp, raw=line.rstrip("\n"),

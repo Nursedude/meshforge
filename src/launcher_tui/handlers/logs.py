@@ -72,6 +72,7 @@ class LogsHandler(BaseHandler):
                 ("boot", "Boot Messages          This boot"),
                 ("kernel", "Kernel Messages        dmesg"),
                 ("meshforge", "MeshForge App Logs     Browse log files"),
+                ("history", "Journal History        Pulled to the center, per box"),
                 ("crash", "Crash Log              TUI error output"),
                 ("level", "Log Level              Change runtime verbosity"),
                 ("cleanup", "Log Cleanup            Remove old log files"),
@@ -98,6 +99,7 @@ class LogsHandler(BaseHandler):
                 "boot": ("Boot Messages", self._view_boot_messages),
                 "kernel": ("Kernel Messages", self._view_kernel_messages),
                 "meshforge": ("MeshForge Logs", self._view_meshforge_logs),
+                "history": ("Journal History", self._view_journal_history),
                 "crash": ("Crash Log", self._view_crash_log),
                 "level": ("Log Level", self._change_log_level),
                 "cleanup": ("Log Cleanup", self._cleanup_logs),
@@ -356,6 +358,13 @@ class LogsHandler(BaseHandler):
                 log_path.name, header + "\n" + '\n'.join(shown))
         except OSError as e:
             self.ctx.dialog.msgbox("Error", f"Failed to read log file:\n{e}")
+
+    def _view_journal_history(self):
+        """Box journals live in RAM; their history is pulled to a center
+        over ssh. Show the pull's own status (one reader: ``journal_pull.py
+        status`` on the center) — or UNKNOWN, never a blank pane."""
+        from utils import journal_pull_view
+        self.ctx.dialog.textbox("Journal History", journal_pull_view.status_text())
 
     def _view_crash_log(self):
         crash_paths = [
