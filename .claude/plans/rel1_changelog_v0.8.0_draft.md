@@ -206,3 +206,8 @@ The 27 auto-listed entries stay as the script prints them.
 
 **KEEP (X carried it — DM slice 1 `044db71c` is an ancestor of X):**
 - A DM to a node your radio has never heard directly (for example one on another preset, reached only through a bridge) is refused by your own radio — it has no public key to encrypt to — but `/inbox` shows "no ack seen", as if it went out unanswered. Check: `journalctl -u meshtasticd | grep 'refusing to send legacy DM'`. Workaround: DM nodes your radio hears on its own preset; channel messages still cross the bridge. Fix queued after v0.8.0 (the row reads the radio's refusal by packet id and says "failed — no public key").
+
+**2026-12-08 15:10 HST — operator (WH6GXZ), verbatim: "yes add it to the known issues - what matters here is keeping up with the issue to have a eventual solution"** — found by Fable review r1 of MA-BREAD (12-08), measured on a real `HTTPResponse` over a local socketpair (no network).
+
+**KEEP (X carried it — `3da5b40b` is an ancestor of X; `3fb0ddb0:src/utils/_bounded_read.py:49` is the blocking `resp.read(chunk)`; 4 callers in `_map_collector_meshcore.py` + `_map_collector_public.py`):**
+- A public map source that sends data very slowly (but never stops) can hold one map refresh well past its 30 s limit — about 4 minutes at 1 KB/s — because the limit is only checked between 256 KB pieces. The map keeps serving its last data meanwhile; nothing crashes. A normal-speed source is unaffected. Fix written + reviewed (Fable r2 CLEAN), held for after the tag: `read1` (one network receive per check) — tracked as roadmap MA-BREAD, `plans/ma_bread_2026_12_08.md`, patch `~/.local/share/meshforge/held_patches/ma_bread_mf_2026_12_08.patch`.

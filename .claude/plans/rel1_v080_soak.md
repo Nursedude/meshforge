@@ -78,3 +78,48 @@ Rows `fc9aac4c` … `198cae5c` were written 2026-12-06 (NOT the deploying sessio
 4. Release commit = X + `src/__version__.py` + changelog → CI green for that SHA → candidate tag →
    `gh workflow run stranger_drill.yml --ref <candidate> -f gateway=yes -f installer_args=--force-native`.
 5. Tag + GitHub Release = **ASK THE OPERATOR FIRST**.
+
+### 12-08 cloud adversarial review of X — what it changes on cut day (folded 17:07 HST)
+
+Doc: claude.ai artifact RehyqmBf9S5hGMMyXaUN9e "v0.8 Adversarial Review" (static read of fresh clones, nothing run).
+Verdict there: "not today; yes from 12-09 if six release items close, none changes X's code". Checked here 17:0x:
+
+- **Known issues "incomplete"** — the 8 post-X fixes it names (`117aed9d` map 11-13 GB/day SD writes, `8767dc7a`,
+  `bb3c2dc5`, `5e9567f0`, `af636ef9`, `049f7aaf`, `153c2b44`, `756429e9`) are ALL after X (`merge-base`) and ALL
+  already in `release_known_issues.py 3fb0ddb0` K (grep of the 15:1x output, 8/8). Step 3's paste closes it. OPEN
+  operator call: is 11-13 GB/day of SD writes a known issue or a reason to move X?
+- **Step 4 "CI green for that SHA" cannot happen as written** — VERIFIED: `ci.yml` triggers on push to
+  main/develop + PRs to main only, no `workflow_dispatch`; a release commit on X is on no branch. Pick before
+  cutting: push it to a short-lived `release/v0.8.0` + open a PR to main (never merged) so `pull_request` runs CI,
+  or add `workflow_dispatch` inside the release commit. Operator call.
+- **Step 4 "X + `__version__.py` + changelog" fails lint** — MF024 (`version_consistency_check.py`) pins
+  `pyproject.toml` version + README badge + `## What Works (v…)` heading to `__version__.py`; the review adds
+  `docs/REST_API.md:3`, `CLAUDE.md:71`, `test_readme_stats.py` (not re-checked here). Bump all of them in the
+  release commit; `docs/compatibility.md:40-43` says otherwise → fix it on main after the tag.
+- **Release notes cite X's `SECURITY.md`, never main's** — VERIFIED: X's names udev 0666 + broker 0.0.0.0 as open;
+  main's says "older installs"/"generated before 0.8.0" (fixed after X).
+- **A stranger following the README gets main** — `install.sh:109` honours `MESHFORGE_REF=<tag>` (VERIFIED);
+  README never says so; `update.sh` / TUI updater pull main. Release notes must give
+  `MESHFORGE_REF=v0.8.0-beta` and say the updater tracks main.
+- **"X ships as it ran" overstates** — X ran alone ~11 h, then soaked UNDER later fixes. Changelog wording:
+  "X, soaked on the fleet beneath later main fixes". Operator call.
+- **Smaller:** man page says 0.4.6-beta in X; release tarball would carry `.claude/` (5.8 MB); X's `lint.py` holds a
+  personal email literal (removed on main `9d8898fe`); README:150-151 "fresh Raspberry Pi OS images" vs gate-5's
+  Debian containers. Name or fix in the notes.
+- **Bot-installer chain** (`extensions.py:233-283` root `pip install` from an operator-chowned tree; unit from that
+  tree's template; `enable --now`; non-atomic save `:587`) — reported 11-20 + 12-03, never entered SEC-3. Gate 10
+  needs it named in known issues OR a recorded reason it is not high. Operator call.
+
+### 12-08 ~17:2x HST — operator answers to the review's calls (relayed in session; operator's words quoted)
+
+- **CI route — "your call":** manual trigger. `ci.yml` gains `workflow_dispatch` on main now; the release commit
+  carries the same line; cut runs `gh workflow run ci.yml --ref <release branch>` = CI on exactly that SHA, then
+  checks the conclusion for the FULL SHA. No PR (a PR's CI tests the merge with main, not the release tree).
+- **SD writes — "11 to 13 gig is way too high, we need to fix even if it means the release candidate happens
+  later":** X `3fb0ddb0` is RETIRED as the candidate. The new X must contain `117aed9d`. Lab measurement 17:1x
+  (VolcanoAI, map on HEAD `7e899d95`, `/proc/<pid>/io` write_bytes over 120 s, n=1): 458,752 B → ~0.33 GB/day.
+  Owed before naming X': the same read on a second box + the soak length (operator).
+- **Bot-installer chain — "not sure why that's such an issue":** NOT yet ruled. Session explanation given (root
+  runs code from a tree the operator user owns: on a one-operator Pi that user already has sudo, so the gain is
+  small; it matters on multi-user boxes or if that tree is tampered with). Operator direction instead: make what
+  we have work better — weather by lat/lon, local alerts, reliability (`research/bot_lehua_improvement_2026_11_14.md`).

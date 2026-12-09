@@ -168,8 +168,10 @@ product, `--days 7` logged in each handoff (a measure, not a gate; operator 11-1
   status: planned
 - **REL-1** [MF] S — a release every month: tag + a changelog a ham can read; each runs the gate-5 virtual drill (brief 42fbS7, 10-27)
   v0.8.0-beta = first GitHub Release (rule 3). 12-01: known-issues release, no cherry-picks (`compatibility.md`); 12-01: gate-5 virtual END leg PASS mesh→RNS (gate 5 row); 12-02: X = `3fb0ddb0` (operator: wait for the gateway-carrying X), soak to 12-08 23:35, cut ≥12-09 — one row per deploy in `plans/rel1_v080_soak.md`.
+  12-08 cloud adversarial review: cut recipe fixes (release commit gets no CI as planned; MF024 pins; cite X's SECURITY.md; `MESHFORGE_REF`) + 4 operator calls: soak plan § 12-08.
 - **SEC-3** [MF][MA] S+F twin→MA — security slice gating REL-1's v0.8.0 tag (= gate 10): every high finding fixed or named in known issues
   Op 12-03 "go with your take in order"; absorbs SEC-2 + MQTT-SEC. Findings, order A→B→C: provenance 12-03.
+  12-08 review: bot-installer chain (root pip from an operator tree, 11-20) never entered — name it or rule it not high; MA half missing (map 0.0.0.0 as root; SECURITY.md says loopback): gate needs MA, or [MF] + twin row? Provenance 12-08.
 - **COMPUTE-1** [MF] S+F — distribute compute: VolcanoAI coordinates, radio-less workers compute, radios stay production; a result counts only for its tree + env (op 12-06)
   Phases 0-4, failover drill = END, evidence: provenance 12-06 COMPUTE-1.
 - **MAP-H** [MF] S+F — map never draws healthy when blind; H16+H12 11-20; H4a 11-21 (`e8c82d8d`); H4 measured 11-27; H5, H9-retired 12-01; next CoreScope. `plans/maps_audit_2026_11_06.md`
@@ -190,10 +192,13 @@ PARKED 11-04, revisit 12-04:
 - **BR-T2** [MF][MA] S+F twin→MA — `mesh_bridge` residuals after BR-T closed (11-14): WIRE-2 readers `bbae6ee8` left (`wire_ids` doc), #3 dedup by (from, packet id) (still `md5(content)`, `mesh_bridge.py:81`), #7 wall-clock queue dedup, #9 reconcile passes ≤5 % bridge loss, #14b MQTT-leg reachability (design), #15 re-attach drops a packet (frequency unmeasured), #17 wording, T-15, C21-W (a serial leg that WEDGES without closing reads as RF loss). `research/landscape_2026_11_09.md` §B.
 - **FW28-0** [MF] S — 2 m / fw 2.8 / sensors Phase 0, no new edge (artifact S3q4BVaULGGQbRFYvsaWAV; portnum done): MQTT JSON decoder reads nested `device_metrics`, firmware sends flat (0 MQTT rows); amateur band view hides 2 m; slot formula lacks ham padding. Each red-first. ⚠️ Never roll 2.8.2 without upstream #12337 (DMShell ON). +Per-release upstream diff into the topic doc §11 (operator footwork; model BIC-4; MeshCore MA-first). HW-SYNC after BIC-2 slices: presets from upstream + drift test (femtofox.yaml = Pi pins).
 - **MIG-1** [MF][MA] S+F — node identity on the PUBLIC KEY, not the node number (fw 2.8): census of stores keyed on node num. Op order 3, 12-03
+- **CATCHUP-1** [MF][MA] S+F — store-and-forward per box, set in the TUI: Meshtastic S&F (meshtasticd builds it, fw 2.8.3), MeshCore room server, LXMF propagation; digest for a returning node. OPEN operator call vs shelved propagation; BR-T2 #3 first. Provenance 12-08
+- **AUTO-1** [MF] S — set Meshtastic `is_automation` on every bot, alert and Pilina send (MeshMonitor ignores flagged senders on new rules). Provenance 12-08
+- **MC-119** [MA] S+F — MeshCore fw 1.19.0 vs MA's pinned `meshcore==2.3.7` (PyPI 2.3.24): read companion-protocol changes, parity vs a stock 1.19 companion. Provenance 12-08
 - **R2** [MF][MA] F — moc3 antenna baseline → swap (it stays SMALL) → repeat R2 with n≥5 per size, interference logged on every run
   R2 = RNode pair moc3↔VolcanoAI measured SMCI-style (MA `lab/lxmf_tracer`, RNode-only path: LXMF bps, RTT p50/p90, success rate); operator present, TCP legs held down; baseline first (`rnstatus` SF7/250), a control that can fail; log the v3 interference-avoidance state. Reminder `rnode-pair-measure-r2`. Feeds R8.
 - **BIC-4** [MF][fork] S+F — interop vs CURRENT stock RNS, both directions, real hardware → merge-forward or stay-pinned record
-  MEASURE FIRST (12-03): upstream reportedly 1.6.2 + stamp enforcement, UNVERIFIED; control = our base.
+  12-08: upstream 1.6.2 enforces stamps by default, no off switch (source read, not drilled): a 1.3.9-based node is refused. Drill before/after the tag; control = our base.
   public: Prove MeshForge's pinned Reticulum talks to stock Reticulum in both directions on real radios.
   status: planned
 - **BIC-6** [MF] S+F — best-available-route: the router uses measured leg health so a flaky RF leg cannot own paths (1.1, not a 1.0 gate)
@@ -218,7 +223,7 @@ PARKED 11-04, revisit 12-04:
 - **TUI-OWES** [MF][MA] S+F twin→MA — the TUI must not fall behind what we can do (hfm #11; operator 10-03). Open rows:
   #4 SDR, #6 RNS ingress pane (highest value) … #13: `plans/tui_owes_open_rows.md`. Read-only, local-box-only, 2 reviewers before first deploy.
 - **INST-1** [MF] S — installer is not role-aware (gate 7): `install_noc.sh --client-only` starts meshforge-map + installs mosquitto (absent for `lab`), installs no watchdog; map's stop hook needs `sqlite3`. Read the role, or document `provision_role --apply` as the step.
-  Also (lab mini delta review 10-22): only `update.sh` installs `95-meshforge-journal-cap.conf` (`Storage=persistent`), so meshforge-lab — never update.sh'd — runs Pi OS's `Storage=volatile`: `/var/log/journal` empty, every reboot wipes history, and `user_timer_unit_failing` sits `indeterminate` on the once-a-day dream timer. The installer must lay the same drop-in.
+  + journald drop-in only via `update.sh` (10-22): provenance 12-08 (moved verbatim).
 - **FREQ-MA** [MA] S+F — delete MA's dead `utils/frequency.py` (FREQ-1 twin)
 - **ECOMM** [MF] F — ECOMM kit (OpenWrt One + USB MeshToad + Starlink Mini) hot-swap made real (operator 09-15: in and out of the fleet). Reminder `ecomm-kit-hotswap-posture`.
 - **REV-SEC** [MF][MA] S+F — non-author reads owed (security-relevant): BIC-3 N1–N3 (MF `security(web): BIC-3 non-author N1-N3` + MA); the 10-07 identity arc fixes (MF `fix(identity)` + MA); the :4403 LISTEN fix (MF `fix(radio)`; MA port decision open)
@@ -262,6 +267,7 @@ PRUNED from NEXT 11-14 (operator: no ID-named commit ≥30 d; revisit 12-04):
 
 - **TK-1** [MF][MA] S+F twin→MA — typed tri-state on the truth path: `Seen | Unobservable | Failed`, no default collapse, mypy-exhaustive
   ADR `plans/adr_truth_kernel_2026_10_02.md` (measured: 23% of 128 incidents, κ 0.91). First `hs_substrate_skew`, `watchdog_probe_core`, `rns_init`, `service_check`. Every truth-path check also ships one test that feeds an input where check and subject DISAGREE (F_SHARED = 27%). Compiled rewrite REJECTED (2%); compiled kernel not now (scope 10/23).
+- **PQ-1** [MF][MA] S+F — crypto inventory (a MIG-1 column) + IP-side checks: SSH kex per box, MQTT/cloud TLS groups, backup cipher, channel key lengths, signed tags (NIST IR 8547). Provenance 12-08
 - **POS-5** [MF] F — dormant posture: the remaining consumers. Reminder `dormant-posture-consumers-remaining`.
 - **ADDR-1** [MF][MA] S+F twin→MA — Mesh→RNS `@address`: a mesh user can START a private conversation (GRILL before build)
   A DM to the gateway starting `@<name|hash-prefix> <text>` resolves to EXACTLY ONE RNS destination and goes as one private LXMF send that opens the session; no match / ambiguous → refuse + on-air notice, never a fan-out. Open: name source + collision rule; syntax clash with MeshCore's `@contact` and the bridged-text `@` parse; peer-GATEWAY hashes addressable (default no); 200-byte budget; MA parity. Accept: handheld DM `@<known name> hi` → arrives at exactly that inbox, reply comes back as a DM; `@<unknown>` → notice, nothing sent.
@@ -271,14 +277,14 @@ PRUNED from NEXT 11-14 (operator: no ID-named commit ≥30 d; revisit 12-04):
 - **RPCK** [MF] F — rpc_key wizard live break-and-recover on moc4 (operator present, no roll in flight, space rnsd restarts #69). Reminder `rpc-key-break-test`.
 - **PULSE** [MF][MA] S+F twin→MA — traffic_pulse residual defects (reviewer B, tri-state adopter #3): #4 `_mqtt_node_facts` freshness gate; #6 negative clock deltas clamp to "fresh"; #7 lifetime `circuit_open` drives a present-tense ALERT; #8 `_diag_seen` ignores watchdog coverage; #9 `installed:false`+`read_error` reads "not installed"; #10 "0 duplicates" on zero ingress should read QUIET; #11 unobservable queue vanishes; handler cosmetics.
 - **UNIT-1** [MF][MA] S+F twin→MA — unit-file follow-ups from the 10-21 trap fix and four review rounds
-  [first] `stayed_up()` FAIL→UNKNOWN on an empty post-restart `show`; `_waived_pipx` keys on the full scoped label; `exec_program` reads through `bash -c`/`env` wrappers (MA's daemon/map); report UNKNOWN and FAIL both, never `max()`; launcher-variant boxes need a repair route; `_fixes` for shadowed; a symlink at a templated name is its own state; render after the LAST empty `ExecStart=`; reset-idiom compare. Not blocking: orphan links; install_noc/update.sh copies outside the plan; copy2 vs cp mode/TOCTOU; `svc_cls.unit`; raw RENDERED unit silent in update.sh; install_noc `echo -e`; regex/placeholder edge cases (#7, #9).
+  Detail: provenance 12-08 (moved verbatim, MF012).
 - **ENR-1** [MF] F — `fleet_sync` mini enrollment: a box whose mini never ran gets no `mini_dudeai.env` and no live rules file (seeded by hand on the lab). One enrollment script, test-first.
 - **MC-Q** [MA] S+F — MeshCore ingress `queue.Full` paths (meshcore_handler ~708/~879) WARN per message, uncounted — MA sibling of MF `ff94052a`.
 - **GIT-OWN** [MA] F — find the writer that leaves root-owned objects in meshanchor-server's `/opt/meshanchor/.git` (fleet_pull `HEALED(46)` after 10-19 — re-poisoned every deploy is not clean).
 - **CRONF** [MF] F — `cron_verdict_freshness.sh` reader passes: 5 fail-opens fixed (`7173d488`…`67adc7cc`), still open — the operator's call on #5 (an unanswered remote box under OK). Reminder `cron-freshness-fourth-pass` (11-03).
 - **MAPS-AUD** [MF] S+F — deferred findings from the 07-05 maps-domain QA audit (44 found, ~30 fixed). Reminder `maps-audit-hardening-2026-07-05` (10-28).
 - **FLEET-S1** [MF][MA] S+F twin→MA — `/fleet` slice 1 + witness-test residuals, "not fixed, by choice" across review rounds 1–6 (10-20/21)
-  [first]: MA witness test vacuous + `if named_here: return` skip; absence regex column-0 anchored (indented METHOD passes); presence half measures DEFINITION not REGISTRATION; absence half has no shape check; honest_status FAIL/UNKNOWN headlines count audit-only boxes AT HEAD; pre-push "exit 0 must say in sync" is a string match (refuse/exit 2 on zero compared, in `parity_check.py`). Full lists: provenance § QUEUED 2026-10-20 (rounds, round 5, round 6, round-6 fixes) + 2026-10-21 (witness-test fix).
+  Detail: provenance 12-08 (moved verbatim, MF012).
 - **CONNECT-1** [MF] S+F — "How to connect" card (TUI + /fleet): our RNS TCP transport endpoint, network name, propagation-node address, allowlist posture — what a new Sideband / MeshChatX / NomadNet user needs (operator 10-21 "queue 1")
   public: A screen that tells a new Reticulum user exactly how to connect to your node.
   status: planned
