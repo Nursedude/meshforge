@@ -1415,13 +1415,12 @@ class TestDumpDomIsBounded:
             _dump_dom(str(stub), "file:///x", tmp_path, attempt_timeout=1.0)
         # 2 attempts × 1 s; a child-only kill also waits out each 2 s drain
         assert time.monotonic() - t0 < 4, "the group was not killed"
-        alive = []
-        for pid in map(int, pids.read_text().split()):
-            try:
-                os.kill(pid, 0)
-                alive.append(pid)
-            except ProcessLookupError:
-                pass
+        # A killed grandchild whose parent died with it is a ZOMBIE until
+        # init reaps it; os.kill(pid, 0) read that as "leaked" (CI flake
+        # 11-23, 12-09). tests/_pid_liveness: Z = gone, bounded poll.
+        from tests._pid_liveness import pid_gone
+        alive = [pid for pid in map(int, pids.read_text().split())
+                 if not pid_gone(pid, timeout_s=2.0)]
         for pid in alive:
             os.kill(pid, 9)
         assert not alive, f"grandchild(ren) leaked past the timeout: {alive}"

@@ -16,6 +16,8 @@ sys.path.insert(0, 'src')
 
 import pytest  # noqa: E402
 
+from tests._pid_liveness import pid_gone  # noqa: E402
+
 import lab.lxmf_propagation_soak as soak_mod  # noqa: E402
 from lab.lxmf_propagation_soak import (  # noqa: E402
     DEFAULT_OK_RATIO_THRESHOLD,
@@ -346,24 +348,13 @@ class TestLiveCaughtFaultInvariantsPinned:
 
 
 def _alive(pid: int) -> bool:
-    """True while `pid` exists (zombies included — we only ever ask about
-    processes we did not fork, so they are reaped by init, not by us)."""
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:                # exists, owned by someone else
-        return True
-    return True
+    """A LIVE process right now (a zombie is not) — tests/_pid_liveness, the
+    one seam for this question (CI flake 2026-12-09)."""
+    return not pid_gone(pid, timeout_s=0)
 
 
 def _wait_gone(pid: int, timeout_s: float = 5.0) -> bool:
-    deadline = time.monotonic() + timeout_s
-    while time.monotonic() < deadline:
-        if not _alive(pid):
-            return True
-        time.sleep(0.05)
-    return not _alive(pid)
+    return pid_gone(pid, timeout_s=timeout_s)
 
 
 class TestTimeoutReapsTheWholeProcessTree:
