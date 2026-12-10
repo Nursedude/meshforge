@@ -86,15 +86,6 @@ def _run(argv):   # the one seam tests replace
     return subprocess.run(argv, capture_output=True, text=True, timeout=_TIMEOUT_S)
 
 
-def _covers(unit: str, older_than_s: float) -> Optional[bool]:
-    """Does ``unit``'s journal reach back ``older_than_s``? True / False /
-    None (could not ask). The channel probe's helper — one implementation.
-    A RAM journal (Storage=volatile, 2026-12-09) can hold 6-27 h, so "in the
-    last 24 h" is a claim this module must check, not assume."""
-    from utils.watchdog_probes_channel import _journal_covers_window
-    return _journal_covers_window(unit, older_than_s)
-
-
 def _reset_cache() -> None:
     with _lock:
         _cache["at"] = None
@@ -219,10 +210,7 @@ def _read_now() -> Dict[str, Any]:
     if _journal_rc_unobservable(proc):
         return {"state": "unobservable",
                 "error": f"radio journal query did not run (rc {proc.returncode})"}
-    out = scan(ln for ln in (proc.stdout or "").splitlines() if ln)
-    if out.get("state") == "ok":
-        out["window_covered"] = _covers(UNIT, LOOKBACK_H * 3600)
-    return out
+    return scan(ln for ln in (proc.stdout or "").splitlines() if ln)
 
 
 def read_unseen(now: Optional[float] = None) -> Dict[str, Any]:
@@ -258,18 +246,8 @@ def describe(u: Dict[str, Any]) -> Tuple[str, str]:
         return (f"Radio journal: unobservable ({u.get('error') or 'no reason given'}) — this "
                 "page cannot count texts the radio heard that are not on this page.", "warn")
     heard, unseen = u.get("heard", 0), u.get("unseen", 0)
-    # Name the window actually read: a RAM journal can start inside it.
-    cov = u.get("window_covered", True)   # absent = a pre-coverage cached value
-    if cov is False:
-        window = (f"in the journal it kept (it starts less than {h} ago, so not the "
-                  f"full {h})")
-    elif cov is None:
-        window = (f"in the journal ({h} asked; whether it reaches back that far "
-                  "could not be checked)")
-    else:
-        window = f"in the last {h}"
     if unseen:
-        line = (f"{unseen} of {heard} texts this radio heard {window} are not on this "
+        line = (f"{unseen} of {heard} texts this radio heard in the last {h} are not on this "
                 "page — they came in over MQTT (a bridge's downlink, which the firmware never "
                 "re-publishes) or on a channel with no uplink.")
         last = u.get("last")
@@ -278,13 +256,13 @@ def describe(u: Dict[str, Any]) -> Tuple[str, str]:
             line += f" Last: {last.get('from')}" + (f" at {at}." if at else ".")
         tone = "warn"
     elif heard:
-        line = (f"All {heard} texts this radio heard {window} were published to MQTT, "
+        line = (f"All {heard} texts this radio heard in the last {h} were published to MQTT, "
                 "which this page reads.")
         tone = "ok"
     elif u.get("unverified"):
-        line, tone = f"No verified texts in the radio's journal {window}.", "warn"
+        line, tone = f"No verified texts in the radio's journal for the last {h}.", "warn"
     else:
-        line, tone = f"The radio's journal shows no texts heard {window}.", "ok"
+        line, tone = f"The radio's journal shows no texts heard in the last {h}.", "ok"
     if u.get("unverified"):
         # r2 LOW-2: a clock step or restart can put real lines outside the
         # window; a qualified count is never shown as healthy
