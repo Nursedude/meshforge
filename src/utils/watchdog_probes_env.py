@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import time
 from typing import Dict, List, Optional, Tuple
 
@@ -20,6 +19,10 @@ from utils.watchdog_probe_core import (
     _save_parity_streak,
     note_disposition,
 )
+# The reboot-required ``.pkgs`` reader + its renderings: ONE implementation
+# for the kernel-reboot probe and the TUI Update Readiness screen (hfm #5,
+# 2026-12-10). Resolved off the module at call time.
+from utils import fleet_platform as _fplat
 
 
 # Probe: router scout degraded (2026-07-11 OpenWrt-router arc)
@@ -799,73 +802,19 @@ def probe_ntfy_ack_stale(
 
 DEFAULT_KERNEL_REBOOT_DEBOUNCE_PATH = "/var/lib/meshforge/kernel_reboot_debounce.json"
 
-# "6.12.75+rpt-rpi-2712" → ("6.12.75", "+rpt-rpi-2712")
-# "6.8.0-1057-raspi"     → ("6.8.0", "-1057-raspi")
-_KERNEL_RELEASE_RE = re.compile(r"^(\d+(?:\.\d+)+)(.*)$")
-# Ubuntu/Debian build segment immediately after the dotted core: "-1057-raspi"
-# → build 1057, flavor remainder "-raspi". Trailing "(?:[-+.].*)?$" ensures the
-# digits form a whole segment ("-1057raspi" does NOT split).
-_KERNEL_BUILD_RE = re.compile(r"^-(\d+)((?:[-+.].*)?)$")
-
-
-def _parse_kernel_release(release) -> Optional[Tuple[Tuple[int, ...], str]]:
-    """Split a kernel release string into (comparable numeric tuple, flavor).
-
-    The numeric tuple is the dotted core plus any Ubuntu-style ``-NNN`` build
-    segments that follow it (``6.8.0-1057-raspi`` → ``(6, 8, 0, 1057)``); the
-    flavor is everything left over (``-raspi`` / ``+rpt-rpi-2712``). RPi boxes
-    install MULTIPLE flavors side by side (rpi-v8 AND rpi-2712), so ordering is
-    only meaningful between identical flavors — callers must never compare
-    across flavors. Returns None on anything unparseable (a module dir that
-    fails to parse is SKIPPED by the caller, never treated as newer or older).
-    """
-    if not isinstance(release, str):
-        return None
-    m = _KERNEL_RELEASE_RE.match(release.strip())
-    if m is None:
-        return None
-    try:
-        nums = [int(x) for x in m.group(1).split(".")]
-    except ValueError:
-        return None
-    rest = m.group(2)
-    while True:
-        bm = _KERNEL_BUILD_RE.match(rest)
-        if bm is None:
-            break
-        nums.append(int(bm.group(1)))
-        rest = bm.group(2)
-    return tuple(nums), rest
-
-
-#: Packages named in the reboot detail before "+N more" (extra keeps all).
-REBOOT_PKGS_DETAIL_MAX = 8
-
-
-def _read_reboot_required_pkgs(flag_path: str) -> Tuple[Optional[List[str]], str]:
-    """The Debian companion ``<flag>.pkgs``: which packages asked for the
-    reboot. ``(names, "listed")``, ``(None, "empty")`` (present, names
-    nothing), ``(None, "absent")``, ``(None, "unreadable")`` — never an empty list standing in for a failed
-    read. Names are deduped + sorted; blank lines dropped. (2026-12-09: the
-    fleet read "Kernel reboot pending" for days over a dbus update.)"""
-    try:
-        with open(flag_path + ".pkgs", encoding="utf-8", errors="replace") as f:
-            raw = f.read()
-    except FileNotFoundError:
-        return None, "absent"
-    except OSError:
-        return None, "unreadable"
-    names = sorted({ln.strip() for ln in raw.splitlines() if ln.strip()})
-    # Present but naming nothing is its own answer (hfm #3, review r1), not
-    # "listed" with zero items and not "absent".
-    return (names, "listed") if names else (None, "empty")
+# THE kernel comparator lives in utils.fleet_platform (12-10 review r2: the
+# TUI and this probe had two, and disagreed on Ubuntu "-NNNN" builds). The
+# old private name stays importable for watchdog_probes / _drift / tests.
+_parse_kernel_release = _fplat.parse_kernel_release
+_KERNEL_RELEASE_RE = _fplat._KERNEL_RELEASE_RE  # back-compat re-export (_drift)
+_KERNEL_BUILD_RE = _fplat._KERNEL_BUILD_RE
 
 
 def probe_kernel_reboot_pending(
     *,
     modules_dir: str = "/lib/modules",
     boot_dir: str = "/boot",
-    reboot_required_path: str = "/var/run/reboot-required",
+    reboot_required_path: Optional[str] = None,  # None → the shared constant, at CALL time (r3)
     running_release: Optional[str] = None,
     state_path: Optional[str] = None,
     debounce_ticks: int = 2,
@@ -917,6 +866,8 @@ def probe_kernel_reboot_pending(
     box serves fine — it is running known-stale code until a reboot.
     """
     sp = state_path or DEFAULT_KERNEL_REBOOT_DEBOUNCE_PATH
+    if reboot_required_path is None:
+        reboot_required_path = _fplat.REBOOT_REQUIRED_FLAG
 
     # Leg A — distro reboot-required flag (independent of kernel parsing).
     try:
@@ -927,16 +878,14 @@ def probe_kernel_reboot_pending(
     # Leg B — newer same-flavor kernel installed under /lib/modules.
     if running_release is None:
         running_release = os.uname().release
-    running_parsed = _parse_kernel_release(running_release)
+    running_parsed = _fplat.parse_kernel_release(running_release)
 
-    newest_installed: Optional[str] = None
-    newer_found = False
     # Bound BEFORE the branch: an unparseable running release skips leg B
     # entirely, but the Signal below is still reachable via leg A (the
     # reboot-required flag), and it reads kernel_source.
     kernel_source: Optional[str] = None
+    entries: List[str] = []
     if running_parsed is not None:
-        run_nums, run_flavor = running_parsed
         try:
             entries = [e.name for e in os.scandir(modules_dir) if e.is_dir()]
         except OSError:
@@ -958,37 +907,31 @@ def probe_kernel_reboot_pending(
                 entries = []  # both sources blind → leg indeterminate, no alarm
             if entries:
                 kernel_source = "boot"
-        best: Optional[Tuple[Tuple[int, ...], str]] = None
-        for name in entries:
-            parsed = _parse_kernel_release(name)
-            if parsed is None:
-                continue  # unparseable dir is skipped, not newer/older
-            nums, flavor = parsed
-            if flavor != run_flavor:
-                continue  # different flavor (rpi-v8 vs rpi-2712) — never compare
-            if best is None or nums > best[0]:
-                best = (nums, name)
-        if best is not None:
-            newest_installed = best[1]
-            newer_found = best[0] > run_nums
+    # THE comparison (fleet_platform) — the TUI's reboot_owed calls the same
+    # one, so the two can never disagree on what "newer" means (12-10 r3).
+    kstate, newest_installed, newer = _fplat.kernel_comparison(
+        running_release, entries)
+    newer_found = newer is not None
 
     if not reboot_required and not newer_found:
         # Observed-healthy (running == newest same-flavor, no flag) and the
         # indeterminate shapes (unreadable/empty modules dir, unparseable
         # release, no same-flavor sibling) all land here: reset, stay silent.
-        if running_parsed is None:
-            note_disposition(
-                "kernel_reboot_pending", "indeterminate",
-                reason="running kernel release unparseable",
-            )
-        elif newest_installed is None:
+        # CLOSED switch (r4, hfm #7): only an actual comparison is "clean";
+        # every other state — including one nobody mapped — is indeterminate.
+        if kstate == _fplat.KERNEL_COMPARED:
+            note_disposition("kernel_reboot_pending", "clean")
+        elif kstate == _fplat.KERNEL_NO_ENTRIES:
             note_disposition(
                 "kernel_reboot_pending", "indeterminate",
                 reason=("no same-flavor kernel entries readable under modules "
                         "dir or boot dir"),
             )
         else:
-            note_disposition("kernel_reboot_pending", "clean")
+            note_disposition(
+                "kernel_reboot_pending", "indeterminate",
+                reason=_fplat.kernel_blind_cause(kstate),
+            )
         _save_parity_streak(sp, 0)
         return None
 
@@ -1004,44 +947,34 @@ def probe_kernel_reboot_pending(
     pkgs: Optional[List[str]] = None
     pkgs_state: Optional[str] = None
     if reboot_required:
-        pkgs, pkgs_state = _read_reboot_required_pkgs(reboot_required_path)
+        pkgs, pkgs_state = _fplat.read_reboot_required_pkgs(reboot_required_path)
 
     reasons = []
-    if newer_found and newest_installed:
+    if newer_found:
         _where = boot_dir if kernel_source == "boot" else modules_dir
         reasons.append(
             f"running {running_release} but {newest_installed} is installed "
             f"under {_where}"
         )
     if reboot_required:
-        if pkgs_state == "listed" and pkgs:
-            shown = ", ".join(pkgs[:REBOOT_PKGS_DETAIL_MAX])
-            more = len(pkgs) - REBOOT_PKGS_DETAIL_MAX
-            if more > 0:
-                shown += f" +{more} more"
-            what = f"requested by: {shown}"
-        elif pkgs_state == "unreadable":
-            what = f"{reboot_required_path}.pkgs unreadable"
-        elif pkgs_state == "empty":
-            what = f"{reboot_required_path}.pkgs present but empty"
-        else:
-            what = "packages not listed"
+        what = _fplat.describe_reboot_pkgs(pkgs, pkgs_state, reboot_required_path)
         reasons.append(f"{reboot_required_path} flag present ({what})")
     # Say "Kernel" only when leg B SAW a newer kernel (2026-12-09: a dbus
     # update read as a kernel reboot fleet-wide). When the flag alone fired,
-    # say whether the kernel leg saw a current kernel or could not look.
+    # NAME the package in the headline (12-10: mini's brief truncates at
+    # ~150 chars and cut "requested by: dbus" off) and say whether the kernel
+    # leg saw a current kernel or could not look.
     if newer_found:
         headline = "Kernel reboot pending"
-    elif newest_installed is not None:
-        headline = ("Reboot pending (not the kernel — running kernel is the "
-                    "newest installed)")
-    elif running_parsed is None:
-        # leg B never ran (review r1): name THAT cause, not "no entries".
-        headline = ("Reboot pending (kernel not observed — running kernel "
-                    "release unparseable)")
     else:
-        headline = ("Reboot pending (kernel not observed — no same-flavor "
-                    "kernel entries readable)")
+        head = "Reboot pending"
+        if pkgs_state == "listed" and pkgs:
+            head += " for " + _fplat.join_reboot_pkgs(
+                pkgs, _fplat.REBOOT_PKGS_HEADLINE_MAX)
+        # THE kernel qualifier (r3), shared with reboot_owed: gated on whether
+        # leg B compared anything, then on whether a kernel package asked.
+        why = _fplat.kernel_qualifier(kstate, pkgs, pkgs_state)
+        headline = f"{head} ({why})"
     if newer_found:
         story = (f"the 2026-06-09 version-updates arc found boxes silently "
                  f"running a stale kernel for days. Fix: schedule a clean "
@@ -1070,7 +1003,7 @@ def probe_kernel_reboot_pending(
             "kernel_source": kernel_source,  # "modules" | "boot" | None(blind)
             "reboot_required_file": reboot_required,
             "reboot_required_pkgs": pkgs,              # None unless "listed"
-            "reboot_required_pkgs_state": pkgs_state,  # listed|absent|unreadable|None(no flag)
+            "reboot_required_pkgs_state": pkgs_state,  # listed|empty|absent|unreadable|None(no flag)
             "debounce_streak": streak,
         },
     )

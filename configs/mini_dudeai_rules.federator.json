@@ -873,7 +873,7 @@
         "kind": "propose_escalation"
       },
       "cooldown_s": 21600,
-      "annotation": "2026-06-09 version-updates arc — a newer same-flavor kernel is installed under /lib/modules than the running one (or /var/run/reboot-required exists); moc1 ran 6.12.75 for days with 6.18.33 installed and nothing paged. Fix: schedule a clean reboot (planned reboots through clean shutdown record boot_health clean-exit). Side-effect-free escalation; NO ntfy page (degraded, not an outage)."
+      "annotation": "The box owes a reboot: a newer same-flavor kernel is installed than the running one (headline 'Kernel reboot pending'), or a package set /var/run/reboot-required — the headline names it when .pkgs lists one and no newer same-flavor kernel was found ('Reboot pending for dbus'; otherwise the package is in the detail). 2026-06-09: moc1 ran 6.12.75 for days with 6.18.33 installed and nothing paged; 2026-12-09: a dbus update read as a kernel reboot fleet-wide. Fix: reboot one box at a time, spaced, with the operator's go — never fleet-wide back to back (rnsd @rns race, #69); planned reboots through clean shutdown record boot_health clean-exit. Side-effect-free escalation; NO ntfy page (degraded, not an outage)."
     },
     {
       "id": "meshtasticd_vsz_leak_any",

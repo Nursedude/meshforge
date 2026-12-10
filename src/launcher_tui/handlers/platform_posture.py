@@ -272,21 +272,26 @@ class PlatformPostureHandler(BaseHandler):
     def _show_updates(self):
         import os
         import time as _time
-        from utils.fleet_platform import reboot_owed
+        from utils import fleet_platform as _fplat
 
         box = os.uname().nodename
         running = os.uname().release
 
         try:
-            flag = os.path.exists("/var/run/reboot-required")
+            flag = os.path.exists(_fplat.REBOOT_REQUIRED_FLAG)
         except OSError as e:
             logger.warning("reboot-required unreadable: %s", e)
             flag = None
 
+        # Name WHO asked for the reboot — the same reader the watchdog probe
+        # uses (2026-12-10; 12-09 a dbus update read as a kernel reboot).
+        pkgs = (_fplat.read_reboot_required_pkgs(_fplat.REBOOT_REQUIRED_FLAG)
+                if flag else None)
         kernels = self._installed_kernels()
-        owed, why = reboot_owed(reboot_required_flag=flag,
-                                running_kernel=running,
-                                installed_kernels=kernels)
+        owed, why = _fplat.reboot_owed(reboot_required_flag=flag,
+                                       running_kernel=running,
+                                       installed_kernels=kernels,
+                                       reboot_required_pkgs=pkgs)
         verdict = {True: "OWED", False: "not owed", None: "UNKNOWN"}[owed]
 
         pending = self._pending_count()

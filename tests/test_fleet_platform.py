@@ -24,7 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 from utils.fleet_platform import (  # noqa: E402
     DRIFT, INERT, OK, UNKNOWN, Catalog, Declaration, DistroBase,
-    canonical_box, judge_box, kernel_flavour, kernel_version_key,
+    canonical_box, judge_box, parse_kernel_release,
     HOLD_HELD, HOLD_INERT, HOLD_NOT_HELD, HOLD_UNDECLARED, HOLD_UNKNOWN,
     load_catalog, load_declarations, match_declaration, newer_kernel_installed,
     reboot_owed, reconcile_holds, holds_worst_state, same_box, summarize,
@@ -501,31 +501,26 @@ class TestSummarize:
 # already on the new kernel -- the fire was history, the standing fact was
 # the opposite, and nothing rendered the standing fact. These pin it.
 
-class TestKernelFlavour:
-    def test_splits_at_plus(self):
-        assert kernel_flavour("6.18.50+rpt-rpi-2712") == "+rpt-rpi-2712"
-        assert kernel_flavour("6.18.50+rpt-rpi-v8") == "+rpt-rpi-v8"
+class TestParseKernelRelease:
+    """kernel_flavour/kernel_version_key were retired 2026-12-10 (review r2):
+    a second comparator that ignored Ubuntu "-NNNN" builds. One parser now."""
 
-    def test_no_flavour_is_empty_not_error(self):
-        assert kernel_flavour("6.18.50") == ""
-        assert kernel_flavour("") == ""
-
-
-class TestKernelVersionKey:
-    def test_numeric_head(self):
-        assert kernel_version_key("6.18.50+rpt-rpi-v8") == (6, 18, 50)
-
-    def test_orders_within_a_series(self):
-        assert (kernel_version_key("6.18.50+rpt-rpi-v8")
-                > kernel_version_key("6.18.39+rpt-rpi-v8"))
+    def test_splits_flavour(self):
+        assert parse_kernel_release("6.18.50+rpt-rpi-2712")[1] == "+rpt-rpi-2712"
+        assert parse_kernel_release("6.18.50+rpt-rpi-v8")[1] == "+rpt-rpi-v8"
+        assert parse_kernel_release("6.18.50") == ((6, 18, 50), "")
 
     def test_minor_is_numeric_not_lexical(self):
         """String sort puts 6.12.109 above 6.18.33. It must not."""
-        assert (kernel_version_key("6.18.33+rpt-rpi-v8")
-                > kernel_version_key("6.12.109+rpt-rpi-v8"))
+        assert (parse_kernel_release("6.18.33+rpt-rpi-v8")[0]
+                > parse_kernel_release("6.12.109+rpt-rpi-v8")[0])
 
-    def test_garbage_sorts_low_rather_than_raising(self):
-        assert kernel_version_key("not-a-version") == ()
+    def test_ubuntu_build_counts(self):
+        assert parse_kernel_release("6.8.0-1061-raspi") == ((6, 8, 0, 1061), "-raspi")
+
+    def test_garbage_is_none_not_a_low_key(self):
+        assert parse_kernel_release("not-a-version") is None
+        assert parse_kernel_release("") is None
 
 
 class TestNewerKernelInstalled:

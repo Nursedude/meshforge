@@ -46,7 +46,7 @@ def test_a_dbus_flag_is_not_called_a_kernel_reboot(tmp_path):
     assert not sig.detail.startswith("Kernel reboot pending")
     assert sig.detail.startswith("Reboot pending")
     assert "dbus" in sig.detail
-    assert "newest installed" in sig.detail                # kernel leg SAW it
+    assert "newest of its flavor" in sig.detail               # kernel leg SAW it
     assert sig.extra["reboot_required_pkgs"] == ["dbus"]
     assert sig.extra["reboot_required_pkgs_state"] == "listed"
 

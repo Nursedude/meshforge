@@ -1819,6 +1819,11 @@
   "class": "other",
   "count": 1
  },
+ "src/utils/fleet_platform.py::read_reboot_required_pkgs::open": {
+  "audited": "2026-12-10 moved from watchdog_probes_env (shared with the TUI) — reads /var/run/reboot-required.pkgs (Debian flag's package list, text, tri-state listed/empty/absent/unreadable) — never the RNS config",
+  "class": "other",
+  "count": 1
+ },
  "src/utils/fleet_posture.py::load_doc::open": {
   "audited": "r12 2026-11-22 module never names the RNS config (marker scan) \u2014 not line-audited",
   "class": "other",
@@ -2486,11 +2491,6 @@
  },
  "src/utils/watchdog_probes_env.py::_read_ntfy_loopback_state::open": {
   "audited": "r12 2026-11-22 module never names the RNS config (marker scan) \u2014 not line-audited",
-  "class": "other",
-  "count": 1
- },
- "src/utils/watchdog_probes_env.py::_read_reboot_required_pkgs::open": {
-  "audited": "2026-12-09 reads /var/run/reboot-required.pkgs (the Debian flag's package list, text, tri-state listed/absent/unreadable) \u2014 never the RNS config",
   "class": "other",
   "count": 1
  },

@@ -444,71 +444,230 @@ def summarize(verdicts: List[BoxVerdict]) -> Dict[str, int]:
 # honest_failure_modes #2 shape, and it is how a box sits stale looking fine.
 # ─────────────────────────────────────────────────────────────────────────
 
-def kernel_flavour(release: str) -> str:
-    """The hardware flavour of a kernel release string.
+# Flavour discipline: a box installs both ``-2712`` and ``-v8`` packages and
+# runs exactly one; comparing across flavours is how "newer kernel
+# installed" gets claimed from a package the box can never boot. The one
+# comparator is ``parse_kernel_release`` below (kernel_flavour /
+# kernel_version_key retired 2026-12-10 — they ignored Ubuntu "-NNNN" builds).
 
-    ``6.18.50+rpt-rpi-2712`` -> ``+rpt-rpi-2712``. Releases of DIFFERENT
-    flavours are not comparable: a box installs both ``-2712`` and ``-v8``
-    packages and runs exactly one. Comparing across them is how "newer
-    kernel installed" gets claimed from a package the box can never boot.
+_KERNEL_RELEASE_RE = re.compile(r"^(\d+(?:\.\d+)+)(.*)$")
+# Ubuntu/Debian build segment immediately after the dotted core: "-1057-raspi"
+# → build 1057, flavor remainder "-raspi". Trailing "(?:[-+.].*)?$" ensures the
+# digits form a whole segment ("-1057raspi" does NOT split).
+_KERNEL_BUILD_RE = re.compile(r"^-(\d+)((?:[-+.].*)?)$")
+
+
+def parse_kernel_release(release) -> Optional[Tuple[Tuple[int, ...], str]]:
+    """Split a kernel release string into (comparable numeric tuple, flavor).
+
+    THE kernel comparator — the watchdog probe and the TUI's ``reboot_owed``
+    both use it (2026-12-10 review r2: the TUI's ``kernel_version_key`` stops
+    at the dotted head, so ``6.8.0-1060-raspi`` == ``6.8.0-1061-raspi`` and it
+    called a stale Ubuntu kernel "the newest installed" while the probe said
+    "Kernel reboot pending").
+
+    The numeric tuple is the dotted core plus any Ubuntu-style ``-NNN`` build
+    segments that follow it (``6.8.0-1057-raspi`` → ``(6, 8, 0, 1057)``); the
+    flavor is everything left over (``-raspi`` / ``+rpt-rpi-2712``). RPi boxes
+    install MULTIPLE flavors side by side (rpi-v8 AND rpi-2712), so ordering is
+    only meaningful between identical flavors — callers must never compare
+    across flavors. Returns None on anything unparseable (a release that
+    fails to parse is SKIPPED by the caller, never treated as newer or older).
     """
-    if not release:
-        return ""
-    idx = release.find("+")
-    return release[idx:] if idx >= 0 else ""
-
-
-def kernel_version_key(release: str):
-    """Sortable key for the numeric head of a kernel release.
-
-    ``6.18.50+rpt-rpi-v8`` -> ``(6, 18, 50)``. Non-numeric components stop
-    the parse rather than raising, so an unexpected string sorts low instead
-    of taking down the caller.
-    """
-    head = release.split("+", 1)[0] if release else ""
-    parts = []
-    for chunk in head.split("."):
-        digits = ""
-        for ch in chunk:
-            if ch.isdigit():
-                digits += ch
-            else:
-                break
-        if not digits:
+    if not isinstance(release, str):
+        return None
+    m = _KERNEL_RELEASE_RE.match(release.strip())
+    if m is None:
+        return None
+    try:
+        nums = [int(x) for x in m.group(1).split(".")]
+    except ValueError:
+        return None
+    rest = m.group(2)
+    while True:
+        bm = _KERNEL_BUILD_RE.match(rest)
+        if bm is None:
             break
-        parts.append(int(digits))
-    return tuple(parts)
+        nums.append(int(bm.group(1)))
+        rest = bm.group(2)
+    return tuple(nums), rest
+
+
+#: kernel_comparison() states — a CLOSED set; kernel_qualifier() maps each.
+KERNEL_COMPARED = "compared"          # a same-flavour entry was compared
+KERNEL_UNPARSEABLE = "unparseable"    # running release did not parse
+KERNEL_NO_ENTRIES = "no_entries"      # nothing same-flavour to compare against
+_KERNEL_BLIND_CAUSE = {
+    KERNEL_UNPARSEABLE: "running kernel release unparseable",
+    KERNEL_NO_ENTRIES: "no same-flavor kernel entries readable",
+}
+
+
+def kernel_comparison(running: Optional[str], installed: Optional[List[str]]
+                      ) -> Tuple[str, Optional[str], Optional[str]]:
+    """THE kernel comparison: ``(state, newest_same_flavour, newer)``.
+
+    The watchdog probe (installed = its /lib/modules or /boot names) and the
+    TUI's ``reboot_owed`` (installed = dpkg's list) both call THIS (12-10
+    review r3: the probe kept its own selection loop beside this one).
+    ``newer`` is set only when ``state == KERNEL_COMPARED`` and the newest
+    same-flavour entry is strictly newer than ``running``. Unparseable
+    entries are skipped, never newer or older.
+    """
+    run = parse_kernel_release(running)
+    if run is None:
+        return KERNEL_UNPARSEABLE, None, None
+    best: Optional[Tuple[Tuple[int, ...], str]] = None
+    for rel in installed or ():
+        p = parse_kernel_release(rel)
+        if p is None or p[1] != run[1]:
+            continue  # unparseable / other flavour — never compared
+        if best is None or p[0] > best[0]:
+            best = (p[0], rel)
+    if best is None:
+        return KERNEL_NO_ENTRIES, None, None
+    return KERNEL_COMPARED, best[1], (best[1] if best[0] > run[0] else None)
+
+
+def kernel_compared(running: Optional[str],
+                    installed: Optional[List[str]]) -> bool:
+    """Could a newer-kernel comparison actually be made? Only then may a
+    caller say "running kernel is the newest installed" (hfm #2)."""
+    return kernel_comparison(running, installed)[0] == KERNEL_COMPARED
 
 
 def newer_kernel_installed(running: Optional[str],
                            installed: Optional[List[str]]) -> Optional[str]:
     """The newest installed kernel that is strictly newer than ``running``.
 
-    Returns the release string, or ``None`` when none is newer. Returns
-    ``None`` ONLY for that meaning when the inputs are observable; callers
-    must treat unobserved inputs as UNKNOWN before calling (see
-    ``reboot_owed``), because "nothing newer" and "could not look" must not
-    render identically.
-
-    Only same-flavour candidates are considered (see ``kernel_flavour``).
+    Returns the release string, or ``None`` when none is newer — OR when no
+    comparison was possible; callers that render "nothing newer" must check
+    ``kernel_compared()`` first (see ``reboot_owed``), because "nothing newer"
+    and "could not look" must not render identically.
     """
-    if not running or not installed:
-        return None
-    flav = kernel_flavour(running)
-    cur = kernel_version_key(running)
-    best = None
-    for rel in installed:
-        if kernel_flavour(rel) != flav:
-            continue
-        if kernel_version_key(rel) > cur:
-            if best is None or kernel_version_key(rel) > kernel_version_key(best):
-                best = rel
-    return best
+    return kernel_comparison(running, installed)[2]
+
+
+#: Packages whose install means the BOOTED kernel changed — possibly as a
+#: same-release rebuild the release-string comparison cannot see (12-10
+#: review r2). Headers / tools / debug symbols are never booted (r3).
+_KERNEL_PKG_PREFIXES = ("linux-image-", "linux-modules-", "linux-raspi",
+                        "raspi-firmware", "raspberrypi-kernel")
+_KERNEL_PKG_UNBOOTED = ("-headers", "-tools", "-dbg")
+
+
+def is_kernel_package(name: str) -> bool:
+    return (isinstance(name, str) and name.startswith(_KERNEL_PKG_PREFIXES)
+            and not any(t in name for t in _KERNEL_PKG_UNBOOTED))
+
+
+def kernel_pkgs_listed(names: Optional[List[str]]) -> bool:
+    return bool(names) and any(is_kernel_package(n) for n in names)
+
+
+#: Compared, nothing newer, a kernel package asked: say exactly that — r4:
+#: the old "same release string" was never compared against the package.
+#: r5: the comparison sees ONLY same-flavour entries (a raw remainder string;
+#: "6.1.0-rpi7-rpi-2712" and "6.6.20+rpt-rpi-2712" are different flavours),
+#: so every compared sentence is scoped to the flavour, never "installed".
+KERNEL_PKG_LISTED = "kernel package listed — no newer same-flavor kernel installed"
+#: Compared, nothing newer, and the requester list NAMES no kernel package —
+#: "not the kernel" rests on the LIST; the kernel clause on the comparison.
+KERNEL_NOT_IT = ("not the kernel (no kernel package listed) — running kernel "
+                 "is the newest of its flavor")
+_NO_NEWER = "no newer same-flavor kernel installed"
+#: Requester list absent/empty (r4) vs unreadable (r5): the kernel cannot be
+#: ruled out from a list that names nothing, or that we could not read.
+_REQUESTER_UNKNOWN = {
+    "absent": f"{_NO_NEWER}; requester not listed",
+    "empty": f"{_NO_NEWER}; requester not listed",
+    "unreadable": f"{_NO_NEWER}; requester not read",
+}
+
+
+def kernel_blind_cause(kstate: str) -> str:
+    """Why the kernel leg did not compare — loud for a state nobody mapped."""
+    return _KERNEL_BLIND_CAUSE.get(kstate, f"unknown kernel state {kstate!r}")
+
+
+def kernel_qualifier(kstate: str, names: Optional[List[str]],
+                     pkgs_state: Optional[str]) -> str:
+    """THE kernel half of a flag-only reboot story (no newer kernel found),
+    for the probe headline AND ``reboot_owed`` (12-10 reviews r1–r5, one
+    defect kind five times: a kernel claim from evidence that never saw the
+    kernel). Gated on ``kstate`` first, then on whether the requester list
+    was READ; each sentence says only what those two observed. Both switches
+    are CLOSED: an unmapped state says so (hfm #7)."""
+    listed = pkgs_state == "listed" and bool(names)
+    kpkg = listed and kernel_pkgs_listed(names)
+    if kstate == KERNEL_COMPARED:
+        if kpkg:
+            return KERNEL_PKG_LISTED
+        if listed:
+            return KERNEL_NOT_IT
+        return _REQUESTER_UNKNOWN.get(
+            pkgs_state, f"{_NO_NEWER}; unknown .pkgs state {pkgs_state!r}")
+    cause = kernel_blind_cause(kstate)
+    if kpkg:
+        return f"kernel package listed — kernel not observed ({cause})"
+    return f"kernel not observed — {cause}"
+
+
+REBOOT_REQUIRED_FLAG = "/var/run/reboot-required"
+#: Packages named in a reboot REASON before "+N more".
+REBOOT_PKGS_DETAIL_MAX = 8
+#: Packages named in a reboot HEADLINE — mini's brief cuts a condition line at
+#: ~150 chars, so the headline must carry the name, briefly (2026-12-10).
+REBOOT_PKGS_HEADLINE_MAX = 3
+
+
+def read_reboot_required_pkgs(flag_path: str) -> Tuple[Optional[List[str]], str]:
+    """The Debian companion ``<flag>.pkgs``: which packages asked for the
+    reboot. ``(names, "listed")``, ``(None, "empty")`` (present, names
+    nothing), ``(None, "absent")``, ``(None, "unreadable")`` — never an empty
+    list standing in for a failed read. Names are deduped + sorted; blank
+    lines dropped. ONE reader for the watchdog probe and the TUI (hfm #5);
+    2026-12-09 the fleet read "Kernel reboot pending" for days over dbus."""
+    try:
+        with open(flag_path + ".pkgs", encoding="utf-8", errors="replace") as f:
+            raw = f.read()
+    except FileNotFoundError:
+        return None, "absent"
+    except OSError:
+        return None, "unreadable"
+    names = sorted({ln.strip() for ln in raw.splitlines() if ln.strip()})
+    # Present but naming nothing is its own answer (hfm #3), not "listed"
+    # with zero items and not "absent".
+    return (names, "listed") if names else (None, "empty")
+
+
+def join_reboot_pkgs(names: List[str], cap: int) -> str:
+    """``a, b, c +N more`` — the one rendering of a package list."""
+    shown = ", ".join(names[:cap])
+    more = len(names) - cap
+    return f"{shown} +{more} more" if more > 0 else shown
+
+
+def describe_reboot_pkgs(names: Optional[List[str]], state: Optional[str],
+                         flag_path: str = REBOOT_REQUIRED_FLAG) -> str:
+    """The parenthetical after "<flag> flag present": who asked, or why we
+    cannot say. Shared by the probe and ``reboot_owed``."""
+    if state == "listed" and names:
+        return f"requested by: {join_reboot_pkgs(names, REBOOT_PKGS_DETAIL_MAX)}"
+    if state == "unreadable":
+        return f"{flag_path}.pkgs unreadable"
+    if state == "empty":
+        return f"{flag_path}.pkgs present but empty"
+    if state == "absent":
+        return "packages not listed"
+    return f"unknown .pkgs state {state!r}"  # closed switch (r5, hfm #7)
 
 
 def reboot_owed(*, reboot_required_flag: Optional[bool],
                 running_kernel: Optional[str],
-                installed_kernels: Optional[List[str]]) -> Tuple[Optional[bool], str]:
+                installed_kernels: Optional[List[str]],
+                reboot_required_pkgs: Optional[Tuple[Optional[List[str]], str]] = None,
+                ) -> Tuple[Optional[bool], str]:
     """Is a reboot owed on this box? -> (verdict, human reason).
 
     ``True``/``False`` are claims; ``None`` means UNKNOWN and must never be
@@ -518,13 +677,28 @@ def reboot_owed(*, reboot_required_flag: Optional[bool],
     derivation — it is the authority we did not write (calibrated_claims:
     rank evidence by authorial distance). It also catches the cases a kernel
     comparison cannot see at all, such as a libc or systemd upgrade.
+
+    ``reboot_required_pkgs`` is ``read_reboot_required_pkgs()``'s result; when
+    given, a flag-set reason names the packages (or why it cannot).
     """
-    newer = newer_kernel_installed(running_kernel, installed_kernels)
+    kstate, _newest, newer = kernel_comparison(running_kernel, installed_kernels)
+
+    flag = REBOOT_REQUIRED_FLAG  # read at call time: one constant (r1, hfm #5)
 
     if reboot_required_flag is True:
+        if reboot_required_pkgs is not None:
+            names, state = reboot_required_pkgs
+            asked = describe_reboot_pkgs(names, state, flag)
+            if newer:
+                return True, (f"{flag} is present ({asked}); {newer} installed, "
+                              f"running {running_kernel}")
+            # The kernel half is THE shared qualifier (r3) — gated on whether
+            # a comparison happened, the same words the probe headline uses.
+            return True, (f"{flag} is present ({asked}); "
+                          f"{kernel_qualifier(kstate, names, state)}")
         if newer:
-            return True, f"/var/run/reboot-required is present; {newer} installed, running {running_kernel}"
-        return True, "/var/run/reboot-required is present (set by a package, not necessarily the kernel)"
+            return True, f"{flag} is present; {newer} installed, running {running_kernel}"
+        return True, f"{flag} is present (set by a package, not necessarily the kernel)"
 
     if reboot_required_flag is None:
         if newer:
@@ -532,7 +706,10 @@ def reboot_owed(*, reboot_required_flag: Optional[bool],
                           f"installed: {newer} (running {running_kernel})")
         if running_kernel is None or installed_kernels is None:
             return None, "could not read the reboot flag, the running kernel, or the installed set"
-        return None, "could not read /var/run/reboot-required; no newer kernel is installed, but that is only half the question"
+        if kstate != KERNEL_COMPARED:
+            return None, (f"could not read {flag}, and the kernel was not "
+                          f"compared ({kernel_blind_cause(kstate)})")
+        return None, f"could not read {flag}; no newer same-flavor kernel is installed, but that is only half the question"
 
     # flag says no
     if newer:
@@ -540,6 +717,11 @@ def reboot_owed(*, reboot_required_flag: Optional[bool],
                       f"({running_kernel}), even though the reboot flag is absent")
     if running_kernel is None or installed_kernels is None:
         return None, "reboot flag absent, but the running/installed kernel set could not be read"
+    if not kernel_compared(running_kernel, installed_kernels):
+        # r2: an unparseable running release, or no same-flavour entry, is
+        # "could not compare" — never "the newest installed" (hfm #2).
+        return None, (f"reboot flag absent, but running {running_kernel} could "
+                      f"not be compared with any installed kernel of its flavour")
     return False, f"running {running_kernel}, which is the newest installed for its flavour"
 
 
