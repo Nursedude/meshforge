@@ -95,3 +95,33 @@ def test_a_blind_kernel_leg_never_claims_the_kernel_is_current(tmp_path):
     assert sig.detail.startswith("Reboot pending")
     assert "newest installed" not in sig.detail
     assert "kernel not observed" in sig.detail
+
+
+# ── review r1 (code-review medium on e6c7a4d3) ──────────────────────────────
+
+def test_r1_an_unparseable_running_release_is_named_as_the_reason(tmp_path):
+    kw = _setup(tmp_path, pkgs="dbus\n")
+    kw["running_release"] = "weird-custom"
+    assert probe_kernel_reboot_pending(**kw) is None
+    sig = probe_kernel_reboot_pending(**kw)
+    assert "running kernel release unparseable" in sig.detail
+    assert "no same-flavor kernel entries readable" not in sig.detail
+
+
+def test_r1_a_flag_only_reboot_gets_flag_advice_not_the_kernel_story(tmp_path):
+    sig = _fire(_setup(tmp_path, pkgs="dbus\n"))
+    assert "stale kernel" not in sig.detail
+    assert "one box at a time" in sig.detail             # spaced, not fleet-wide
+    assert "#69" in sig.detail                           # the @rns race
+
+
+def test_r1_a_newer_kernel_keeps_the_kernel_story(tmp_path):
+    sig = _fire(_setup(tmp_path, modules=(RUN, "6.18.70+rpt-rpi-2712"), pkgs=None))
+    assert "stale kernel" in sig.detail
+
+
+def test_r1_an_empty_pkgs_file_is_its_own_state(tmp_path):
+    sig = _fire(_setup(tmp_path, pkgs="\n  \n"))
+    assert sig.extra["reboot_required_pkgs_state"] == "empty"
+    assert sig.extra["reboot_required_pkgs"] is None
+    assert "present but empty" in sig.detail

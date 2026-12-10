@@ -30,8 +30,8 @@ def _gone_now(pid: int) -> bool:
         os.kill(pid, 0)
     except ProcessLookupError:
         return True
-    except PermissionError:                 # exists, owned by someone else
-        return False
+    except PermissionError:                 # exists, owned by someone else —
+        return pid_state(pid) in ("Z", "X")  # …and may itself be a zombie (r1)
     # The entry exists: a zombie ('Z') or dead ('X') entry is not a process.
     return pid_state(pid) in ("Z", "X")
 

@@ -844,8 +844,8 @@ REBOOT_PKGS_DETAIL_MAX = 8
 
 def _read_reboot_required_pkgs(flag_path: str) -> Tuple[Optional[List[str]], str]:
     """The Debian companion ``<flag>.pkgs``: which packages asked for the
-    reboot. Tri-state (hfm #1): ``(names, "listed")``, ``(None, "absent")``,
-    ``(None, "unreadable")`` — never an empty list standing in for a failed
+    reboot. ``(names, "listed")``, ``(None, "empty")`` (present, names
+    nothing), ``(None, "absent")``, ``(None, "unreadable")`` — never an empty list standing in for a failed
     read. Names are deduped + sorted; blank lines dropped. (2026-12-09: the
     fleet read "Kernel reboot pending" for days over a dbus update.)"""
     try:
@@ -855,7 +855,10 @@ def _read_reboot_required_pkgs(flag_path: str) -> Tuple[Optional[List[str]], str
         return None, "absent"
     except OSError:
         return None, "unreadable"
-    return sorted({ln.strip() for ln in raw.splitlines() if ln.strip()}), "listed"
+    names = sorted({ln.strip() for ln in raw.splitlines() if ln.strip()})
+    # Present but naming nothing is its own answer (hfm #3, review r1), not
+    # "listed" with zero items and not "absent".
+    return (names, "listed") if names else (None, "empty")
 
 
 def probe_kernel_reboot_pending(
@@ -868,7 +871,10 @@ def probe_kernel_reboot_pending(
     debounce_ticks: int = 2,
     declared: Optional[Dict[str, str]] = None,
 ) -> Optional[Signal]:
-    """Fire when this box is running an older kernel than it has installed.
+    """Fire when this box owes a reboot: an older kernel than it has installed
+    (leg B), or the distro reboot-required flag (leg A) — which ANY package
+    can set; leg A names them from ``<flag>.pkgs`` and says "Kernel" only
+    when leg B saw a newer kernel (2026-12-09: dbus read as a kernel).
 
     The 2026-06-09 version-updates arc found moc/moc1/moc3/meshanchor-server
     silently running kernel 6.12.75 while 6.18.x was installed or available —
@@ -1016,6 +1022,8 @@ def probe_kernel_reboot_pending(
             what = f"requested by: {shown}"
         elif pkgs_state == "unreadable":
             what = f"{reboot_required_path}.pkgs unreadable"
+        elif pkgs_state == "empty":
+            what = f"{reboot_required_path}.pkgs present but empty"
         else:
             what = "packages not listed"
         reasons.append(f"{reboot_required_path} flag present ({what})")
@@ -1027,15 +1035,29 @@ def probe_kernel_reboot_pending(
     elif newest_installed is not None:
         headline = ("Reboot pending (not the kernel — running kernel is the "
                     "newest installed)")
+    elif running_parsed is None:
+        # leg B never ran (review r1): name THAT cause, not "no entries".
+        headline = ("Reboot pending (kernel not observed — running kernel "
+                    "release unparseable)")
     else:
         headline = ("Reboot pending (kernel not observed — no same-flavor "
                     "kernel entries readable)")
+    if newer_found:
+        story = (f"the 2026-06-09 version-updates arc found boxes silently "
+                 f"running a stale kernel for days. Fix: schedule a clean "
+                 f"reboot (planned reboots through clean shutdown record "
+                 f"boot_health clean-exit).")
+    else:
+        # The flag alone (review r1): a userspace package (12-09: dbus on
+        # every box) — no kernel story. Fleet-wide back-to-back reboots
+        # restart every rnsd at once and open the @rns race (#69).
+        story = ("Fix: reboot one box at a time, spaced, with the operator's "
+                 "go — never fleet-wide back to back (rnsd @rns race, #69); "
+                 "planned reboots through clean shutdown record boot_health "
+                 "clean-exit.")
     detail = (
         f"{headline} — {'; '.join(reasons)} | confirmed over "
-        f"{streak} consecutive ticks | the 2026-06-09 version-updates arc "
-        f"found boxes silently running a stale kernel for days. Fix: schedule "
-        f"a clean reboot (planned reboots through clean shutdown record "
-        f"boot_health clean-exit)."
+        f"{streak} consecutive ticks | {story}"
     )
     return Signal(
         cls="kernel_reboot_pending",

@@ -74,3 +74,16 @@ def test_a_process_that_dies_inside_the_bound_is_gone():
         assert pid_gone(p.pid, timeout_s=5.0)
     finally:
         p.wait()
+
+
+def test_r1_a_foreign_zombie_is_gone(monkeypatch):
+    """EPERM says the entry exists — it may still be a zombie (review r1)."""
+    from tests import _pid_liveness as pl
+
+    def eperm(pid, sig):
+        raise PermissionError(1, "Operation not permitted")
+    monkeypatch.setattr(pl.os, "kill", eperm)
+    monkeypatch.setattr(pl, "pid_state", lambda pid: "Z")
+    assert pl.pid_gone(12345, timeout_s=0)
+    monkeypatch.setattr(pl, "pid_state", lambda pid: "S")
+    assert not pl.pid_gone(12345, timeout_s=0)
