@@ -552,6 +552,9 @@ def _pin_inbox_unseen_journal(monkeypatch):
     def _no_journal(argv, **kw):
         raise FileNotFoundError("journalctl (pinned off in tests)")
     monkeypatch.setattr(inbox_unseen, "_run", _no_journal)
+    # Its coverage question reads the journal too (2026-12-09): pinned to
+    # "could not ask", never this box's answer.
+    monkeypatch.setattr(inbox_unseen, "_covers", lambda unit, older_than_s: None)
     inbox_unseen._reset_cache()
     yield
     inbox_unseen._reset_cache()

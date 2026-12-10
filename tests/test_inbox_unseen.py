@@ -268,6 +268,8 @@ def run(monkeypatch):
                 raise result
             return result
         monkeypatch.setattr(inbox_unseen, "_run", fake)
+    # Pin the coverage question too: never the real journal (ambient state).
+    monkeypatch.setattr(inbox_unseen, "_covers", lambda unit, older_than_s: True)
     inbox_unseen._reset_cache()
     yield set_result, calls
     inbox_unseen._reset_cache()
@@ -481,3 +483,46 @@ def test_page_calls_render_unseen_from_the_poll():
 
 def test_page_styles_the_unseen_line():
     assert "#unseen" in PAGE[:PAGE.index("</style>")]
+
+
+# ── a journal shorter than the window (RAM journal, 2026-12-09) ──────────────
+# "N texts this radio heard in the last 24 h" is FALSE when the journal holds
+# 14 h. The window's coverage is asked (once per scan, ok path only) and the
+# page names the window it actually read.
+
+@pytest.mark.parametrize("covered", [True, False, None])
+def test_the_scan_records_whether_the_journal_covered_the_window(run, monkeypatch, covered):
+    set_result, _calls = run
+    asked = []
+    monkeypatch.setattr(inbox_unseen, "_covers",
+                        lambda unit, older_than_s: asked.append((unit, older_than_s)) or covered)
+    set_result(_proc(_bg() + [_recv(T, 0xA, 0x1)]))
+    u = inbox_unseen.read_unseen(now=1000.0)
+    assert u["window_covered"] is covered
+    assert asked == [("meshtasticd", inbox_unseen.LOOKBACK_H * 3600)]
+
+
+def test_an_unobservable_scan_does_not_ask_coverage(run, monkeypatch):
+    set_result, _calls = run
+    monkeypatch.setattr(inbox_unseen, "_covers",
+                        lambda *a, **k: pytest.fail("asked coverage on a failed read"))
+    set_result(subprocess.TimeoutExpired("journalctl", 5))
+    assert inbox_unseen.read_unseen(now=1000.0)["state"] == "unobservable"
+
+
+@pytest.mark.parametrize("u", [
+    {"state": "ok", "heard": 3, "unseen": 1, "last": None},
+    {"state": "ok", "heard": 3, "unseen": 0},
+    {"state": "ok", "heard": 0, "unseen": 0},
+])
+def test_a_short_journal_never_claims_the_full_window(u):
+    full = dict(u, lookback_h=24, window_covered=True)
+    short = dict(u, lookback_h=24, window_covered=False)
+    unknown = dict(u, lookback_h=24, window_covered=None)
+    assert "in the last 24 h" in inbox_unseen.describe(full)[0]
+    s_line = inbox_unseen.describe(short)[0]
+    assert "in the last 24 h" not in s_line
+    assert "starts less than 24 h ago" in s_line
+    k_line = inbox_unseen.describe(unknown)[0]
+    assert "in the last 24 h" not in k_line
+    assert "could not be checked" in k_line
