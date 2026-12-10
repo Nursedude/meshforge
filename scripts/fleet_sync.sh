@@ -656,6 +656,29 @@ ensure_prune_cron() {
     return 0
 }
 
+# ensure_power_capture <short> <repo_path>
+# Points a hand-installed ~/power_capture.sh (the cron the box already runs)
+# at the repo copy, so a fix reaches the box on this pull (2026-12-09: the
+# hand copies rewrote a 1.1 MB log every minute, ~1.6 GB/day of SD writes per
+# box). Never adds the cron and never edits the crontab. A failure WARNs,
+# never FAILs, and never goes silent.
+# (Recipe rule: this body must stay single-quote-free, see ~line 451.)
+ensure_power_capture() {
+    local short="$1" repo="$2"
+    if [ ! -f "$repo/scripts/ensure_power_capture.sh" ]; then
+        echo "SKIP $short no_tool"
+        return 0
+    fi
+    local out
+    out=$(timeout 30 bash "$repo/scripts/ensure_power_capture.sh" --apply 2>&1)
+    [ -n "$out" ] || out="no output (helper killed by timeout 30s?)"
+    case "$out" in
+        present*|absent*|linked*) echo "PASS $short ${out%%:*}" ;;
+        *) echo "WARN $short $(printf "%s" "$out" | tr "\n" "|" | head -c 140)" ;;
+    esac
+    return 0
+}
+
 # ensure_editor_pkg <short> <repo_path>
 # Installs `dialog` where absent: the TUI in-app config editor needs it
 # (whiptail has no --editbox; Edit Config silently did nothing on
@@ -740,6 +763,7 @@ sync_repo meshforge-watchdog /opt/meshforge   meshforge-watchdog "$MF_PRE_HEAD" 
 # the merged rules instead of racing a later hand-promote (see promote_seed).
 promote_seed meshforge-mini-seed /opt/meshforge || rc1s=$?
 ensure_prune_cron meshforge-prune-cron /opt/meshforge
+ensure_power_capture meshforge-power-capture /opt/meshforge
 ensure_desktop meshforge-desktop /opt/meshforge
 sync_user_unit meshforge-mini-dudeai /opt/meshforge meshforge-mini-dudeai "$MF_PRE_HEAD" || rc1d=$?
 # Standalone dude-claw instance (second mini-dudeai daemon, claw-suffixed
@@ -1399,6 +1423,16 @@ case "$prune_out" in
     added*) printf '[%-30s] OK   %s\n' "self ($(hostname -s))" "prune cron added" ;;
     *)      printf '[%-30s] WARN %s\n' "self ($(hostname -s))" "prune cron: $(printf '%s' "$prune_out" | tr '\n' '|' | head -c 120)"
             action_warn=$((action_warn + 1)) ;;
+esac
+# Self-side twin of the remote ensure_power_capture leg (keep in parity).
+# Quiet when already linked or the box runs no power_capture cron.
+pc_out=$(timeout 30 bash /opt/meshforge/scripts/ensure_power_capture.sh --apply 2>&1)
+[ -n "$pc_out" ] || pc_out="no output (helper killed by timeout 30s?)"
+case "$pc_out" in
+    present*|absent*) ;;
+    linked*) printf '[%-30s] OK   %s\n' "self ($(hostname -s))" "power_capture linked to repo" ;;
+    *)       printf '[%-30s] WARN %s\n' "self ($(hostname -s))" "power_capture: $(printf '%s' "$pc_out" | tr '\n' '|' | head -c 120)"
+             action_warn=$((action_warn + 1)) ;;
 esac
 # Self-side twin of the remote ensure_desktop leg (keep in parity). Quiet when
 # nothing changed; says so when it installs, writes, removes, or cannot.
