@@ -109,32 +109,45 @@ def _read_json_uplink_expectation(service_user) -> Tuple[str, str]:
         return ("unreadable", "")
 
 
-def _journal_covers_window(
+def _journal_coverage(
     unit: str,
     older_than_s: float,
     *,
     journalctl_path: str = "journalctl",
-) -> Optional[bool]:
-    """Does ``unit``'s journal reach back past ``older_than_s``?
+) -> Tuple[Optional[bool], str]:
+    """(verdict, reason): could ``unit``'s journal hold the last ``older_than_s``?
 
-    True when at least one entry exists at or before that point, False when
-    the journal demonstrably starts later, None when the query failed.
+    Two legs, BOTH required for True:
+
+    1. the box's newest CONTIGUOUS journal run reaches back past the window
+       (``utils.journal_coverage`` — the one reader). "An entry exists
+       before now-W" is NOT coverage across a HOLE: 2026-12-10 moc2's lost
+       RAM era (20 h) read "covered" off a pre-hole line and fired on a
+       55-minute journal;
+    2. ``unit`` has at least one entry at or before now-W (its own history
+       is at least that long — a freshly installed or vacuumed unit is not).
+
+    False when either leg demonstrably falls short; None when either is
+    unobservable. ``reason`` names the leg, so the disposition says which.
 
     ⚠️ Load-bearing for the declared-dark leg (honest_failure_modes #2). A
     box that just booted, or whose journal was rotated/vacuumed, has NO json
-    lines in the window for a reason that says nothing about the uplink —
-    and on a ``Storage=volatile`` box (which parts of this fleet run, per the
-    lxmf_propagation_unused note) every reboot produces exactly that. Firing
-    "declared but dark" off a journal too short to hold the answer would be
-    a confident claim from an empty channel.
+    lines in the window for a reason that says nothing about the uplink.
+    Firing "declared but dark" off a journal too short to hold the answer
+    would be a confident claim from an empty channel.
 
-    ⚠️ ``rc`` does NOT discriminate here — journalctl exits 0 with EMPTY
+    ⚠️ ``rc`` does NOT discriminate on leg 2 — journalctl exits 0 with EMPTY
     stdout when nothing is that old (measured 2026-08-07 against both a 6h
     and a 100d ``--until``). The line's presence is the evidence.
 
-    Runs ONLY on the about-to-fire path, never every tick: a per-tick
-    journalctl on a 905 MB Pi is not a rounding error.
+    Runs ONLY on the about-to-fire path, never every tick.
     """
+    from utils.journal_coverage import journal_coverage
+
+    contiguous, why = journal_coverage(
+        older_than_s, journalctl_path=journalctl_path)
+    if not contiguous:
+        return contiguous, why
     try:
         proc = subprocess.run(
             [
@@ -144,11 +157,25 @@ def _journal_covers_window(
             ],
             capture_output=True, text=True, timeout=10,
         )
-    except (subprocess.TimeoutExpired, FileNotFoundError, OSError):
-        return None
+    except (subprocess.TimeoutExpired, FileNotFoundError, OSError) as exc:
+        return None, f"journalctl -u {unit} failed ({type(exc).__name__})"
     if proc.returncode not in (0, 1):
-        return None
-    return bool(proc.stdout.strip())
+        return None, f"journalctl -u {unit} rc={proc.returncode}"
+    if not proc.stdout.strip():
+        return False, (f"{unit} history is shorter than the window "
+                       f"(no line older than {older_than_s / 3600.0:.1f}h)")
+    return True, why
+
+
+def _journal_covers_window(
+    unit: str,
+    older_than_s: float,
+    *,
+    journalctl_path: str = "journalctl",
+) -> Optional[bool]:
+    """The verdict alone — see ``_journal_coverage``."""
+    return _journal_coverage(
+        unit, older_than_s, journalctl_path=journalctl_path)[0]
 
 
 def probe_channel_feed_dark(
@@ -414,21 +441,25 @@ def _judge_absent_instrument(
     cov_fn = coverage_fn
     if cov_fn is None:
         def cov_fn():
-            return _journal_covers_window(
+            return _journal_coverage(
                 unit, dark_after_s, journalctl_path=journalctl_path)
     covers = cov_fn()
+    cov_why = ""
+    if isinstance(covers, tuple):
+        covers, cov_why = covers
+    cov_why = f" — {cov_why}" if cov_why else ""
     if covers is None:
         note_disposition(
             "channel_feed_dark", "indeterminate",
             reason=("journal coverage unobservable — cannot judge "
-                    "declared uplink"),
+                    f"declared uplink{cov_why}"),
         )
         return None
     if not covers:
         note_disposition(
             "channel_feed_dark", "indeterminate",
-            reason=("journal does not reach back "
-                    f"{dark_after_s / 3600.0:.1f}h — too short to judge"),
+            reason=("cannot judge: journal does not cover the last "
+                    f"{dark_after_s / 3600.0:.1f}h{cov_why}"),
         )
         return None
 
