@@ -1920,7 +1920,7 @@
   "count": 1
  },
  "src/utils/journal_pull_view.py::where::open": {
-  "audited": "2026-12-09 reads ~/.config/meshforge/journal_pull/center (one ssh alias, regex-checked) — never the RNS config",
+  "audited": "2026-12-09 reads ~/.config/meshforge/journal_pull/center (one ssh alias, regex-checked) \u2014 never the RNS config",
   "class": "other",
   "count": 1
  },
@@ -2486,6 +2486,11 @@
  },
  "src/utils/watchdog_probes_env.py::_read_ntfy_loopback_state::open": {
   "audited": "r12 2026-11-22 module never names the RNS config (marker scan) \u2014 not line-audited",
+  "class": "other",
+  "count": 1
+ },
+ "src/utils/watchdog_probes_env.py::_read_reboot_required_pkgs::open": {
+  "audited": "2026-12-09 reads /var/run/reboot-required.pkgs (the Debian flag's package list, text, tri-state listed/absent/unreadable) \u2014 never the RNS config",
   "class": "other",
   "count": 1
  },

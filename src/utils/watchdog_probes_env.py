@@ -838,6 +838,26 @@ def _parse_kernel_release(release) -> Optional[Tuple[Tuple[int, ...], str]]:
     return tuple(nums), rest
 
 
+#: Packages named in the reboot detail before "+N more" (extra keeps all).
+REBOOT_PKGS_DETAIL_MAX = 8
+
+
+def _read_reboot_required_pkgs(flag_path: str) -> Tuple[Optional[List[str]], str]:
+    """The Debian companion ``<flag>.pkgs``: which packages asked for the
+    reboot. Tri-state (hfm #1): ``(names, "listed")``, ``(None, "absent")``,
+    ``(None, "unreadable")`` — never an empty list standing in for a failed
+    read. Names are deduped + sorted; blank lines dropped. (2026-12-09: the
+    fleet read "Kernel reboot pending" for days over a dbus update.)"""
+    try:
+        with open(flag_path + ".pkgs", encoding="utf-8", errors="replace") as f:
+            raw = f.read()
+    except FileNotFoundError:
+        return None, "absent"
+    except OSError:
+        return None, "unreadable"
+    return sorted({ln.strip() for ln in raw.splitlines() if ln.strip()}), "listed"
+
+
 def probe_kernel_reboot_pending(
     *,
     modules_dir: str = "/lib/modules",
@@ -975,6 +995,11 @@ def probe_kernel_reboot_pending(
         )
         return None  # pending seen, not yet confirmed across consecutive ticks
 
+    pkgs: Optional[List[str]] = None
+    pkgs_state: Optional[str] = None
+    if reboot_required:
+        pkgs, pkgs_state = _read_reboot_required_pkgs(reboot_required_path)
+
     reasons = []
     if newer_found and newest_installed:
         _where = boot_dir if kernel_source == "boot" else modules_dir
@@ -983,9 +1008,30 @@ def probe_kernel_reboot_pending(
             f"under {_where}"
         )
     if reboot_required:
-        reasons.append(f"{reboot_required_path} flag present")
+        if pkgs_state == "listed" and pkgs:
+            shown = ", ".join(pkgs[:REBOOT_PKGS_DETAIL_MAX])
+            more = len(pkgs) - REBOOT_PKGS_DETAIL_MAX
+            if more > 0:
+                shown += f" +{more} more"
+            what = f"requested by: {shown}"
+        elif pkgs_state == "unreadable":
+            what = f"{reboot_required_path}.pkgs unreadable"
+        else:
+            what = "packages not listed"
+        reasons.append(f"{reboot_required_path} flag present ({what})")
+    # Say "Kernel" only when leg B SAW a newer kernel (2026-12-09: a dbus
+    # update read as a kernel reboot fleet-wide). When the flag alone fired,
+    # say whether the kernel leg saw a current kernel or could not look.
+    if newer_found:
+        headline = "Kernel reboot pending"
+    elif newest_installed is not None:
+        headline = ("Reboot pending (not the kernel — running kernel is the "
+                    "newest installed)")
+    else:
+        headline = ("Reboot pending (kernel not observed — no same-flavor "
+                    "kernel entries readable)")
     detail = (
-        f"Kernel reboot pending — {'; '.join(reasons)} | confirmed over "
+        f"{headline} — {'; '.join(reasons)} | confirmed over "
         f"{streak} consecutive ticks | the 2026-06-09 version-updates arc "
         f"found boxes silently running a stale kernel for days. Fix: schedule "
         f"a clean reboot (planned reboots through clean shutdown record "
@@ -1001,6 +1047,8 @@ def probe_kernel_reboot_pending(
             "newest_installed": newest_installed,
             "kernel_source": kernel_source,  # "modules" | "boot" | None(blind)
             "reboot_required_file": reboot_required,
+            "reboot_required_pkgs": pkgs,              # None unless "listed"
+            "reboot_required_pkgs_state": pkgs_state,  # listed|absent|unreadable|None(no flag)
             "debounce_streak": streak,
         },
     )

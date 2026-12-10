@@ -3179,6 +3179,9 @@ def test_kernel_reboot_fires_on_newer_same_flavor_after_debounce(tmp_path):
         # dir is masked by ProtectKernelModules=yes, None when both are blind.
         "kernel_source": "modules",
         "reboot_required_file": False,
+        # No flag → no package question asked (2026-12-09 dbus label).
+        "reboot_required_pkgs": None,
+        "reboot_required_pkgs_state": None,
         "debounce_streak": 2,
     }
 
