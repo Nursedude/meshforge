@@ -318,6 +318,12 @@
    "topic": "research-axiometa",
    "role": "authoritative",
    "ungrounded_verified_baseline": 0
+  },
+  "CuL1uDpDr1hNqHsgcQ7HFN": {
+   "title": "Claude Duet for a Pi-fleet developer",
+   "topic": "duet-fit-2026-12",
+   "role": "authoritative",
+   "ungrounded_verified_baseline": 0
   }
  }
 }
