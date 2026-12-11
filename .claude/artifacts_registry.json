@@ -324,6 +324,12 @@
    "topic": "duet-fit-2026-12",
    "role": "authoritative",
    "ungrounded_verified_baseline": 0
+  },
+  "C3WtfhRAfJCqFiCCEBUWWo": {
+   "title": "The edge needs a DudeAI",
+   "topic": "essay-resident-agent",
+   "role": "authoritative",
+   "ungrounded_verified_baseline": 0
   }
  }
 }
