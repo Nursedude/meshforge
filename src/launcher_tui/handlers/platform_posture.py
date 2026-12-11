@@ -359,6 +359,17 @@ class PlatformPostureHandler(BaseHandler):
         else:
             lines.append("Holds:    none on this box")
 
+        # How far back the RAM journal reaches, MEASURED (journald slice B-2,
+        # 2026-12-10). Read-only: one journalctl line, killed after it; a
+        # short budget so a slow journal cannot freeze the screen (r1 #4).
+        from utils import journal_retention as _jr
+        try:
+            jtext = _jr.read_retention(timeout_s=3).text
+        except Exception as e:  # the screen must render (Fable r2 #4)
+            logger.warning("journal retention read failed: %s", e)
+            jtext = f"UNKNOWN — journal reader failed ({type(e).__name__})"
+        lines.append(f"Journal:  {jtext}")
+
         if owed is None:
             lines += ["", "UNKNOWN is not a pass."]
 

@@ -225,7 +225,9 @@ ALLOWLIST: dict[tuple[str, str], str] = {
         "list, timeout). Reads.",
     ("system", "platform_updates"):
         "Update Readiness — `dpkg-query -W`, `apt-get -s upgrade` (-s = "
-        "SIMULATE, changes nothing), `apt-mark showhold`. ⚠️ apt-get -s may "
+        "SIMULATE, changes nothing), `apt-mark showhold`, and up to two "
+        "`journalctl --directory /run/log/journal -b 0 -o json` reads (first "
+        "line only, process killed after it, 3 s budget). ⚠️ apt-get -s may "
         "take up to its 60 s timeout, above the walk's 45 s default.",
 
     # ---- rns_diagnostics.py (833) + _rns_diagnostics_engine.py (679) —

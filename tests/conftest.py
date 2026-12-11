@@ -570,6 +570,23 @@ def _pin_inbox_unseen_journal(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _pin_journal_retention_off_box(monkeypatch):
+    """No test reads THIS box's RAM journal (journald slice B-2 review r1 #2,
+    2026-12-10): Update Readiness now renders ``read_retention()``, which
+    would spawn the real journalctl on the host. The default run dir is
+    pinned to an absent path -> "on the SD card", no subprocess; reader
+    tests pass their own ``run_dir``."""
+    try:
+        from utils import journal_retention
+    except ImportError:
+        yield
+        return
+    monkeypatch.setattr(journal_retention, "RUN_DIR",
+                        "/nonexistent/meshforge-test/run-log-journal")
+    yield
+
+
+@pytest.fixture(autouse=True)
 def _isolate_meshtastic_cli_connection():
     """Every test starts from the DEFAULT meshtastic CLI connection and never
     touches the real saved one (2026-10-30). commands.meshtastic now persists
