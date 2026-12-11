@@ -320,8 +320,58 @@ def sent_suffix(n: int) -> str:
 _sent = sent_suffix
 
 
+#: ``said_by`` of a DM our OWN radio refused to send (its journal's
+#: ``Alloc an err=N,…,idFrom=<packet id>``): the packet never left. Final --
+#: nothing on the mesh can answer a packet that was never sent -- and kept
+#: whatever the origin seam says (no header is ever uplinked for it).
+REFUSED_BY = "our radio (refused to send)"
+#: Meshtastic ``Routing.Error`` numbers met in a refusal line, with the plain
+#: words a ham reads. MEASURED 12-10: every refusal on the manager box since
+#: 11-20 is 39 (a DM to a node whose key we lack -- in the 12-08 drill, a
+#: node on the other preset, reached only through a bridge).
+REFUSAL_NAMES = {
+    39: ("PKI_SEND_FAIL_PUBLIC_KEY",
+         "no public key for the destination (our radio has not heard its node info)"),
+}
+
+
+def refusal_words(err: int):
+    """(reason, plain words) for a radio refusal error number."""
+    return REFUSAL_NAMES.get(err, (f"error {err}", f"routing error {err}"))
+
+
+def header_is_ours(header_sender, own_at_send) -> bool:
+    """A DM header on the ring with this packet id is OUR DM leaving when its
+    ``from`` is the own id stamped at send; with no usable own id, any header
+    counts (the cautious side: it demotes a refusal, never invents one). A
+    header from another node is that node's packet reusing the id."""
+    if header_sender is None:
+        return False
+    own = _node_num(own_at_send) if isinstance(own_at_send, (int, str)) \
+        and own_at_send != OWN_UNREADABLE else None
+    return own is None or _node_num(header_sender) == own
+
+
+def ring_saw_it_leave(send_t: float, packet_id: int, replies: Iterable[RoutingReply],
+                      tx_seen: int, header_seen: bool = False) -> bool:
+    """THE one rule for "a refusal line cannot be this DM's truth" (Fable r3
+    #1, folding r2 #4; r4 #1): the ``/e/`` ring holds ANY trace of the DM
+    leaving -- our own uplink count (``tx_seen``), its header from ANY
+    gateway (``header_seen``: the witness's ``tx_from``), or any reply (ack,
+    NAK, give-up) to its id in the classify window. Used live
+    (``row_verdict``) and against a KEPT refusal (``inbox_api``), so a
+    refusal never outranks the ring. MEASURED (11-25 + 12-08, n=4): a
+    refused DM left no trace at all on the ring."""
+    if (tx_seen and tx_seen > 0) or header_seen:
+        return True
+    return any(r.request_id == packet_id
+               and send_t - REPLY_SLOP_S <= r.t <= send_t + REPLY_MAX_S
+               for r in replies)
+
+
 def row_verdict(send: Send, replies: Iterable[RoutingReply], witness: Witness,
-                tx_seen: int = 0, now: Optional[float] = None) -> RowVerdict:
+                tx_seen: int = 0, now: Optional[float] = None,
+                refused: Optional[int] = None) -> RowVerdict:
     """The five-state verdict for one DM row (design §1 + §4b), on THE
     source-authority rule (``classify(give_up_fails=False)``, pinned by
     ``tests/test_dm_authority.py``).
@@ -334,6 +384,7 @@ def row_verdict(send: Send, replies: Iterable[RoutingReply], witness: Witness,
     now = time.time() if now is None else now
     dest = _node_num(send.dest)
     sent_n = max(0, int(tx_seen))
+    replies = list(replies)     # read twice (classify + the refusal rule)
     (o,) = classify([send], replies, give_up_fails=False, require_origin=True)
 
     if o.status == DELIVERED:
@@ -356,12 +407,32 @@ def row_verdict(send: Send, replies: Iterable[RoutingReply], witness: Witness,
                      "(clock step or reused id?) — not counted")
     if o.origin_unknown_acks:
         hints.append(f"the destination acked, but {o.origin_why}")
+    # A refusal decides only for a MEASURED code (r1 #1) on a DM the ring
+    # holds NO trace of (``ring_saw_it_leave``, Fable r2 #4 / r3 #1).
+    # Otherwise it is shown, never decides.
+    refusal_decides = (refused is not None and int(refused) in REFUSAL_NAMES
+                       and not ring_saw_it_leave(send.t, send.packet_id, replies, sent_n,
+                                                 header_seen=header_is_ours(send.sender,
+                                                                            send.own)))
+    if refused is not None and int(refused) not in REFUSAL_NAMES:
+        hints.append(f"our radio logged routing error {int(refused)} for this packet")
+    elif refused is not None and not refusal_decides:
+        hints.append("our radio logged a refusal for this packet, but the ack ring "
+                     "saw it leave — not counted")
     tail = "".join(f" · {h}" for h in hints) + _sent(sent_n)
     H = tuple(hints)
 
     def v(state, base, **kw):
         return RowVerdict(state, base + tail, sent_n=sent_n, hints=H, base=base,
                           tail=tail, origin=o.origin, **kw)
+
+    if refusal_decides:
+        # our radio's own refusal (BIC-2 known issue #1, 12-08 drill): the
+        # DM never left, so no ack can come -- failed now, not "no ack seen".
+        # Only the destination's ack (above) outranks it, kept or live.
+        reason, words = refusal_words(int(refused))
+        return v(ROW_FAILED, f"failed: our radio refused to send it — {words} ({reason})",
+                 reason=reason, said_by=REFUSED_BY)
 
     if o.status == FAILED:
         # "the destination" only when dm_origin says remote (the seam)
@@ -408,4 +479,4 @@ ROW_FINAL_STATES = (ROW_DELIVERED, ROW_FAILED)
 #: Store RANK only (never "final"): a failure the destination itself said
 #: outranks anyone else's. Only ``delivered`` is final -- the destination's
 #: later ack replaces even its own NAK (operator 11-25, Fable r3 #8).
-TERMINAL_SAID_BY = ("the destination",)
+TERMINAL_SAID_BY = ("the destination", REFUSED_BY)   # r1 nit 6: refusal ranks too

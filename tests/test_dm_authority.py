@@ -48,7 +48,11 @@ def _r(dt, sender, err="NONE", pid=PID):
 class TestFinality:
 
     def test_only_the_destinations_failure_outranks_in_the_store(self):
-        assert TERMINAL_SAID_BY == ("the destination",)
+        # + our radio refusing its OWN send (v0.8.0 known issue, operator's
+        # words 12-08: "the row reads the radio's refusal by packet id") --
+        # the one journal fact that settles a row; nothing else may join
+        from utils.dm_delivery import REFUSED_BY
+        assert TERMINAL_SAID_BY == ("the destination", REFUSED_BY)
 
     @pytest.mark.parametrize("err", ["MAX_RETRANSMIT", "TIMEOUT"])
     @pytest.mark.parametrize("sender", [ME, RELAY, P5])

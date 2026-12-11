@@ -36,9 +36,18 @@ class TestCut:
     def test_row_verdict_takes_no_journal(self):
         assert "journal" not in inspect.signature(row_verdict).parameters
 
-    def test_the_inbox_never_reads_a_journal(self):
+    def test_the_inbox_reads_the_journal_only_for_our_radios_refusal(self):
+        # Narrowed 12-10 (v0.8.0 known issue, operator's words 12-08: "the
+        # row reads the radio's refusal by packet id"): the ONE journal read
+        # is ``_dm_refusals``, and it consumes ``alloc_err`` lines only --
+        # the routing_from hints cut at r3 stay cut.
         src = inspect.getsource(inbox_api._attach_delivery)
-        assert "journal" not in src and "subprocess" not in src
+        assert "subprocess" not in src and "read_dm_journal" not in src
+        assert "routing_from" not in inspect.getsource(inbox_api)
+        ref = inspect.getsource(inbox_api._dm_refusals)
+        assert '"alloc_err"' in ref
+        # Fable r2 #8: ONE call site in the whole module, not just this function
+        assert inspect.getsource(inbox_api).count("read_dm_journal(") == 1
 
     def test_the_cursor_cache_module_is_gone(self):
         with pytest.raises(ImportError):

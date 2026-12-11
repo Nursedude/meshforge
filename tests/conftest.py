@@ -552,8 +552,20 @@ def _pin_inbox_unseen_journal(monkeypatch):
     def _no_journal(argv, **kw):
         raise FileNotFoundError("journalctl (pinned off in tests)")
     monkeypatch.setattr(inbox_unseen, "_run", _no_journal)
+    # BIC-2 known issue #1 (12-10): the DM rows read the radio's refusal
+    # lines through the same journal -- fenced off the same way
+    try:
+        from utils import inbox_api
+        monkeypatch.setattr(inbox_api, "_dm_journal_runner", _no_journal)
+        monkeypatch.setattr(inbox_api, "_journal_coverage",
+                            lambda w: (None, "journal coverage pinned off in tests"))
+        inbox_api._reset_refusal_memo()     # no read leaks into the next test
+    except ImportError:
+        inbox_api = None
     inbox_unseen._reset_cache()
     yield
+    if inbox_api is not None:
+        inbox_api._reset_refusal_memo()
     inbox_unseen._reset_cache()
 
 

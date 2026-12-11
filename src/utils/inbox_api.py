@@ -14,6 +14,7 @@ Honesty rules this module keeps (honest_failure_modes #1, #2):
 """
 import logging
 import re
+import subprocess
 import time
 from dataclasses import asdict
 from datetime import datetime, timezone
@@ -269,6 +270,29 @@ def _fold_duplicates(messages: List[Dict[str, Any]],
                 echoed.add(id(m))
                 used.add(id(o))
                 break
+    # (d) a DM's own uplink echo (BIC-2 known issue #2, 12-08 drill: row
+    # 10574 "!6201ce25 -> !851a9fe7" beside its send 10573 became a thread
+    # with this box's own radio). The id DECIDES, as in (b): same packet id +
+    # same destination + same text, inside the heard window. No text-only
+    # fallback -- DM sends carry ids since 11-08 -- so an id-less row is
+    # never hidden.
+    dm_sends: Dict[Tuple[Any, int, Any], List[Dict[str, Any]]] = {}
+    for m in rows:
+        if (m.get("from_id") == "local" and m.get("delivered")
+                and m.get("to_id") not in BROADCAST_IDS
+                and m.get("packet_id") is not None):
+            k = (_canonical_node(m.get("to_id")), m.get("packet_id"), m.get("content"))
+            dm_sends.setdefault(k, []).append(m)
+    for m in sorted(rows, key=order):
+        if (id(m) in drop or id(m) in echoed or m.get("from_id") == "local"
+                or m.get("to_id") in BROADCAST_IDS or m.get("packet_id") is None):
+            continue
+        k = (_canonical_node(m.get("to_id")), m.get("packet_id"), m.get("content"))
+        for o in sorted(dm_sends.get(k, ()), key=order):
+            if id(o) not in used and same_packet_time(o, m):
+                echoed.add(id(m))
+                used.add(id(o))
+                break
     out = []
     for m in messages:
         if id(m) in drop or id(m) in echoed:
@@ -370,6 +394,80 @@ def _dm_sends(threads: List[Dict[str, Any]]) -> List[Tuple[Dict[str, Any], Dict[
             and m.get("state") in ("handed_off", "radio_echo")]
 
 
+#: Seam for THIS box's meshtasticd journal (the radio's own refusal lines);
+#: tests/conftest.py fences it off so no test reads the live journal.
+_dm_journal_runner = subprocess.run
+#: A refusal line belongs to a send only when stamped this close after it:
+#: the radio refuses at once (ids are reused over days; r-series: never lend
+#: one packet's evidence to another).
+REFUSAL_AFTER_S = 120
+#: r1 #3: the page polls; one journal read serves every poll inside this
+#: window (a refusal is logged at send time, so it shows within this long).
+#: MEASURED 12-10 on the manager box: a 6 h read is ~0.06 s, ~4.9k lines.
+REFUSAL_MEMO_S = 30
+_refusal_memo: Dict[str, Any] = {}
+
+
+def _reset_refusal_memo() -> None:
+    _refusal_memo.clear()
+
+
+def _dm_refusals(rows, now: float) -> Tuple[Dict[int, int], Optional[str]]:
+    """{message id: err} for DMs our OWN radio refused to send, read from its
+    journal by packet id (BIC-2 known issue #1, 12-08 drill). ``rows`` =
+    [(message, sent_epoch)]. Unreadable -> ({}, why): never an empty "none
+    refused" (hfm #1)."""
+    from utils import box_truth_rx
+    from utils.dm_delivery import REPLY_SLOP_S
+    since = min(sent for _, sent in rows) - REPLY_SLOP_S
+    from utils.dm_delivery import REFUSAL_NAMES
+    memo = dict(_refusal_memo)      # one snapshot: a concurrent refill never tears it
+    # reuse only a read that started no later and is young by THIS clock; a
+    # clock that went backward drops it (hfm #6)
+    if (memo and memo["since"] <= since and 0 <= now - memo["at"] < REFUSAL_MEMO_S):
+        lines, why = memo["lines"], memo["why"]
+    else:
+        lines, _cursor, why = box_truth_rx.read_dm_journal(
+            _dm_journal_runner, since=since, now=now)
+        if lines is not None:
+            # Fable r2 #3 (hfm #2): a READABLE journal that does not reach
+            # back to the send is not coverage -- ONE reader decides, the
+            # same one channel_feed_dark uses (utils.journal_coverage)
+            try:
+                covered, cov_why = _journal_coverage(max(0.0, now - since))
+            except Exception as e:      # r3 nit 7: never discards a found line
+                covered, cov_why = None, f"{type(e).__name__}: {e}"
+            if covered is None:         # r3 nit 5: unobservable is not "short"
+                why = f"— coverage unknown ({cov_why})"
+            elif covered is not True:
+                why = f"do not reach back to the send ({cov_why})"
+        elif why:
+            why = f"could not be read ({why})"
+        _refusal_memo.clear()
+        _refusal_memo.update(since=since, at=now, lines=lines, why=why)
+    if lines is None:
+        return {}, why or "could not be read (journal unreadable)"
+    out: Dict[int, int] = {}
+    for m, sent in rows:
+        errs = [ln.err for ln in lines
+                if ln.kind == "alloc_err" and ln.packet_id == m["packet_id"]
+                and sent - REPLY_SLOP_S <= ln.t <= sent + REFUSAL_AFTER_S]
+        if errs:
+            # Fable r2 #1: the measured code wins whatever the line order
+            known = [e for e in errs if e in REFUSAL_NAMES]
+            out[m["id"]] = known[0] if known else errs[0]
+    # a found refusal is real even on a partial journal; ``why`` names what
+    # the rest could not see
+    return out, why
+
+
+def _journal_coverage(window_s: float):
+    """Seam (tests/conftest fences it): is this box's journal unbroken back
+    ``window_s``? (verdict, reason) from ``utils.journal_coverage``."""
+    from utils.journal_coverage import journal_coverage
+    return journal_coverage(window_s)
+
+
 def _delivery(state: str, detail: str, *, kept: bool, reason: str = "", said_by: str = "",
               why: str = "", latency_s=None, late: bool = False, sent_n: int = 0,
               hints=(), origin: str = "") -> Dict[str, Any]:
@@ -428,6 +526,7 @@ def _attach_delivery(threads: List[Dict[str, Any]]) -> Tuple[Dict[str, Any], Opt
     snap = dm_ack_witness.get_witness().snapshot(now=now)
     todo = []
     refuted = []
+    contradicted = []
     tx_from = snap.get("tx_from") or {}
     # slice 2 corroboration: this box's own DM headers are evidence for or
     # against the configured own id (garbage / absent = no evidence)
@@ -438,11 +537,25 @@ def _attach_delivery(threads: List[Dict[str, Any]]) -> Tuple[Dict[str, Any], Opt
         og = dd.dm_origin(t.get("partner"), origins.get(m["id"]), tx_from.get(m["packet_id"]))
         if (k is not None and og.state in (dd.ORIGIN_SELF, dd.ORIGIN_CONFLICT)
                 and (k["state"] == dd.ROW_DELIVERED
-                     or k.get("said_by") in dd.TERMINAL_SAID_BY)):
+                     or k.get("said_by") in dd.TERMINAL_SAID_BY)
+                # Fable r2 #2: our radio's refusal never depended on the
+                # origin -- refuting it looped drop/re-keep, then lost it
+                and k.get("said_by") != dd.REFUSED_BY):
             # r6 #6 / r7 #6: a kept delivered -- or a failure "said by the
             # destination" -- the seam now refutes is dropped, logged,
             # counted, and judged live
             refuted.append((m["id"], m["packet_id"]))
+            k = None
+        sent_k = _epoch(m.get("ts")) if k is not None else None
+        if (k is not None and k.get("said_by") == dd.REFUSED_BY and sent_k is not None
+                and dd.ring_saw_it_leave(sent_k, m["packet_id"], snap["replies"],
+                                         snap["tx"].get(m["packet_id"], 0),
+                                         header_seen=dd.header_is_ours(
+                                             tx_from.get(m["packet_id"]),
+                                             origins.get(m["id"])))):
+            # Fable r3 #1: the ring now shows this DM LEFT -- a kept refusal
+            # never outranks it; dropped and judged live
+            contradicted.append((m["id"], m["packet_id"]))
             k = None
         if k is not None:
             late = (k.get("latency_s") is not None
@@ -452,7 +565,8 @@ def _attach_delivery(threads: List[Dict[str, Any]]) -> Tuple[Dict[str, Any], Opt
                                       late=late, sent_n=k["sent_n"], origin=og.state)
             # Only DELIVERED is final. A kept failure -- even the
             # destination's own NAK -- is re-judged live, and the
-            # destination's later ack replaces it (operator 11-25, r3 #8).
+            # destination's later ack replaces it (operator 11-25, r3 #8) --
+            # our radio's kept refusal too (r1 #2), without a journal re-read.
             if k["state"] != dd.ROW_FAILED:
                 continue
         sent = _epoch(m.get("ts"))
@@ -464,15 +578,41 @@ def _attach_delivery(threads: List[Dict[str, Any]]) -> Tuple[Dict[str, Any], Opt
             continue
         todo.append((t, m, sent))
     _, unreadable, untested = _key_states(snap, now)
+    refusals: Dict[int, int] = {}
+    refusals_why = None
+    # r1 #3/#4: the journal is asked only for sends it can still hold
+    # (``DM_READ_MAX_S``) whose refusal is not already kept; an older send
+    # is SAID unchecked, never read as "not refused"
+    from utils.box_truth_rx import DM_READ_MAX_S
+    checkable, unchecked = [], set()
+    for _, m, sent in todo:
+        if (m.get("delivery") or {}).get("said_by") == dd.REFUSED_BY:
+            continue
+        if sent < now - DM_READ_MAX_S:
+            unchecked.add(m["id"])
+        else:
+            checkable.append((m, sent))
+    if checkable:
+        try:
+            refusals, refusals_why = _dm_refusals(checkable, now)
+        except Exception as e:      # a witness failure is said, never a 503
+            logger.warning("inbox: radio refusal lines unreadable: %s", e)
+            refusals_why = f"could not be read ({type(e).__name__}: {e})"
+        if refusals_why:
+            errors.append(f"our radio's refusal lines {refusals_why}")
     keep = []
     for t, m, sent in todo:
         v = dd.row_verdict(dd.Send(sent, m["packet_id"], t.get("partner"),
                                    sender=(snap.get("tx_from") or {}).get(m["packet_id"]),
                                    own=origins.get(m["id"])),
                            snap["replies"], snap["witness"],
-                           tx_seen=snap["tx"].get(m["packet_id"], 0), now=now)
+                           tx_seen=snap["tx"].get(m["packet_id"], 0), now=now,
+                           refused=refusals.get(m["id"]))
         if "delivery" in m and not (v.state == dd.ROW_DELIVERED or (
                 v.state == dd.ROW_FAILED and v.said_by in dd.TERMINAL_SAID_BY
+                # Fable r4 #2: a kept failure anyone on the mesh said is proof
+                # the DM LEFT -- our radio's refusal line never replaces it
+                and v.said_by != dd.REFUSED_BY
                 and m["delivery"].get("said_by") not in dd.TERMINAL_SAID_BY)):
             # a kept failure stands until something outranks it; its tail
             # (hints, "sent N×") is the LIVE one, never frozen (r4 #5)
@@ -485,6 +625,12 @@ def _attach_delivery(threads: List[Dict[str, Any]]) -> Tuple[Dict[str, Any], Opt
         if v.state not in dd.ROW_FINAL_STATES:
             if kept_why:
                 d["detail"] += f" · {kept_why}"
+            if m["id"] in unchecked:
+                d["detail"] += (" · our radio's refusal lines not checked (sent more "
+                                f"than {DM_READ_MAX_S // 3600} h ago)")
+            elif refusals_why and v.state != dd.ROW_WAITING:
+                # not "unreadable here": that phrase is the channel-key note's
+                d["detail"] += f" · our radio's refusal lines {refusals_why}"
             if unreadable and v.state != dd.ROW_WAITING and snap["witness"].since is not None:
                 # Q6, Fable r2 #4: an ack on a channel this box cannot open
                 for why, names in _unreadable_groups(snap, unreadable):
@@ -496,7 +642,8 @@ def _attach_delivery(threads: List[Dict[str, Any]]) -> Tuple[Dict[str, Any], Opt
                                     f"yet ({why})")
         m["delivery"] = d
         # r5 #1: any doubt about the origin keeps nothing
-        if v.state in dd.ROW_FINAL_STATES and v.origin in dd.KEEPABLE_ORIGINS:
+        if v.state in dd.ROW_FINAL_STATES and (v.origin in dd.KEEPABLE_ORIGINS
+                                               or v.said_by == dd.REFUSED_BY):
             # the store keeps the bare verdict; the tail is rebuilt live
             keep.append((m["id"], m["packet_id"], {**d, "detail": v.base or v.detail}))
     if refuted:
@@ -512,6 +659,17 @@ def _attach_delivery(threads: List[Dict[str, Any]]) -> Tuple[Dict[str, Any], Opt
             logger.warning("inbox: refuted DM verdicts not dropped: %s", e)
             errors.append(f"{len(refuted)} kept delivery row(s) refuted by the origin but "
                           f"not dropped: {type(e).__name__}: {e}")
+    if contradicted:
+        logger.warning("inbox: %d kept refusal(s) contradicted by the ack ring: %s",
+                       len(contradicted), contradicted)
+        try:
+            n = store.drop_dm_kept(contradicted)
+            errors.append(f"{n} kept refusal(s) contradicted by the ack ring (the DM "
+                          "left) — dropped")
+        except Exception as e:
+            logger.warning("inbox: contradicted refusals not dropped: %s", e)
+            errors.append(f"{len(contradicted)} kept refusal(s) contradicted by the ack "
+                          f"ring but not dropped: {type(e).__name__}: {e}")
     if keep:
         try:
             store.keep_dm(keep, now=now)
