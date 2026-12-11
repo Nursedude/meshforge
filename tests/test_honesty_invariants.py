@@ -864,7 +864,11 @@ DROPIN_PROVENANCE: dict = {
                                "(restarts journald when it changes); rolled to all 10 boxes by hand 2026-10-13. "
                                "96-meshforge-journal-volatile (Storage=volatile: journal in RAM, SD write "
                                "budget 2026-12-08): INSTALLED by update.sh after the 95 block; fleet roll is "
-                               "a separate step (fleet deploys do not run update.sh); lab Pi only so far.",
+                               "a separate step (fleet deploys do not run update.sh); hand-installed 12-08/12-09 on lab, moc2, kiai, moc5, moc, meshanchor-server, moc4 (survey 12-10); not on moc1, moc3, lehua or the manager box. "
+                               "97-meshforge-journal-ram-cap (RuntimeMaxUse=160M, slice B 2026-12-10): "
+                               "INSTALLED by update.sh WITH 96, both ONLY where /run >= 640 MiB "
+                               "(JD_RAM_MIN_RUN_MIB; operator 12-09 floor 7 h, cap <= 25 % of /run) -- a "
+                               "smaller box (moc3, lehua) keeps the SD journal and gets neither.",
     "tmp.mount.d":             "meshforge-size (/tmp tmpfs capped at an absolute size; stock is 50% of RAM = the "
                                "user slice's MemoryMax -> the 2026-11-29 OOM): HAND-DEPLOYED per box, size is "
                                "per-box RAM -- the lab Pi only so far (3G, 2026-11-30, operator); NOT in update.sh "

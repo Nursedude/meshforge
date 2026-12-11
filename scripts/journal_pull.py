@@ -26,7 +26,8 @@ side: in the box's stream, its __CURSOR (only journald/journalctl produce
 named like one of ours keeps that data renamed ``…_FORGED`` and is counted
 (`forged_tags`) — never trusted (Fable r4).
 
-SCOPE: RAM-journal boxes (the product default since f8b6ac0b; the installer
+SCOPE: RAM-journal boxes (the product default since f8b6ac0b, only where
+/run >= 640 MiB since slice B 2026-12-10 -- update.sh JD_RAM_MIN_RUN_MIB; the installer
 REFUSES a box whose live journal file is under /var/log/journal — Fable r8:
 a disk journal restored from an older image keeps its id, answers our
 resume with silence, and its new entries would be deduped as held).
@@ -564,7 +565,8 @@ class Joiner:
                 self._event("disk_journal_seen", e, journal=sid, why=(
                     "the journal id survived a reboot — this box keeps its journal ON "
                     "DISK, outside the pull's scope (a restore below our newest entry "
-                    "is not detected); set Storage=volatile there"))
+                    "is not detected); only a box update.sh gives the RAM journal "
+                    "(/run >= 640 MiB) is in scope — run update.sh there"))
         elif self.initial:
             if join:
                 self._event("initial", e)

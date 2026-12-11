@@ -234,9 +234,13 @@ def journal_storage_verdict(out: str) -> Tuple[Optional[List[str]], Optional[str
         shown = storage if storage else "not set (systemd default auto) or unreadable"
         return None, (f"this box keeps its journal ON DISK (effective Storage={shown}"
                       + (f"; live: {disk[0]}" if disk else "") + "). The pull supports "
-                      "RAM-journal boxes only (the product default since f8b6ac0b): a disk "
+                      "RAM-journal boxes only (the product default since f8b6ac0b, on boxes "
+                      "with /run >= 640 MiB since slice B 12-10): a disk "
                       "journal restored from an older image would lose its new entries "
-                      "silently. Make Storage=volatile win there (last drop-in) first")
+                      "silently. update.sh gives a box the RAM journal only where /run >= "
+                      "640 MiB (JD_RAM_MIN_RUN_MIB; operator 12-09: a smaller box keeps the "
+                      "SD journal) — a box below that is not eligible; on a bigger one, run "
+                      "update.sh there first")
     if not ram:
         return None, ("Storage=volatile is configured but journald has no live file under "
                       "/run/log/journal" + (f" (still writing {disk[0]})" if disk else "")

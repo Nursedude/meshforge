@@ -397,25 +397,86 @@ fi
 # writes per entry (2026-12-08: 4.3 GB/day on a Pi 5) against the 1-2 GB/day
 # per-box write budget. 96- sorts after the 95 cap, so it wins; removing it
 # restores the 1G persistent journal. Lost: logs across a reboot. Runs AFTER
-# the cap block so a fresh box never ends on the persistent setting.
+# the cap block; a box below the class line (below) ends on the persistent
+# 95 setting BY DESIGN.
 JD_RAM_TMPL="$INSTALL_DIR/templates/systemd/journald.conf.d/96-meshforge-journal-volatile.conf"
 JD_RAM_DST="/etc/systemd/journald.conf.d/96-meshforge-journal-volatile.conf"
-if [[ -f "$JD_RAM_TMPL" ]]; then
-    if ! cmp -s "$JD_RAM_TMPL" "$JD_RAM_DST"; then
-        mkdir -p "$(dirname "$JD_RAM_DST")"
-        cp "$JD_RAM_TMPL" "$JD_RAM_DST"
-        chmod 644 "$JD_RAM_DST"
-        systemctl restart systemd-journald 2>/dev/null || true
-        echo -e "  ${GREEN}✓ journald in RAM (Storage=volatile; SD writes from logs ~0; journald restarted)${NC}"
-    else
-        echo -e "  ${GREEN}✓ journald in-RAM drop-in already current${NC}"
+# 97 = the RAM cap (RuntimeMaxUse=160M), always paired with 96. CLASS RULE
+# (slice B, 2026-12-10; operator 2026-12-09: floor 7 h, cap <= 25 % of /run,
+# else REFUSE and keep the SD journal): RAM only where /run >= this size, so
+# the fixed 160M stays <= 25 % of /run -- every 4 GB fleet Pi (/run 759 MiB);
+# moc3 (181) and lehua (83) stay on SD. A 322-639 MiB box (none on the fleet)
+# is refused too although a smaller cap would reach 7 h there: the SAFE side
+# (SD writes, never a short journal) instead of per-box sizing (Fable r2 #1).
+# The constants are pinned by tests/test_log_volume_dropins.py.
+JD_RAM_MIN_RUN_MIB=640
+JD_RAMCAP_TMPL="$INSTALL_DIR/templates/systemd/journald.conf.d/97-meshforge-journal-ram-cap.conf"
+JD_RAMCAP_DST="/etc/systemd/journald.conf.d/97-meshforge-journal-ram-cap.conf"
+jd_sync() {     # one template -> one installed file (no src:dst string split, r2 #4)
+    if [[ -f "$1" ]]; then
+        if ! cmp -s "$1" "$2"; then cp "$1" "$2"; chmod 644 "$2"; jd_changed=1; fi
+    elif [[ -f "$2" ]]; then
+        rm -f "$2"; jd_changed=1        # a template withdrawn on its own (r1 #3)
     fi
-elif [[ -f "$JD_RAM_DST" ]]; then
+}
+if [[ -f "$JD_RAM_TMPL" ]]; then
+    # last line of df, outer blanks trimmed; ONLY plain ASCII digits with no
+    # leading zero and <= 16 of them count -- anything else is unreadable and
+    # changes nothing (hfm #1/#2; r2 #2: no arithmetic error may fall through)
+    jd_run="$(df -B1 --output=size /run 2>/dev/null | tail -1 | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+    jd_changed=0
+    if ! [[ "$jd_run" =~ ^[123456789][0123456789]{0,15}$ ]]; then
+        echo -e "  ${YELLOW}⚠ journald: /run size unreadable — RAM journal drop-ins left as they are${NC}"
+    elif (( jd_run >= JD_RAM_MIN_RUN_MIB * 1048576 )); then
+        mkdir -p "$(dirname "$JD_RAM_DST")"
+        jd_sync "$JD_RAM_TMPL" "$JD_RAM_DST"
+        jd_sync "$JD_RAMCAP_TMPL" "$JD_RAMCAP_DST"
+        jd_cap="$(grep -h '^RuntimeMaxUse=' "$JD_RAMCAP_DST" 2>/dev/null | tail -1)"
+        jd_cap="${jd_cap:-RuntimeMaxUse at the journald default (10% of /run)}"
+        if [[ $jd_changed -eq 1 ]]; then
+            systemctl restart systemd-journald 2>/dev/null || true
+            echo -e "  ${GREEN}✓ journald in RAM (Storage=volatile, ${jd_cap}; SD writes from logs ~0; journald restarted)${NC}"
+        else
+            echo -e "  ${GREEN}✓ journald in-RAM drop-ins already current (${jd_cap})${NC}"
+        fi
+    else
+        for f in "$JD_RAM_DST" "$JD_RAMCAP_DST"; do
+            if [[ -f "$f" ]]; then rm -f "$f"; jd_changed=1; fi
+        done
+        jd_mib=$(( jd_run / 1048576 ))
+        jd_why="/run is ${jd_mib} MiB, below the ${JD_RAM_MIN_RUN_MIB} MiB class line for the RAM journal (its fixed cap would exceed 25 % of /run); not eligible for journal pull (RAM-journal boxes only)"
+        jd_what="journald stays on the SD journal"
+        if [[ $jd_changed -eq 1 ]]; then
+            systemctl restart systemd-journald 2>/dev/null || true
+            # a restart alone can keep writing /run until a flush (r1 #1)
+            jd_flush_rc=0
+            journalctl --flush 2>/dev/null || jd_flush_rc=$?
+            jd_what="journald moved back to the SD journal (96/97 removed, journald restarted, flush rc=${jd_flush_rc})"
+        fi
+        # derived here, not borrowed from the 95 block's variable (block order)
+        if [[ -f "$(dirname "$JD_RAM_DST")/95-meshforge-journal-cap.conf" ]]; then
+            echo -e "  ${GREEN}✓ ${jd_what}: ${jd_why}${NC}"
+        else
+            # r3 #1: a revert is announced here too, never only in the 95 arm
+            jd_done=""
+            [[ $jd_changed -eq 1 ]] && jd_done=" ${jd_what};"
+            echo -e "  ${YELLOW}⚠ journald:${jd_done} no MeshForge RAM journal (${jd_why}) — but the 95 persistent drop-in is absent, so the OS's own drop-ins decide where the journal goes${NC}"
+        fi
+    fi
+elif [[ -f "$JD_RAM_DST" || -f "$JD_RAMCAP_DST" ]]; then
     # Template withdrawn from the repo = revert: without this branch the boxes
     # that already have it would stay in RAM while the repo says otherwise.
-    rm -f "$JD_RAM_DST"
+    rm -f "$JD_RAM_DST" "$JD_RAMCAP_DST"
     systemctl restart systemd-journald 2>/dev/null || true
-    echo -e "  ${YELLOW}↺ journald in-RAM drop-in withdrawn (back to the persistent journal; journald restarted)${NC}"
+    jd_flush_rc=0
+    journalctl --flush 2>/dev/null || jd_flush_rc=$?
+    # r3 nit 7: "persistent" only when the 95 drop-in says so
+    if [[ -f "$(dirname "$JD_RAM_DST")/95-meshforge-journal-cap.conf" ]]; then
+        jd_to="back to the persistent journal"
+    else
+        jd_to="the 95 persistent drop-in is absent, so the OS's own drop-ins decide where the journal goes"
+    fi
+    echo -e "  ${YELLOW}↺ journald in-RAM drop-ins withdrawn (${jd_to}; journald restarted, flush rc=${jd_flush_rc})${NC}"
 fi
 
 # Deploy the no-MPTCP sysctl drop-in. CVE-2026-98432 (2026-10-31): the fleet

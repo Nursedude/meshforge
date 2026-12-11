@@ -24,8 +24,8 @@
 1. **Static cap by box class.** /run ≈ 760 MiB boxes (4 GB Pis):
    `RuntimeMaxUse=160M` beside the 96 drop-in (≈14 h at moc's measured
    rate). Small-/run boxes (moc3 181 MiB, lehua 83 MiB) stay on the SD
-   journal (operator 12-09 hold). Rule lives in update.sh + a test; floor
-   `MIN_LOOKBACK_H = 7` test-pinned ≥ every watchdog journal window (hfm #5).
+   journal (operator 12-09 hold). Rule lives in update.sh + a test;
+   the 7 h floor is a literal in the cap test (160M x 0.8 / 9.2 MiB/h >= 7).
 2. **Measured retention witness (the instrument).** A watchdog read of the
    RAM journal's OLDEST retained entry vs now, judged only once journald
    has reached its cap (before that, retention = boot age, not a capacity
