@@ -133,7 +133,7 @@ do_seed() {
 launch_upgrade() {
     local h="$1"
     # Clear any PRIOR run's log FIRST. The remote script truncates via
-    # `exec >`, but the waiter polls for MF_UPGRADE_RC and a stale marker
+    # `exec >`, but the waiter polls for MF_UPGRADE_END and a stale marker
     # from a previous upgrade would be read as THIS run's result -- a
     # degraded state wearing a valid-looking value (honest_failure_modes #1).
     rsh "$h" 30 "sudo rm -f $LOG" >/dev/null 2>&1
@@ -157,7 +157,7 @@ sudo setsid nohup /usr/local/sbin/mf_osupgrade.sh >/dev/null 2>&1 < /dev/null &
 sleep 2' >/dev/null 2>&1
 }
 
-# How long to wait for ONE launched box's MF_UPGRADE_RC before calling its
+# How long to wait for ONE launched box's MF_UPGRADE_END before calling its
 # state UNKNOWN. 09-19's slowest box (a Pi4, ~520 MB from a seeded cache)
 # finished well inside this; a box past it is not "still fine", it is a
 # box nobody can vouch for — say so and move on to the others.
@@ -207,9 +207,14 @@ do_upgrade() {
     echo; echo "=== waiting for completion (${launched[*]}) ==="
     for h in "${launched[@]}"; do
         local deadline=$(( $(date +%s) + UPGRADE_DEADLINE_S ))
-        until rsh "$h" 20 "sudo grep -q MF_UPGRADE_RC $LOG" 2>/dev/null; do
+        # Wait on the LAST marker the remote writes, never MF_UPGRADE_RC: the
+        # remote runs `apt-mark showhold` between the RC line and the
+        # MF_HOLD_AFTER line, and on 12-11 (lehua, Zero 2W) the reader landed
+        # in that gap, read an empty hold and cried "HOLD CHANGED ... now ''"
+        # while the hold was intact. The RC line alone is not a finished run.
+        until rsh "$h" 20 "sudo grep -q MF_UPGRADE_END $LOG" 2>/dev/null; do
             if [ "$(date +%s)" -ge "$deadline" ]; then
-                echo "  !! $h: no MF_UPGRADE_RC after ${UPGRADE_DEADLINE_S}s — state UNKNOWN."
+                echo "  !! $h: no MF_UPGRADE_END after ${UPGRADE_DEADLINE_S}s — state UNKNOWN."
                 echo "     Check it by hand: ssh $h sudo tail $LOG"
                 RC=1; continue 2
             fi

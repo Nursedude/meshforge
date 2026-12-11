@@ -106,8 +106,40 @@ u_str LISTEN 0 0 @rns/default/rpc 3 * 0 users:(("python3",pid=11,fd=6))'
     [ "$host" = noisypolkitbox ] && echo "logout noise"
     exit 0 ;;
   *"rm -f /var/log/mf_osupgrade.log"*)
-    touch "$state/launched_$host"; exit 0 ;;
-  *"grep -q MF_UPGRADE_RC"*)
+    touch "$state/launched_$host"
+    case "$host" in
+      racebox|stuckbox)
+        # lehua 12-11: the remote has written MF_UPGRADE_RC but is still
+        # inside `apt-mark showhold` -- MF_HOLD_AFTER and the END marker
+        # are not on disk yet.
+        printf 'MF_UPGRADE_START=x host=%s\nMF_UPGRADE_RC=0\n' "$host" \
+          > "$state/log_$host" ;;
+    esac
+    exit 0 ;;
+  "sudo grep "*"/var/log/mf_osupgrade.log")
+    # racebox/stuckbox: run the script's REAL remote grep against a real
+    # file, so the marker it waits on is tested, not a token the stub chose.
+    # ONLY the reader's `sudo grep ... LOG` lines: the launch heredoc also
+    # names the log, and executing THAT here would run the remote upgrade
+    # script on the test machine (caught in authoring, 12-11).
+    case "$host" in
+      racebox|stuckbox)
+        remote="${cmd//\/var\/log\/mf_osupgrade.log/$state/log_$host}"
+        remote="${remote//sudo /}"
+        /bin/bash -c "$remote"; rc=$?
+        # racebox finishes writing only after the SECOND read -- so a reader
+        # that waits on the RC line does its result read (read 2) inside the
+        # window; stuckbox never finishes.
+        n=0; [ -e "$state/reads_$host" ] && n=$(cat "$state/reads_$host")
+        n=$((n+1)); echo "$n" > "$state/reads_$host"
+        if [ "$host" = racebox ] && [ "$n" -ge 2 ] && ! grep -q MF_UPGRADE_END "$state/log_$host"; then
+          printf 'MF_HOLD_AFTER=meshtasticd \nMF_REBOOT_REQUIRED=no\nMF_KERNEL_RUNNING=k\nMF_UPGRADE_END=y\n' \
+            >> "$state/log_$host"
+        fi
+        exit $rc ;;
+    esac ;;&
+  *"grep -q MF_UPGRADE_END"*)
+    # the waiter's poll (it waits on the LAST marker -- see racebox above)
     # refusedbox: a PRIOR run's log is still on disk — never cleared,
     # because this run never launched there.
     [ "$host" = refusedbox ] && exit 0
@@ -310,3 +342,22 @@ def test_a_polkitd_that_never_answers_is_not_called_a_broken_launcher(stubbed):
 def test_a_recovered_box_failing_elsewhere_still_prints_its_polkit_line(stubbed):
     r = stubbed("squatbox", mode="reboot")
     assert "NOT RECOVERED" in r.stdout and "polkit: activates" in r.stdout, r.stdout
+
+
+def test_a_log_read_between_the_rc_and_hold_lines_is_not_a_hold_change(stubbed):
+    # lehua 12-11 (Zero 2W): the waiter saw MF_UPGRADE_RC, read the log
+    # before `apt-mark showhold` had written MF_HOLD_AFTER, and cried
+    # "HOLD CHANGED ... now ''" while the hold was intact on the box.
+    r = stubbed("racebox", deadline="5")
+    assert "HOLD CHANGED" not in r.stdout, r.stdout
+    assert "MF_HOLD_AFTER=meshtasticd" in r.stdout, r.stdout
+    assert r.returncode == 0, (r.returncode, r.stdout, r.stderr)
+
+
+def test_a_log_that_never_reaches_its_end_marker_is_unknown(stubbed):
+    # The RC line alone is not a finished run: the hold verdict needs the
+    # lines after it. Never finishing = UNKNOWN, never a hold verdict.
+    r = stubbed("stuckbox", deadline="1")
+    assert "stuckbox" in r.stdout and "UNKNOWN" in r.stdout, r.stdout
+    assert "HOLD CHANGED" not in r.stdout, r.stdout
+    assert r.returncode == 1
