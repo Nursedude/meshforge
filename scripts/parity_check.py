@@ -96,6 +96,12 @@ BYTE_IDENTICAL = (
     # The ONE finite-stamp rule for remote JSON (spool-stamp seam 11-26):
     # read_spool, fleet_truth and the collectors judge a peer's stamps by it.
     "src/utils/finite_stamp.py",
+    # The ONE total-deadline body reader for external map fetches (MA-BREAD,
+    # 2026-12-08). MF's 06-26 fix (`3da5b40b`) never reached MeshAnchor, so
+    # its meshcore_public fetch read unbounded on a trickling upstream for
+    # 5 months. Stdlib-only.
+    "src/utils/_bounded_read.py",
+    "tests/test_bounded_read.py",
     # The ONE mini state reader (P3 seam 11-27): the shared brief / warm-start
     # / audit (and MF's pane, TUI, oracle) judge a box's state doc by it.
     # Twins that drift = one box's state read two ways. Stdlib + finite_stamp.

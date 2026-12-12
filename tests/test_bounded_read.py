@@ -68,3 +68,55 @@ class TestBoundedRead:
         r.read.return_value = b"x" * 100  # same chunk forever
         out = bounded_read(r, max_seconds=30, cap=150, chunk=100)
         assert len(out) == 200  # stops once total >= cap (overshoots by one chunk)
+
+
+class TestRealSocketTrickle:
+    """Fable review 2026-12-08 (MA-BREAD r1): HTTPResponse.read(n) BLOCKS until
+    n bytes arrive, so the deadline was checked only between 256 KB chunks —
+    at a slow trickle one chunk outlived it (1 KB/s -> ~256 s past a 30 s
+    deadline). Drive a REAL http.client.HTTPResponse over a socketpair (no
+    network): the read must return within the deadline plus one recv."""
+
+    def test_slow_trickle_cut_near_deadline_on_real_response(self):
+        import http.client
+        import socket
+        import threading
+        import time
+
+        srv, cli = socket.socketpair()
+        stop = threading.Event()
+
+        def trickle():
+            try:
+                srv.sendall(b"HTTP/1.1 200 OK\r\n"
+                            b"Content-Length: 10000000\r\n\r\n")
+                # 1 byte / 20 ms = 50 B/s: every recv lands well inside the
+                # socket timeout, so only the total deadline can stop it.
+                while not stop.wait(0.02):
+                    srv.sendall(b"x")
+            except OSError:
+                pass
+
+        t = threading.Thread(target=trickle, daemon=True)
+        t.start()
+        # The old per-chunk read blocks until the server gives up; cap that so a
+        # regression FAILS in ~3 s instead of hanging the suite.
+        killer = threading.Timer(3.0, lambda: (stop.set(), srv.close()))
+        killer.daemon = True
+        killer.start()
+        cli.settimeout(5)
+        resp = http.client.HTTPResponse(cli)
+        resp.begin()
+        start = time.monotonic()
+        try:
+            with pytest.raises(TimeoutError):
+                bounded_read(resp, max_seconds=0.3)
+            elapsed = time.monotonic() - start
+        finally:
+            stop.set()
+            srv.close()
+            cli.close()
+            killer.cancel()
+            killer.join(timeout=2)
+            t.join(timeout=2)
+        assert elapsed < 1.5, f"read ran {elapsed:.1f}s past a 0.3s deadline"

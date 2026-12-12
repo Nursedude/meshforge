@@ -38,6 +38,13 @@ def bounded_read(resp, max_seconds: float,
     if max_seconds <= 0:
         raise ValueError(f"max_seconds must be positive, got {max_seconds!r}")
     deadline = time.monotonic() + max_seconds
+    # A real http.client.HTTPResponse.read(n) BLOCKS until n bytes or EOF, so
+    # the deadline would be checked only between whole chunks — at 1 KB/s one
+    # 256 KB chunk outlives a 30 s deadline by ~4 min (Fable review
+    # 2026-12-08). read1(n) returns after at most ONE recv, bounding the
+    # overrun to one socket timeout. Looked up on the TYPE so test doubles
+    # that only fake .read keep working.
+    read = resp.read1 if callable(getattr(type(resp), "read1", None)) else resp.read
     buf: List[bytes] = []
     total = 0
     while total < cap:
@@ -46,7 +53,7 @@ def bounded_read(resp, max_seconds: float,
                 f"bounded_read exceeded {max_seconds}s total deadline after "
                 f"{total // 1024} KB (slow/trickling source)"
             )
-        c = resp.read(chunk)
+        c = read(chunk)
         if not c:
             break
         buf.append(c)
