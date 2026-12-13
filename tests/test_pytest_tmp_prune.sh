@@ -598,6 +598,78 @@ check "r2 N5: .git DEEP in a wrapper still refuses the export" \
 check "r2 N7: a symlinked scratchpad is never followed" \
   "$([ -f "$OUT3/rev/src/launcher_tui/m.py" ] && echo ok)"
 CLAUDE_TMP_BASE="$TMP/claude-none"
+
+# ── prune follow-up slice (2026-12-12 Fable r3 + recorded nits) ───────────
+#  I1 (nested copies at ANY depth) DEFERRED: Fable F1 — unlimited depth let a
+#     newline in a dir name truncate a root onto an ancestor (notes deleted).
+#     Next slice: NUL-delimited reads. Nested fixtures below must stay KEPT.
+#  B2 deleting a tree bumps its parent dir's mtime — the session leg then read
+#     the PRUNER as a live session (~1 more day; the 2026-11-03 class)
+#  B1 a failed export rm stripped src/launcher_tui, FAILed once, then the
+#     remnant was no longer repo-shaped and every later run said OK over it
+#  N  a dir under the base that matches no session layout is COUNTED (the
+#     class of the 12-12 incident: an unknown layout was silently skipped)
+#  N  CLAUDE_TMP_NOW_S / the windows go through the ONE number reader
+#  M16 the export ctime window is the export window (24 h), pinned
+CB="$TMP/claude-s2"; CLAUDE_TMP_BASE="$CB"
+S2="$CB/s/909090909090"; SP2="$S2/scratchpad"
+S3="$CB/s/919191919191"; SP3="$S3/scratchpad"
+mkdir -p "$SP2/rev/tree/src/launcher_tui" "$SP2/rev/r3/fable/fix/tree/src/launcher_tui" \
+         "$SP2/deeponly/a/b/tree/src/launcher_tui" "$SP2/solo/src/launcher_tui" "$SP2/wraponly/tree/src/launcher_tui" "$SP2/drv" \
+         "$SP3/blk/src/launcher_tui" "$SP3/blk/docs/locked" "$SP3/drv" \
+         "$CB/bash-edit-diff/123-456" "$CB/newlayout/abc"
+for t in "$SP2/rev/tree" "$SP2/rev/r3/fable/fix/tree" "$SP2/deeponly/a/b/tree" "$SP2/solo" "$SP2/wraponly/tree" "$SP3/blk"; do
+  echo x > "$t/src/launcher_tui/m.py"
+done
+echo n > "$SP2/rev/r3/fable/notes.md"; echo n > "$SP2/deeponly/a/notes.md"
+echo x > "$SP3/blk/docs/locked/f"
+echo y > "$SP2/drv/live.py"; echo y > "$SP3/drv/live.py"
+find "$CB" -exec touch -h -d "$three_days_ago" {} +
+half_day_ago="@$(( $(date +%s) - 12*3600 ))"
+touch -d "$half_day_ago" "$SP2/drv/live.py" "$SP3/drv/live.py"   # live at +25 h, idle at +37 h
+chmod 555 "$SP3/blk/docs/locked"                                 # rm cannot empty this dir
+BASE="$TMP/no-pytest-tree"
+out0="$(CLAUDE_TMP_NOW_S=$(( $(date +%s) + 23*3600 )) run_pgrep 1)"
+check "s2 M16: an export idle 23 h by ctime is kept (window is 24 h)" \
+  "$([ -f "$SP2/rev/tree/src/launcher_tui/m.py" ] && echo ok)"
+out1="$(CLAUDE_TMP_NOW_S=$SHIFT_NOW run_pgrep 1)"
+check "s2: a shallow tree in a wrapper goes" \
+  "$([ -d "$SP2/rev/tree" ] && echo '' || echo ok)"
+# deferral pins: unlimited depth returns ONLY together with the F1 fix + its test
+check "s2 I1-deferred: a NESTED copy (wrapper/r3/fable/fix/tree) is still kept" \
+  "$([ -f "$SP2/rev/r3/fable/fix/tree/src/launcher_tui/m.py" ] && echo ok)"
+check "s2 I1-deferred: a wrapper whose ONLY tree is deeper than 3 levels is kept" \
+  "$([ -f "$SP2/deeponly/a/b/tree/src/launcher_tui/m.py" ] && echo ok)"
+check "s2: a wrapper that IS the tree, or held only a tree, goes whole" \
+  "$([ -d "$SP2/solo" ] || [ -d "$SP2/wraponly" ] && echo '' || echo ok)"
+check "s2: notes beside nested trees stay" \
+  "$([ -f "$SP2/rev/r3/fable/notes.md" ] && [ -f "$SP2/deeponly/a/notes.md" ] && echo ok)"
+check "s2 B1: an export rm cannot empty is refused BEFORE rm (tree intact)" \
+  "$([ -f "$SP3/blk/src/launcher_tui/m.py" ] && echo ok)"
+check "s2 B1: ...and the run says FAIL naming the blocker" \
+  "$(echo "$out1" | grep -q 'FAIL' && echo "$out1" | grep -q 'docs/locked' && echo ok)"
+out2="$(CLAUDE_TMP_NOW_S=$SHIFT_NOW run_pgrep 1)"
+check "s2 B1: the NEXT run still says FAIL (no OK over a remnant)" \
+  "$(echo "$out2" | grep -q 'FAIL' && [ -f "$SP3/blk/src/launcher_tui/m.py" ] && echo ok)"
+check "s2 N: dirs matching no session layout are counted in the verdict" \
+  "$(echo "$out1" | grep -q '2 dir(s) under the base match no session layout' && echo ok)"
+check "s2 N: ...and never touched" \
+  "$([ -d "$CB/bash-edit-diff/123-456" ] && [ -d "$CB/newlayout/abc" ] && echo ok)"
+chmod -R u+rwx "$S3"; rm -rf "$S3"; touch -h -d "$three_days_ago" "$CB/s"
+out3="$(CLAUDE_TMP_NOW_S=$(( $(date +%s) + 37*3600 )) run_pgrep 1)"
+check "s2 B2: pruning exports does not keep the session alive (parent mtimes kept)" \
+  "$([ -d "$S2" ] && echo '' || echo ok)"
+# a garbage clock / window must SKIP both claude legs, never read as 0
+S4="$CB/s/929292929292"
+for bad in "CLAUDE_TMP_NOW_S=abc" "CLAUDE_TMP_NOW_S=99999999999999999999" \
+           "CLAUDE_TMP_IDLE_DAYS=x" "CLAUDE_TMP_EXPORT_IDLE_H=-1"; do
+  mkdir -p "$S4/scratchpad"; echo y > "$S4/scratchpad/live"   # fresh each case: no masking
+  outb="$(env "$bad" PATH="$STUB:$PATH" PYTEST_TMP_BASE="$BASE" CRON_VERDICT_LOG="$VERDICTS" \
+            CRON_VERDICT_BIN="$HERE/../scripts/cron_verdict.sh" HOME="$TMP" bash "$SCRIPT" 2>&1)"
+  check "s2 N: $bad keeps a live session and says the legs were skipped" \
+    "$([ -f "$S4/scratchpad/live" ] && echo "$outb" | grep -q 'claude scratch: skipped' && echo ok)"
+done
+CLAUDE_TMP_BASE="$TMP/claude-none"
 # ── bare repo copies in ~/.cache are DISK that only grows (2026-12-01) ────
 #
 # After /tmp crashed the manager (11-29) review + mutant copies moved to

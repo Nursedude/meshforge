@@ -94,8 +94,23 @@ _note_stuck() {  # $1 = the dir rm -rf failed on
 # (PYTHONPYCACHEPREFIX) is not a session and is left alone. Fixed default path,
 # not $TMPDIR: inside a session TMPDIR can point INTO this tree.
 CLAUDE_BASE="${CLAUDE_TMP_BASE:-/tmp/claude-$(id -u)}"
-CLAUDE_IDLE_DAYS="${CLAUDE_TMP_IDLE_DAYS:-2}"
 c_total=0; c_pruned=0; c_failed=0; c_freed_kb=0
+c_unknown=0; c_unknown_kb=0   # dirs under the base matching no session layout
+# ONE reader for every number this script takes from outside (Fable r3
+# 2026-12-01: the window check let 99999999999999999999 overflow into pruning a
+# fresh copy, read 010 as octal 8, and crashed on 08; 2026-12-12: the claude
+# legs read their clock/windows raw — CLAUDE_TMP_NOW_S=abc evaluated to 0 and
+# made every live session idle). Digits only, bounded length, always base 10.
+# Prints the value; returns 1 for anything else.
+_uint() {  # $1 = value, $2 = max digits
+  case "$1" in ''|*[!0-9]*) return 1 ;; esac
+  [ "${#1}" -le "$2" ] || return 1
+  printf '%d' "$((10#$1))"
+}
+_san() { printf '%s' "${1//[^0-9A-Za-z.+-]/?}"; }   # an env value, safe to print
+c_skip=""
+CLAUDE_IDLE_DAYS="$(_uint "${CLAUDE_TMP_IDLE_DAYS:-2}" 4)" \
+  || c_skip="bad CLAUDE_TMP_IDLE_DAYS '$(_san "${CLAUDE_TMP_IDLE_DAYS:-}")'"
 
 # Working dirs of this user's live processes (Fable r2 N1): a soak or server
 # started from a copy keeps its cwd there and lazy-imports from it long after
@@ -140,11 +155,14 @@ _in_use() {  # $1 = dir (physical); 0 = in use, or unobservable
 # review), it takes the cache leg's rules: only a BARE copy goes — a tree with
 # .git ANYWHERE (a clone, or a worktree's .git file: unpushed commits) is
 # refused and counted; a copy some live process has as its cwd is kept.
-CLAUDE_EXPORT_IDLE_H="${CLAUDE_TMP_EXPORT_IDLE_H:-24}"
+CLAUDE_EXPORT_IDLE_H="$(_uint "${CLAUDE_TMP_EXPORT_IDLE_H:-24}" 6)" \
+  || c_skip="${c_skip:-bad CLAUDE_TMP_EXPORT_IDLE_H '$(_san "${CLAUDE_TMP_EXPORT_IDLE_H:-}")'}"
 e_pruned=0; e_freed_kb=0; e_refused=0; e_live=0
 # "Now" for the session + export legs; a TEST seam (ctime cannot be backdated,
-# so the suite shifts now forward instead of aging files).
-CLAUDE_NOW_S="${CLAUDE_TMP_NOW_S:-$(date +%s)}"
+# so the suite shifts now forward instead of aging files). Through _uint: a
+# garbage clock SKIPS both legs, never reads as 0 (= everything idle).
+CLAUDE_NOW_S="$(_uint "${CLAUDE_TMP_NOW_S:-$(date +%s)}" 12)" \
+  || c_skip="${c_skip:-unreadable clock '$(_san "${CLAUDE_TMP_NOW_S:-date}")'}"
 # Recent by mtime = inside (now - window, now + 60 s]. A FUTURE mtime is not
 # evidence of a live session (Fable r2 12-12: forged-clock test fixtures dated
 # 2027/2028 kept a 430 MB idle session "live" forever while the verdict said
@@ -154,8 +172,17 @@ _recent_m() {
   find "$d" "$@" -newermt "@$((CLAUDE_NOW_S - w * 60))" \
        ! -newermt "@$((CLAUDE_NOW_S + 60))" -print -quit 2>/dev/null
 }
+# rm of a child bumps its PARENT dir's mtime; the session leg reads dir mtimes,
+# so a pruned export made the pruner look like a live session (~1 more day of
+# tmpfs; 2026-12-12 Fable r3 — the 2026-11-03 class). Put the parent's mtime
+# back. Only a dir mtime moves: a live writer's own files keep theirs.
+_keep_mtime_read() { stat -c %Y -- "$1" 2>/dev/null; }
+_keep_mtime_put() {  # $1 dir, $2 mtime read before the rm ("" = unread: leave it)
+  [ -n "$2" ] && [ -d "$1" ] && [ ! -L "$1" ] && touch -m -d "@$2" -- "$1" 2>/dev/null
+  return 0
+}
 _prune_exports() {  # $1 = a LIVE session dir
-  local x kb recent g phys m root roots w
+  local x kb recent g phys m root roots w p pm sm
   w=$((CLAUDE_EXPORT_IDLE_H * 60))
   # a symlinked scratchpad would walk OUTSIDE the session (Fable r2 N7)
   [ -L "$1/scratchpad" ] && return 0
@@ -183,20 +210,35 @@ _prune_exports() {  # $1 = a LIVE session dir
       root="$(dirname "$(dirname "$m")")"
       case "$root" in "$x"|"$x"/*) roots+=("$root") ;; esac
     done < <(find "$x" -maxdepth 3 -type d -path '*/src/launcher_tui' 2>/dev/null)
+    # -maxdepth 3 KEPT (2026-12-12 slice 2): unlimited depth (I1) let a newline
+    # in a nested dir name truncate a root onto an ANCESTOR inside x and delete
+    # notes beside the tree (Fable F1). Redo with NUL-delimited reads.
     [ "${#roots[@]}" -gt 0 ] || continue
+    sm="$(_keep_mtime_read "$1/scratchpad")"
     for root in "${roots[@]}"; do
-      [ -d "$root" ] || continue
+      [ -d "$root" ] || continue   # nested inside a root already gone
+      # A dir rm cannot empty is checked BEFORE any rm (the cache leg's rule,
+      # Fable r2 12-01): a partial rm strips src/launcher_tui, the remnant
+      # stops being repo-shaped and every later run said OK over it (Fable r3
+      # 12-12). Refused whole — it FAILs every run until cleared. An EMPTY
+      # read-only dir does not block rm, so it does not count.
+      if [ -n "$(find "$root" -type d \( ! -readable -o ! -executable -o \( ! -writable ! -empty \) \) -print -quit 2>/dev/null)" ]; then
+        c_failed=$((c_failed + 1)); _note_stuck "$root"; continue
+      fi
+      p="$(dirname "$root")"; pm="$(_keep_mtime_read "$p")"
       kb=$(du -sk "$root" 2>/dev/null | cut -f1)
       if rm -rf "$root" 2>/dev/null; then
         e_pruned=$((e_pruned + 1)); e_freed_kb=$((e_freed_kb + ${kb:-0}))
       else
         c_failed=$((c_failed + 1)); _note_stuck "$root"
       fi
+      _keep_mtime_put "$p" "$pm"
     done
     rmdir "$x" 2>/dev/null || true   # only when nothing else was beside the tree
+    _keep_mtime_put "$1/scratchpad" "$sm"
   done
 }
-if [ -d "$CLAUDE_BASE" ]; then
+if [ -z "$c_skip" ] && [ -d "$CLAUDE_BASE" ]; then
   for d in "$CLAUDE_BASE"/*/*/; do
     d="${d%/}"
     # A session dir is <project>/<uuid> (the original layout, still used for
@@ -209,7 +251,15 @@ if [ -d "$CLAUDE_BASE" ]; then
     _bn="$(basename "$d")"
     if [[ "$_bn" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]]; then :
     elif [[ "$(basename "$(dirname "$d")")" == s && "$_bn" =~ ^[0-9]{6,20}$ ]]; then :
-    else continue; fi
+    else
+      # Not judged, but COUNTED with its size (2026-12-12: a new layout was
+      # skipped silently while tmpfs hit 86%). A steady small number is
+      # Claude Code's own non-session dirs; a growing one is a layout to learn.
+      c_unknown=$((c_unknown + 1))
+      kb=$(du -sk -- "$d" 2>/dev/null | cut -f1)
+      case "$kb" in ''|*[!0-9]*) ;; *) c_unknown_kb=$((c_unknown_kb + kb)) ;; esac
+      continue
+    fi
     c_total=$((c_total + 1))
     # Any entry modified inside the window = in use. find erroring (unreadable)
     # prints nothing, so guard on its exit too: unobservable is kept, not pruned.
@@ -271,15 +321,7 @@ CACHE_EXPORT_BASE="${CACHE_EXPORT_BASE:-${HOME:+$HOME/.cache}}"
 CACHE_EXPORT_IDLE_H="${CACHE_EXPORT_IDLE_H:-72}"
 CACHE_CONTAINERS="meshforge-review"
 k_pruned=0; k_freed_kb=0; k_refused=0; k_refused_kb=0; k_unobs=0; k_live=0
-# ONE reader for every number this pass takes from outside (Fable r3: the
-# window check let 99999999999999999999 overflow into pruning a fresh copy,
-# read 010 as octal 8, and crashed on 08). Digits only, bounded length,
-# always base 10. Prints the value; returns 1 for anything else.
-_uint() {  # $1 = value, $2 = max digits
-  case "$1" in ''|*[!0-9]*) return 1 ;; esac
-  [ "${#1}" -le "$2" ] || return 1
-  printf '%d' "$((10#$1))"
-}
+# Numbers from outside go through _uint (defined above the claude legs).
 _kb() {  # $1 = dir; prints its size in KB as digits only (a newline in a name cannot leak in)
   local v
   v="$(du -sk -- "$1" 2>/dev/null | head -n 1 | cut -f1)"
@@ -362,7 +404,13 @@ else
   esac
 fi
 
-c_detail="claude scratch: pruned $c_pruned of $c_total session dir(s) idle > ${CLAUDE_IDLE_DAYS}d, freed $((c_freed_kb / 1024)) MB; tree exports: pruned $e_pruned idle > ${CLAUDE_EXPORT_IDLE_H}h, freed $((e_freed_kb / 1024)) MB, $e_refused kept (git: not provably regenerable), $e_live in use; $k_note"
+if [ -n "$c_skip" ]; then
+  c_detail="claude scratch: skipped ($c_skip) — sessions and exports NOT judged; $k_note"
+else
+  c_detail="claude scratch: pruned $c_pruned of $c_total session dir(s) idle > ${CLAUDE_IDLE_DAYS}d, freed $((c_freed_kb / 1024)) MB; tree exports: pruned $e_pruned idle > ${CLAUDE_EXPORT_IDLE_H}h, freed $((e_freed_kb / 1024)) MB, $e_refused kept (git: not provably regenerable), $e_live in use"
+  [ "$c_unknown" -gt 0 ] && c_detail="$c_detail; $c_unknown dir(s) under the base match no session layout, not judged ($((c_unknown_kb / 1024)) MB)"
+  c_detail="$c_detail; $k_note"
+fi
 # The failure count is appended ONCE, where the verdict is spoken — appending
 # it here too printed it twice on the full path (2026-10-18).
 
