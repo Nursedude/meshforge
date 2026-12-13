@@ -366,6 +366,55 @@ _prune_cache_copy() {  # $1 = a candidate dir
     c_failed=$((c_failed + 1)); _note_stuck "$x"
   fi
 }
+# ── review scratch: the reserved mf-*/ma-* prefix (2026-12-13) ─────────
+# Operator 12-13: "I need better house cleaning with tmp files". Review and
+# plant dirs (notes, script copies, fixtures) are not a bare repo tree, so the
+# leg above never judged them — 49 dirs / 1.77 GB sat in ~/.cache, removable
+# only by hand (Claude's rm -rf is denied). The PREFIX is the contract: what a
+# session parks on disk goes under ~/.cache/mf-<arc> or ma-<arc>, nothing else
+# is ever named so, and such an entry is judged HERE only (never twice).
+# Same window as the copies (one knob, CACHE_EXPORT_IDLE_H), by CTIME. Kept:
+# .git anywhere inside (unpushed work — counted), a process cwd inside (counted),
+# a newline name, a symlink (never followed). A dir another user owns that rm
+# cannot empty is refused BEFORE any rm and FAILs every run (chmod would bump
+# ctime and hide it); our OWN read-only dirs (test fixtures) are made writable
+# right before the rm. Residual: an unreadable dir of our own makes the entry
+# unobservable — kept and counted, never guessed idle.
+s_pruned=0; s_freed_kb=0; s_git=0; s_git_kb=0; s_unobs=0; s_live=0
+_is_scratch() { case "$(basename -- "$1")" in mf-?*|ma-?*) return 0 ;; esac; return 1; }
+_prune_scratch() {  # $1 = a direct child of the cache base named mf-*/ma-*
+  local x="$1" g recent kb
+  [ -L "$x" ] && return 0
+  case "$x" in *$'\n'*) s_unobs=$((s_unobs + 1)); return 0 ;; esac
+  if [ -f "$x" ]; then
+    recent="$(find "$x" -maxdepth 0 -newerct "@$_cache_cutoff" -print 2>/dev/null)" \
+      || { s_unobs=$((s_unobs + 1)); return 0; }
+    [ -n "$recent" ] && return 0
+    kb=$(_kb "$x")
+    if rm -f -- "$x" 2>/dev/null; then s_pruned=$((s_pruned + 1)); s_freed_kb=$((s_freed_kb + kb))
+    else c_failed=$((c_failed + 1)); _note_stuck "$x"; fi
+    return 0
+  fi
+  [ -d "$x" ] || return 0
+  [ -r "$x" ] && [ -x "$x" ] || { s_unobs=$((s_unobs + 1)); return 0; }
+  g="$(find "$x" -name .git -print -quit 2>/dev/null)" || { s_unobs=$((s_unobs + 1)); return 0; }
+  if [ -n "$g" ]; then s_git=$((s_git + 1)); s_git_kb=$((s_git_kb + $(_kb "$x"))); return 0; fi
+  recent="$(find "$x" -newerct "@$_cache_cutoff" -print -quit 2>/dev/null)" \
+    || { s_unobs=$((s_unobs + 1)); return 0; }
+  [ -n "$recent" ] && return 0
+  if _in_use "$x"; then s_live=$((s_live + 1)); return 0; fi
+  if [ -n "$(find "$x" -type d ! -user "$_uid" \( ! -readable -o ! -executable -o \( ! -writable ! -empty \) \) -print -quit 2>/dev/null)" ]; then
+    c_failed=$((c_failed + 1)); _note_stuck "$x"; return 0
+  fi
+  find "$x" -type d -user "$_uid" ! -perm -u=rwx -exec chmod u+rwx -- {} \; 2>/dev/null
+  kb=$(_kb "$x")
+  if rm -rf -- "$x" 2>/dev/null; then
+    s_pruned=$((s_pruned + 1)); s_freed_kb=$((s_freed_kb + kb))
+  else
+    c_failed=$((c_failed + 1)); _note_stuck "$x"
+  fi
+}
+s_note="review scratch (mf-*/ma-*): not judged (cache leg skipped)"
 k_note="cache copies: skipped (no cache base)"
 _idle_h="$(_uint "$CACHE_EXPORT_IDLE_H" 6)" || _idle_h=""
 _now_s="$(_uint "${PRUNE_NOW_S:-$(date +%s)}" 12)" || _now_s=""   # PRUNE_NOW_S = test clock
@@ -394,22 +443,32 @@ else
           for x in "$_cb"/*/; do
             x="${x%/}"
             [ -L "$x" ] && continue                    # a symlinked container/copy: never followed
+            _is_scratch "$x" && continue               # the review-scratch leg's alone
             case " $CACHE_CONTAINERS " in
               *" $(basename -- "$x") "*) for y in "$x"/*/; do _prune_cache_copy "${y%/}"; done ;;
               *) _prune_cache_copy "$x" ;;
             esac
           done
           k_note="cache copies: pruned $k_pruned bare idle > ${_idle_h}h, freed $((k_freed_kb / 1024)) MB; $k_refused kept (git/wrapper, not provably regenerable: $((k_refused_kb / 1024)) MB); $k_unobs unobservable kept; $k_live in use by a process"
+          if _uid="$(id -u 2>/dev/null)" && [ -n "$(_uint "$_uid" 10)" ]; then
+            for x in "$_cb"/*; do
+              _is_scratch "$x" || continue          # the ONE prefix test (both legs)
+              _prune_scratch "$x"
+            done
+            s_note="review scratch (mf-*/ma-*): pruned $s_pruned idle > ${_idle_h}h, freed $((s_freed_kb / 1024)) MB; $s_git kept (git inside, not provably regenerable: $((s_git_kb / 1024)) MB); $s_unobs unobservable kept; $s_live in use by a process"
+          else
+            s_note="review scratch (mf-*/ma-*): not judged (own uid unreadable)"
+          fi
       fi ;;
   esac
 fi
 
 if [ -n "$c_skip" ]; then
-  c_detail="claude scratch: skipped ($c_skip) — sessions and exports NOT judged; $k_note"
+  c_detail="claude scratch: skipped ($c_skip) — sessions and exports NOT judged; $k_note; $s_note"
 else
   c_detail="claude scratch: pruned $c_pruned of $c_total session dir(s) idle > ${CLAUDE_IDLE_DAYS}d, freed $((c_freed_kb / 1024)) MB; tree exports: pruned $e_pruned idle > ${CLAUDE_EXPORT_IDLE_H}h, freed $((e_freed_kb / 1024)) MB, $e_refused kept (git: not provably regenerable), $e_live in use"
   [ "$c_unknown" -gt 0 ] && c_detail="$c_detail; $c_unknown dir(s) under the base match no session layout, not judged ($((c_unknown_kb / 1024)) MB)"
-  c_detail="$c_detail; $k_note"
+  c_detail="$c_detail; $k_note; $s_note"
 fi
 # The failure count is appended ONCE, where the verdict is spoken — appending
 # it here too printed it twice on the full path (2026-10-18).

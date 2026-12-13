@@ -1030,6 +1030,72 @@ run_pgrep 0 >/dev/null
 rm -f "$STUB/stat"
 check "unreadable lock mtime + live pytest => KEPT (fresh, not 'ancient')" \
   "$([ -d "$BASE/pytest-1" ] && echo ok)"
+# ── review scratch: the reserved mf-*/ma-* prefix in ~/.cache (2026-12-13) ──
+# Operator 12-13: "I need better house cleaning with tmp files". Review/plant
+# dirs hold notes + script copies, not a bare repo tree, so the cache leg never
+# judged them: 49 dirs / 1.77 GB sat in ~/.cache, removable only by hand. The
+# prefix IS the contract: everything Claude parks on disk goes under
+# ~/.cache/mf-<arc> or ma-<arc>; idle by ctime past the cache window -> gone
+# whole, unless .git is inside (kept + counted) or a process has its cwd there.
+CS="$TMP/cache-scratch"
+mkdir -p "$CS/mf-notes-old/sub"; echo f > "$CS/mf-notes-old/findings.md"; echo x > "$CS/mf-notes-old/sub/x"
+mkdir -p "$CS/ma-review-old"; echo n > "$CS/ma-review-old/notes.md"; mkcopy "$CS/ma-review-old/tree"
+mkdir -p "$CS/mf-git-old/.git/refs"; echo w > "$CS/mf-git-old/work.md"
+mkdir -p "$CS/mf-locked-old/tree/locked/sub"; echo f > "$CS/mf-locked-old/tree/locked/sub/f"
+chmod 555 "$CS/mf-locked-old/tree/locked/sub"
+echo p > "$CS/mf-old.patch"
+mkdir -p "$CS/mf-unread-old/a/z"; echo z > "$CS/mf-unread-old/a/z/f"; chmod 000 "$CS/mf-unread-old/a/z"
+mkdir -p "$CS/$(printf 'mf-nl\nx')"; echo n > "$CS/$(printf 'mf-nl\nx')/n"
+mkdir -p "$CS/mf-live/deep"
+mkdir -p "$CS/mf-written"; echo old > "$CS/mf-written/a"
+mkdir -p "$TMP/scratch_target"; echo t > "$TMP/scratch_target/keep"; ln -s "$TMP/scratch_target" "$CS/mf-link"
+mkdir -p "$CS/mfx-other" "$CS/mfnotes" "$CS/other"; echo o > "$CS/mfx-other/o"; echo o > "$CS/mfnotes/o"; echo o > "$CS/other/o"
+CSB="$TMP/cache-scratch-blk"; mkdir -p "$CSB/mf-blocked-old/tree/locked"; echo f > "$CSB/mf-blocked-old/tree/locked/f"; echo n > "$CSB/mf-blocked-old/notes.md"
+chmod 555 "$CSB/mf-blocked-old/tree/locked"
+T_SC=$(( $(date +%s) + 1 )); sleep 2
+mkdir -p "$CS/mf-fresh"; echo n > "$CS/mf-fresh/n"
+mkdir -p "$CS/mf-cpa"; echo c > "$CS/mf-cpa/c"; touch -d 2020-01-01 "$CS/mf-cpa/c" "$CS/mf-cpa"   # mtime old, ctime fresh (cp -a / git archive)
+echo new > "$CS/mf-written/b"
+( cd "$CS/mf-live/deep" && exec sleep 120 ) & LIVE_PID=$!
+sleep 0.3
+out="$(PRUNE_NOW_S=$(( T_SC + 71*3600 )) CACHE_EXPORT_BASE="$CS" run_pgrep 1)"
+check "scratch: at 71 h idle no mf-*/ma-* entry is pruned" \
+  "$([ -d "$CS/mf-notes-old" ] && [ -f "$CS/mf-old.patch" ] && echo ok)"
+# stub id: every dir reads as NOT ours, so the read-only fixture is a blocker
+# this run cannot fix -> refused BEFORE any rm, FAIL, tree intact.
+printf '#!/usr/bin/env bash\ncase "$*" in -u) echo 99999 ;; *) exec /usr/bin/id "$@" ;; esac\n' > "$STUB/id"; chmod +x "$STUB/id"
+out="$(PRUNE_NOW_S=$(( T_SC + 72*3600 )) CACHE_EXPORT_BASE="$CSB" run_pgrep 1 2>&1)"
+rm -f "$STUB/id"
+check "scratch: a blocker dir this user cannot fix is refused BEFORE rm (tree intact, FAIL)" \
+  "$([ -f "$CSB/mf-blocked-old/tree/locked/f" ] && [ -f "$CSB/mf-blocked-old/notes.md" ] && echo "$out" | grep -q 'FAIL' && echo "$out" | grep -q 'mf-blocked-old' && echo ok)"
+chmod 755 "$CSB/mf-blocked-old/tree/locked"
+out="$(PRUNE_NOW_S=$(( T_SC + 72*3600 )) CACHE_EXPORT_BASE="$CS" run_pgrep 1)"
+kill "$LIVE_PID" 2>/dev/null; wait "$LIVE_PID" 2>/dev/null
+check "scratch: an idle mf-* notes dir is pruned whole" "$([ -e "$CS/mf-notes-old" ] && echo '' || echo ok)"
+check "scratch: an idle ma-* wrapper (notes + nested copy) is pruned whole" "$([ -e "$CS/ma-review-old" ] && echo '' || echo ok)"
+check "scratch: an idle mf-* FILE (a patch) is pruned" "$([ -e "$CS/mf-old.patch" ] && echo '' || echo ok)"
+check "scratch: our own read-only fixture dir does not block the prune" "$([ -e "$CS/mf-locked-old" ] && echo '' || echo ok)"
+check "scratch: an mf-* dir holding .git is KEPT" "$([ -f "$CS/mf-git-old/work.md" ] && echo ok)"
+check "scratch: a fresh mf-* dir is kept" "$([ -f "$CS/mf-fresh/n" ] && echo ok)"
+check "scratch: an old mf-* dir written to recently is kept" "$([ -f "$CS/mf-written/a" ] && echo ok)"
+check "scratch: an mf-* dir a live process has as cwd is kept" "$([ -d "$CS/mf-live/deep" ] && echo ok)"
+check "scratch: an mf-* SYMLINK is never followed (link + target intact)" \
+  "$([ -L "$CS/mf-link" ] && [ -f "$TMP/scratch_target/keep" ] && echo ok)"
+check "scratch: names outside the exact mf-/ma- prefix are never touched" \
+  "$([ -f "$CS/mfx-other/o" ] && [ -f "$CS/mfnotes/o" ] && [ -f "$CS/other/o" ] && echo ok)"
+check "scratch: the verdict SAYS what it pruned, kept for git, and kept in use" \
+  "$(echo "$out" | grep -q 'review scratch (mf-\*/ma-\*): pruned 4 idle > 72h, freed [0-9]* MB; 1 kept (git inside, not provably regenerable: [0-9]* MB); 2 unobservable kept; 1 in use' && echo ok)"
+check "scratch: a prefix entry is judged by ONE leg (cache leg does not also count the wrapper)" \
+  "$(echo "$out" | grep -q 'cache copies: pruned 0 bare idle > 72h, freed 0 MB; 0 kept' && echo ok)"
+check "scratch: the run still reads OK" "$(echo "$out" | grep -q 'pytest_tmp_prune: OK' && echo ok)"
+check "scratch: idle is CTIME — an mtime-backdated (cp -a / git archive) dir made now is kept" "$([ -f "$CS/mf-cpa/c" ] && echo ok)"
+check "scratch: a dir with an unreadable inner dir is KEPT (unobservable, never guessed idle)" "$([ -d "$CS/mf-unread-old/a/z" ] && echo ok)"
+check "scratch: a NEWLINE name is never judged (kept)" "$([ -f "$CS/$(printf 'mf-nl\nx')/n" ] && echo ok)"
+chmod 755 "$CS/mf-unread-old/a/z"
+out="$(CACHE_EXPORT_IDLE_H=x CACHE_EXPORT_BASE="$CS" run_pgrep 1)"
+check "scratch: a bad window skips this leg too, and SAYS so" \
+  "$([ -f "$CS/mf-fresh/n" ] && echo "$out" | grep -q 'review scratch (mf-\*/ma-\*): not judged' && echo ok)"
+
 # ── it leaves a cron verdict so #78 can see it ───────────────────────────
 check "writes a cron_verdict line under its own name" \
   "$(grep -q 'pytest_tmp_prune' "$VERDICTS" 2>/dev/null && echo ok)"
