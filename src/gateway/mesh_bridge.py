@@ -345,6 +345,8 @@ class MeshtasticPresetBridge(MeshBridgeDrainMixin):
         self._running = True
         self._stop_event.clear()
         self.stats['start_time'] = datetime.now()
+        # WAL anchors (REL-1 SD writes): no start_processing here, so hold them; stop() releases
+        for q in (self._primary_to_secondary, self._secondary_to_primary): q.hold_open()
         # stop() closes the downlink injector terminally; any stop() -> start()
         # on this object must reopen it, or every downlink silently degrades
         # to the toradio fallback (#25 r3; r4 I3: no in-app restart path
@@ -408,15 +410,12 @@ class MeshtasticPresetBridge(MeshBridgeDrainMixin):
             if thread and thread.is_alive():
                 thread.join(timeout=5)
 
-        # Stop queue processing if running
-        try:
-            self._primary_to_secondary.stop_processing()
-        except Exception as e:
-            logger.debug(f"Error stopping p2s queue: {e}")
-        try:
-            self._secondary_to_primary.stop_processing()
-        except Exception as e:
-            logger.debug(f"Error stopping s2p queue: {e}")
+        # Stop queue processing if running; also releases the WAL anchors
+        for tag, q in (("p2s", self._primary_to_secondary), ("s2p", self._secondary_to_primary)):
+            try:
+                q.stop_processing()
+            except Exception as e:
+                logger.debug(f"Error stopping {tag} queue: {e}")
 
         logger.info("Mesh bridge stopped")
         self._notify_status("stopped")

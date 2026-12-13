@@ -145,6 +145,14 @@ class PersistentMessageQueue(MessageQueueLifecycleMixin, MessageQueueOutageMixin
         self._lock = threading.Lock()
         self._processing = False
         self._process_thread = None
+        # One idle connection held while the queue has a long-lived owner (REL-1 SD
+        # writes, 12-13). Without it every _get_connection() close was the
+        # LAST connection: SQLite checkpointed + deleted -wal/-shm and the next
+        # open rebuilt a 32 KB -shm — 32 KB per read-only poll, ~31 GB/day of
+        # page writes across moc's three queues. Held only by hold_open()
+        # (start_processing, MeshBridge.start): exporters build one per scrape.
+        self._wal_anchor = None
+        self._anchor_lock = threading.Lock()
         self._stop_event = threading.Event()
         self._last_auto_cleanup = 0.0
 
@@ -194,6 +202,9 @@ class PersistentMessageQueue(MessageQueueLifecycleMixin, MessageQueueOutageMixin
             # raised (DB error), so the row could not be recorded delivered.
             # Surfaced by get_stats (honest_failure_modes #9).
             "delivered_unrecorded": 0,
+            # The WAL anchor could not open: the queue runs connect-per-use
+            # (correct, but back to rebuilding -shm per poll). Witness, #9.
+            "wal_anchor_failures": 0,
         }
 
     def _leg_record_kwargs(self, payload: Optional[Dict]) -> Dict:
@@ -208,10 +219,19 @@ class PersistentMessageQueue(MessageQueueLifecycleMixin, MessageQueueOutageMixin
         Enables WAL journal mode for crash resilience and better
         concurrent read/write performance on resource-constrained systems.
         """
-        # Tuned via connect_tuned: WAL + sync=NORMAL + 64MB journal cap
+        # Tuned via connect_tuned: WAL + 64MB journal cap (its sync=NORMAL is
+        # overridden to FULL just below)
         # + 30s busy_timeout. Phase 2 closure (commit B following 2743ded)
         # — was missing sync=NORMAL and journal_size_limit before.
         conn = connect_tuned(self._db_path)
+        # synchronous=FULL (REL-1 SD writes, Fable r1 I1, 12-13): before the
+        # WAL anchor every close was the LAST close, whose checkpoint fsynced
+        # each commit to the card. With the anchor held, NORMAL leaves a commit
+        # unsynced until the next auto-checkpoint (~4 MB) — a power cut would
+        # lose an accepted enqueue or a delivered mark (→ an RF re-send).
+        # FULL keeps fsync-per-commit; read-only polls commit nothing and stay
+        # free. Measured: poll 0 KB, poll+write 20.2 KB (was 32 / 80 KB).
+        conn.execute("PRAGMA synchronous=FULL")
         conn.row_factory = sqlite3.Row
         try:
             yield conn
@@ -922,6 +942,13 @@ class PersistentMessageQueue(MessageQueueLifecycleMixin, MessageQueueOutageMixin
 
     def start_processing(self, interval: float = 1.0) -> None:
         """Start background processing thread."""
+        # Hold BEFORE claiming _processing (Fable r1 N1): a stop that lands
+        # between the two then releases it. Residual (Fable r2 nits 2/3): a stop
+        # landing INSIDE the open, or a restart while wedged, can leave an idle
+        # anchor until the next stop/exit — one fd, never durability. Else the
+        # worst race is a running queue without one (degraded,
+        # counted nowhere, never a leak). Idempotent if already processing.
+        self.hold_open()
         with self._lock:
             if self._processing:
                 return
@@ -943,9 +970,50 @@ class PersistentMessageQueue(MessageQueueLifecycleMixin, MessageQueueOutageMixin
         self._process_thread.start()
         logger.info("Message queue processing started")
 
+    def hold_open(self) -> None:
+        """Hold one idle connection so per-use closes are never the last one.
+
+        For any long-lived owner: start_processing calls it, and so does
+        MeshBridge.start (it drives its queues without start_processing).
+        Idempotent. Ended by release() or stop_processing(). Never used for
+        queries; check_same_thread=False only so any thread may close it.
+        An open failure is an optimisation lost, not an outage: the queue
+        keeps working connect-per-use and the failure is counted.
+        """
+        if self._wal_anchor is not None:
+            return
+        # Opened OUTSIDE the lock (Fable r1 N6): the open can wait out the
+        # 30 s busy_timeout, which must not stall release()/stop_processing.
+        try:
+            conn = connect_tuned(self._db_path, check_same_thread=False)
+        except Exception as e:
+            with self._lock:
+                self._stats["wal_anchor_failures"] += 1
+            logger.warning(f"Queue WAL anchor not held ({e}); "
+                           f"running connect-per-use (more SD writes)")
+            return
+        with self._anchor_lock:
+            if self._wal_anchor is None:
+                self._wal_anchor, conn = conn, None
+        if conn is not None:          # lost a race to another holder: one anchor only
+            conn.close()
+
+    def release(self) -> None:
+        """Close the anchor (idempotent). The next per-use close checkpoints."""
+        with self._anchor_lock:
+            anchor, self._wal_anchor = self._wal_anchor, None
+        if anchor is not None:
+            try:
+                anchor.close()
+            except Exception as e:
+                logger.debug(f"Queue WAL anchor close: {e}")
+
     def stop_processing(self) -> None:
         """Stop background processing."""
         self._stop_event.set()
+        # Released on EVERY path, including the wedged-worker early return
+        # below: a worker still mid-send just goes back to connect-per-use.
+        self.release()
         if self._process_thread:
             self._process_thread.join(timeout=5)
             if self._process_thread.is_alive():
