@@ -400,11 +400,11 @@ _prune_cache_copy() {  # $1 = a candidate dir
 # ctime and hide it); our OWN read-only dirs (test fixtures) are made writable
 # right before the rm. Residual: an unreadable dir of our own makes the entry
 # unobservable — kept and counted, never guessed idle.
-s_pruned=0; s_freed_kb=0; s_git=0; s_git_kb=0; s_unobs=0; s_live=0
+s_pruned=0; s_freed_kb=0; s_git=0; s_git_kb=0; s_unobs=0; s_live=0; s_skip=0
 _is_scratch() { case "$(basename -- "$1")" in mf-?*|ma-?*) return 0 ;; esac; return 1; }
 _prune_scratch() {  # $1 = a direct child of the cache base named mf-*/ma-*
   local x="$1" g recent kb
-  [ -L "$x" ] && return 0
+  [ -L "$x" ] && { s_skip=$((s_skip + 1)); return 0; }   # never followed, but COUNTED (12-13 nit 3)
   case "$x" in *$'\n'*) s_unobs=$((s_unobs + 1)); return 0 ;; esac
   if [ -f "$x" ]; then
     recent="$(find "$x" -maxdepth 0 -newerct "@$_cache_cutoff" -print 2>/dev/null)" \
@@ -415,7 +415,7 @@ _prune_scratch() {  # $1 = a direct child of the cache base named mf-*/ma-*
     else c_failed=$((c_failed + 1)); _note_stuck "$x"; fi
     return 0
   fi
-  [ -d "$x" ] || return 0
+  [ -d "$x" ] || { s_skip=$((s_skip + 1)); return 0; }   # FIFO / socket / device: not ours to judge
   [ -r "$x" ] && [ -x "$x" ] || { s_unobs=$((s_unobs + 1)); return 0; }
   g="$(find "$x" -name .git -print -quit 2>/dev/null)" || { s_unobs=$((s_unobs + 1)); return 0; }
   if [ -n "$g" ]; then s_git=$((s_git + 1)); s_git_kb=$((s_git_kb + $(_kb "$x"))); return 0; fi
@@ -476,7 +476,7 @@ else
               _is_scratch "$x" || continue          # the ONE prefix test (both legs)
               _prune_scratch "$x"
             done
-            s_note="review scratch (mf-*/ma-*): pruned $s_pruned idle > ${_idle_h}h, freed $((s_freed_kb / 1024)) MB; $s_git kept (git inside, not provably regenerable: $((s_git_kb / 1024)) MB); $s_unobs unobservable kept; $s_live in use by a process"
+            s_note="review scratch (mf-*/ma-*): pruned $s_pruned idle > ${_idle_h}h, freed $((s_freed_kb / 1024)) MB; $s_git kept (git inside, not provably regenerable: $((s_git_kb / 1024)) MB); $s_unobs unobservable kept; $s_live in use by a process; $s_skip not judged (symlink or special file, never followed)"
           else
             s_note="review scratch (mf-*/ma-*): not judged (own uid unreadable)"
           fi

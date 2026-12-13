@@ -1049,6 +1049,7 @@ mkdir -p "$CS/$(printf 'mf-nl\nx')"; echo n > "$CS/$(printf 'mf-nl\nx')/n"
 mkdir -p "$CS/mf-live/deep"
 mkdir -p "$CS/mf-written"; echo old > "$CS/mf-written/a"
 mkdir -p "$TMP/scratch_target"; echo t > "$TMP/scratch_target/keep"; ln -s "$TMP/scratch_target" "$CS/mf-link"
+mkfifo "$CS/mf-fifo"; ln -s "$TMP/no-such-target" "$CS/mf-dangle"   # special + dangling: never judged, but COUNTED (12-13 nit 3)
 mkdir -p "$CS/mfx-other" "$CS/mfnotes" "$CS/other"; echo o > "$CS/mfx-other/o"; echo o > "$CS/mfnotes/o"; echo o > "$CS/other/o"
 CSB="$TMP/cache-scratch-blk"; mkdir -p "$CSB/mf-blocked-old/tree/locked"; echo f > "$CSB/mf-blocked-old/tree/locked/f"; echo n > "$CSB/mf-blocked-old/notes.md"
 chmod 555 "$CSB/mf-blocked-old/tree/locked"
@@ -1081,10 +1082,11 @@ check "scratch: an old mf-* dir written to recently is kept" "$([ -f "$CS/mf-wri
 check "scratch: an mf-* dir a live process has as cwd is kept" "$([ -d "$CS/mf-live/deep" ] && echo ok)"
 check "scratch: an mf-* SYMLINK is never followed (link + target intact)" \
   "$([ -L "$CS/mf-link" ] && [ -f "$TMP/scratch_target/keep" ] && echo ok)"
+check "scratch: an mf-* FIFO and a DANGLING mf-* link are left in place" "$([ -p "$CS/mf-fifo" ] && [ -L "$CS/mf-dangle" ] && echo ok)"
 check "scratch: names outside the exact mf-/ma- prefix are never touched" \
   "$([ -f "$CS/mfx-other/o" ] && [ -f "$CS/mfnotes/o" ] && [ -f "$CS/other/o" ] && echo ok)"
 check "scratch: the verdict SAYS what it pruned, kept for git, and kept in use" \
-  "$(echo "$out" | grep -q 'review scratch (mf-\*/ma-\*): pruned 4 idle > 72h, freed [0-9]* MB; 1 kept (git inside, not provably regenerable: [0-9]* MB); 2 unobservable kept; 1 in use' && echo ok)"
+  "$(echo "$out" | grep -q 'review scratch (mf-\*/ma-\*): pruned 4 idle > 72h, freed [0-9]* MB; 1 kept (git inside, not provably regenerable: [0-9]* MB); 2 unobservable kept; 1 in use by a process; 3 not judged (symlink or special file, never followed)' && echo ok)"
 check "scratch: a prefix entry is judged by ONE leg (cache leg does not also count the wrapper)" \
   "$(echo "$out" | grep -q 'cache copies: pruned 0 bare idle > 72h, freed 0 MB; 0 kept' && echo ok)"
 check "scratch: the run still reads OK" "$(echo "$out" | grep -q 'pytest_tmp_prune: OK' && echo ok)"
