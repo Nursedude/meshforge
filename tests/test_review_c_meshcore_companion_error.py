@@ -66,7 +66,7 @@ def _meshcore_events():
 
 
 def _send_dm(handler, send_evt):
-    contact = {"public_key": b"\xab\xcd", "adv_name": "p3"}
+    contact = {"public_key": bytes.fromhex("abcdef01"), "adv_name": "p3"}  # 1c: >= 6-hex prefix
     cmds = SimpleNamespace(
         get_contacts=AsyncMock(return_value=[contact]),
         send_msg=AsyncMock(return_value=send_evt),
@@ -75,7 +75,7 @@ def _send_dm(handler, send_evt):
     handler._meshcore = SimpleNamespace(commands=cmds)
     handler._connected = True
     with tx_guard.allow_meshcore_egress():
-        return asyncio.run(handler._send_message("hello", destination="abcd"))
+        return asyncio.run(handler._send_message("hello", destination="abcdef"))
 
 
 def test_dm_companion_error_event_is_a_drop_not_sent(handler):

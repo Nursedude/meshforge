@@ -43,6 +43,7 @@ from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional
 from .base_handler import BaseMessageHandler
 from .canonical_message import CanonicalMessage, Protocol
 from .meshcore_channel_path import ChannelPath
+from .meshcore_contact_match import HEX_MIN, is_short_hex, resolve
 from .config import GatewayConfig
 from .reconnect import ReconnectConfig, ReconnectStrategy
 from utils.safe_import import safe_import
@@ -997,7 +998,28 @@ class MeshCoreHandler(BaseMessageHandler):
                 if hasattr(self._meshcore, 'commands'):
                     contacts = self._extract_contacts(
                         await self._meshcore.commands.get_contacts())
-                    contact = self._find_contact(contacts, destination)
+                    # The 1c resolver, byte-identical with MeshAnchor (Q8):
+                    # STRICT: an exact normalised name or a key PREFIX of
+                    # >= HEX_MIN hex — a bridged destination is an address,
+                    # never a name prefix (review 12-12);
+                    # several matches are REFUSED, never a guess. (The old
+                    # matcher took a substring anywhere in the key.)
+                    res = resolve(contacts, destination, name_prefix=False)
+                    if res.kind == "ambiguous":
+                        logger.warning(
+                            f"MeshCore DM {destination!r} is ambiguous — "
+                            f"{len(res.candidates)} contacts match; not sent "
+                            f"(a DM is never a guess)")
+                        _rec("dropped", msg_id, "destination_unreachable",
+                             f"ambiguous {destination} "
+                             f"({len(res.candidates)} contacts)")
+                        return False
+                    contact = res.contact
+                    if contact is None and is_short_hex(destination):
+                        logger.warning(
+                            f"MeshCore DM {destination!r}: a key address "
+                            f"needs at least {HEX_MIN} hex characters — "
+                            f"not sent")
                     if contact:
                         send_evt = await self._meshcore.commands.send_msg(
                             contact, text)
@@ -1186,39 +1208,6 @@ class MeshCoreHandler(BaseMessageHandler):
                        source="radio")
         self._device_info_cache = (time.time(), dict(out))
         return out
-
-    def _find_contact(self, contacts: List[Any], address: str) -> Optional[Any]:
-        """
-        Find a MeshCore contact matching the given address.
-
-        Args:
-            contacts: List of contact objects from meshcore_py
-            address: Address to match (pubkey prefix or name)
-
-        Returns:
-            Matching contact object or None.
-        """
-        if not contacts:
-            return None
-
-        for contact in contacts:
-            # Match by public key prefix
-            if isinstance(contact, dict):
-                pk = contact.get('public_key', b'')
-                name = contact.get('adv_name', '')
-            else:
-                pk = getattr(contact, 'public_key', b'')
-                name = getattr(contact, 'adv_name', '')
-
-            if isinstance(pk, bytes):
-                pk_hex = pk.hex()
-            else:
-                pk_hex = str(pk)
-
-            if address in pk_hex or address == name:
-                return contact
-
-        return None
 
     @property
     def can_broadcast(self) -> bool:

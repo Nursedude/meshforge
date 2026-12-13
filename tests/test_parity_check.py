@@ -446,3 +446,12 @@ def test_wire_ids_is_byte_locked():
     tier holding it (review nit: MA's test said "parity_check is the gate"
     while nothing gated it). Both bridges must name a sender identically."""
     assert "src/gateway/wire_ids.py" in _load().BYTE_IDENTICAL
+
+
+def test_meshcore_contact_resolver_is_byte_locked():
+    """2026-12-12 (MF port of MA 1c, Fable r2 nit): the contact resolver and
+    its rule tests are one twin — a drift would let the two bridges address
+    one contact two ways. Deleting the entries passed every other test."""
+    tier = _load().BYTE_IDENTICAL
+    assert "src/gateway/meshcore_contact_match.py" in tier
+    assert "tests/test_meshcore_contact_match.py" in tier

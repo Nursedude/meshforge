@@ -516,47 +516,130 @@ class TestTestConnection:
 # =============================================================================
 
 class TestContactResolution:
-    """Test finding MeshCore contacts by address."""
+    """The 1c resolver port (MeshAnchor grilling 12-12 Q8): MeshForge's DM
+    send path resolves through ``gateway.meshcore_contact_match.resolve``
+    (byte-identical twin). The old ``_find_contact`` took ``address in
+    pk_hex`` — a substring ANYWHERE in the key, first match wins."""
 
-    def test_find_by_pubkey(self, handler):
-        """Find contact by public key prefix."""
-        contacts = [
-            {'public_key': b'\xaa\xbb\xcc\xdd', 'adv_name': 'Node1'},
-            {'public_key': b'\x11\x22\x33\x44', 'adv_name': 'Node2'},
-        ]
-        result = handler._find_contact(contacts, 'aabbcc')
-        assert result is not None
-        assert result['adv_name'] == 'Node1'
+    P4 = {"public_key": bytes.fromhex("7eb0fa28" + "11" * 28),
+          "adv_name": "meshanchor p4"}
+    BASE1 = {"public_key": bytes.fromhex("aabbccdd" + "22" * 28),
+             "adv_name": "base1"}
+    BASE2 = {"public_key": bytes.fromhex("aabb0000" + "33" * 28),
+             "adv_name": "base2"}
 
-    def test_find_by_name(self, handler):
-        """Find contact by advertised name."""
-        contacts = [
-            {'public_key': b'\xaa\xbb', 'adv_name': 'AlphaNode'},
-        ]
-        result = handler._find_contact(contacts, 'AlphaNode')
-        assert result is not None
+    class _Cmds:
+        def __init__(self, contacts=()):
+            self.calls = []
+            self._contacts = list(contacts)
 
-    def test_not_found(self, handler):
-        """Return None when contact not found."""
-        contacts = [
-            {'public_key': b'\xaa\xbb', 'adv_name': 'Node1'},
-        ]
-        result = handler._find_contact(contacts, 'nonexistent')
-        assert result is None
+        async def get_contacts(self):
+            return self._contacts
 
-    def test_empty_contacts(self, handler):
-        """Return None for empty contact list."""
-        result = handler._find_contact([], 'anything')
-        assert result is None
+        async def send_msg(self, contact, text):
+            self.calls.append(("send_msg", contact.get("adv_name"), text))
 
-    def test_object_contact(self, handler):
-        """Handle contact objects (not just dicts)."""
-        contact = SimpleNamespace(
-            public_key=b'\xde\xad\xbe\xef',
-            adv_name='ObjectContact',
-        )
-        result = handler._find_contact([contact], 'deadbeef')
-        assert result is not None
+    def _send(self, handler, contacts, dest):
+        from utils import tx_guard
+        cmds = self._Cmds(contacts)
+        handler._meshcore = SimpleNamespace(commands=cmds)
+        handler._connected = True
+        with tx_guard.allow_meshcore_egress():
+            ok = asyncio.run(handler._send_message("hello", destination=dest))
+        return ok, cmds.calls
+
+    def test_a_mid_key_substring_no_longer_matches(self, handler):
+        ok, calls = self._send(handler, [self.P4], "b0fa28")
+        assert ok is False and calls == []
+
+    def test_a_six_hex_key_prefix_matches(self, handler):
+        ok, calls = self._send(handler, [self.P4, self.BASE1], "7EB0FA")
+        assert ok is True and calls == [("send_msg", "meshanchor p4", "hello")]
+
+    def test_a_short_hex_query_is_refused_and_told_the_rule(self, handler,
+                                                            caplog):
+        import logging
+        with caplog.at_level(logging.WARNING,
+                             logger="gateway.meshcore_handler"):
+            ok, calls = self._send(handler, [self.P4], "7eb0")
+        assert ok is False and calls == []
+        assert any("6" in r.getMessage() and "hex" in r.getMessage()
+                   for r in caplog.records)
+
+    def test_exact_name_is_case_and_width_insensitive(self, handler):
+        ok, calls = self._send(handler, [self.BASE1, self.BASE2], "BASE1")
+        assert ok is True and calls == [("send_msg", "base1", "hello")]
+
+    def test_an_ambiguous_query_is_refused_never_a_guess(self, handler,
+                                                         caplog):
+        import logging
+        from gateway import delivery_counters as dc
+        dc._reset_singleton_for_tests()
+        dc.get_singleton()._reset_for_tests()
+        with caplog.at_level(logging.WARNING,
+                             logger="gateway.meshcore_handler"):
+            # strict mode: the ambiguity left is a key prefix shared by two
+            a = {"public_key": bytes.fromhex("abcdef01" + "00" * 28),
+                 "adv_name": "a"}
+            b = {"public_key": bytes.fromhex("abcdef02" + "00" * 28),
+                 "adv_name": "b"}
+            ok, calls = self._send(handler, [a, b], "abcdef")
+        assert ok is False and calls == []
+        assert any("ambiguous" in r.getMessage().lower()
+                   for r in caplog.records)
+        (ev,) = [e for e in dc.get_singleton().recent()
+                 if e.protocol == "meshcore"]
+        assert ev.state.value == "dropped"
+        assert ev.drop_reason.value == "destination_unreachable"
+        assert "ambiguous" in ev.note
+
+    def test_no_contacts_is_not_found(self, handler):
+        ok, calls = self._send(handler, [], "anything")
+        assert ok is False and calls == []
+
+    def test_object_contacts_resolve(self, handler):
+        from utils import tx_guard
+        c = SimpleNamespace(public_key=bytes.fromhex("deadbeef" + "00" * 28),
+                            adv_name="ObjectContact")
+        sent = []
+
+        class Cmds:
+            async def get_contacts(self):
+                return [c]
+
+            async def send_msg(self, contact, text):
+                sent.append(contact)
+        handler._meshcore = SimpleNamespace(commands=Cmds())
+        handler._connected = True
+        with tx_guard.allow_meshcore_egress():
+            assert asyncio.run(handler._send_message(
+                "hi", destination="deadbe")) is True
+        assert sent == [c]
+
+    def test_a_name_prefix_is_not_an_address_here(self, handler):
+        """Review 12-12: a bridged destination 'base' must not reach the
+        only contact STARTING with it ('Basecamp') — strict mode."""
+        camp = {"public_key": bytes.fromhex("ccddeeff" + "44" * 28),
+                "adv_name": "Basecamp"}
+        ok, calls = self._send(handler, [camp], "base")
+        assert ok is False and calls == []
+        ok, calls = self._send(handler, [camp], "basecamp")
+        assert ok is True and calls == [("send_msg", "Basecamp", "hello")]
+
+    def test_a_contact_named_like_a_key_never_takes_the_dm(self, handler):
+        """Fable r2 12-12: MF destinations are KEY addresses (oracle reply
+        to source_address, ack synthesis) — a squatter whose adv_name is
+        the victim's key prefix must not receive the victim's DM."""
+        victim = {"public_key": bytes.fromhex("aabbccddeeff" + "00" * 26),
+                  "adv_name": "victim"}
+        squat = {"public_key": bytes.fromhex("1234567890ab" + "00" * 26),
+                 "adv_name": "aabbccddeeff"}
+        for cs in ([victim, squat], [squat, victim]):
+            ok, calls = self._send(handler, cs, "aabbccddeeff")
+            assert ok is True and calls == [("send_msg", "victim", "hello")]
+
+    def test_the_substring_matcher_is_gone(self, handler):
+        assert not hasattr(handler, "_find_contact")
 
 
 # =============================================================================
@@ -832,17 +915,18 @@ class TestRealLibraryShape:
         assert cmds.calls == []  # above all: no send_chan_msg(0, …)
 
     def test_dm_to_known_contact_is_sent(self, handler):
-        contact = {"public_key": b"\xab\xcd", "adv_name": "p3"}
+        contact = {"public_key": bytes.fromhex("abcdef01"), "adv_name": "p3"}
         cmds = self._Cmds([contact])
-        assert self._send(handler, cmds, destination="abcd") is True
+        # 1c: a key PREFIX of >= 6 hex
+        assert self._send(handler, cmds, destination="abcdef") is True
         assert cmds.calls == [("send_msg", "hello")]
 
     def test_outcomes_reach_delivery_counters(self, handler):
         from gateway import delivery_counters as dc
         dc._reset_singleton_for_tests()
         dc.get_singleton()._reset_for_tests()
-        contact = {"public_key": b"\xab\xcd", "adv_name": "p3"}
-        self._send(handler, self._Cmds([contact]), destination="abcd")
+        contact = {"public_key": bytes.fromhex("abcdef01"), "adv_name": "p3"}
+        self._send(handler, self._Cmds([contact]), destination="abcdef")
         self._send(handler, self._Cmds(), destination="nobody")
         self._send(handler, self._Cmds(), destination=None)
         got = [(e.state.value, e.drop_reason and e.drop_reason.value)

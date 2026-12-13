@@ -73,6 +73,14 @@ BYTE_IDENTICAL = (
     "src/utils/observation.py",
     "scripts/hs_substrate_skew.py",
     "src/gateway/canonical_message.py",
+    # The MeshCore contact resolver (MA BIC-2 1c → MF port, 2026-12-12, Q8):
+    # ONE rule for "which contact does @x / a DM destination mean" across
+    # both bridges — key PREFIX >= 6 hex, normalised names, ambiguity
+    # REFUSED. Both repos ran the same substring bug for months; two copies
+    # that drift would address one contact two ways. Stdlib-only. Its rule
+    # tests are the twin below (MeshForge CI has no MeshAnchor tree).
+    "src/gateway/meshcore_contact_match.py",
+    "tests/test_meshcore_contact_match.py",
     # The routing decider + its default_route vocabulary (MeshAnchor #151,
     # 2026-10-19). MeshAnchor had silently missed THREE MeshForge routing
     # fixes (drop valid/honoured, drop-first, default_route) — so a "drop"

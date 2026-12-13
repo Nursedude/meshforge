@@ -244,7 +244,7 @@ def _mc_drain(h, send_evt=None):
     from types import SimpleNamespace
     from unittest.mock import AsyncMock
     from utils import tx_guard
-    contact = {"public_key": b"\xab\xcd", "adv_name": "p3"}
+    contact = {"public_key": bytes.fromhex("abcdef01"), "adv_name": "p3"}  # 1c: >= 6-hex prefix
     h._meshcore = SimpleNamespace(commands=SimpleNamespace(
         get_contacts=AsyncMock(return_value=[contact]),
         send_msg=AsyncMock(return_value=send_evt),
@@ -257,7 +257,7 @@ def _mc_drain(h, send_evt=None):
 def test_a_meshcore_dm_is_sent_on_its_leg():
     h = _mc_handler()
     h._connected = True
-    assert h.send_text("hello", destination="abcd", source="rns")
+    assert h.send_text("hello", destination="abcdef", source="rns")
 
     _mc_drain(h)
 
@@ -284,7 +284,7 @@ def test_a_companion_refusal_fails_on_its_leg():
             return True
     h = _mc_handler()
     h._connected = True
-    h.send_text("hello", destination="abcd", source="rns")
+    h.send_text("hello", destination="abcdef", source="rns")
 
     _mc_drain(h, send_evt=_Err())
 
