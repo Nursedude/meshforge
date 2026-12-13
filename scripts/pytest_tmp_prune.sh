@@ -97,6 +97,37 @@ CLAUDE_BASE="${CLAUDE_TMP_BASE:-/tmp/claude-$(id -u)}"
 CLAUDE_IDLE_DAYS="${CLAUDE_TMP_IDLE_DAYS:-2}"
 c_total=0; c_pruned=0; c_failed=0; c_freed_kb=0
 
+# Working dirs of this user's live processes (Fable r2 N1): a soak or server
+# started from a copy keeps its cwd there and lazy-imports from it long after
+# its last write — ctime cannot see it. Read once, and only when a copy is
+# actually about to go. /proc cwd links are PHYSICAL paths; the base is made
+# physical too (Fable r3 I1: a symlinked or trailing-slash base never
+# matched). No /proc = unobservable = every copy counts as in use (kept).
+# (Defined here, before the session leg, so tree exports use it too —
+# review 2026-12-12; it was below, reachable only by the cache leg.)
+_live_state=unread; _live_cwds=()
+_in_use() {  # $1 = dir (physical); 0 = in use, or unobservable
+  local c t
+  if [ "$_live_state" = unread ]; then
+    if [ -d /proc/self ]; then
+      _live_state=ok
+      for c in /proc/[0-9]*/cwd; do
+        t="$(readlink -- "$c" 2>/dev/null)" && [ -n "$t" ] && _live_cwds+=("$t")
+      done
+      # this process's own cwd is always readable when /proc is observable:
+      # reading NONE is blindness, not "nothing in use" (Fable r4 N1)
+      [ "${#_live_cwds[@]}" -gt 0 ] || _live_state=blind
+    else
+      _live_state=blind
+    fi
+  fi
+  [ "$_live_state" = ok ] || return 0
+  for c in "${_live_cwds[@]+"${_live_cwds[@]}"}"; do
+    case "$c" in "$1"|"$1"/*) return 0 ;; esac
+  done
+  return 1
+}
+
 # ── tree EXPORTS inside a LIVE session (2026-11-16) ─────────────────────
 # A live session is kept whole (any fresh file), so full repo copies made for
 # reviews / mutant runs / replays (~60 MB each) piled up INSIDE sessions younger
@@ -105,28 +136,80 @@ c_total=0; c_pruned=0; c_failed=0; c_freed_kb=0
 # (a src/launcher_tui dir within 3 levels); it goes when nothing inside changed
 # for CLAUDE_TMP_EXPORT_IDLE_H. Everything else in a live session — drafts,
 # notes, drills, logs — is never touched (not regenerable). Unobservable = keep.
+# Since the s/<id> layout armed this leg on REAL scratchpads (2026-12-12
+# review), it takes the cache leg's rules: only a BARE copy goes — a tree with
+# .git ANYWHERE (a clone, or a worktree's .git file: unpushed commits) is
+# refused and counted; a copy some live process has as its cwd is kept.
 CLAUDE_EXPORT_IDLE_H="${CLAUDE_TMP_EXPORT_IDLE_H:-24}"
-e_pruned=0; e_freed_kb=0
+e_pruned=0; e_freed_kb=0; e_refused=0; e_live=0
+# "Now" for the session + export legs; a TEST seam (ctime cannot be backdated,
+# so the suite shifts now forward instead of aging files).
+CLAUDE_NOW_S="${CLAUDE_TMP_NOW_S:-$(date +%s)}"
+# Recent by mtime = inside (now - window, now + 60 s]. A FUTURE mtime is not
+# evidence of a live session (Fable r2 12-12: forged-clock test fixtures dated
+# 2027/2028 kept a 430 MB idle session "live" forever while the verdict said
+# OK); 60 s is clock skew, not a forgery. $1 dir, $2 window min, $3.. find args.
+_recent_m() {
+  local d="$1" w="$2"; shift 2
+  find "$d" "$@" -newermt "@$((CLAUDE_NOW_S - w * 60))" \
+       ! -newermt "@$((CLAUDE_NOW_S + 60))" -print -quit 2>/dev/null
+}
 _prune_exports() {  # $1 = a LIVE session dir
-  local x kb recent
+  local x kb recent g phys m root roots w
+  w=$((CLAUDE_EXPORT_IDLE_H * 60))
+  # a symlinked scratchpad would walk OUTSIDE the session (Fable r2 N7)
+  [ -L "$1/scratchpad" ] && return 0
   for x in "$1"/scratchpad/*/; do
     x="${x%/}"
     [ -d "$x" ] && [ ! -L "$x" ] || continue
     [ -n "$(find "$x" -maxdepth 3 -type d -path '*/src/launcher_tui' -print -quit 2>/dev/null)" ] || continue
-    recent="$(find "$x" -mmin -$((CLAUDE_EXPORT_IDLE_H * 60)) -print -quit 2>/dev/null)" || continue
+    recent="$(_recent_m "$x" "$w")" || continue
     [ -n "$recent" ] && continue
-    kb=$(du -sk "$x" 2>/dev/null | cut -f1)
-    if rm -rf "$x" 2>/dev/null; then
-      e_pruned=$((e_pruned + 1)); e_freed_kb=$((e_freed_kb + ${kb:-0}))
-    else
-      c_failed=$((c_failed + 1)); _note_stuck "$x"
-    fi
+    # ...and by CTIME: a copy made minutes ago from an OLD tree (cp -a, rsync
+    # -a, git archive <old-sha>) carries old mtimes but a fresh ctime, which a
+    # copy cannot backdate (Fable r2 12-12 — the cache leg's rule since r1)
+    recent="$(find "$x" -newerct "@$((CLAUDE_NOW_S - w * 60))" -print -quit 2>/dev/null)" || continue
+    [ -n "$recent" ] && continue
+    g="$(find "$x" -name .git -print -quit 2>/dev/null)" || continue   # unobservable = keep
+    if [ -n "$g" ]; then e_refused=$((e_refused + 1)); continue; fi
+    phys="$(realpath -e -- "$x" 2>/dev/null)" || continue
+    if _in_use "$phys"; then e_live=$((e_live + 1)); continue; fi
+    # Only the TREE goes (the parent of each src/launcher_tui), never its
+    # siblings — a review wrapper's notes / diffs / logs beside the tree are
+    # not regenerable (Fable r2 12-12). A tree root ABOVE the child (a bare
+    # src/ dropped straight into the scratchpad) is never deleted.
+    roots=()
+    while IFS= read -r m; do
+      root="$(dirname "$(dirname "$m")")"
+      case "$root" in "$x"|"$x"/*) roots+=("$root") ;; esac
+    done < <(find "$x" -maxdepth 3 -type d -path '*/src/launcher_tui' 2>/dev/null)
+    [ "${#roots[@]}" -gt 0 ] || continue
+    for root in "${roots[@]}"; do
+      [ -d "$root" ] || continue
+      kb=$(du -sk "$root" 2>/dev/null | cut -f1)
+      if rm -rf "$root" 2>/dev/null; then
+        e_pruned=$((e_pruned + 1)); e_freed_kb=$((e_freed_kb + ${kb:-0}))
+      else
+        c_failed=$((c_failed + 1)); _note_stuck "$root"
+      fi
+    done
+    rmdir "$x" 2>/dev/null || true   # only when nothing else was beside the tree
   done
 }
 if [ -d "$CLAUDE_BASE" ]; then
   for d in "$CLAUDE_BASE"/*/*/; do
     d="${d%/}"
-    [[ "$(basename "$d")" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] || continue
+    # A session dir is <project>/<uuid> (the original layout, still used for
+    # task output) OR s/<numeric-id> (the CURRENT scratch layout, 2026-12-12:
+    # the UUID-only test skipped every one — both legs blind while tmpfs hit
+    # 86% and the verdict said "OK — pruned 0"). Anything else is not ours.
+    # a symlinked session dir or s/ parent would walk OUTSIDE the base and
+    # prune its target (2026-12-12 review): never followed, never judged
+    [ -L "$d" ] || [ -L "$(dirname "$d")" ] && continue
+    _bn="$(basename "$d")"
+    if [[ "$_bn" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]]; then :
+    elif [[ "$(basename "$(dirname "$d")")" == s && "$_bn" =~ ^[0-9]{6,20}$ ]]; then :
+    else continue; fi
     c_total=$((c_total + 1))
     # Any entry modified inside the window = in use. find erroring (unreadable)
     # prints nothing, so guard on its exit too: unobservable is kept, not pruned.
@@ -139,8 +222,12 @@ if [ -d "$CLAUDE_BASE" ]; then
     if [ -n "$(find "$d" -type d \( ! -writable -o ! -readable -o ! -executable \) -print -quit 2>/dev/null)" ]; then
       notdir=(! -type d)
     fi
-    recent="$(find "$d" "${notdir[@]}" -mmin -$((CLAUDE_IDLE_DAYS * 1440)) -print -quit 2>/dev/null)" || continue
+    recent="$(_recent_m "$d" $((CLAUDE_IDLE_DAYS * 1440)) "${notdir[@]}")" || continue
     if [ -n "$recent" ]; then _prune_exports "$d"; continue; fi   # live: only its stale exports go
+    # a session some live process has as its cwd is live, writes or not
+    # (Fable r2 N4); unobservable /proc = kept
+    _phys_d="$(realpath -e -- "$d" 2>/dev/null)" || continue
+    if _in_use "$_phys_d"; then _prune_exports "$d"; continue; fi
     kb=$(du -sk "$d" 2>/dev/null | cut -f1)
     if rm -rf "$d" 2>/dev/null; then
       c_pruned=$((c_pruned + 1)); c_freed_kb=$((c_freed_kb + ${kb:-0}))
@@ -197,34 +284,6 @@ _kb() {  # $1 = dir; prints its size in KB as digits only (a newline in a name c
   local v
   v="$(du -sk -- "$1" 2>/dev/null | head -n 1 | cut -f1)"
   case "$v" in ''|*[!0-9]*) echo 0 ;; *) echo "$v" ;; esac
-}
-# Working dirs of this user's live processes (Fable r2 N1): a soak or server
-# started from a copy keeps its cwd there and lazy-imports from it long after
-# its last write — ctime cannot see it. Read once, and only when a copy is
-# actually about to go. /proc cwd links are PHYSICAL paths; the base is made
-# physical too (Fable r3 I1: a symlinked or trailing-slash base never
-# matched). No /proc = unobservable = every copy counts as in use (kept).
-_live_state=unread; _live_cwds=()
-_in_use() {  # $1 = dir (physical); 0 = in use, or unobservable
-  local c t
-  if [ "$_live_state" = unread ]; then
-    if [ -d /proc/self ]; then
-      _live_state=ok
-      for c in /proc/[0-9]*/cwd; do
-        t="$(readlink -- "$c" 2>/dev/null)" && [ -n "$t" ] && _live_cwds+=("$t")
-      done
-      # this process's own cwd is always readable when /proc is observable:
-      # reading NONE is blindness, not "nothing in use" (Fable r4 N1)
-      [ "${#_live_cwds[@]}" -gt 0 ] || _live_state=blind
-    else
-      _live_state=blind
-    fi
-  fi
-  [ "$_live_state" = ok ] || return 0
-  for c in "${_live_cwds[@]+"${_live_cwds[@]}"}"; do
-    case "$c" in "$1"|"$1"/*) return 0 ;; esac
-  done
-  return 1
 }
 _prune_cache_copy() {  # $1 = a candidate dir
   local x="$1" recent g kb
@@ -303,7 +362,7 @@ else
   esac
 fi
 
-c_detail="claude scratch: pruned $c_pruned of $c_total session dir(s) idle > ${CLAUDE_IDLE_DAYS}d, freed $((c_freed_kb / 1024)) MB; tree exports: pruned $e_pruned idle > ${CLAUDE_EXPORT_IDLE_H}h, freed $((e_freed_kb / 1024)) MB; $k_note"
+c_detail="claude scratch: pruned $c_pruned of $c_total session dir(s) idle > ${CLAUDE_IDLE_DAYS}d, freed $((c_freed_kb / 1024)) MB; tree exports: pruned $e_pruned idle > ${CLAUDE_EXPORT_IDLE_H}h, freed $((e_freed_kb / 1024)) MB, $e_refused kept (git: not provably regenerable), $e_live in use; $k_note"
 # The failure count is appended ONCE, where the verdict is spoken — appending
 # it here too printed it twice on the full path (2026-10-18).
 

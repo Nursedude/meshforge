@@ -41,10 +41,12 @@ run_pgrep() {  # $1 = exit code the stub pgrep should return ("" = real pgrep)
     bash "$SCRIPT" 2>&1
 }
 
+# PY = the interpreter the caller runs pytest under (the pytest wrapper passes
+# sys.executable): bare python3 may lack _pytest on a venv box (review 12-12).
 
 # pytest's OWN lock window, asked of pytest — every age below is expressed
 # relative to this, so no test re-hardcodes it either.
-WANT_LOCK="$(python3 - <<'PY' 2>/dev/null
+WANT_LOCK="$("${PY:-python3}" - <<'PY' 2>/dev/null
 from _pytest.pathlib import LOCK_TIMEOUT
 print(int(LOCK_TIMEOUT))
 PY
@@ -433,6 +435,9 @@ fi
 # when nothing inside changed for CLAUDE_TMP_EXPORT_IDLE_H. Controls: a FRESH
 # export, an old non-tree dir (a drill/notes dir), and an old loose draft all
 # stay — drafts are not regenerable.
+# The export leg also judges CTIME, which touch cannot backdate (Fable r2 12-12):
+# these sections shift the pruner's "now" +25 h instead (CLAUDE_TMP_NOW_S).
+SHIFT_NOW=$(( $(date +%s) + 25*3600 ))
 CB="$TMP/claude-exports"; CLAUDE_TMP_BASE="$CB"
 EX_S="13131313-2424-3535-4646-575757575757"
 SP="$CB/-opt-meshforge/$EX_S/scratchpad"
@@ -445,10 +450,10 @@ echo x > "$SP/notes_old/sub/finding.md"
 echo x > "$SP/draft.md"
 two_days_ago="@$(( $(date +%s) - 30*3600 ))"
 find "$CB" -exec touch -h -d "$two_days_ago" {} +
-touch "$SP/review_fresh/tree/src/launcher_tui/main.py"   # an export still in use
+touch -d "@$SHIFT_NOW" "$SP/review_fresh/tree/src/launcher_tui/main.py"   # fresh at the shifted now
 echo y > "$SP/drv/live.py"                               # the session itself is LIVE
 BASE="$TMP/no-pytest-tree"
-out="$(run_pgrep 1)"
+out="$(CLAUDE_TMP_NOW_S=$SHIFT_NOW run_pgrep 1)"   # ctime cannot be backdated: shift now +25 h
 check "exports: an old tree export inside a live session is pruned" \
   "$([ -d "$SP/review_old" ] && echo '' || echo ok)"
 check "exports: an old export with src/ at its top level is pruned too" \
@@ -465,6 +470,134 @@ check "exports: the verdict SAYS what it pruned" \
   "$(echo "$out" | grep -q 'tree exports: pruned 2' && echo ok)"
 CLAUDE_TMP_BASE="$TMP/claude-none"
 
+
+# ── the CURRENT session layout: /tmp/claude-<uid>/s/<numeric-id>/ (2026-12-12) ─
+#
+# Measured on the manager 12-12: Claude Code now keeps session scratch at
+# s/<12-digit id>/scratchpad, not <project>/<uuid>/. The UUID-only name test
+# skipped every one, so BOTH legs were blind: 811 MB of finished review exports
+# in a live session + two other sessions (430 + 276 MB, idle 15 h+) sat in
+# tmpfs at 86% while the cron said "OK — pruned 0". Controls: a digit dir NOT
+# under s/ and a non-digit dir under s/ are not sessions — never touched.
+CB="$TMP/claude-slayout"; CLAUDE_TMP_BASE="$CB"
+S_OLD="$CB/s/111111111111"; S_LIVE="$CB/s/222222222222"
+mkdir -p "$S_OLD/scratchpad" "$S_LIVE/scratchpad/rev_old/tree/src/launcher_tui" \
+         "$S_LIVE/scratchpad/drv" "$CB/-p/333333333333/scratchpad" "$CB/s/notasession/x"
+echo x > "$S_OLD/scratchpad/f"
+echo x > "$S_LIVE/scratchpad/rev_old/tree/src/launcher_tui/main.py"
+echo x > "$S_LIVE/scratchpad/draft.md"
+echo x > "$CB/-p/333333333333/scratchpad/f"
+echo x > "$CB/s/notasession/x/f"
+three_days_ago="@$(( $(date +%s) - 3*86400 ))"
+find "$CB" -exec touch -h -d "$three_days_ago" {} +
+echo y > "$S_LIVE/scratchpad/drv/live.py"                # this session is LIVE
+BASE="$TMP/no-pytest-tree"
+out="$(CLAUDE_TMP_NOW_S=$SHIFT_NOW run_pgrep 1)"   # ctime cannot be backdated: shift now +25 h
+check "s-layout: an idle s/<id> session dir is pruned" \
+  "$([ -d "$S_OLD" ] && echo '' || echo ok)"
+check "s-layout: an idle export inside a LIVE s/<id> session is pruned" \
+  "$([ -d "$S_LIVE/scratchpad/rev_old" ] && echo '' || echo ok)"
+check "s-layout: the live s/<id> session and its draft are kept" \
+  "$([ -f "$S_LIVE/scratchpad/drv/live.py" ] && [ -f "$S_LIVE/scratchpad/draft.md" ] && echo ok)"
+check "s-layout: a digit dir NOT under s/ is not a session (kept)" \
+  "$([ -f "$CB/-p/333333333333/scratchpad/f" ] && echo ok)"
+check "s-layout: a non-digit dir under s/ is not a session (kept)" \
+  "$([ -f "$CB/s/notasession/x/f" ] && echo ok)"
+check "s-layout: the verdict counts the s/<id> sessions it saw" \
+  "$(echo "$out" | grep -q 'claude scratch: pruned 1 of 2' && echo ok)"
+CLAUDE_TMP_BASE="$TMP/claude-none"
+
+# ── s-layout SAFETY: what the newly-armed export leg must never take (2026-12-12 review) ─
+#
+# The s/<id> layout armed the tree-export leg on real scratchpads for the first
+# time. Only a BARE idle copy goes: a clone or worktree (.git anywhere —
+# unpushed commits), a copy a live process has as its cwd, and anything reached
+# through a SYMLINKED session dir or s/ parent are never deleted.
+CB="$TMP/claude-ssafe"; CLAUDE_TMP_BASE="$CB"
+SL="$CB/s/555555555555"; SPX="$SL/scratchpad"
+mkdir -p "$SPX/clone/src/launcher_tui" "$SPX/clone/.git" "$SPX/wt/src/launcher_tui" \
+         "$SPX/busy/src/launcher_tui" "$SPX/bare/src/launcher_tui" "$SPX/drv"
+echo x > "$SPX/clone/src/launcher_tui/m.py"; echo x > "$SPX/clone/.git/HEAD"
+echo x > "$SPX/wt/src/launcher_tui/m.py";    echo "gitdir: /x" > "$SPX/wt/.git"
+echo x > "$SPX/busy/src/launcher_tui/m.py"; echo x > "$SPX/bare/src/launcher_tui/m.py"
+OUT1="$TMP/outside1"; mkdir -p "$OUT1/scratchpad/rev/src/launcher_tui" "$OUT1/scratchpad/d"
+echo x > "$OUT1/scratchpad/rev/src/launcher_tui/m.py"
+ln -s "$OUT1" "$CB/s/666666666666"                       # a symlinked session dir
+OUT2="$TMP/outside2"; mkdir -p "$OUT2/777777777777/scratchpad"
+echo x > "$OUT2/777777777777/scratchpad/f"
+CB2="$TMP/claude-ssafe2"; mkdir -p "$CB2"; ln -s "$OUT2" "$CB2/s"   # a symlinked s/
+find "$CB" "$OUT1" "$OUT2" -exec touch -h -d "$three_days_ago" {} +
+echo y > "$SPX/drv/live.py"; echo y > "$OUT1/scratchpad/d/live.py"   # both "live"
+( cd "$SPX/busy" && exec sleep 300 ) & BUSY_PID=$!
+sleep 0.3
+BASE="$TMP/no-pytest-tree"
+out="$(CLAUDE_TMP_NOW_S=$SHIFT_NOW run_pgrep 1)"   # ctime cannot be backdated: shift now +25 h
+CLAUDE_TMP_BASE="$CB2"; out2="$(run_pgrep 1)"
+kill "$BUSY_PID" 2>/dev/null; wait "$BUSY_PID" 2>/dev/null
+check "s-safety: an idle BARE export is pruned (the leg still works)" \
+  "$([ -d "$SPX/bare" ] && echo '' || echo ok)"
+check "s-safety: an idle export with a .git DIR (a clone) is kept" \
+  "$([ -f "$SPX/clone/.git/HEAD" ] && echo ok)"
+check "s-safety: an idle export with a .git FILE (a worktree) is kept" \
+  "$([ -f "$SPX/wt/.git" ] && echo ok)"
+check "s-safety: an idle export that is a live process's cwd is kept" \
+  "$([ -f "$SPX/busy/src/launcher_tui/m.py" ] && echo ok)"
+check "s-safety: the verdict counts git refusals and in-use copies" \
+  "$(echo "$out" | grep -q '2 kept (git' && echo "$out" | grep -q '1 in use' && echo ok)"
+check "s-safety: a SYMLINKED s/<id> is never followed (target export kept)" \
+  "$([ -f "$OUT1/scratchpad/rev/src/launcher_tui/m.py" ] && [ -L "$CB/s/666666666666" ] && echo ok)"
+check "s-safety: a SYMLINKED s/ parent is never followed (target kept)" \
+  "$([ -f "$OUT2/777777777777/scratchpad/f" ] && echo ok)"
+CLAUDE_TMP_BASE="$TMP/claude-none"
+
+# ── Fable r2 (2026-12-12): what the export / session legs must get right ──
+#  D1 a FUTURE mtime (forged-clock fixtures) is not liveness
+#  D3 a copy made NOW from an old tree (old mtimes, fresh ctime) is kept
+#  D4 only the TREE goes — a wrapper's notes / diffs beside it stay
+#  D8 a bare src/ dropped in the scratchpad root never deletes the scratchpad
+#  N5 .git DEEP in a wrapper (wrapper/tree/.git) still refuses
+#  N7 a symlinked scratchpad is never followed
+#  N4 an idle session that is a live process's cwd is kept
+CB="$TMP/claude-r2"; CLAUDE_TMP_BASE="$CB"
+FUT="$CB/s/101010101010"; LV="$CB/s/202020202020"; SPL="$LV/scratchpad"
+CWD_S="$CB/s/303030303030"; LNK="$CB/s/404040404040"; OUT3="$TMP/outside3"
+mkdir -p "$FUT/scratchpad/ptfull" "$SPL/wrap/tree/src/launcher_tui" \
+         "$SPL/deep/tree/src/launcher_tui" "$SPL/deep/tree/.git" "$SPL/src/launcher_tui" \
+         "$SPL/fresh_old_tree/src/launcher_tui" "$SPL/drv" "$CWD_S/scratchpad" \
+         "$LNK" "$OUT3/rev/src/launcher_tui"
+echo x > "$FUT/scratchpad/ptfull/f"
+echo x > "$SPL/wrap/tree/src/launcher_tui/m.py"; echo n > "$SPL/wrap/notes.md"; echo d > "$SPL/wrap/fix.diff"
+echo x > "$SPL/deep/tree/src/launcher_tui/m.py"; echo x > "$SPL/deep/tree/.git/HEAD"
+echo x > "$SPL/src/launcher_tui/m.py"; echo k > "$SPL/keep.md"
+echo x > "$SPL/fresh_old_tree/src/launcher_tui/m.py"
+echo x > "$CWD_S/scratchpad/f"; echo x > "$OUT3/rev/src/launcher_tui/m.py"
+ln -s "$OUT3" "$LNK/scratchpad"
+find "$CB" "$OUT3" -exec touch -h -d "$three_days_ago" {} +
+touch -h -d "@$(( $(date +%s) + 400*86400 ))" "$FUT/scratchpad/ptfull/f"   # D1 forged future
+echo y > "$SPL/drv/live.py"; echo y > "$LNK/live.py"                     # live sessions
+( cd "$CWD_S/scratchpad" && exec sleep 300 ) & CWD_PID=$!
+sleep 0.3
+BASE="$TMP/no-pytest-tree"
+outa="$(run_pgrep 1)"                         # REAL now: D3's fresh ctime must keep it
+check "r2 D3: a copy made NOW from an old tree (fresh ctime) is kept" \
+  "$([ -f "$SPL/fresh_old_tree/src/launcher_tui/m.py" ] && echo ok)"
+check "r2 D1: a session whose only 'recent' entry is a FUTURE mtime is pruned" \
+  "$([ -d "$FUT" ] && echo '' || echo ok)"
+check "r2 N4: an idle session that is a live process's cwd is kept" \
+  "$([ -f "$CWD_S/scratchpad/f" ] && echo ok)"
+outb="$(CLAUDE_TMP_NOW_S=$SHIFT_NOW run_pgrep 1)"   # +25 h: exports idle by both clocks
+kill "$CWD_PID" 2>/dev/null; wait "$CWD_PID" 2>/dev/null
+check "r2 D4: the wrapper's TREE goes" \
+  "$([ -d "$SPL/wrap/tree" ] && echo '' || echo ok)"
+check "r2 D4: the wrapper's notes and diff beside it stay" \
+  "$([ -f "$SPL/wrap/notes.md" ] && [ -f "$SPL/wrap/fix.diff" ] && echo ok)"
+check "r2 D8: a bare src/ in the scratchpad root never deletes the scratchpad" \
+  "$([ -f "$SPL/keep.md" ] && [ -f "$SPL/drv/live.py" ] && echo ok)"
+check "r2 N5: .git DEEP in a wrapper still refuses the export" \
+  "$([ -f "$SPL/deep/tree/.git/HEAD" ] && echo ok)"
+check "r2 N7: a symlinked scratchpad is never followed" \
+  "$([ -f "$OUT3/rev/src/launcher_tui/m.py" ] && echo ok)"
+CLAUDE_TMP_BASE="$TMP/claude-none"
 # ── bare repo copies in ~/.cache are DISK that only grows (2026-12-01) ────
 #
 # After /tmp crashed the manager (11-29) review + mutant copies moved to
@@ -780,7 +913,7 @@ def test_lock_is_bare_pid(tmp_path):
 PY
 # hermetic (Fable r4): an inherited PYTEST_ADDOPTS (e.g. --basetemp) or an
 # ancestor config must not steer the probe — `-c /dev/null`, ADDOPTS unset.
-env -u PYTEST_ADDOPTS PYTEST_DEBUG_TEMPROOT="$TR" timeout 120 python3 -m pytest \
+env -u PYTEST_ADDOPTS PYTEST_DEBUG_TEMPROOT="$TR" timeout 120 "${PY:-python3}" -m pytest \
   -q -p no:cacheprovider -c /dev/null --rootdir "$TMP/probe9" \
   "$TMP/probe9/test_lockfmt.py" >"$TMP/probe9.out" 2>&1
 check "pytest's own .lock is EXACTLY its pid's digits (the format _lock_pid reads)" \
