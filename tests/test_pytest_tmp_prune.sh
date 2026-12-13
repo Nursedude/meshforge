@@ -1096,6 +1096,41 @@ out="$(CACHE_EXPORT_IDLE_H=x CACHE_EXPORT_BASE="$CS" run_pgrep 1)"
 check "scratch: a bad window skips this leg too, and SAYS so" \
   "$([ -f "$CS/mf-fresh/n" ] && echo "$out" | grep -q 'review scratch (mf-\*/ma-\*): not judged' && echo ok)"
 
+# ── an UNWRITABLE parent: refused BEFORE rm, never a husk (2026-12-13) ──
+# Fable r1 nit (2): rm -rf empties an entry, then cannot unlink it from a
+# read-only parent. Scratch leg: the empty husk's fresh ctime read OK for 72 h.
+# Copy leg: the husk is no longer repo-shaped, so it read OK FOREVER. The
+# blocker is the PARENT (base or container), so the check is on it, pre-rm.
+if [ "$(id -u)" != 0 ]; then   # root writes through 555: nothing to drill
+  CH="$TMP/cache-husk"; mkdir -p "$CH/mf-husk-old/sub" "$CH/meshforge-review"
+  echo n > "$CH/mf-husk-old/sub/n"; echo p > "$CH/mf-husk.patch"
+  mkcopy "$CH/rev_husk"; mkcopy "$CH/meshforge-review/fable-husk"
+  T_H=$(( $(date +%s) + 1 ))
+  chmod 555 "$CH" "$CH/meshforge-review"
+  for pass in 1 2; do
+    out="$(PRUNE_NOW_S=$(( T_H + 73*3600 )) CACHE_EXPORT_BASE="$CH" run_pgrep 1)"
+    check "husk pass $pass: an mf-* dir under a read-only base is left WHOLE (contents intact)" \
+      "$([ -f "$CH/mf-husk-old/sub/n" ] && echo ok)"
+    check "husk pass $pass: an mf-* FILE under a read-only base is left" "$([ -f "$CH/mf-husk.patch" ] && echo ok)"
+    check "husk pass $pass: a bare copy under a read-only base is left WHOLE (still repo-shaped)" \
+      "$([ -f "$CH/rev_husk/src/launcher_tui/main.py" ] && echo ok)"
+    check "husk pass $pass: a copy under a read-only CONTAINER is left WHOLE" \
+      "$([ -f "$CH/meshforge-review/fable-husk/src/launcher_tui/main.py" ] && echo ok)"
+    check "husk pass $pass: the run FAILs (never OK) and counts all 4" \
+      "$(echo "$out" | grep -q 'pytest_tmp_prune: FAIL' && echo "$out" | grep -q '4 could NOT be removed' && echo ok)"
+    check "husk pass $pass: the FAIL names the read-only PARENT and its cure" \
+      "$(echo "$out" | grep -q "first: $CH\(/meshforge-review\)\? (parent not writable, owner [^ ]*, mode dr-x" && echo "$out" | grep -q "chmod u+w '$CH\(/meshforge-review\)\?'" && echo ok)"
+  done
+  chmod 755 "$CH" "$CH/meshforge-review"
+  # the FILE branch alone: rm -f leaves no husk, but its FAIL text used to say
+  # "no non-writable dir found" — the read-only parent IS that dir.
+  CHF="$TMP/cache-husk-file"; mkdir -p "$CHF"; echo p > "$CHF/mf-only.patch"; chmod 555 "$CHF"
+  out="$(PRUNE_NOW_S=$(( $(date +%s) + 73*3600 )) CACHE_EXPORT_BASE="$CHF" run_pgrep 1)"
+  check "husk: a lone mf-* FILE under a read-only base FAILs naming the parent, not 'no non-writable dir'" \
+    "$([ -f "$CHF/mf-only.patch" ] && echo "$out" | grep -q "first: $CHF (parent not writable" && ! echo "$out" | grep -q 'no non-writable dir' && echo ok)"
+  chmod 755 "$CHF"
+fi
+
 # ── it leaves a cron verdict so #78 can see it ───────────────────────────
 check "writes a cron_verdict line under its own name" \
   "$(grep -q 'pytest_tmp_prune' "$VERDICTS" 2>/dev/null && echo ok)"

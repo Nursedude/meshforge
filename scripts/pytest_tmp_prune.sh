@@ -72,7 +72,18 @@ say() {  # $1 = status, $2 = message
 STUCK=""   # first blocker seen this run, with its cure
 _note_stuck() {  # $1 = the dir rm -rf failed on
   [ -n "$STUCK" ] && return
-  local b owner
+  local b owner p
+  # A read-only PARENT blocks the final unlink, whatever is inside (12-13).
+  p="$(dirname -- "$1")"
+  if [ ! -w "$p" ]; then
+    owner="$(stat -c %U "$p" 2>/dev/null || echo '?')"
+    if [ "$owner" = "$(id -un)" ]; then
+      STUCK="$p (parent not writable, owner $owner, mode $(stat -c %A "$p" 2>/dev/null)) — clear: chmod u+w '$p'"
+    else
+      STUCK="$p (parent not writable, owner $owner, mode $(stat -c %A "$p" 2>/dev/null)) — clear: sudo rm -rf '$1'"
+    fi
+    return
+  fi
   # Writable is not enough: rm must also list (r) and enter (x) a dir, so a
   # 000/111/300 dir blocks too (review F4).
   b="$(find "$1" -type d \( ! -writable -o ! -readable -o ! -executable \) -print -quit 2>/dev/null)"
@@ -83,6 +94,14 @@ _note_stuck() {  # $1 = the dir rm -rf failed on
   else
     STUCK="$b (owner $owner, mode $(stat -c %A "$b" 2>/dev/null)) — clear: sudo rm -rf '$1'"
   fi
+}
+# Refuse BEFORE rm when the entry's parent is read-only (Fable r1 nit 2,
+# 12-13): rm -rf would empty the entry and then fail to unlink it, leaving a
+# husk — a fresh-ctime scratch husk read OK for 72 h, an emptied copy stopped
+# being repo-shaped and read OK forever. Left whole, it FAILs every run.
+_parent_blocks() {  # $1 = an entry about to be removed; 0 = refused + counted
+  [ -w "$(dirname -- "$1")" ] && return 1
+  c_failed=$((c_failed + 1)); _note_stuck "$1"; return 0
 }
 
 # ── Claude session scratch (2026-10-13) ─────────────────────────────────
@@ -352,6 +371,7 @@ _prune_cache_copy() {  # $1 = a candidate dir
     || { k_unobs=$((k_unobs + 1)); return 0; }
   [ -n "$recent" ] && return 0
   if _in_use "$x"; then k_live=$((k_live + 1)); return 0; fi
+  _parent_blocks "$x" && return 0                 # read-only parent: no husk (12-13)
   # A dir rm cannot empty is checked BEFORE any rm (Fable r2 I1): a partial rm
   # strips src/launcher_tui, the remnant stops being repo-shaped and every
   # later run said OK over it. Refuse whole — it FAILs every run until cleared.
@@ -403,6 +423,7 @@ _prune_scratch() {  # $1 = a direct child of the cache base named mf-*/ma-*
     || { s_unobs=$((s_unobs + 1)); return 0; }
   [ -n "$recent" ] && return 0
   if _in_use "$x"; then s_live=$((s_live + 1)); return 0; fi
+  _parent_blocks "$x" && return 0               # before chmod: no ctime bump, no husk
   if [ -n "$(find "$x" -type d ! -user "$_uid" \( ! -readable -o ! -executable -o \( ! -writable ! -empty \) \) -print -quit 2>/dev/null)" ]; then
     c_failed=$((c_failed + 1)); _note_stuck "$x"; return 0
   fi
