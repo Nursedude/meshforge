@@ -983,7 +983,7 @@ if [ "$RUN_TESTS" = 1 ]; then
     case "$rc:$_hs_class" in
       0:PASS) ok  "full suite" "$_hs_why (run_suite)" ;;
       1:FAIL) bad "full suite" "$_hs_why$(_hs_preserve)$_hs_where" ;;
-      3:*)    unk "full suite" "run_suite refused — $(grep -m1 'REFUSED' "$HS_TMP/suite.err" | sed 's/^run_suite: //' | cut -c1-160) — suite NOT run" ;;
+      3:*)    unk "full suite" "$(grep -A2 'REFUSED' "$HS_TMP/suite.err" | sed 's/^run_suite: //' | tr '\n' ' ' | cut -c1-240)— suite NOT run" ;;
       5:VOID) unk "full suite" "VOID — $_hs_why$_hs_where" ;;
       *)      unk "full suite" "run_suite exit $rc: ${_hs_line:-no verdict line} — not a verdict$(_hs_preserve)$_hs_where" ;;
     esac

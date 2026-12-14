@@ -29,7 +29,7 @@
 # Stop a run with SIGINT: `systemctl --user kill -s INT mf-suite-<id>`.
 #
 # Seams (tests): MF_SUITE_STATE, MF_SUITE_TMP_BASE, MF_REPO_ROOT,
-# MF_PYTEST_VERDICT_SH (default: the sibling pytest_verdict.sh), MF_PYTEST_PY
+# MF_SUITE_PROC (a fake /proc for the scan), MF_PYTEST_VERDICT_SH (default: the sibling pytest_verdict.sh), MF_PYTEST_PY
 # (forwarded into the unit), MF_SUITE_MEMMAX, MF_SUITE_OTHER_SCAN (0 = skip the /proc
 # scan; tests only — a real suite elsewhere on the box must not flip them).
 
@@ -70,19 +70,86 @@ _other_suites() {
         [[ "$ppid" == "$a" ]] && break
         a="$ppid"
     done
-    for p in /proc/[0-9]*; do
-        [[ -n "${mine[${p#/proc/}]:-}" ]] && continue
-        # 2>/dev/null BEFORE the <: redirections apply left to right, so a
-        # process that exits mid-scan printed "No such file" ahead of it.
-        c="$(tr '\0' ' ' 2>/dev/null <"$p/cmdline")" || continue
-        case "$c" in
-            *pytest*)
-                case " $c" in
-                    *" tests "*|*" tests/ "*|*" $REPO_ROOT/tests "*|*" $REPO_ROOT/tests/ "*)
-                        echo "${p#/proc/} ${c:0:120}" ;;
-                esac ;;
-        esac
+    for p in "${MF_SUITE_PROC:-/proc}"/[0-9]*; do
+        [[ -n "${mine[${p##*/}]:-}" ]] && continue
+        # argv as NUL-separated FIELDS, never one flattened string: an
+        # observer shell whose COMMAND TEXT mentions "pytest" and " tests "
+        # is one argv field — the old substring match REFUSED honest_status's
+        # suite on exactly that (12-14 10:51, hs exit 2). The parse lives in
+        # _is_suite_argv. 2>/dev/null BEFORE the <: a pid that exits mid-scan
+        # printed "No such file" ahead of it.
+        local -a av=()
+        mapfile -d '' -t av 2>/dev/null <"$p/cmdline" || continue
+        [[ ${#av[@]} -gt 0 ]] || continue
+        _is_suite_argv "$p" "${av[@]}" || continue
+        echo "${p##*/} $(printf '%s ' "${av[@]}" | tr '\n' ' ' | cut -c1-120)"
     done
+}
+
+# "./tests/", "tests//", "/opt/x/./tests" -> "tests", "/opt/x/tests".
+_norm_path() {
+    local p="$1"
+    while [[ "$p" == *//* ]]; do p="${p//\/\//\/}"; done
+    while [[ "$p" == */./* ]]; do p="${p//\/.\//\/}"; done
+    while [[ "$p" == ./* ]]; do p="${p#./}"; done
+    p="${p%/}"; p="${p%/.}"
+    [[ "$p" == . ]] && p=""
+    printf '%s' "$p"
+}
+
+# A RELATIVE test path is relative to the process's cwd: one under another
+# repo (MeshAnchor's suite) is not this repo's. An unreadable cwd counts as
+# this repo — refusing is the safe side.
+_cwd_is_repo() {
+    local cwd
+    cwd="$(readlink "$1/cwd" 2>/dev/null)" || return 0
+    [[ -z "$cwd" || "$cwd" == "$REPO_ROOT" ]]
+}
+
+# 0 when argv is a FULL-SUITE pytest run of this repo. $1 = the /proc/<pid>
+# dir, $2.. = argv. Real pytest only: argv[0] pytest/py.test(-3), or a python
+# interpreter whose OWN options are skipped until `-m pytest` / `-mpytest` /
+# a pytest script (a `-m pytest` pair inside any other program — `git commit
+# -m pytest tests/` — is not pytest; `python -c …` never is). Then pytest's
+# options are skipped WITH their values (`-k tests` is not a path); a full
+# suite names the tests dir (normalized), or names no path at all
+# (pyproject testpaths = ["tests"]). Fable review 12-14 (r1 of this fix).
+_is_suite_argv() {
+    local pdir="$1"; shift
+    local -a a=("$@")
+    local n=${#a[@]} i=1 hit=0 f norm paths=0
+    case "${a[0]##*/}" in
+        pytest|py.test|pytest-3|py.test-3) hit=1 ;;
+        python|python3|python3.[0-9]*|python2*|pypy3)
+            while (( i < n )); do
+                case "${a[i]}" in
+                    -m) [[ "${a[i+1]:-}" == pytest ]] && { hit=1; i=$((i + 2)); }; break ;;
+                    -mpytest) hit=1; i=$((i + 1)); break ;;
+                    -c|-) return 1 ;;
+                    -X|-W|--check-hash-based-pycs) i=$((i + 2)) ;;
+                    -*) i=$((i + 1)) ;;
+                    *) case "${a[i]##*/}" in
+                           pytest|py.test|pytest-3|py.test-3) hit=1; i=$((i + 1)) ;;
+                       esac
+                       break ;;
+                esac
+            done ;;
+    esac
+    [[ $hit -eq 1 ]] || return 1
+    while (( i < n )); do
+        f="${a[i]}"
+        case "$f" in
+            -k|-m|-p|-o|-c|-W|-n|-r|--ignore|--ignore-glob|--deselect|--rootdir|--basetemp|--confcutdir|--durations|--maxfail|--timeout|--junitxml|--log-file|--tb|--color|--import-mode|--cov|--cov-report)
+                i=$((i + 2)); continue ;;
+            -*) i=$((i + 1)); continue ;;
+        esac
+        paths=1
+        norm="$(_norm_path "$f")"
+        if [[ "$norm" == "$REPO_ROOT/tests" ]]; then return 0; fi
+        if [[ "$norm" == tests ]] && _cwd_is_repo "$pdir"; then return 0; fi
+        i=$((i + 1))
+    done
+    [[ $paths -eq 0 ]] && _cwd_is_repo "$pdir"
 }
 
 _verdict() { echo "$1" >"$out/verdict"; }

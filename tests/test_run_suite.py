@@ -290,8 +290,11 @@ def test_outer_refuses_while_the_run_lock_is_held(tmp_path):
 
 def test_outer_refuses_while_a_suite_runs_outside_the_launcher(tmp_path):
     # r1 #4: honest_status's own full suite was invisible to the unit check.
-    fake = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)",
-                             "-m", "pytest", "tests/", "-q"])
+    # a REAL process whose argv parses as a full-suite pytest (bash posing as
+    # `pytest -c <cfg> tests/`): the scan judges argv fields, not text, so a
+    # `python -c … -m pytest` stand-in no longer counts.
+    fake = subprocess.Popen(["pytest", "-c", "sleep 60; true", "tests/"],
+                            executable="/bin/bash", cwd=str(REPO))
     try:
         r = _outer(tmp_path, False, extra_env={"MF_SUITE_OTHER_SCAN": "1"})
     finally:
@@ -660,3 +663,83 @@ def test_an_unobservable_unit_state_is_not_reported_as_no_run(tmp_path):
                        capture_output=True, text=True, timeout=90)
     assert r.returncode == 2
     assert "UNOBSERVABLE" in r.stderr and "no run" not in r.stderr, r.stderr
+
+
+# ── the /proc scan matches a REAL pytest, never a mention (12-14 10:51) ─────
+
+def _fake_proc(tmp_path, argvs, cwd=None):
+    root = tmp_path / "proc"
+    for i, argv in enumerate(argvs, start=900001):
+        (root / str(i)).mkdir(parents=True)
+        (root / str(i) / "cmdline").write_bytes(b"\0".join(a.encode() for a in argv) + b"\0")
+        if cwd is not None:
+            os.symlink(cwd, root / str(i) / "cwd")
+    return root
+
+
+def _scan(tmp_path, argv, cwd=None):
+    env = {"MF_SUITE_OTHER_SCAN": "1", "MF_SUITE_PROC": str(_fake_proc(tmp_path, [argv], cwd))}
+    env.pop("MF_REPO_ROOT", None)
+    return _outer(tmp_path, False, extra_env=env)
+
+
+R = str(REPO)
+NOT_A_SUITE = [
+    # the 12-14 10:51 false refusal: an observer shell's COMMAND TEXT
+    ["bash", "-c", "pgrep -af 'pytest' | grep -v mf-suite | grep tests | head -3"],
+    ["grep", "-rn", "pytest tests/", "docs/"],
+    ["vim", "tests/", "pytest"],
+    # r1 of this fix: a `-m pytest` pair in a program that is not python
+    ["git", "commit", "-m", "pytest", "tests/"],
+    ["grep", "-m", "pytest", "tests"],
+    ["bash", "x.sh", "-m", "pytest", "tests/"],
+    # python running something else
+    ["python3", "-c", "import time", "-m", "pytest", "tests/"],
+    ["python3", "-m", "pip", "install", "pytest", "tests/"],
+    # pytest, but not the full suite
+    ["python3", "-m", "pytest", "tests/test_one.py", "-q"],
+    ["python3", "-m", "pytest", "-k", "tests", "tests/test_one.py"],
+    ["pytest", "--ignore", "tests", "other/"],
+    ["pytest", f"{R}/tests/test_one.py"],
+]
+A_SUITE = [
+    ["/opt/meshforge/venv/bin/python", "-m", "pytest", "tests/", "-q", "-p", "no:cacheprovider"],
+    ["python3", "-m", "pytest", "--color=no", "tests", "-q"],
+    ["python", "-m", "pytest", "tests/", "-v"],                  # ci.yml
+    ["python3", "-I", "-m", "pytest", "tests/"],
+    ["python3", "-mpytest", "tests/"],
+    ["python3", "-u", "/usr/bin/pytest", "tests/"],
+    ["/usr/bin/python3", "/usr/bin/pytest", f"{R}/tests"],
+    ["pytest", f"{R}/tests/", "-x"],
+    ["py.test-3", "tests/"],
+    ["pytest", "tests//"],
+    ["pytest", "./tests/"],
+    ["pytest", f"{R}/./tests"],
+    ["python3", "-m", "pytest", "-q"],                           # testpaths = ["tests"]
+]
+
+
+@pytest.mark.parametrize("argv", NOT_A_SUITE, ids=lambda a: " ".join(a)[:60])
+def test_the_scan_ignores_what_is_not_a_full_suite_pytest(tmp_path, argv):
+    r = _scan(tmp_path, argv, cwd=R)
+    assert r.returncode == 0, (argv, r.stderr)
+
+
+@pytest.mark.parametrize("argv", A_SUITE, ids=lambda a: " ".join(a)[:60])
+def test_the_scan_refuses_a_real_full_suite_pytest(tmp_path, argv):
+    r = _scan(tmp_path, argv, cwd=R)
+    assert r.returncode == 3 and "900001" in r.stderr, (argv, r.stderr)
+    assert not (tmp_path / "systemd-run.args").exists()
+
+
+def test_a_relative_suite_in_another_repo_is_not_this_repos(tmp_path):
+    # MeshAnchor's `cd /opt/meshanchor && pytest tests/` must not block ours
+    other = tmp_path / "otherrepo"
+    other.mkdir()
+    r = _scan(tmp_path, ["python3", "-m", "pytest", "tests/"], cwd=str(other))
+    assert r.returncode == 0, r.stderr
+
+
+def test_an_unreadable_cwd_refuses_on_the_safe_side(tmp_path):
+    r = _scan(tmp_path, ["python3", "-m", "pytest", "tests/"], cwd=None)
+    assert r.returncode == 3, r.stderr
