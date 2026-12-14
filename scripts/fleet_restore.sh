@@ -795,26 +795,165 @@ restore_etc_trees
 restore_meshtasticd_state
 
 # --- MeshForge user config ---
-if [[ -d "$EXTRACT_DIR/home/config/meshforge" ]]; then
-    local_cfg="${TARGET_HOME}/.config/meshforge"
+#
+# 2026-12-14 (Fable r1 #4 of the backup-snapshot fix, pre-existing): this
+# was `cp -a archive/* ~/.config/meshforge/`. A target still carrying
+# X.db-wal/-shm (the WAL-anchor seam makes a persistent -wal NORMAL; a crash
+# leaves one too) got the archived .db dropped beside its OLD wal — measured:
+# "database disk image is malformed" on the next open, for both archive
+# shapes. And cp onto an existing .db truncates the inode a running daemon
+# has open. Now each archived DB is swapped in as a NEW file after the
+# target's sidecars are removed, and a DB some process holds is refused
+# loudly (ETC_RESTORE_FAILED -> INCOMPLETE, exit 3), never overwritten.
+# tests/test_fleet_restore_sqlite.py extracts and runs these functions.
+
+# _db_holders DB — print "<pid> <unit-or-comm>" for every process holding
+# DB or its -wal/-shm open (one /proc scan; root sees every process).
+# Returns 2 when the scan saw NO fd at all — this shell itself holds fds, so
+# an empty scan means /proc could not be read: UNOBSERVABLE, never "nobody
+# holds it" (Fable r1 N5).
+_db_holders() {
+    local db="$1" scan pid who
+    scan=$(find /proc/[0-9]*/fd -maxdepth 1 -type l -printf '%h\t%l\n' 2>/dev/null) || true
+    [[ -n "$scan" ]] || return 2
+    for pid in $(printf '%s\n' "$scan" \
+        | DBA="$db" DBB="$db-wal" DBC="$db-shm" awk -F'\t' \
+            '$2==ENVIRON["DBA"] || $2==ENVIRON["DBB"] || $2==ENVIRON["DBC"] { split($1, p, "/"); print p[3] }' | sort -u); do
+        # name the UNIT to stop, not just "python3" (Fable r1 N6) — never the
+        # user manager itself (stopping user@N.service kills every user unit,
+        # r2 N3): a scope under it falls back to the process name.
+        who=$(grep -o '[^/]*\.service' "/proc/$pid/cgroup" 2>/dev/null \
+            | grep -v '^user@' | tail -1) || true
+        [[ -n "$who" ]] || who=$(cat "/proc/$pid/comm" 2>/dev/null) || who="?"
+        echo "$pid $who"
+    done
+    return 0
+}
+
+# _db_fail REL WHY — one loud, counted refusal.
+_db_fail() {
+    echo -e "  ${RED}!${NC} ~/.config/meshforge/$1 NOT restored: $2" >&2
+    ETC_RESTORE_FAILED=$((ETC_RESTORE_FAILED + 1))
+}
+
+# _db_entry PATH — true for an archived SQLite file restore_config_dbs owns
+# (a regular *.db, or any *.db-wal/-shm/-journal); a symlinked *.db is NOT
+# one: it rides the plain copy as the link the backup kept.
+_db_entry() {
+    case "$1" in
+        *.db) [[ -f "$1" && ! -L "$1" ]] ;;
+        *.db-wal|*.db-shm|*.db-journal) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+# restore_config_dbs ARCHIVE_CFG TARGET_CFG — every archived *.db (and
+# mesh_bridge_queues/*.db), each landed as what it holds.
+restore_config_dbs() {
+    local src="$1" dst="$2" db rel dir t holders rc tmp waltmp
+    for db in "$src"/*.db "$src"/mesh_bridge_queues/*.db; do
+        _db_entry "$db" || continue
+        [[ "$db" == *.db ]] || continue
+        rel="${db#"$src"/}"
+        dir="$dst/$(dirname "$rel")"
+        if ! mkdir -p "$dir" 2>/dev/null; then
+            _db_fail "$rel" "cannot create its dir"
+            continue
+        fi
+        t="$(readlink -f "$dir")/$(basename "$rel")"
+        tmp="$t.mf-restore-tmp" waltmp="$t.mf-restore-waltmp"
+        # Only a regular file (or nothing) is replaced: a symlinked target
+        # hides its holder from the fd scan, a directory swallows the mv
+        # (Fable r1 N1/N2) — refuse, the operator decides.
+        if [[ -L "$t" || ( -e "$t" && ! -f "$t" ) ]]; then
+            _db_fail "$rel" "the target is a symlink or not a regular file — restore it by hand"
+            continue
+        fi
+        rc=0
+        holders=$(_db_holders "$t") || rc=$?
+        if [[ $rc -ne 0 ]]; then
+            _db_fail "$rel" "cannot see which processes hold it (/proc unreadable) — UNOBSERVABLE, not overwritten"
+            continue
+        fi
+        if [[ -n "$holders" ]]; then
+            _db_fail "$rel" "held open by $(printf '%s' "$holders" | tr '\n' ',') — stop that unit and re-run"
+            continue
+        fi
+        # A temp from an aborted earlier run must never be adopted (Fable r1
+        # I1: a stale waltmp became the new DB's -wal -> malformed, F=0).
+        rm -f "$tmp" "$waltmp" 2>/dev/null || true
+        if [[ -e "$tmp" || -L "$tmp" || -e "$waltmp" || -L "$waltmp" ]]; then
+            _db_fail "$rel" "a stale ${tmp##*/} / ${waltmp##*/} cannot be removed"
+            continue
+        fi
+        if ! { cp -a "$db" "$tmp" \
+                && { [[ ! -f "$db-wal" ]] || cp -a "$db-wal" "$waltmp"; } \
+                && rm -f "$t-wal" "$t-shm" "$t-journal"; }; then
+            rm -f "$tmp" "$waltmp" 2>/dev/null || true
+            _db_fail "$rel" "copy or old-sidecar removal failed — the .db is unchanged, but its old -wal/-shm may already be gone"
+            continue
+        fi
+        if ! mv -f "$tmp" "$t"; then
+            rm -f "$tmp" "$waltmp" 2>/dev/null || true
+            _db_fail "$rel" "swap failed (its old -wal/-shm already removed)"
+            continue
+        fi
+        if [[ -f "$db-wal" ]] && ! mv -f "$waltmp" "$t-wal"; then
+            rm -f "$waltmp" 2>/dev/null || true
+            _db_fail "$rel" "PARTIAL — the .db was replaced but its archived -wal could not be placed; this DB is missing the archive's newest rows"
+            continue
+        fi
+        # Witness for the ~ms swap window (r2 N1): a connect-per-use writer
+        # that opened it mid-swap can leave it torn. Say so, never F=0.
+        rc=0
+        holders=$(_db_holders "$t") || rc=$?
+        if [[ $rc -ne 0 || -n "$holders" ]]; then
+            _db_fail "$rel" "restored, but opened DURING the swap by $(printf '%s' "${holders:-an unobservable process}" | tr '\n' ',') — stop it and re-run the restore"
+        fi
+    done
+}
+
+# restore_meshforge_config — the ~/.config/meshforge leg: DBs first (above),
+# then everything else copied as before.
+restore_meshforge_config() {
+    local a="$EXTRACT_DIR/home/config/meshforge" local_cfg="${TARGET_HOME}/.config/meshforge" e q
+    [[ -d "$a" ]] || return 0
     mkdir -p "$local_cfg"
 
-    # Copy all files from backup
-    cp -a "$EXTRACT_DIR/home/config/meshforge/"* "$local_cfg/" 2>/dev/null || true
+    restore_config_dbs "$a" "$local_cfg"
+
+    for e in "$a"/*; do
+        [[ -e "$e" || -L "$e" ]] || continue
+        _db_entry "$e" && continue
+        if [[ "$(basename "$e")" == mesh_bridge_queues && -d "$e" && ! -L "$e" ]]; then
+            # unguarded under set -e this aborted the WHOLE restore with the
+            # services still stopped (r2 I1) — count it and go on.
+            if ! mkdir -p "$local_cfg/mesh_bridge_queues" 2>/dev/null; then
+                _db_fail "mesh_bridge_queues/" "cannot create the dir (a file or dangling link is in the way)"
+                continue
+            fi
+            for q in "$e"/*; do
+                [[ -e "$q" || -L "$q" ]] || continue
+                _db_entry "$q" && continue
+                cp -a "$q" "$local_cfg/mesh_bridge_queues/" 2>/dev/null || true
+            done
+            continue
+        fi
+        cp -a "$e" "$local_cfg/" 2>/dev/null || true
+    done
 
     # Fix ownership
     chown -R "${TARGET_USER}:${TARGET_USER}" "$local_cfg"
 
     # Identity files get restricted permissions
-    for identity_file in "$local_cfg/gateway_identity"; do
-        if [[ -f "$identity_file" ]]; then
-            chmod 600 "$identity_file"
-        fi
-    done
+    if [[ -f "$local_cfg/gateway_identity" ]]; then
+        chmod 600 "$local_cfg/gateway_identity"
+    fi
 
     echo -e "  ${GREEN}+${NC} ~/.config/meshforge/ (configs + databases)"
     RESTORED=$((RESTORED + 1))
-fi
+}
+restore_meshforge_config
 
 # --- Claude Code AI memory ---
 if [[ -d "$EXTRACT_DIR/home/claude" ]]; then
@@ -1130,6 +1269,6 @@ echo ""
 
 # Exit honestly: an /etc leg that failed must not read as a clean restore.
 if [[ $ETC_RESTORE_FAILED -gt 0 ]]; then
-    echo -e "  ${RED}INCOMPLETE:${NC} ${ETC_RESTORE_FAILED} tree(s) failed to restore — /etc and/or the Meshtastic node identity (see warnings above)" >&2
+    echo -e "  ${RED}INCOMPLETE:${NC} ${ETC_RESTORE_FAILED} item(s) failed to restore — /etc and/or the Meshtastic node identity, or a ~/.config/meshforge database (see warnings above)" >&2
     exit 3
 fi
