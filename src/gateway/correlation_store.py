@@ -40,7 +40,7 @@ import time
 import uuid
 from typing import Dict, List, Optional
 
-from utils.db_helpers import connect_tuned
+from utils.db_helpers import connect_tuned, hold_wal_anchor, release_wal_anchor
 from utils.paths import get_real_user_home
 
 from .canonical_message import format_reply_token
@@ -67,6 +67,24 @@ class BridgeCorrelationStore:
         self._max = int(_sanitize_positive(max_rows, DEFAULT_MAX_ROWS))
         self._lock = threading.RLock()
         self._initialized = False
+        self._anchor_path: Optional[str] = None
+        self._anchor_closed = False
+        self._anchor_tried = False
+
+    def close(self) -> None:
+        """Release this store's WAL anchor (bridge stop). Idempotent; the store
+        keeps working connect-per-use, and holds again only after reopen()."""
+        with self._lock:
+            self._anchor_closed = True
+            path, self._anchor_path = self._anchor_path, None
+        if path is not None:
+            release_wal_anchor(path)
+
+    def reopen(self) -> None:
+        """Re-arm the anchor (bridge start): the next real open holds again."""
+        with self._lock:
+            self._anchor_closed = False
+            self._anchor_tried = False
 
     # --- lazy DB ---------------------------------------------------------
 
@@ -110,6 +128,14 @@ class BridgeCorrelationStore:
                 finally:
                     conn.close()
                 self._initialized = True
+            # WAL anchor (REL-1 SD writes, 12-13): the bridge is this store's
+            # long-lived owner; held from the first REAL open (the lazy no-I/O
+            # contract stands), released by close(), re-armed by reopen(). One
+            # try per arm: a failed hold owns nothing and is not retried per call.
+            if not self._anchor_closed and not self._anchor_tried:
+                self._anchor_tried = True
+                if hold_wal_anchor(path):
+                    self._anchor_path = path
             return path
 
     # --- normalization ---------------------------------------------------

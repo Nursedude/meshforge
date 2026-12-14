@@ -28,7 +28,8 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from utils.db_helpers import connect_tuned, ensure_column
+from utils.db_helpers import (connect_tuned, ensure_column, hold_wal_anchor,
+                              release_wal_anchor)
 from utils.peer_radio_heard import coerce_radio_ts
 from utils.paths import get_real_user_home
 from utils.node_history_config import (
@@ -106,7 +107,8 @@ class NodeHistoryDB:
                  directory_retention_external: int = DEFAULT_DIRECTORY_RETENTION_EXTERNAL,
                  directory_max_rows: int = DEFAULT_DIRECTORY_MAX_ROWS,
                  prune_batch_limit: int = DEFAULT_PRUNE_BATCH_LIMIT,
-                 prune_max_batches_per_cycle: int = DEFAULT_PRUNE_MAX_BATCHES_PER_CYCLE):
+                 prune_max_batches_per_cycle: int = DEFAULT_PRUNE_MAX_BATCHES_PER_CYCLE,
+                 hold_anchor: bool = False):
         """Initialize node history database.
 
         Args:
@@ -182,6 +184,15 @@ class NodeHistoryDB:
         self._last_directory_bytes_compressed: Optional[int] = None
         self._last_directory_serialized_ts: Optional[float] = None
         self._init_db()
+        # WAL anchor (REL-1 SD writes, 12-13): opt-in for the ONE long-lived
+        # owner (the map collector); short-lived readers never hold.
+        self._anchor_held = bool(hold_anchor) and hold_wal_anchor(db_path)
+
+    def close(self) -> None:
+        """Release the WAL anchor if this instance holds one (idempotent)."""
+        held, self._anchor_held = self._anchor_held, False
+        if held:
+            release_wal_anchor(self.db_path)
 
     def _connect(self) -> sqlite3.Connection:
         """Open a tuned SQLite connection via the shared helper.

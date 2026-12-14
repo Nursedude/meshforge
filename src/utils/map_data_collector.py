@@ -391,7 +391,8 @@ class MapDataCollector(
             try:
                 from utils.node_history import NodeHistoryDB
                 db_path = self._cache_dir / "node_history.db"
-                self._history = NodeHistoryDB(db_path=db_path)
+                # WAL anchor only for the ONE writer (persist_cache = the map service)
+                self._history = NodeHistoryDB(db_path=db_path, hold_anchor=persist_cache)
             except Exception as e:
                 # Was DEBUG; bumped to WARNING because a None history
                 # silently strips `history`/`directory` keys from

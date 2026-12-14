@@ -642,6 +642,8 @@ class RNSMeshtasticBridge(
         if self._running:
             logger.warning("Bridge already running")
             return True
+        for store in (self._sessions, self._correlation):
+            store.reopen()  # WAL anchors re-arm (REL-1 SD writes)
 
         # Issue #3: Pre-flight service check
         if HAS_SERVICE_CHECK:
@@ -776,6 +778,9 @@ class RNSMeshtasticBridge(
 
     def stop(self):
         """Stop the gateway bridge"""
+        # WAL anchors released even for a never-started bridge (Fable seam r1 F2)
+        for store in (self._sessions, self._correlation):
+            store.close()
         if not self._running:
             return
 

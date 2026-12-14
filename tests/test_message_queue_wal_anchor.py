@@ -240,7 +240,7 @@ def test_wedged_worker_stop_still_releases_the_anchor(db, monkeypatch):
 def test_anchor_open_failure_never_stops_processing(db, monkeypatch):
     """The anchor is an optimisation: if it cannot open, the queue still runs
     (connect-per-use, today's behaviour) and SAYS so through its stats."""
-    import gateway.message_queue as mq
+    import utils.db_helpers as mq          # the anchor opens inside the seam (12-13)
     real = mq.connect_tuned
     calls = {"n": 0}
 

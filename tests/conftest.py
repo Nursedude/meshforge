@@ -536,6 +536,28 @@ def _reset_lxmf_wedge_streaks():
 
 
 @pytest.fixture(autouse=True)
+def _release_leftover_wal_anchors():
+    """Close any WAL anchor a test left held (seam 12-13, Fable r1 F2: 46
+    anchors / 196 fds left by tests that build a bridge or store and never stop
+    it). Module-global like the memos above; without this one test's anchor
+    flips a later test's synchronous to FULL and pins deleted tmp files. The
+    seam's own tests assert no-leak on their paths BEFORE this runs."""
+    yield
+    try:
+        from utils import db_helpers
+    except ImportError:
+        return
+    with db_helpers._anchor_lock:
+        left = list(db_helpers._anchors.values())
+        db_helpers._anchors.clear()
+    for conn, _count in left:
+        try:
+            conn.close()
+        except Exception:
+            pass
+
+
+@pytest.fixture(autouse=True)
 def _pin_inbox_unseen_journal(monkeypatch):
     """No test reads THIS box's meshtasticd journal through /api/inbox
     (downlink gap, 2026-11-17). ``read_inbox`` now scans the radio's journal;

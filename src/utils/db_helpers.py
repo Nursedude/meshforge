@@ -19,10 +19,15 @@ Phase 2 will add a lint rule (MF011) flagging bare sqlite3.connect() outside
 this module + tests, mirroring MF007/MF008/MF009.
 """
 
+import logging
+import os
 import sqlite3
+import threading
 import urllib.parse
 from pathlib import Path
-from typing import Union
+from typing import Dict, List, Optional, Union
+
+logger = logging.getLogger(__name__)
 
 # 64 MB cap on WAL/journal growth. Matches /opt/meshforge-maps'
 # maps_node_history.db (commit 222265e, 2026-04-20) and node_history.db
@@ -101,6 +106,11 @@ def connect_tuned(
     )
     if isolation_level is not _DEFAULT_ISOLATION:
         kwargs["isolation_level"] = isolation_level
+    # Sensed BEFORE the open (Fable seam r1 F1): a -shm already on disk means
+    # another connection — in ANY process, e.g. a WAL anchor the map service
+    # holds — has this DB open, so our close will not be the last and will not
+    # checkpoint. Such a connection gets synchronous=FULL below.
+    shared = _shm_present(path, uri)
     conn = sqlite3.connect(str(path), **kwargs)
     # journal_mode / journal_size_limit WRITE to the database file, so on a
     # read-only connection they raise "attempt to write a readonly database"
@@ -117,8 +127,110 @@ def connect_tuned(
         conn.execute("PRAGMA journal_mode=WAL")
         conn.execute(f"PRAGMA journal_size_limit={int(journal_size_limit)}")
     # synchronous is per-connection and legal read-only; harmless either way.
-    conn.execute("PRAGMA synchronous=NORMAL")
+    # A SHARED open gets FULL: its close no longer checkpoints, so NORMAL would
+    # leave commits unsynced until some later checkpoint. Decided from the FILE,
+    # not this process's anchor table, so a writer in another process than the
+    # anchor holder is covered too. Residual (named): a connection opened
+    # BEFORE another process's anchor appears keeps NORMAL for its lifetime.
+    conn.execute(f"PRAGMA synchronous={'FULL' if shared else 'NORMAL'}")
     return conn
+
+
+# ── WAL anchor seam (REL-1 SD writes, 2026-12-13) ───────────────────────────
+# Per-use connect_tuned + close: when nothing else holds the DB every close is
+# the LAST, so SQLite checkpoints, unlinks -wal/-shm, and the next open
+# rebuilds a 32 KB -shm (>= 6 DBs across both twins, 12-13). A long-lived
+# owner holds ONE idle connection per resolved path; every per-use call site
+# then stops churning, unchanged. Refcounted: owners of one DB share it.
+# Release ONLY a hold that returned True — a failed hold owns no count.
+_anchor_lock = threading.Lock()
+_anchors: Dict[str, List] = {}        # key -> [connection, refcount]
+_anchor_failures = 0
+
+
+def _anchor_key(path: Union[str, Path], uri: bool = False) -> Optional[str]:
+    """Resolved DB file path, or None (memory DB, unparsable). Never raises."""
+    try:
+        s = str(path)
+        if uri and s.startswith("file:"):    # a plain path with uri=True is a path
+            s = urllib.parse.unquote(urllib.parse.urlparse(s).path)
+        if not s or s == ":memory:":
+            return None
+        return os.path.realpath(s)
+    except (ValueError, TypeError, OSError):  # e.g. a NUL byte in the path
+        return None
+
+
+def _shm_present(path: Union[str, Path], uri: bool) -> bool:
+    key = _anchor_key(path, uri)
+    return key is not None and os.path.exists(key + "-shm")
+
+
+def hold_wal_anchor(path: Union[str, Path]) -> bool:
+    """Hold one idle connection on ``path`` (refcounted). True = held.
+
+    False = could not open (counted in ``wal_anchor_failures``): an
+    optimisation lost, not an outage — per-use connects keep working.
+    Never queried; autocommit, so it can never pin a WAL snapshot.
+    """
+    global _anchor_failures
+    key = _anchor_key(path)
+    if key is None:
+        return False
+    with _anchor_lock:
+        if key in _anchors:
+            _anchors[key][1] += 1
+            return True
+    # Opened OUTSIDE the lock: the open may wait out busy_timeout, which must
+    # not stall another owner's release.
+    try:
+        conn = connect_tuned(key, check_same_thread=False, isolation_level=None)
+    except Exception as e:                # never raises into an owner's start path
+        with _anchor_lock:
+            _anchor_failures += 1
+        logger.warning("WAL anchor not held on %s (%s): connect-per-use "
+                       "continues (more SD writes)", key, e)
+        return False
+    with _anchor_lock:
+        if key in _anchors:               # lost a race: share the winner's
+            _anchors[key][1] += 1
+        else:
+            _anchors[key], conn = [conn, 1], None
+    if conn is not None:
+        conn.close()
+    return True
+
+
+def release_wal_anchor(path: Union[str, Path]) -> None:
+    """Drop one hold; the last one closes the anchor. Unheld = no-op."""
+    key = _anchor_key(path)
+    with _anchor_lock:
+        ent = _anchors.get(key)
+        if ent is None:
+            return
+        ent[1] -= 1
+        if ent[1] > 0:
+            return
+        del _anchors[key]
+    try:
+        ent[0].close()
+    except sqlite3.Error as e:
+        logger.debug("WAL anchor close on %s: %s", key, e)
+
+
+def wal_anchor_held(path: Union[str, Path]) -> bool:
+    return _anchor_key(path) in _anchors
+
+
+def wal_anchor_connection(path: Union[str, Path]) -> Optional[sqlite3.Connection]:
+    """The idle anchor itself (introspection/tests only — never query it)."""
+    ent = _anchors.get(_anchor_key(path))
+    return ent[0] if ent else None
+
+
+def wal_anchor_failures() -> int:
+    """Process-wide count of anchor opens that failed (witness, #9)."""
+    return _anchor_failures
 
 
 def ensure_column(conn: sqlite3.Connection, table: str, column: str,
