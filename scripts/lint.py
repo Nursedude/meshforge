@@ -462,7 +462,10 @@ class MeshForgeLinter:
             # checking for — a checker consuming the artifact it validates,
             # the 2026-07-25 gen_fleet_hosts class. It must stay raw, and
             # read-only so it cannot mutate what it measures.
-            allowlisted_files = {'db_helpers.py', 'db_audit.py'}
+            # sqlite_snapshot.py (fleet_backup, 2026-12-14) is the same shape:
+            # a read-only (`mode=ro`) backup-API READER of the live store, and
+            # stdlib-only because fleet_backup runs before any install exists.
+            allowlisted_files = {'db_helpers.py', 'db_audit.py', 'sqlite_snapshot.py'}
             in_tests = '/tests/' in filepath or basename.startswith('test_')
             if (not is_string and not is_comment and basename not in allowlisted_files
                     and not in_tests):

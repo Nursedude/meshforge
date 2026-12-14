@@ -44,7 +44,7 @@ set -euo pipefail
 # ONE rotation implementation (shipped to the peers by mf_remote_rotate_cmd)
 # and ONE secret-exclude list (pinned to utils.state_inventory by test).
 _MF_BACKUP_LIB_DIR="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/lib"
-for _mf_lib in backup_rotate.sh backup_secrets.sh; do
+for _mf_lib in backup_rotate.sh backup_secrets.sh sqlite_snapshot.py; do
     if [[ ! -r "${_MF_BACKUP_LIB_DIR}/${_mf_lib}" ]]; then
         echo "fleet_backup: missing ${_MF_BACKUP_LIB_DIR}/${_mf_lib} — refusing to run" >&2
         exit 1
@@ -130,7 +130,16 @@ log_header() {
     $QUIET || echo -e "${CYAN}$1${NC}" >&2
 }
 
-# Safe SQLite backup — avoids corrupt copies of WAL-mode databases
+# Safe SQLite backup — archive what a WAL-mode DB HOLDS, not just its .db.
+#
+# 2026-12-14 (outside review of the WAL-anchor seam 372ad124): the seam keeps
+# each DB open, so -wal persists and recent commits live THERE. This used the
+# sqlite3 CLI (present on ONE box) and otherwise `cp -a` of the .db ALONE —
+# every nightly archive dropped the WAL's rows (500 -> 0). Now: one read-only
+# backup-API snapshot (lib/sqlite_snapshot.py; python3 is always present, the
+# CLI is gone — it opened read-WRITE as root). If the snapshot fails, the .db
+# is never copied without its -wal, and a non-empty -wal makes the run a
+# named gap (-gap archive, exit 2): a torn copy is said, never quiet.
 safe_sqlite_backup() {
     local src="$1"
     local dst="$2"
@@ -138,13 +147,53 @@ safe_sqlite_backup() {
     if [[ ! -f "$src" ]]; then
         return 1
     fi
+    mkdir -p "$(dirname "$dst")" || return 1
 
-    if command -v sqlite3 &>/dev/null; then
-        sqlite3 "$src" ".backup '$dst'" 2>/dev/null && return 0
+    # timeout: Connection.backup retries BUSY/LOCKED with no deadline (an
+    # EXCLUSIVE holder hung it >100 s, Fable r1) — a bound falls through to
+    # the named-gap path instead of the unit's 600 s kill with no archive.
+    timeout "${MF_SQLITE_SNAPSHOT_TIMEOUT:-120}" \
+        python3 -I "${_MF_BACKUP_LIB_DIR}/sqlite_snapshot.py" "$src" "$dst" \
+        && return 0
+
+    log_warn "$(basename "$src"): consistent snapshot FAILED — copying .db with its -wal"
+    rm -f "$dst" "${dst}-wal" "${dst}.part" "${dst}.part-wal" "${dst}.part-shm" "${dst}.part-journal"
+    if ! cp -a "$src" "$dst"; then
+        rm -f "$dst"
+        return 1
     fi
+    if [[ -s "${src}-wal" ]]; then
+        if ! cp -a "${src}-wal" "${dst}-wal"; then
+            rm -f "$dst" "${dst}-wal"
+            return 1
+        fi
+    fi
+    # A raw copy is never a verified snapshot (torn, corrupt, or taken under
+    # a lock the snapshot timed out on) — always a named gap.
+    echo "sqlite:$(basename "$src") (raw copy, not a verified snapshot)" \
+        >> "${IDENTITY_GAP_FLAG:-/dev/null}"
+    return 0
+}
 
-    # Fallback: plain copy (better than nothing)
-    cp -a "$src" "$dst"
+# backup_config_dbs CFG_DIR STAGING_DIR — every SQLite store under
+# ~/.config/meshforge, including mesh_bridge_queues/ (the bridge's durable
+# queues; never archived before 2026-12-14). A DB that cannot be captured is
+# a named gap (-gap archive, exit 2), never a quiet warning (Fable r1). A
+# symlinked *.db is kept as the link (cp -a, as before) — the root timer
+# never follows a user-made link into an archive.
+backup_config_dbs() {
+    local cfg="$1" staging="$2" db rel
+    for db in "$cfg"/*.db "$cfg"/mesh_bridge_queues/*.db; do
+        [[ -e "$db" || -L "$db" ]] || continue
+        rel="${db#"$cfg"/}"
+        if [[ -L "$db" ]]; then
+            mkdir -p "$(dirname "$staging/$rel")" && cp -a "$db" "$staging/$rel" && continue
+        elif safe_sqlite_backup "$db" "$staging/$rel"; then
+            continue
+        fi
+        log_warn "${rel}: NOT captured"
+        echo "sqlite:${rel} (NOT captured)" >> "${IDENTITY_GAP_FLAG:-/dev/null}"
+    done
 }
 
 # Read a key from fleet.json using python3 (available on RPi OS)
@@ -720,14 +769,8 @@ do_local_backup() {
             log_info "gateway_identity (CRITICAL)"
         fi
 
-        # SQLite databases — safe backup
-        for db in "$mf_config"/*.db; do
-            if [[ -f "$db" ]]; then
-                local dbname
-                dbname=$(basename "$db")
-                safe_sqlite_backup "$db" "$staging/home/config/meshforge/${dbname}"
-            fi
-        done
+        # SQLite databases — consistent snapshots (WAL rows included)
+        backup_config_dbs "$mf_config" "$staging/home/config/meshforge"
 
         # Subdirectories (plugins, lxmf_storage, etc.)
         for subdir in plugins lxmf_storage backups; do
@@ -1254,6 +1297,8 @@ fleet_backup_exit_status() {
                 "(local or on a peer) — the store will grow; see the warnings above." >&2
     fi
     if [[ -s "${IDENTITY_GAP_FLAG:-/nonexistent}" ]]; then
+        # "identity category" is matched by commands/fleet_backup.py _GAP_SAID
+        # — a torn sqlite: entry rides the same line (and the same exit 2).
         echo -e "${RED}INCOMPLETE:${NC} $(wc -l < "$IDENTITY_GAP_FLAG") identity category(ies)" \
                 "could not be read and are NOT in this archive:" \
                 "$(tr '\n' ' ' < "$IDENTITY_GAP_FLAG")" >&2
