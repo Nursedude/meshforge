@@ -37,35 +37,51 @@ HEAD=$(git rev-parse HEAD 2>/dev/null) || { echo "reverify: no git HEAD" >&2; ex
 # "No module named pytest" on exactly this line). One interpreter runs the
 # suite, the lint, and the ledger heredoc — never a mix.
 PY="${MESHFORGE_PYTHON:-python3}"
-"$PY" -m pytest "$REPO/tests/" -q -p no:cacheprovider >/tmp/.creverify_pytest 2>&1; pyrc=$?
-"$PY" "$REPO/scripts/lint.py" --all >/tmp/.creverify_lint 2>&1; lintrc=$?
-
-# The bare `pyrc` is NOT sufficient evidence on this fleet, and this job is the
-# reason it matters: it writes held/broke verdicts into the ledger, so a lost
-# exit code becomes a fabricated track record. On the full suite the interpreter
-# exits 0 while pytest computed TESTS_FAILED:1 (~50% of runs, measured
-# 2026-07-28) — the flap only loses failures toward zero, i.e. it manufactures
-# false HELD. Classify through the shared verdict script, which cross-checks the
-# exit code against the summary line (honest_failure_modes #5 — one phenomenon,
-# one classifier, not a second copy that drifts).
+# The suite runs through the ONE launcher, scripts/run_suite.sh --wait
+# (2026-12-14, with honest_status): a private TMPDIR removed on any exit (this
+# job's own pytest left a ~1.1 GB basetemp in /tmp — RAM — every morning), one
+# suite at a time, and a start/end tree fingerprint (a mid-run edit is VOID,
+# never a verdict about HEAD). The launcher is this script's SIBLING (the
+# harness), CR_RUN_SUITE the test seam; it runs $REPO with interpreter $PY.
 #
+# Its verdict comes from the shared classifier (pytest_verdict.sh via
+# mf_pytest_checked). That matters most HERE: this job writes held/broke into
+# the ledger, and pytest's bare exit code flaps toward 0 on this fleet (~50% of
+# full runs, measured 2026-07-28) — a lost failure would mint a false HELD.
 # Audited 2026-07-31: 21 of the 34 `held` verdicts in the ledger were minted
-# through the unguarded path this replaces.
-suite_line=$("$REPO/scripts/pytest_verdict.sh" --log /tmp/.creverify_pytest --rc "$pyrc")
-suite_rc=$?
-suite_verdict=${suite_line%%	*}
+# through an unclassified path.
+CR_TMP="$(mktemp -d -t creverify.XXXXXX)" || { echo "reverify: no scratch dir" >&2; exit 3; }
+trap 'rm -rf "$CR_TMP"' EXIT
+RS="${CR_RUN_SUITE:-$(dirname "$(readlink -f "$0")")/run_suite.sh}"
+if [ ! -x "$RS" ]; then
+  echo "reverify: $RS missing or not executable — suite did not run, no verdict written" >&2
+  exit 3
+fi
+MF_REPO_ROOT="$REPO" MF_PYTEST_PY="$PY" "$RS" --wait >"$CR_TMP/suite.out" 2>"$CR_TMP/suite.err"; pyrc=$?
+suite_line=$(head -n 1 "$CR_TMP/suite.out")
+"$PY" "$REPO/scripts/lint.py" --all >"$CR_TMP/lint" 2>&1; lintrc=$?
+suite_verdict=${suite_line%% *}
 
-# The classifier's contract is exit 0/1/2 (PASS/FAIL/UNKNOWN). Anything else
-# means the CLASSIFIER did not run — 127 missing, 126 exec bit lost, >128
-# killed — and says nothing about the code. Falling through to the else
-# branch below would map that to code_exit=1 and mint false `broke` verdicts
-# from a run that proved nothing (adversarial review 2026-07-31, finding 1;
-# mf_pytest_checked and honest_status already fail closed here). Infra
-# failure → exit 3: cron_verdict records FAIL, evidence capture preserves
-# this log, and no verdict is written — claims stay honestly open.
-case "$suite_rc" in
-  0|1|2) ;;
-  *) echo "reverify: pytest_verdict.sh did not run (rc=$suite_rc) — no verdict written" >&2
+# Launcher contract: 0 PASS, 1 FAIL, 2 UNKNOWN, 3 refused, 5 VOID.
+#   refused / not run (3, 126, 127, >128 …) → infra failure, exit 3: nothing
+#     ran, so no verdict is written and cron_verdict records FAIL — the dead
+#     job surfaces (adversarial review 2026-07-31, finding 1: a run that proved
+#     nothing must never fall through to code_exit=1 and mint `broke`).
+#   2 / 5, or an exit code that DISAGREES with the verdict word → suite_rc 2:
+#     ran but observed nothing committable; claims stay open.
+# A run COUNTS only when the launcher both names a unit it ran ("run_suite:
+# id=…", printed after systemd-run returns) AND prints a verdict word. Its
+# systemd-run-failed / state-dir / syntax-error exits are 2 with no id line
+# — that is "nothing ran", exit 3, or cron_verdict reads OK forever over a
+# dead job (Fable review 12-14, reproduced).
+if ! grep -q '^run_suite: id=' "$CR_TMP/suite.err" || [ -z "$suite_verdict" ]; then
+  pyrc="norun:$pyrc"
+fi
+case "$pyrc:$suite_verdict" in
+  0:PASS) suite_rc=0 ;;
+  1:FAIL) suite_rc=1 ;;
+  2:*|5:*|0:*|1:*) suite_rc=2 ;;
+  *) echo "reverify: run_suite did not run the suite (rc=$pyrc: $(head -c 200 "$CR_TMP/suite.err" | tr '\n' ' ')) — no verdict written" >&2
      exit 3 ;;
 esac
 
@@ -95,7 +111,7 @@ sys.path.insert(0, os.path.join(repo, "src"))
 from mini_dudeai import calibration_ledger as cl
 head = os.environ["HV_HEAD"]
 code_exit = int(os.environ["HV_EXIT"])
-green = "green" if code_exit == 0 else "RED"
+green = {0: "green", 1: "RED"}.get(code_exit, "UNKNOWN")
 # ONE marker shape, ONE tree predicate — shared with honest_status.sh
 # (finding 11, 2026-09-09). This dict was hand-typed here and carried NO
 # dirty_tree/scope_narrowed, so a reverify on a dirty tree passed

@@ -49,12 +49,18 @@ def _fake_repo(tmp_path: Path, test_body: str) -> Path:
     return r
 
 
-def _inner(tmp_path, repo: Path, run_id="t1"):
+def _inner(tmp_path, repo: Path, run_id="t1", extra_env=None):
     state = tmp_path / "state"
     base = tmp_path / "tmpbase"
     base.mkdir(exist_ok=True)
+    # Pin the OOM counter: the real one is the TEST RUNNER's cgroup here, and
+    # an unrelated OOM in it mid-test would flip these verdicts.
+    mev = tmp_path / "memory.events"
+    if not mev.exists():
+        mev.write_text("low 0\nhigh 0\nmax 0\noom 0\noom_kill 0\n")
     env = {**os.environ, "MF_SUITE_STATE": str(state), "MF_SUITE_TMP_BASE": str(base),
-           "MF_REPO_ROOT": str(repo), "MF_PYTEST_VERDICT_SH": str(VERDICT_SH)}
+           "MF_REPO_ROOT": str(repo), "MF_PYTEST_VERDICT_SH": str(VERDICT_SH),
+           "MF_SUITE_MEMEVENTS": str(mev), **(extra_env or {})}
     r = subprocess.run(["bash", str(RUN_SUITE), "--inner", run_id, "tests", "-q",
                         "-p", "no:cacheprovider"],
                        cwd=str(repo), env=env, capture_output=True, text=True, timeout=120)
@@ -227,7 +233,9 @@ def _shims(tmp_path, active: bool, systemctl_rc: int = 0) -> Path:
     d.mkdir(exist_ok=True)
     rec = tmp_path / "systemd-run.args"
     (d / "systemctl").write_text(
-        "#!/bin/sh\n" + ("echo 'mf-suite-old.service loaded active running x'\n" if active else "") +
+        "#!/bin/sh\n"
+        'case "$*" in *ActiveState*) echo inactive; exit 0 ;; esac\n'
+        + ("echo 'mf-suite-old.service loaded active running x'\n" if active else "") +
         f"exit {systemctl_rc}\n")
     (d / "systemd-run").write_text(
         "#!/bin/bash\n"
@@ -389,3 +397,266 @@ def test_inner_never_reuses_an_existing_run_dir(tmp_path):
 def test_retention_is_one_run():
     text = (REPO / "pyproject.toml").read_text()
     assert "tmp_path_retention_count = 1" in text
+
+
+# ── 2026-12-14: honest_status + calibration_reverify launch through here ────
+
+def test_wait_names_the_log_on_stderr_in_the_format_consumers_parse(tmp_path):
+    # honest_status.sh parses `run_suite: id=<id>  ...  log: <path>` to keep a
+    # failing run's log (sed 's/^run_suite: id=.*  log: //'). One producer,
+    # one consumer — the format is pinned here (honest_failure_modes #5).
+    r = _outer(tmp_path, False, "--wait", extra_env={"VERDICT": "PASS 1 passed"})
+    lines = [ln for ln in r.stderr.splitlines() if ln.startswith("run_suite: id=")]
+    assert len(lines) == 1, r.stderr
+    run_id = lines[0].split("id=", 1)[1].split()[0]
+    assert lines[0].endswith(f"  log: {tmp_path / 'state' / run_id / 'log'}"), lines[0]
+
+
+def test_the_callers_interpreter_is_forwarded_into_the_unit(tmp_path):
+    # honest_status tests the consumer-of-record venv python; a transient unit
+    # does not inherit the caller's env, so an unforwarded MF_PYTEST_PY would
+    # silently run the suite on system python3.
+    r = _outer(tmp_path, False, extra_env={"MF_PYTEST_PY": sys.executable})
+    assert r.returncode == 0, r.stderr
+    args = (tmp_path / "systemd-run.args").read_text().splitlines()
+    assert f"MF_PYTEST_PY={sys.executable}" in args
+
+
+def test_a_bare_interpreter_name_is_resolved_on_the_callers_path(tmp_path):
+    # review 12-14: a bare `python3` resolved on the USER MANAGER's PATH, not
+    # the caller's — two interpreters for one job.
+    r = _outer(tmp_path, False, extra_env={"MF_PYTEST_PY": "python3"})
+    assert r.returncode == 0, r.stderr
+    args = (tmp_path / "systemd-run.args").read_text().splitlines()
+    want = subprocess.run(["bash", "-c", "command -v python3"], capture_output=True,
+                          text=True, timeout=10).stdout.strip()
+    assert f"MF_PYTEST_PY={want}" in args and want.startswith("/")
+
+
+def test_an_unresolvable_interpreter_refuses_the_launch(tmp_path):
+    r = _outer(tmp_path, False, extra_env={"MF_PYTEST_PY": "/nonexistent/python"})
+    assert r.returncode == 3 and "MF_PYTEST_PY" in r.stderr
+    assert not (tmp_path / "systemd-run.args").exists()
+
+
+def test_a_collection_error_is_fail_not_interrupted(tmp_path):
+    # review 12-14 (reproduced): "!!! Interrupted: 1 error during collection"
+    # matched the interrupt grep — a broken import read UNKNOWN, not FAIL.
+    repo = _fake_repo(tmp_path, "import nonexistent_mod_xyz_12_14\n")
+    r, verdict, _ = _inner(tmp_path, repo)
+    assert r.returncode == 1 and verdict.startswith("FAIL"), (r.stderr, verdict)
+
+
+def test_a_signalled_launcher_stops_the_unit_not_just_the_wait(tmp_path):
+    # review 12-14 (reproduced by analogue): Ctrl-C ended `systemd-run --wait`
+    # but the unit ran on (up to RuntimeMaxSec) and REFUSED every later launch.
+    import signal
+    import time
+    shims = _shims(tmp_path, False)
+    (shims / "systemctl").write_text(
+        "#!/bin/sh\n"
+        f'[ "$2" = kill ] && echo "$*" >> "{tmp_path}/killed"\n'
+        "exit 0\n")
+    (shims / "systemd-run").write_text(
+        "#!/bin/bash\n"
+        f': > "{tmp_path}/sdrun-started"\n'
+        "exec sleep 30\n")
+    env = {**os.environ, "PATH": f"{shims}{os.pathsep}{os.environ['PATH']}",
+           "MF_SUITE_STATE": str(tmp_path / "state"), "MF_SUITE_OTHER_SCAN": "0"}
+    p = subprocess.Popen(["bash", str(RUN_SUITE), "--wait"], env=env, cwd=str(REPO),
+                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    try:
+        for _ in range(100):
+            if (tmp_path / "sdrun-started").exists():
+                break
+            time.sleep(0.1)
+        assert (tmp_path / "sdrun-started").exists()
+        t0 = time.monotonic()
+        p.send_signal(signal.SIGTERM)          # the pid alone, as honest_status's trap does
+        out, err = p.communicate(timeout=15)
+        assert time.monotonic() - t0 < 10, "the trap waited for the run to end"
+    finally:
+        if p.poll() is None:
+            p.kill()
+            p.communicate(timeout=10)
+    assert p.returncode == 2, (out, err)
+    assert out.startswith("UNKNOWN interrupted"), out
+    killed = (tmp_path / "killed").read_text()
+    assert "kill -s INT mf-suite-" in killed, killed
+
+
+def test_a_cron_env_without_xdg_runtime_dir_still_reaches_the_user_bus(tmp_path):
+    # cron has no XDG_RUNTIME_DIR; `systemctl --user` then exits 1 (measured
+    # 12-14) and every 04:45 calibration_reverify launch would be REFUSED.
+    shims = _shims(tmp_path, False)
+    (shims / "systemctl").write_text(
+        "#!/bin/sh\n"
+        f'echo "${{XDG_RUNTIME_DIR:-UNSET}}" > "{tmp_path}/xdg"\n'
+        '[ -n "$XDG_RUNTIME_DIR" ] || exit 1\n')
+    env = {k: v for k, v in os.environ.items() if k != "XDG_RUNTIME_DIR"}
+    env.update(PATH=f"{shims}{os.pathsep}{os.environ['PATH']}",
+               MF_SUITE_STATE=str(tmp_path / "state"), MF_SUITE_OTHER_SCAN="0")
+    r = subprocess.run(["bash", str(RUN_SUITE)], env=env, cwd=str(REPO),
+                       capture_output=True, text=True, timeout=90)
+    assert r.returncode == 0, r.stderr
+    assert (tmp_path / "xdg").read_text().strip() == f"/run/user/{os.getuid()}"
+
+
+def test_inner_judges_with_the_harness_classifier_not_the_trees(tmp_path):
+    # MF_REPO_ROOT may be a fake/old tree with no scripts/pytest_verdict.sh;
+    # without the seam the run must still be classified (sibling default),
+    # not read UNKNOWN "classifier missing".
+    repo = _fake_repo(tmp_path, "def test_ok():\n    pass\n")
+    state, base = tmp_path / "state", tmp_path / "tmpbase"
+    base.mkdir()
+    env = {k: v for k, v in os.environ.items() if k != "MF_PYTEST_VERDICT_SH"}
+    env.update(MF_SUITE_STATE=str(state), MF_SUITE_TMP_BASE=str(base),
+               MF_REPO_ROOT=str(repo))
+    r = subprocess.run(["bash", str(RUN_SUITE), "--inner", "cls", "tests", "-q",
+                        "-p", "no:cacheprovider"], cwd=str(repo), env=env,
+                       capture_output=True, text=True, timeout=120)
+    verdict = (state / "cls" / "verdict").read_text()
+    assert r.returncode == 0 and verdict.startswith("PASS"), (r.stderr, verdict)
+
+
+def test_the_proc_scan_prints_no_noise_for_a_vanishing_process(tmp_path):
+    # 12-14: `tr ... <"$p/cmdline" 2>/dev/null` — the < opens BEFORE stderr is
+    # redirected, so a process exiting mid-scan printed "No such file".
+    src = RUN_SUITE.read_text()
+    assert "2>/dev/null <\"$p/cmdline\"" in src
+    assert "<\"$p/cmdline\" 2>/dev/null" not in src
+
+
+# ── fold 2 (Fable re-review 12-14) ───────────────────────────────────────────
+
+def test_a_signal_killed_pytest_is_unknown_never_fail(tmp_path):
+    # An OOM kill under the unit's MemoryMax arrives as SIGKILL; the classifier
+    # reads "crashed, nonzero" as FAIL and calibration_reverify would mint
+    # `broke` from a run that observed nothing about the code.
+    repo = _fake_repo(tmp_path, "import os, signal\n"
+                                "def test_die():\n"
+                                "    os.kill(os.getpid(), signal.SIGKILL)\n")
+    r, verdict, _ = _inner(tmp_path, repo)
+    assert r.returncode == 2, (r.stderr, verdict)
+    assert verdict.startswith("UNKNOWN pytest killed by signal 9 from outside"), verdict
+
+
+def _signal_run(tmp_path, sig, kill_rc=0):
+    import signal  # noqa: F401
+    import time
+    shims = _shims(tmp_path, False)
+    (shims / "systemctl").write_text(
+        "#!/bin/sh\n"
+        f'[ "$2" = kill ] && {{ echo "$*" >> "{tmp_path}/killed"; exit {kill_rc}; }}\n'
+        "exit 0\n")
+    (shims / "systemd-run").write_text(
+        "#!/bin/bash\n"
+        f': > "{tmp_path}/sdrun-started"\n'
+        "exec sleep 30\n")
+    env = {**os.environ, "PATH": f"{shims}{os.pathsep}{os.environ['PATH']}",
+           "MF_SUITE_STATE": str(tmp_path / "state"), "MF_SUITE_OTHER_SCAN": "0"}
+    p = subprocess.Popen(["bash", str(RUN_SUITE), "--wait"], env=env, cwd=str(REPO),
+                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    try:
+        for _ in range(100):
+            if (tmp_path / "sdrun-started").exists():
+                break
+            time.sleep(0.1)
+        p.send_signal(sig)
+        out, err = p.communicate(timeout=15)
+    finally:
+        if p.poll() is None:
+            p.kill()
+            p.communicate(timeout=10)
+    return p.returncode, out, err
+
+
+def test_a_hangup_stops_the_unit_too(tmp_path):
+    # an ssh drop mid-run must not orphan the unit
+    import signal
+    rc, out, err = _signal_run(tmp_path, signal.SIGHUP)
+    assert rc == 2, (out, err)
+    assert "kill -s INT mf-suite-" in (tmp_path / "killed").read_text()
+
+
+def test_an_unconfirmed_stop_is_not_claimed(tmp_path):
+    import signal
+    rc, out, err = _signal_run(tmp_path, signal.SIGTERM, kill_rc=1)
+    assert rc == 2, (out, err)
+    assert "NOT confirmed" in out and "SIGINT sent" not in out, out
+
+
+def test_a_failed_systemd_run_with_a_live_unit_does_not_say_no_run(tmp_path):
+    shims = _shims(tmp_path, False)
+    (shims / "systemctl").write_text(
+        "#!/bin/sh\n"
+        'case "$*" in *ActiveState*) echo active ;; esac\n'
+        "exit 0\n")
+    env = {**os.environ, "PATH": f"{shims}{os.pathsep}{os.environ['PATH']}",
+           "MF_SUITE_STATE": str(tmp_path / "state"), "MF_SUITE_OTHER_SCAN": "0",
+           "SDRUN_RC": "137"}
+    # the _shims systemd-run writes no verdict without VERDICT set
+    r = subprocess.run(["bash", str(RUN_SUITE), "--wait"], env=env, cwd=str(REPO),
+                       capture_output=True, text=True, timeout=90)
+    assert r.returncode == 2
+    assert "NOT stopped" in r.stderr and "no run" not in r.stderr, r.stderr
+
+
+# ── fold 3: ONE seam decides "stopped from outside" (Fable round 3) ─────────
+
+def test_a_segfault_in_the_code_under_test_is_fail(tmp_path):
+    # SEGV/ABRT are the code failing, not an outside stop — they must not
+    # leave a persistently crashing HEAD "open" forever.
+    repo = _fake_repo(tmp_path, "import os, signal\n"
+                                "def test_crash():\n"
+                                "    os.kill(os.getpid(), signal.SIGSEGV)\n")
+    r, verdict, _ = _inner(tmp_path, repo)
+    assert r.returncode == 1 and verdict.startswith("FAIL"), (r.stderr, verdict)
+
+
+def _oom_body(tmp_path, then):
+    mev = tmp_path / "memory.events"
+    mev.write_text("oom 0\noom_kill 0\n")
+    return ("import os, signal\n"
+            "def test_oom():\n"
+            f"    open({str(mev)!r}, 'w').write('oom 1\\noom_kill 1\\n')\n"
+            f"    {then}\n")
+
+
+def test_an_oom_kill_during_the_run_is_unknown_even_beside_a_fail(tmp_path):
+    # a killed worker/subprocess: pytest itself finishes and prints FAIL
+    repo = _fake_repo(tmp_path, _oom_body(tmp_path, "assert False"))
+    r, verdict, _ = _inner(tmp_path, repo)
+    assert r.returncode == 2, (r.stderr, verdict)
+    assert verdict.startswith("UNKNOWN OOM-killed"), verdict
+    assert "oom_kill 0→1" in verdict
+
+
+def test_an_oom_kill_is_named_even_when_the_stop_also_interrupted(tmp_path):
+    # OOMPolicy=stop SIGINTs the rest of the unit — the OOM, not "interrupted",
+    # is the cause (round 3, reproduced in a 100M unit).
+    repo = _fake_repo(tmp_path, _oom_body(tmp_path, "raise KeyboardInterrupt"))
+    r, verdict, _ = _inner(tmp_path, repo)
+    assert r.returncode == 2 and verdict.startswith("UNKNOWN OOM-killed"), verdict
+
+
+def test_an_unreadable_oom_counter_does_not_invent_an_oom(tmp_path):
+    repo = _fake_repo(tmp_path, "def test_ok():\n    pass\n")
+    r, verdict, _ = _inner(tmp_path, repo,
+                           extra_env={"MF_SUITE_MEMEVENTS": str(tmp_path / "absent")})
+    assert r.returncode == 0 and verdict.startswith("PASS"), verdict
+
+
+def test_an_unobservable_unit_state_is_not_reported_as_no_run(tmp_path):
+    shims = _shims(tmp_path, False)
+    (shims / "systemctl").write_text(
+        "#!/bin/sh\n"
+        'case "$*" in *ActiveState*) exit 1 ;; esac\n'
+        "exit 0\n")
+    env = {**os.environ, "PATH": f"{shims}{os.pathsep}{os.environ['PATH']}",
+           "MF_SUITE_STATE": str(tmp_path / "state"), "MF_SUITE_OTHER_SCAN": "0",
+           "SDRUN_RC": "1"}
+    r = subprocess.run(["bash", str(RUN_SUITE), "--wait"], env=env, cwd=str(REPO),
+                       capture_output=True, text=True, timeout=90)
+    assert r.returncode == 2
+    assert "UNOBSERVABLE" in r.stderr and "no run" not in r.stderr, r.stderr

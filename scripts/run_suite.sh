@@ -29,7 +29,8 @@
 # Stop a run with SIGINT: `systemctl --user kill -s INT mf-suite-<id>`.
 #
 # Seams (tests): MF_SUITE_STATE, MF_SUITE_TMP_BASE, MF_REPO_ROOT,
-# MF_PYTEST_VERDICT_SH, MF_SUITE_MEMMAX, MF_SUITE_OTHER_SCAN (0 = skip the /proc
+# MF_PYTEST_VERDICT_SH (default: the sibling pytest_verdict.sh), MF_PYTEST_PY
+# (forwarded into the unit), MF_SUITE_MEMMAX, MF_SUITE_OTHER_SCAN (0 = skip the /proc
 # scan; tests only — a real suite elsewhere on the box must not flip them).
 
 set -uo pipefail
@@ -71,7 +72,9 @@ _other_suites() {
     done
     for p in /proc/[0-9]*; do
         [[ -n "${mine[${p#/proc/}]:-}" ]] && continue
-        c="$(tr '\0' ' ' <"$p/cmdline" 2>/dev/null)" || continue
+        # 2>/dev/null BEFORE the <: redirections apply left to right, so a
+        # process that exits mid-scan printed "No such file" ahead of it.
+        c="$(tr '\0' ' ' 2>/dev/null <"$p/cmdline")" || continue
         case "$c" in
             *pytest*)
                 case " $c" in
@@ -83,6 +86,47 @@ _other_suites() {
 }
 
 _verdict() { echo "$1" >"$out/verdict"; }
+
+# This unit's cgroup OOM-kill counter (cgroup v2 memory.events). Empty when
+# unreadable — then the OOM leg below is blind and says nothing.
+# MF_SUITE_MEMEVENTS is the test seam.
+_oom_kills() {
+    local f="${MF_SUITE_MEMEVENTS:-/sys/fs/cgroup$(cut -d: -f3 /proc/self/cgroup 2>/dev/null)/memory.events}"
+    awk '$1=="oom_kill"{print $2}' "$f" 2>/dev/null
+}
+
+# THE one place that decides "this run was stopped from outside, so its
+# outcome says nothing about the code" (Fable 12-14, rounds 1-3: the same
+# defect kind three times — a collection error read "interrupted", an OOM kill
+# read FAIL, then a segfault read UNKNOWN and a unit OOM read "interrupted").
+# Prints the reason and returns 0 when stopped; returns 1 to let the
+# classifier judge. Checked BEFORE any verdict is written, in this order:
+#   1. the unit's oom_kill counter rose during the run — even if pytest went on
+#      to print FAIL (a killed worker/subprocess), and even when systemd's
+#      OOMPolicy=stop then SIGINTs the rest (which would read "interrupted");
+#   2. a SIGINT/SIGTERM reached this script, or pytest printed KeyboardInterrupt
+#      (NOT "Interrupted: N error during collection" — that is a real FAIL);
+#   3. pytest died of an EXTERNAL signal: HUP 129, INT 130, KILL 137, TERM 143.
+#      Crash signals (ABRT 134, BUS 135, FPE 136, SEGV 139) are the code under
+#      test failing — they fall through to the classifier's FAIL.
+_stopped_from_outside() {
+    local oom1
+    oom1="$(_oom_kills)"
+    if [[ -n "$oom0" && -n "$oom1" && "$oom1" -gt "$oom0" ]]; then
+        echo "OOM-killed under the unit's MemoryMax (oom_kill $oom0→$oom1; pytest exit ${MF_PYTEST_RC:-?})"
+        return 0
+    fi
+    if [[ $interrupted -eq 1 ]] || grep -qE '^!+ KeyboardInterrupt' "$out/log" 2>/dev/null; then
+        echo "interrupted (SIGINT/SIGTERM or RuntimeMaxSec)"
+        return 0
+    fi
+    case "${MF_PYTEST_RC:-0}" in
+        129|130|137|143)
+            echo "pytest killed by signal $((MF_PYTEST_RC - 128)) from outside (oom_kill ${oom1:-unreadable})"
+            return 0 ;;
+    esac
+    return 1
+}
 
 if [[ "${1:-}" == "--inner" ]]; then
     id="${2:-}"
@@ -110,14 +154,20 @@ if [[ "${1:-}" == "--inner" ]]; then
         _verdict "UNKNOWN git cannot fingerprint $REPO_ROOT — a mid-run edit would be invisible; not run"
         exit 2
     fi
+    # The classifier is the HARNESS's (this script's sibling), never the tree
+    # under test's: MF_REPO_ROOT may name a fake or old tree (honest_status's
+    # own tests, a reviewer's worktree), and a tree without the classifier
+    # must not decide how its own run is judged.
+    export MF_PYTEST_VERDICT_SH="${MF_PYTEST_VERDICT_SH:-$HERE/pytest_verdict.sh}"
     # shellcheck source=lib/pytest_checked.sh
     . "$HERE/lib/pytest_checked.sh"
     cd "$REPO_ROOT" || exit 2
+    oom0="$(_oom_kills)"
     MF_REPO_ROOT="$REPO_ROOT" mf_pytest_checked "$@"
     rc=$?
     mv -f "$MF_PYTEST_LOG" "$out/log" 2>/dev/null || true
-    if [[ $interrupted -eq 1 ]] || grep -qE '^!+ (KeyboardInterrupt|Interrupted)' "$out/log" 2>/dev/null; then
-        _verdict "UNKNOWN interrupted (SIGINT/SIGTERM or RuntimeMaxSec) — not a verdict"
+    if why="$(_stopped_from_outside)"; then
+        _verdict "UNKNOWN $why — not a verdict about the code"
         exit 2
     fi
     if ! fp1="$(_fingerprint "$REPO_ROOT")"; then
@@ -137,6 +187,12 @@ if [[ "${1:-}" == "--wait" ]]; then
     wait_for=true
     shift
 fi
+
+# cron (calibration_reverify's 04:45 job) runs with no XDG_RUNTIME_DIR, and
+# `systemctl --user` then cannot reach the user bus — measured 12-14: exit 1,
+# i.e. every cron launch REFUSED. The user manager lives at /run/user/<uid>
+# (lingering keeps it up), so default to it; an explicit value wins.
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
 
 mkdir -p "$STATE" || exit 2
 exec 8>"$STATE/.launch.lock"
@@ -181,12 +237,54 @@ args=(--user --collect --unit="mf-suite-$id"
       -E "MF_SUITE_STATE=$STATE"
       -E "MF_SUITE_TMP_BASE=$TMP_BASE")
 [[ -n "${MF_REPO_ROOT:-}" ]] && args+=(-E "MF_REPO_ROOT=$MF_REPO_ROOT")
+# The interpreter that runs pytest (honest_status passes the consumer-of-record
+# venv python). The unit does not inherit the caller's env — forward it.
+# Resolved HERE, on the caller's PATH: the unit resolves a bare name on the
+# user manager's PATH, which need not match (one interpreter, not two).
+if [[ -n "${MF_PYTEST_PY:-}" ]]; then
+    if ! py_abs="$(command -v -- "$MF_PYTEST_PY")" || [[ "$py_abs" != /* ]]; then
+        echo "run_suite: REFUSED — MF_PYTEST_PY '$MF_PYTEST_PY' does not resolve to an executable" >&2
+        exit 3
+    fi
+    args+=(-E "MF_PYTEST_PY=$py_abs")
+fi
 $wait_for && args+=(--wait --quiet)
 
-systemd-run "${args[@]}" /bin/bash "$HERE/run_suite.sh" --inner "$id" "$@"
+# A signal to THIS launcher stops the RUN, not just the wait (Fable review
+# 12-14, reproduced): `systemd-run --wait` exits on Ctrl-C but the unit keeps
+# running up to RuntimeMaxSec, and every later launch is REFUSED until it
+# ends. systemd-run runs in the background + `wait` so a TERM to this pid
+# alone (honest_status's trap sends one) is handled now, not after the suite.
+# HUP too: an ssh drop mid-run must not orphan the unit (review 12-14).
+_on_signal() {
+    local how
+    [[ -n "${sd_pid:-}" ]] && kill "$sd_pid" 2>/dev/null
+    if systemctl --user kill -s INT "mf-suite-$id.service" >/dev/null 2>&1; then
+        how="SIGINT sent to mf-suite-$id"
+    else
+        # Not checked = not claimed: the unit may not have registered yet,
+        # or may be running on. Say so, with the command that settles it.
+        how="SIGINT to mf-suite-$id NOT confirmed — check: systemctl --user status mf-suite-$id"
+    fi
+    echo "run_suite: interrupted — $how" >&2
+    $wait_for && echo "UNKNOWN interrupted — the launcher was signalled; $how"
+    exit 2
+}
+trap _on_signal INT TERM HUP
+systemd-run "${args[@]}" /bin/bash "$HERE/run_suite.sh" --inner "$id" "$@" &
+sd_pid=$!
+wait "$sd_pid"
 launch_rc=$?
+trap - INT TERM HUP
 if [[ $launch_rc -ne 0 && ! -f "$STATE/$id/verdict" ]]; then
-    echo "run_suite: systemd-run failed (rc $launch_rc) — no run" >&2
+    # "no run" only when systemd says so: a killed systemd-run can leave the
+    # unit running (review 12-14).
+    st="$(systemctl --user show -p ActiveState --value "mf-suite-$id.service" 2>/dev/null)"
+    case "$st" in
+        inactive|failed) echo "run_suite: systemd-run failed (rc $launch_rc) — no run (unit $st)" >&2 ;;
+        "") echo "run_suite: systemd-run failed (rc $launch_rc); unit state UNOBSERVABLE — NOT confirmed stopped; check: systemctl --user status mf-suite-$id" >&2 ;;
+        *) echo "run_suite: systemd-run failed (rc $launch_rc) but mf-suite-$id is $st — NOT stopped; check: systemctl --user status mf-suite-$id" >&2 ;;
+    esac
     $wait_for && echo "UNKNOWN systemd-run failed (rc $launch_rc)"
     exit 2
 fi

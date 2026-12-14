@@ -33,7 +33,8 @@
 #   mf_pytest_checked tests/ -q; case $? in 0) ;; 1) ;; 2) ;; esac
 #
 # Sets: MF_PYTEST_VERDICT (PASS|FAIL|UNKNOWN), MF_PYTEST_WHY (one-line reason),
-#       MF_PYTEST_LOG (path to the captured log; caller may keep or delete it).
+#       MF_PYTEST_LOG (path to the captured log; caller may keep or delete it),
+#       MF_PYTEST_RC (pytest's raw exit status — >128 = killed by a signal).
 # Returns: 0 PASS, 1 FAIL, 2 UNKNOWN.
 #
 # UNKNOWN is NEVER a pass. Callers that treat non-zero as failure get the safe
@@ -53,6 +54,7 @@ mf_pytest_checked() {
     # shell with FORCE_COLOR=3). The log is for the classifier, not for eyes.
     "$_py" -m pytest --color=no "$@" >"$MF_PYTEST_LOG" 2>&1
     local _rc=$?
+    MF_PYTEST_RC=$_rc   # raw exit, for callers that must tell a KILLED run apart
 
     if [ ! -x "$_verdict_sh" ]; then
         # Fail CLOSED. The classifier ships in the same commit as every caller,

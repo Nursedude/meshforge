@@ -19,20 +19,27 @@ fails=0
 
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 SB="$TMP/bin"; mkdir -p "$SB"
-cat > "$SB/python3" <<'EOF'
+# 2026-12-14: the suite leg runs scripts/run_suite.sh --wait, not pytest. The
+# stub launcher below writes a fake pytest log and classifies it with the REAL
+# pytest_verdict.sh (as run_suite's inner does), so the failing id that reaches
+# the output line still comes from the real classifier, not from this stub.
+REAL_VERDICT="$HERE/../scripts/pytest_verdict.sh"; export REAL_VERDICT
+cat > "$TMP/run_suite.sh" <<'EOF'
 #!/usr/bin/env bash
-for a in "$@"; do
-  if [ "$a" = "pytest" ]; then
-    if [ "${FAKE_PYTEST_FAIL:-1}" = "1" ]; then
-      echo "FAILED tests/test_fake_flake.py::test_timing_race - AssertionError: injected"
-      echo "1 failed, 42 passed in 3.00s"
-      exit 1
-    fi
-    echo "43 passed in 3.00s"; exit 0
-  fi
-done
-exec "$REAL_PYTHON3" "$@"
+d="$FAKE_RS_STATE/$$"; mkdir -p "$d"
+if [ "${FAKE_PYTEST_FAIL:-1}" = "1" ]; then
+  { echo "FAILED tests/test_fake_flake.py::test_timing_race - AssertionError: injected"
+    echo "1 failed, 42 passed in 3.00s"; } > "$d/log"; prc=1
+else
+  echo "43 passed in 3.00s" > "$d/log"; prc=0
+fi
+v="$("$REAL_VERDICT" --log "$d/log" --rc "$prc")"; vrc=$?
+echo "run_suite: id=$$  verdict: $d/verdict  log: $d/log" >&2
+printf '%s %s\n' "$(printf '%s' "$v" | cut -f1)" "$(printf '%s' "$v" | cut -f2-)"
+exit "$vrc"
 EOF
+chmod +x "$TMP/run_suite.sh"
+export FAKE_RS_STATE="$TMP/state"
 # offline stubs so the fleet/CI legs report UNKNOWN fast (no network/ssh).
 for c in gh ssh curl; do printf '#!/usr/bin/env bash\nexit 1\n' > "$SB/$c"; done
 chmod +x "$SB"/*
@@ -52,7 +59,8 @@ printf 'import sys\nsys.exit(0)\n' > "$FAKE_REPO/scripts/lint.py"
 
 run() {  # $1 = FAKE_PYTEST_FAIL
   PATH="$SB:$PATH" HOME="$FAKE_HOME" XDG_STATE_HOME="" HONEST_BOXES="hs-test-dummy" \
-    MESHFORGE_REPO="$FAKE_REPO" FAKE_PYTEST_FAIL="$1" bash "$SCRIPT" 2>&1
+    MESHFORGE_REPO="$FAKE_REPO" HS_RUN_SUITE="$TMP/run_suite.sh" \
+    FAKE_PYTEST_FAIL="$1" bash "$SCRIPT" 2>&1
 }
 
 check() { if [ -n "$2" ]; then echo "PASS: $1"; else echo "FAIL: $1"; fails=1; fi; }
@@ -75,8 +83,8 @@ check "green run reports the suite as passing" "$(echo "$out_ok" | grep -Eq 'ful
 # because nothing ran this file). The MA twin still had that defect on
 # 2026-07-29 — found running THREE real nested pytest suites instead of the
 # fixture. A harness whose stub can be bypassed must SAY so, not go quiet.
-check "the fake pytest was actually invoked (stub not bypassed)" \
-  "$(echo "$out_ok" | grep -q '43 passed in 3.00s' && echo ok)"
+check "the stub launcher was actually invoked (stub not bypassed)" \
+  "$(ls "$FAKE_RS_STATE" 2>/dev/null | grep -q . && echo ok)"
 
 echo "---"
 if [ "$fails" = 0 ]; then echo "ALL PASS"; exit 0; else echo "FAILED"; exit 1; fi

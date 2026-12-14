@@ -207,7 +207,9 @@ HS_TMP="$(mktemp -d -t honest_status.XXXXXX)"
 # through the interrupt handler. An interrupted check knows nothing, so the
 # only honest answer is UNKNOWN (2) — never a FAIL it did not observe.
 trap 'rm -rf "$HS_TMP"' EXIT
-trap 'rm -rf "$HS_TMP"; printf "\nUNKNOWN: interrupted — scratch state removed, refusing to classify\n" >&2; exit 2' INT TERM
+# A running suite launcher is TERM'd too: it stops the mf-suite unit, which
+# otherwise outlives this gate and REFUSES every later launch (12-14 review).
+trap '[ -n "${_hs_rs_pid:-}" ] && kill -TERM "$_hs_rs_pid" 2>/dev/null && wait "$_hs_rs_pid" 2>/dev/null; rm -rf "$HS_TMP"; printf "\nUNKNOWN: interrupted — scratch state removed, refusing to classify\n" >&2; exit 2' INT TERM HUP
 
 # Consumer-of-record interpreter (calibrated_claims rule 7; ported from the
 # MA twin 2026-07-19, where bare python3 had no pytest at all and the suite
@@ -926,70 +928,64 @@ else
   ok "running substrate" "$sub_checked unit(s) on $sub_boxes box(es) run the ${HS_SUB_WANT% } copy that is installed${sub_none_note}${sub_unjudged_note}"
 fi
 
-# 3. Full local suite — file-routed, never a streamed tail.
+# 3. Full local suite — through the ONE launcher (2026-12-14).
 #
-# PASS needs THREE independent signals to agree (2026-07-28): the exit code,
-# the absence of FAILED/ERROR/INTERNALERROR lines, AND a summary line that
-# affirmatively reports passes with no failures or errors. Any disagreement
-# resolves to not-PASS, and an ABSENT or non-committal summary is UNKNOWN —
-# never PASS.
+# `scripts/run_suite.sh --wait` runs it (operator 12-14: "route honest_status
+# through run_suite.sh"). This leg used to run its own pytest, which (a) kept a
+# ~1.1 GB basetemp in /tmp — a RAM tmpfs — after every run (68% full after the
+# 76fdbd75 gate), (b) raced any other suite on the box (the launcher could only
+# REFUSE around it), and (c) could not see a mid-run tree edit, so a run that
+# straddled an edit certified no committable tree. The launcher owns all three:
+# a private TMPDIR removed on any exit, one suite at a time, a start/end tree
+# fingerprint (VOID). Its verdict comes from the same shared classifier this
+# leg used (pytest_verdict.sh via mf_pytest_checked — the 2026-07-28 lost-exit-
+# code flap is handled THERE, pinned by test_pytest_verdict.sh).
 #
-# WHY: pytest's process exit status is not trustworthy on this fleet. Measured
-# here 2026-07-28 — on the full suite the interpreter exits 0 while pytest's
-# own pytest_sessionfinish hook reports `ExitCode.TESTS_FAILED: 1` with
-# testsfailed=1. Byte-identical output, ~50% of runs, and it VANISHES when a
-# probe adds work at shutdown, so it is a race in interpreter shutdown (the
-# suite leaks ~25 non-daemon ThreadPoolExecutor workers that get joined
-# there). pytest computed 1; the kernel reported 0.
-#
-# The old gate happened to survive that because it also required nfail==0 and
-# the run printed FAILED lines. It would NOT have survived the same lost exit
-# code next to an INTERNALERROR (which starts "INTERNALERROR>", matching
-# neither ^FAILED nor ^ERROR) or a crash that printed no summary at all: rc=0
-# + nfail=0 read as PASS. Two signals that agree until the day they don't —
-# the same defect class as everything else in this file.
+# Mapping — PASS needs the exit code AND the verdict word to agree:
+#   0 + PASS -> PASS    1 + FAIL -> FAIL
+#   2 UNKNOWN, 3 refused, 5 VOID, any other exit, a missing launcher, or a
+#   code/word disagreement -> UNKNOWN. Never a pass; a VOID or a refusal is
+#   "not observed", not "proven bad".
+# The launcher is a SIBLING OF THIS SCRIPT (the harness, not the tree under
+# test: $REPO is overridable and the suite drives this gate against a fake
+# repo); HS_RUN_SUITE is the test seam. The suite runs on $REPO with this
+# gate's interpreter $PY (MF_PYTEST_PY) — the consumer-of-record venv above.
 _hs_preserve() {  # keep the log of any non-green run (NOT /tmp: RTC-less Pis
                   # clear it on reboot). Overwrite on non-green ONLY, so a
                   # later green run cannot clobber the evidence.
+  [ -s "$HS_TMP/pytest.log" ] || return 0
   _hs_fdir="${XDG_STATE_HOME:-$HOME/.local/state}/meshforge/hs_failures"
   mkdir -p "$_hs_fdir" 2>/dev/null \
-    && cp $HS_TMP/pytest.log "$_hs_fdir/last_failure.log" 2>/dev/null \
+    && cp "$HS_TMP/pytest.log" "$_hs_fdir/last_failure.log" 2>/dev/null \
     && printf ' — saved %s/last_failure.log' "$_hs_fdir"
 }
 if [ "$RUN_TESTS" = 1 ]; then
-  "$PY" -m pytest "$REPO/tests/" -q -p no:cacheprovider >$HS_TMP/pytest.log 2>&1; rc=$?
-  # The classification above used to live inline here. It now lives in
-  # scripts/pytest_verdict.sh, because this gate was not its only consumer and
-  # the cure had reached only this one: calibration_reverify.sh ran the SAME
-  # full-suite invocation, trusted a bare `pyrc=$?`, and minted ledger verdicts
-  # from it (2026-07-31 audit — 21 of 34 `held` verdicts came through that
-  # path). Two consumers of one phenomenon share one classifier or they drift
-  # (honest_failure_modes #5); this is the "derive" arm of that rule rather
-  # than the weaker "test-pin" arm.
-  #
-  # Resolved as a SIBLING OF THIS SCRIPT, deliberately not "$REPO/scripts/...":
-  # $REPO is overridable and the suite drives this gate against a FAKE repo
-  # (tests/test_honest_status_suite_leg.sh), so a $REPO-relative path would
-  # resolve to a tree that has no classifier in it. The classifier is part of
-  # the harness, not of the tree under test.
-  # Overridable ONLY so the degrade path is testable — pointing it at a missing
-  # file is how the suite proves a vanished classifier reads UNKNOWN and not
-  # PASS. A guard whose failure branch no test can reach is the fail-dark shape
-  # this gate exists to refuse (MF027).
-  _hs_verdict=$("${HS_PYTEST_VERDICT:-$(dirname "$0")/pytest_verdict.sh}" \
-                  --log "$HS_TMP/pytest.log" --rc "$rc" 2>/dev/null)
-  _hs_class=$(printf '%s' "$_hs_verdict" | cut -f1)
-  _hs_why=$(printf '%s' "$_hs_verdict" | cut -f2-)
-  if [ -z "$_hs_class" ]; then
-    # The classifier itself did not run (missing, not executable, crashed).
-    # Every swallow leaves a witness (#9), and an unobservable suite is UNKNOWN
-    # — never a pass — no matter how clean pytest's own exit code looked.
-    unk "full suite" "scripts/pytest_verdict.sh did not run — suite unclassified (pytest exit $rc)$(_hs_preserve)"
+  _hs_rs="${HS_RUN_SUITE:-$(dirname "$0")/run_suite.sh}"
+  if [ ! -x "$_hs_rs" ]; then
+    unk "full suite" "$_hs_rs missing or not executable — suite NOT run (no fallback: the launcher is the one way)"
   else
-    case "$_hs_class" in
-      PASS) ok  "full suite" "$_hs_why" ;;
-      FAIL) bad "full suite" "$_hs_why$(_hs_preserve)" ;;
-      *)    unk "full suite" "$_hs_why$(_hs_preserve)" ;;
+    # Background + wait: a trapped signal interrupts `wait` at once (a
+    # foreground child defers the trap until the whole suite ends).
+    MF_REPO_ROOT="$REPO" MF_PYTEST_PY="$PY" "$_hs_rs" --wait \
+      >"$HS_TMP/suite.out" 2>"$HS_TMP/suite.err" &
+    _hs_rs_pid=$!
+    wait "$_hs_rs_pid"; rc=$?
+    _hs_rs_pid=""
+    _hs_line="$(head -n 1 "$HS_TMP/suite.out")"
+    _hs_class="${_hs_line%% *}"
+    _hs_why="${_hs_line#"$_hs_class"}"; _hs_why="${_hs_why# }"
+    # The launcher names its log on stderr ("run_suite: id=<id>  verdict: …
+    # log: <path>"; format pinned in test_run_suite.py). Copied into HS_TMP so
+    # _hs_preserve keeps it beyond the launcher's own state dir.
+    _hs_log="$(sed -n 's/^run_suite: id=.*  log: //p' "$HS_TMP/suite.err" | tail -n 1)"
+    [ -n "$_hs_log" ] && cp "$_hs_log" "$HS_TMP/pytest.log" 2>/dev/null
+    _hs_where="${_hs_log:+ — log $_hs_log}"
+    case "$rc:$_hs_class" in
+      0:PASS) ok  "full suite" "$_hs_why (run_suite)" ;;
+      1:FAIL) bad "full suite" "$_hs_why$(_hs_preserve)$_hs_where" ;;
+      3:*)    unk "full suite" "run_suite refused — $(grep -m1 'REFUSED' "$HS_TMP/suite.err" | sed 's/^run_suite: //' | cut -c1-160) — suite NOT run" ;;
+      5:VOID) unk "full suite" "VOID — $_hs_why$_hs_where" ;;
+      *)      unk "full suite" "run_suite exit $rc: ${_hs_line:-no verdict line} — not a verdict$(_hs_preserve)$_hs_where" ;;
     esac
   fi
 else

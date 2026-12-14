@@ -31,18 +31,16 @@ SB="$TMP/bin"; mkdir -p "$SB"
 # until ITS timeout and crashed the whole CI suite before pytest could report.
 # Locally the same hang finished just under the local timeout, so this file
 # went green by luck. Bounded sleep for the same reason.
-cat > "$SB/python3" <<'EOF'
+# 2026-12-14: the suite leg runs scripts/run_suite.sh --wait, so the blocking
+# stand-in is the LAUNCHER now (HS_RUN_SUITE), not a fake pytest.
+cat > "$SB/run_suite.sh" <<'EOF'
 #!/usr/bin/env bash
-for a in "$@"; do
-  if [ "$a" = "pytest" ]; then
-    echo "__FAKE_PYTEST_STARTED__"
-    exec 1>&- 2>&-        # never hold the harness's capture pipe
-    sleep 20
-    exit 0
-  fi
-done
-exec "$REAL_PYTHON3" "$@"
+echo "__FAKE_PYTEST_STARTED__" >> "$FAKE_STARTED"
+exec 1>&- 2>&-        # never hold the harness's capture pipe
+sleep 20
+exit 0
 EOF
+export FAKE_STARTED="$TMP/started"
 for c in gh ssh curl; do printf '#!/usr/bin/env bash\nexit 1\n' > "$SB/$c"; done
 chmod +x "$SB"/*
 
@@ -52,7 +50,7 @@ printf 'import sys\nsys.exit(0)\n' > "$FAKE_REPO/scripts/lint.py"
 
 out="$TMP/out.log"
 PATH="$SB:$PATH" HOME="$FAKE_HOME" XDG_STATE_HOME="" HONEST_BOXES="hs-test-dummy" \
-  MESHFORGE_REPO="$FAKE_REPO" setsid bash "$SCRIPT" > "$out" 2>&1 &
+  MESHFORGE_REPO="$FAKE_REPO" HS_RUN_SUITE="$SB/run_suite.sh" setsid bash "$SCRIPT" > "$out" 2>&1 &
 pid=$!
 # Wait until the run is genuinely underway, then signal it.
 for _ in $(seq 1 100); do
@@ -83,6 +81,33 @@ check "it never claims 'proven not-green'" \
 # verdict from a word describing one measures the wrong thing.
 check "it emits no FAIL verdict it did not observe" \
   "$(! grep -q "$(printf '\033')\[31mFAIL" "$out" && echo ok)"
+
+# ── TERM to the honest_status PID ALONE (2026-12-14 review) ───────────────
+# A foreground launcher deferred the trap until the whole suite ended, and
+# the gate never told the launcher — so the mf-suite unit outlived the gate
+# and REFUSED every later launch. The gate must TERM its launcher at once.
+cat > "$SB/run_suite_trap.sh" <<'EOF'
+#!/usr/bin/env bash
+trap 'echo TERMED >> "$FAKE_STARTED.term"; exit 2' TERM
+echo "__FAKE_PYTEST_STARTED__" >> "$FAKE_STARTED.2"
+exec 1>&- 2>&-
+sleep 20 & wait
+EOF
+chmod +x "$SB/run_suite_trap.sh"
+out2="$TMP/out2.log"
+PATH="$SB:$PATH" HOME="$FAKE_HOME" XDG_STATE_HOME="" HONEST_BOXES="hs-test-dummy" \
+  MESHFORGE_REPO="$FAKE_REPO" HS_RUN_SUITE="$SB/run_suite_trap.sh" bash "$SCRIPT" > "$out2" 2>&1 &
+pid2=$!
+for _ in $(seq 1 150); do [ -s "$FAKE_STARTED.2" ] && break; sleep 0.2; done
+t0=$SECONDS
+kill -TERM "$pid2" 2>/dev/null
+wait "$pid2"; rc2=$?
+el=$((SECONDS - t0))
+pkill -f "$SB/run_suite_trap.sh" 2>/dev/null
+check "pid-only TERM: the launcher was genuinely running" "$([ -s "$FAKE_STARTED.2" ] && echo ok)"
+check "pid-only TERM: the gate exits UNKNOWN (2)" "$([ "$rc2" -eq 2 ] && echo ok)"
+check "pid-only TERM: handled at once, not after the suite (${el}s)" "$([ "$el" -lt 10 ] && echo ok)"
+check "pid-only TERM: the gate TERM'd its launcher" "$(grep -q TERMED "$FAKE_STARTED.term" 2>/dev/null && echo ok)"
 
 [ "$fails" -eq 0 ] && echo "ALL PASS" || echo "SOME CHECKS FAILED"
 exit "$fails"
