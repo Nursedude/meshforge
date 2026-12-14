@@ -1,0 +1,210 @@
+#!/bin/bash
+# run_suite.sh — the ONE way to run the full suite on a box (2026-12-14).
+#
+#   scripts/run_suite.sh [--wait] [pytest args]   # default args: tests/ -q -p no:cacheprovider
+#
+# Launches a transient USER unit (mf-suite-<id>) and returns once it has
+# started (or, with --wait, blocks and exits with the verdict). Results:
+#   ~/.local/state/meshforge/suite/<id>/verdict   "<PASS|FAIL|UNKNOWN|VOID> <why>"
+#   ~/.local/state/meshforge/suite/<id>/log       pytest's output
+# Exit (--wait / --inner): 0 PASS, 1 FAIL, 2 UNKNOWN (incl. interrupted, or the
+# tree could not be fingerprinted), 3 refused (a suite is already running),
+# 5 VOID (the tree changed during the run).
+#
+# WHY (operator 12-14: "tmp needs to be fixed"). One session's suite runs broke
+# flow four ways: /tmp — a 3 GB tmpfs, i.e. RAM — hit 99% (pytest keeps 3 run
+# dirs by default, ~1.1 GB each; a SIGINT'd or OOM-killed run strands its dir
+# because pytest cleans at atexit); two runs were VOIDED by mid-run tree edits
+# noticed only by hand; one was OOM-killed under a 3G cap. So the launcher, not
+# pytest, owns the run:
+#   - a private 0700 TMPDIR per run, removed by the unit's ExecStopPost (fires
+#     on success, failure, SIGINT, OOM kill, SIGKILL) and by the inner trap;
+#   - one suite at a time: a run lock (flock) held for the run's life, the
+#     launch serialized by a second lock, and a refusal while ANY full-suite
+#     pytest of this repo runs outside the launcher (honest_status's own);
+#   - the tree is fingerprinted at start and end — a change is VOID; a tree
+#     git cannot read is UNKNOWN (never a silent PASS);
+#   - the verdict comes from mf_pytest_checked (pytest's exit code flaps
+#     here); an interrupted run is UNKNOWN, never FAIL or PASS.
+# Stop a run with SIGINT: `systemctl --user kill -s INT mf-suite-<id>`.
+#
+# Seams (tests): MF_SUITE_STATE, MF_SUITE_TMP_BASE, MF_REPO_ROOT,
+# MF_PYTEST_VERDICT_SH, MF_SUITE_MEMMAX, MF_SUITE_OTHER_SCAN (0 = skip the /proc
+# scan; tests only — a real suite elsewhere on the box must not flip them).
+
+set -uo pipefail
+
+HERE="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
+REPO_ROOT="${MF_REPO_ROOT:-$(cd "$HERE/.." && pwd)}"
+STATE="${MF_SUITE_STATE:-${HOME}/.local/state/meshforge/suite}"
+TMP_BASE="$(realpath -m "${MF_SUITE_TMP_BASE:-/tmp}")"
+DEFAULT_ARGS=(tests/ -q -p no:cacheprovider)
+ID_RE='^[A-Za-z0-9_-][A-Za-z0-9._-]*$'
+
+# HEAD + the tracked diff + every untracked (not ignored) file's name and
+# bytes. Fails (rc 1) when git cannot answer — the caller says UNKNOWN.
+_fingerprint() {
+    local r="$1" f
+    f="$(mktemp)" || return 1
+    if git -C "$r" rev-parse HEAD >"$f" 2>/dev/null \
+        && git -C "$r" diff HEAD --binary >>"$f" 2>/dev/null \
+        && (cd "$r" && git ls-files -o --exclude-standard -z | xargs -0 -r sha256sum --) >>"$f" 2>/dev/null; then
+        sha256sum <"$f" | cut -d' ' -f1
+        rm -f "$f"
+        return 0
+    fi
+    rm -f "$f"
+    return 1
+}
+
+# Any full-suite pytest of this repo running OUTSIDE the launcher (e.g.
+# honest_status's own leg). Prints "<pid> <cmdline head>" per hit. Our own
+# ancestors are skipped (a suite that runs this file's tests is not "other").
+_other_suites() {
+    local p c a=$$ ppid
+    local -A mine=()
+    while [[ -n "$a" && "$a" != 0 ]]; do
+        mine[$a]=1
+        ppid="$(sed 's/.*) //' "/proc/$a/stat" 2>/dev/null | awk '{print $2}')" || break
+        [[ "$ppid" == "$a" ]] && break
+        a="$ppid"
+    done
+    for p in /proc/[0-9]*; do
+        [[ -n "${mine[${p#/proc/}]:-}" ]] && continue
+        c="$(tr '\0' ' ' <"$p/cmdline" 2>/dev/null)" || continue
+        case "$c" in
+            *pytest*)
+                case " $c" in
+                    *" tests "*|*" tests/ "*|*" $REPO_ROOT/tests "*|*" $REPO_ROOT/tests/ "*)
+                        echo "${p#/proc/} ${c:0:120}" ;;
+                esac ;;
+        esac
+    done
+}
+
+_verdict() { echo "$1" >"$out/verdict"; }
+
+if [[ "${1:-}" == "--inner" ]]; then
+    id="${2:-}"
+    shift 2 || exit 2
+    [[ "$id" =~ $ID_RE ]] || { echo "run_suite: bad run id '$id'" >&2; exit 2; }
+    out="$STATE/$id"
+    mkdir -p "$out" || exit 2
+    exec 9>"$STATE/.run.lock"
+    if ! flock -n 9; then
+        _verdict "UNKNOWN refused — another suite holds $STATE/.run.lock"
+        exit 3
+    fi
+    : >"$out/started"
+    run_tmp="$TMP_BASE/mf-suite-$id"
+    trap 'python3 -I "$HERE/lib/suite_tmp_clean.py" "$run_tmp" 2>>"$out/clean.err" || true' EXIT
+    interrupted=0
+    trap 'interrupted=1' INT TERM
+    if ! mkdir -m 700 "$run_tmp" 2>/dev/null; then
+        _verdict "UNKNOWN cannot create a FRESH $run_tmp (exists or no space)"
+        exit 2
+    fi
+    export TMPDIR="$run_tmp"
+    [[ $# -gt 0 ]] || set -- "${DEFAULT_ARGS[@]}"
+    if ! fp0="$(_fingerprint "$REPO_ROOT")"; then
+        _verdict "UNKNOWN git cannot fingerprint $REPO_ROOT — a mid-run edit would be invisible; not run"
+        exit 2
+    fi
+    # shellcheck source=lib/pytest_checked.sh
+    . "$HERE/lib/pytest_checked.sh"
+    cd "$REPO_ROOT" || exit 2
+    MF_REPO_ROOT="$REPO_ROOT" mf_pytest_checked "$@"
+    rc=$?
+    mv -f "$MF_PYTEST_LOG" "$out/log" 2>/dev/null || true
+    if [[ $interrupted -eq 1 ]] || grep -qE '^!+ (KeyboardInterrupt|Interrupted)' "$out/log" 2>/dev/null; then
+        _verdict "UNKNOWN interrupted (SIGINT/SIGTERM or RuntimeMaxSec) — not a verdict"
+        exit 2
+    fi
+    if ! fp1="$(_fingerprint "$REPO_ROOT")"; then
+        _verdict "UNKNOWN git could not re-fingerprint $REPO_ROOT at the end — ${MF_PYTEST_VERDICT:-?} unconfirmed"
+        exit 2
+    fi
+    if [[ "$fp0" != "$fp1" ]]; then
+        _verdict "VOID the tree changed during the run — its ${MF_PYTEST_VERDICT:-?} is about no committable tree; re-run"
+        exit 5
+    fi
+    _verdict "${MF_PYTEST_VERDICT:-UNKNOWN} ${MF_PYTEST_WHY:-}"
+    exit "$rc"
+fi
+
+wait_for=false
+if [[ "${1:-}" == "--wait" ]]; then
+    wait_for=true
+    shift
+fi
+
+mkdir -p "$STATE" || exit 2
+exec 8>"$STATE/.launch.lock"
+if ! flock -n 8; then
+    echo "run_suite: REFUSED — another launch is in progress" >&2
+    exit 3
+fi
+exec 9>"$STATE/.run.lock"
+if ! flock -n 9; then
+    echo "run_suite: REFUSED — a suite is running (holds $STATE/.run.lock)" >&2
+    exit 3
+fi
+flock -u 9
+exec 9>&-
+if ! active="$(systemctl --user list-units --type=service --no-legend \
+        --state=active,activating,deactivating 'mf-suite-*' 2>&1)"; then
+    echo "run_suite: REFUSED — cannot list user units (systemctl: ${active:0:200})" >&2
+    exit 3
+fi
+if [[ -n "$active" ]]; then
+    echo "run_suite: REFUSED — a suite unit is running (one at a time on a Pi):" >&2
+    echo "$active" >&2
+    exit 3
+fi
+others=""
+[[ "${MF_SUITE_OTHER_SCAN:-1}" == 0 ]] || others="$(_other_suites)"
+if [[ -n "$others" ]]; then
+    echo "run_suite: REFUSED — a full-suite pytest of this repo is already running outside the launcher:" >&2
+    echo "$others" >&2
+    exit 3
+fi
+
+id="$(date +%Y%m%d-%H%M%S)-$$"
+py="$(command -v python3)"
+args=(--user --collect --unit="mf-suite-$id"
+      -p KillSignal=SIGINT
+      -p "MemoryMax=${MF_SUITE_MEMMAX:-4G}"
+      -p RuntimeMaxSec=4800
+      -p "ExecStopPost=$py -I $HERE/lib/suite_tmp_clean.py $TMP_BASE/mf-suite-$id"
+      --working-directory="$REPO_ROOT"
+      -E "SSH_AUTH_SOCK=${SSH_AUTH_SOCK:-}"
+      -E "MF_SUITE_STATE=$STATE"
+      -E "MF_SUITE_TMP_BASE=$TMP_BASE")
+[[ -n "${MF_REPO_ROOT:-}" ]] && args+=(-E "MF_REPO_ROOT=$MF_REPO_ROOT")
+$wait_for && args+=(--wait --quiet)
+
+systemd-run "${args[@]}" /bin/bash "$HERE/run_suite.sh" --inner "$id" "$@"
+launch_rc=$?
+if [[ $launch_rc -ne 0 && ! -f "$STATE/$id/verdict" ]]; then
+    echo "run_suite: systemd-run failed (rc $launch_rc) — no run" >&2
+    $wait_for && echo "UNKNOWN systemd-run failed (rc $launch_rc)"
+    exit 2
+fi
+echo "run_suite: id=$id  verdict: $STATE/$id/verdict  log: $STATE/$id/log" >&2
+if ! $wait_for; then
+    # hold the launch lock until the run owns its run lock (no launch race)
+    for _ in $(seq 1 60); do
+        [[ -e "$STATE/$id/started" ]] && exit 0
+        timeout 1 tail -f /dev/null
+    done
+    echo "run_suite: the unit did not start within 60 s — check: systemctl --user status mf-suite-$id" >&2
+    exit 2
+fi
+v="$(cat "$STATE/$id/verdict" 2>/dev/null)" || v="UNKNOWN no verdict file (unit died before writing it; rc $launch_rc)"
+echo "$v"
+case "$v" in
+    PASS*) exit 0 ;;
+    FAIL*) exit 1 ;;
+    VOID*) exit 5 ;;
+    *) exit 2 ;;
+esac

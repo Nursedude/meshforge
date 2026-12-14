@@ -64,6 +64,13 @@ python_files = ["test_*.py"]
 python_classes = ["Test*"]
 python_functions = ["test_*"]
 
+# Keep ONE previous run dir, not pytest's default 3 (2026-12-14, measured):
+# a full run leaves ~1.1 GB in /tmp (a 3 GB tmpfs = RAM) and 3 x 1.1 > 3 —
+# /tmp hit 99%. pytest prunes at the NEXT session start, so this holds even
+# when its atexit cleanup is skipped. scripts/run_suite.sh removes its own
+# run dir entirely; this is the backstop for every other pytest call.
+tmp_path_retention_count = 1
+
 # Per-test hang guard. THE RIGHT AIM for the thing ci.yml's job cap was being
 # asked to do: a wedged test is caught in minutes and NAMED, where the job cap
 # kills the whole job (30 min) and names nothing. Raising that cap on

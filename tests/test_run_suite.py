@@ -1,0 +1,391 @@
+"""run_suite.sh — the ONE way to run the full suite on a box (2026-12-14).
+
+Born from one session (12-14) where the suite runner broke flow four ways:
+/tmp (a 3 GB tmpfs = RAM) hit 99% — pytest's default retention keeps 3 run
+dirs and a full run leaves ~1.1 GB; a SIGINT'd / OOM-killed run strands its
+dir because pytest cleans at atexit; two runs were VOIDED by tree edits made
+mid-run and only caught by hand; one was OOM-killed under a 3G cap.
+
+The launcher owns the run's lifecycle, not pytest:
+- one private TMPDIR per run, removed by the UNIT's ExecStopPost (runs on
+  success, failure, SIGINT, OOM kill) — and by the inner trap first;
+- one suite at a time (refuses while another mf-suite-* unit is active);
+- the tree is fingerprinted at start and end: a change = VOID, never a
+  verdict about a tree nobody committed;
+- the verdict comes from mf_pytest_checked (pytest's exit code flaps here).
+
+These tests run the INNER mode and the clean helper directly against a tiny
+scratch git repo, and the OUTER mode against PATH shims for systemctl /
+systemd-run. No unit is started.
+"""
+
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+REPO = Path(__file__).resolve().parent.parent
+RUN_SUITE = REPO / "scripts" / "run_suite.sh"
+CLEAN = REPO / "scripts" / "lib" / "suite_tmp_clean.py"
+VERDICT_SH = REPO / "scripts" / "pytest_verdict.sh"
+
+
+def _git(repo: Path, *args):
+    subprocess.run(["git", "-C", str(repo), *args], check=True,
+                   capture_output=True, timeout=30)
+
+
+def _fake_repo(tmp_path: Path, test_body: str) -> Path:
+    r = tmp_path / "repo"
+    (r / "tests").mkdir(parents=True)
+    (r / "tests" / "test_x.py").write_text(test_body)
+    (r / "tracked.txt").write_text("a\n")
+    (r / ".gitignore").write_text("__pycache__/\n")
+    _git(r, "init", "-q")
+    _git(r, "-c", "user.email=t@t", "-c", "user.name=t", "add", ".")
+    _git(r, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "x")
+    return r
+
+
+def _inner(tmp_path, repo: Path, run_id="t1"):
+    state = tmp_path / "state"
+    base = tmp_path / "tmpbase"
+    base.mkdir(exist_ok=True)
+    env = {**os.environ, "MF_SUITE_STATE": str(state), "MF_SUITE_TMP_BASE": str(base),
+           "MF_REPO_ROOT": str(repo), "MF_PYTEST_VERDICT_SH": str(VERDICT_SH)}
+    r = subprocess.run(["bash", str(RUN_SUITE), "--inner", run_id, "tests", "-q",
+                        "-p", "no:cacheprovider"],
+                       cwd=str(repo), env=env, capture_output=True, text=True, timeout=120)
+    vfile = state / run_id / "verdict"
+    return r, (vfile.read_text().strip() if vfile.exists() else ""), base
+
+
+PASSING = ("import os\n"
+           "def test_tmp(tmp_path):\n"
+           "    (tmp_path / 'f').write_bytes(b'x' * 1000)\n"
+           "    open(os.environ['WHERE'], 'w').write(str(tmp_path))\n")
+
+
+def test_a_passing_run_says_pass_and_leaves_no_tmp(tmp_path, monkeypatch):
+    where = tmp_path / "where"
+    monkeypatch.setenv("WHERE", str(where))
+    repo = _fake_repo(tmp_path, PASSING)
+    r, verdict, base = _inner(tmp_path, repo)
+    assert r.returncode == 0, r.stderr + r.stdout
+    assert verdict.startswith("PASS"), verdict
+    # tmp_path lived under THIS run's private dir, and that dir is gone
+    assert where.read_text().startswith(str(base / "mf-suite-t1"))
+    assert not (base / "mf-suite-t1").exists()
+
+
+def test_a_failing_run_says_fail(tmp_path):
+    repo = _fake_repo(tmp_path, "def test_no():\n    assert False\n")
+    r, verdict, base = _inner(tmp_path, repo)
+    assert r.returncode == 1, r.stderr
+    assert verdict.startswith("FAIL"), verdict
+    assert not (base / "mf-suite-t1").exists()
+
+
+def test_a_tree_change_mid_run_is_void_never_a_verdict(tmp_path):
+    body = ("from pathlib import Path\n"
+            "def test_edit():\n"
+            "    p = Path(__file__).resolve().parent.parent / 'tracked.txt'\n"
+            "    p.write_text('edited mid-run\\n')\n")
+    repo = _fake_repo(tmp_path, body)
+    r, verdict, _ = _inner(tmp_path, repo)
+    assert r.returncode == 5, r.stderr
+    assert verdict.startswith("VOID"), verdict
+
+
+def test_an_untracked_file_appearing_mid_run_is_void(tmp_path):
+    body = ("from pathlib import Path\n"
+            "def test_new():\n"
+            "    (Path(__file__).resolve().parent / 'test_new_file.py').write_text('')\n")
+    repo = _fake_repo(tmp_path, body)
+    r, verdict, _ = _inner(tmp_path, repo)
+    assert verdict.startswith("VOID"), verdict
+
+
+def test_an_untracked_file_whose_bytes_change_mid_run_is_void(tmp_path):
+    body = ("from pathlib import Path\n"
+            "def test_touch():\n"
+            "    (Path(__file__).resolve().parent.parent / 'scratch.txt').write_text('after')\n")
+    repo = _fake_repo(tmp_path, body)
+    (repo / "scratch.txt").write_text("before")  # untracked before the run
+    r, verdict, _ = _inner(tmp_path, repo)
+    assert verdict.startswith("VOID"), verdict
+
+
+def test_the_log_is_kept_with_the_verdict(tmp_path, monkeypatch):
+    monkeypatch.setenv("WHERE", str(tmp_path / "where"))
+    repo = _fake_repo(tmp_path, PASSING)
+    _inner(tmp_path, repo)
+    log = tmp_path / "state" / "t1" / "log"
+    assert log.exists() and "passed" in log.read_text()
+
+
+# ── the clean helper (ExecStopPost) ─────────────────────────────────────────
+
+def _clean(path: str, base: Path):
+    return subprocess.run([sys.executable, "-I", str(CLEAN), path],
+                          env={**os.environ, "MF_SUITE_TMP_BASE": str(base)},
+                          capture_output=True, text=True, timeout=30)
+
+
+def test_clean_removes_a_run_dir(tmp_path):
+    d = tmp_path / "mf-suite-abc123"
+    (d / "pytest-of-x" / "pytest-1").mkdir(parents=True)
+    (d / "pytest-of-x" / "pytest-1" / "f").write_text("x")
+    (d / "pytest-of-x" / "pytest-1" / "ro").mkdir()
+    (d / "pytest-of-x" / "pytest-1" / "ro" / "g").write_text("y")
+    (d / "pytest-of-x" / "pytest-1" / "ro").chmod(0o500)
+    r = _clean(str(d), tmp_path)
+    assert r.returncode == 0, r.stderr
+    assert not d.exists()
+
+
+@pytest.mark.parametrize("bad", ["/", "{base}", "{base}/other", "{base}/mf-suite-",
+                                 "{base}/mf-suite-a/../x", "{base}/mf-suite-a b",
+                                 "relative/mf-suite-a"])
+def test_clean_refuses_anything_but_a_run_dir(tmp_path, bad):
+    victim = tmp_path / "other"
+    victim.mkdir()
+    (victim / "keep").write_text("k")
+    r = _clean(bad.format(base=tmp_path), tmp_path)
+    assert r.returncode == 2, (bad, r.stderr)
+    assert (victim / "keep").exists()
+
+
+def test_clean_never_follows_a_symlinked_run_dir(tmp_path):
+    victim = tmp_path / "victim"
+    victim.mkdir()
+    (victim / "keep").write_text("k")
+    (tmp_path / "mf-suite-lnk").symlink_to(victim)
+    r = _clean(str(tmp_path / "mf-suite-lnk"), tmp_path)
+    assert r.returncode == 2
+    assert (victim / "keep").exists()
+
+
+def test_clean_refuses_a_run_named_dir_outside_the_base(tmp_path):
+    elsewhere = tmp_path / "sub" / "mf-suite-abc"
+    elsewhere.mkdir(parents=True)
+    (elsewhere / "keep").write_text("k")
+    r = _clean(str(elsewhere), tmp_path)
+    assert r.returncode == 2
+    assert (elsewhere / "keep").exists()
+
+
+@pytest.mark.parametrize("where", ["sub", "top"])
+def test_clean_removes_mode_zero_dirs(tmp_path, where):
+    # r1 #1: a retry hook crashed on a mode-0 dir (Py 3.13) -> run stranded.
+    d = tmp_path / "mf-suite-m0"
+    (d / "a" / "b").mkdir(parents=True)
+    (d / "a" / "b" / "f").write_text("x")
+    if where == "sub":
+        (d / "a").chmod(0)
+    else:
+        (d / "a").chmod(0)
+        d.chmod(0)
+    r = _clean(str(d), tmp_path)
+    assert r.returncode == 0, r.stderr
+    assert not d.exists()
+
+
+def test_clean_never_chmods_through_a_link(tmp_path):
+    victim = tmp_path / "victim"
+    victim.mkdir()
+    victim.chmod(0o555)
+    d = tmp_path / "mf-suite-lk"
+    d.mkdir()
+    (d / "link").symlink_to(victim)
+    r = _clean(str(d), tmp_path)
+    assert r.returncode == 0, r.stderr
+    assert oct(victim.stat().st_mode & 0o777) == "0o555"
+    victim.chmod(0o755)
+
+
+def test_clean_refuses_a_name_with_a_trailing_newline(tmp_path):
+    d = tmp_path / "mf-suite-c4\n"
+    d.mkdir()
+    r = _clean(str(d), tmp_path)
+    assert r.returncode == 2 and d.exists()
+
+
+def test_clean_of_an_absent_dir_is_ok(tmp_path):
+    assert _clean(str(tmp_path / "mf-suite-gone"), tmp_path).returncode == 0
+
+
+# ── the outer launcher (shims, no unit started) ─────────────────────────────
+
+def _shims(tmp_path, active: bool, systemctl_rc: int = 0) -> Path:
+    """systemctl lists (or not) a running suite unit; systemd-run records its
+    argv and plays the unit: marks it started and, if VERDICT is set, writes
+    that verdict for the run id it was given."""
+    d = tmp_path / "bin"
+    d.mkdir(exist_ok=True)
+    rec = tmp_path / "systemd-run.args"
+    (d / "systemctl").write_text(
+        "#!/bin/sh\n" + ("echo 'mf-suite-old.service loaded active running x'\n" if active else "") +
+        f"exit {systemctl_rc}\n")
+    (d / "systemd-run").write_text(
+        "#!/bin/bash\n"
+        f'printf "%s\\n" "$@" > "{rec}"\n'
+        'while [ $# -gt 0 ]; do [ "$1" = --inner ] && { id="$2"; break; }; shift; done\n'
+        'mkdir -p "$MF_SUITE_STATE/$id" && : > "$MF_SUITE_STATE/$id/started"\n'
+        '[ -n "${VERDICT:-}" ] && echo "$VERDICT" > "$MF_SUITE_STATE/$id/verdict"\n'
+        'exit "${SDRUN_RC:-0}"\n')
+    for f in d.iterdir():
+        f.chmod(0o755)
+    return d
+
+
+def _outer(tmp_path, active=False, *args, systemctl_rc=0, extra_env=None):
+    shims = _shims(tmp_path, active, systemctl_rc)
+    env = {**os.environ, "PATH": f"{shims}{os.pathsep}{os.environ['PATH']}",
+           "MF_SUITE_STATE": str(tmp_path / "state"),
+           # a real suite elsewhere on the box must not flip these tests
+           "MF_SUITE_OTHER_SCAN": "0", **(extra_env or {})}
+    return subprocess.run(["bash", str(RUN_SUITE), *args], env=env, cwd=str(REPO),
+                          capture_output=True, text=True, timeout=90)
+
+
+def test_outer_refuses_while_another_suite_runs(tmp_path):
+    r = _outer(tmp_path, True)
+    assert r.returncode == 3
+    assert "mf-suite-old" in r.stderr
+    assert not (tmp_path / "systemd-run.args").exists()
+
+
+def test_outer_refuses_when_it_cannot_list_units(tmp_path):
+    # r1 nit: a systemctl error launched anyway (fail-open gate).
+    r = _outer(tmp_path, False, systemctl_rc=1)
+    assert r.returncode == 3
+    assert not (tmp_path / "systemd-run.args").exists()
+
+
+def test_outer_refuses_while_the_run_lock_is_held(tmp_path):
+    # r1 #4: two launches raced past the unit check; the run lock closes it.
+    import fcntl
+    state = tmp_path / "state"
+    state.mkdir()
+    fh = open(state / ".run.lock", "w")
+    fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    try:
+        r = _outer(tmp_path, False)
+    finally:
+        fh.close()
+    assert r.returncode == 3 and "run.lock" in r.stderr
+    assert not (tmp_path / "systemd-run.args").exists()
+
+
+def test_outer_refuses_while_a_suite_runs_outside_the_launcher(tmp_path):
+    # r1 #4: honest_status's own full suite was invisible to the unit check.
+    fake = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)",
+                             "-m", "pytest", "tests/", "-q"])
+    try:
+        r = _outer(tmp_path, False, extra_env={"MF_SUITE_OTHER_SCAN": "1"})
+    finally:
+        fake.kill()
+        fake.wait(timeout=10)
+    assert r.returncode == 3 and str(fake.pid) in r.stderr
+    assert not (tmp_path / "systemd-run.args").exists()
+
+
+def test_outer_launches_a_unit_that_owns_its_cleanup(tmp_path):
+    r = _outer(tmp_path, False)
+    assert r.returncode == 0, r.stderr
+    args = (tmp_path / "systemd-run.args").read_text().splitlines()
+    joined = "\n".join(args)
+    assert "--user" in args and "--collect" in args
+    assert "KillSignal=SIGINT" in joined
+    assert "MemoryMax=" in joined and "RuntimeMaxSec=" in joined
+    run_id = args[args.index("--inner") + 1]
+    stoppost = [a for a in args if a.startswith("ExecStopPost=")]
+    assert stoppost and "suite_tmp_clean.py" in stoppost[0]
+    # the cleanup targets THIS run's dir, under the base the unit is told
+    assert stoppost[0].endswith(f"/tmp/mf-suite-{run_id}"), stoppost
+    assert "MF_SUITE_TMP_BASE=/tmp" in args
+
+
+@pytest.mark.parametrize("verdict,rc", [("PASS 1 passed", 0), ("FAIL 1 failed", 1),
+                                        ("VOID tree changed", 5), ("UNKNOWN why", 2)])
+def test_wait_maps_the_verdict_to_the_exit_code(tmp_path, verdict, rc):
+    # r1 #3: UNKNOWN->0 and VOID->0 mutations stayed green.
+    r = _outer(tmp_path, False, "--wait", extra_env={"VERDICT": verdict})
+    assert r.returncode == rc, (verdict, r.stdout, r.stderr)
+    assert verdict in r.stdout
+
+
+def test_wait_without_a_verdict_is_unknown(tmp_path):
+    r = _outer(tmp_path, False, "--wait", extra_env={"SDRUN_RC": "1"})
+    assert r.returncode == 2 and "UNKNOWN" in r.stdout
+
+
+def test_a_failed_launch_is_not_a_run(tmp_path):
+    r = _outer(tmp_path, False, extra_env={"SDRUN_RC": "1"})
+    assert r.returncode == 2 and "no run" in r.stderr
+
+
+# ── round-1 folds: inner mode ───────────────────────────────────────────────
+
+def test_a_tree_git_cannot_read_is_unknown_never_pass(tmp_path, monkeypatch):
+    # r1 #2: both fingerprints hashed the same empty input -> edited tree PASS.
+    repo = _fake_repo(tmp_path, "def test_ok():\n    pass\n")
+    shim = tmp_path / "gitbin"
+    shim.mkdir()
+    (shim / "git").write_text("#!/bin/sh\nexit 128\n")
+    (shim / "git").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{shim}{os.pathsep}{os.environ['PATH']}")
+    r, verdict, base = _inner(tmp_path, repo)
+    assert r.returncode == 2
+    assert verdict.startswith("UNKNOWN") and "fingerprint" in verdict and "not run" in verdict
+    assert not (base / "mf-suite-t1").exists()
+
+
+def test_an_interrupted_run_is_unknown_never_fail(tmp_path):
+    # r1 #5: SIGINT (the documented stop) read as FAIL.
+    body = ("import os, signal\n"
+            "def test_interrupt():\n"
+            "    os.kill(os.getppid(), signal.SIGINT)\n"
+            "    raise KeyboardInterrupt\n")
+    repo = _fake_repo(tmp_path, body)
+    r, verdict, _ = _inner(tmp_path, repo)
+    assert r.returncode == 2, (r.stderr, verdict)
+    assert verdict.startswith("UNKNOWN") and "interrupted" in verdict
+
+
+def test_inner_refuses_a_path_shaped_run_id(tmp_path):
+    repo = _fake_repo(tmp_path, "def test_ok():\n    pass\n")
+    r, verdict, _ = _inner(tmp_path, repo, run_id="../../escape")
+    assert r.returncode == 2
+    assert not (tmp_path / "escape").exists() and not (tmp_path.parent / "escape").exists()
+
+
+def test_inner_refuses_while_another_run_holds_the_lock(tmp_path):
+    import fcntl
+    repo = _fake_repo(tmp_path, "def test_ok():\n    pass\n")
+    state = tmp_path / "state"
+    state.mkdir()
+    fh = open(state / ".run.lock", "w")
+    fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    try:
+        r, verdict, _ = _inner(tmp_path, repo)
+    finally:
+        fh.close()
+    assert r.returncode == 3 and verdict.startswith("UNKNOWN refused")
+
+
+def test_inner_never_reuses_an_existing_run_dir(tmp_path):
+    repo = _fake_repo(tmp_path, "def test_ok():\n    pass\n")
+    base = tmp_path / "tmpbase"
+    (base / "mf-suite-t1").mkdir(parents=True)
+    (base / "mf-suite-t1" / "planted").write_text("x")
+    r, verdict, _ = _inner(tmp_path, repo)
+    assert r.returncode == 2 and "FRESH" in verdict
+
+
+def test_retention_is_one_run():
+    text = (REPO / "pyproject.toml").read_text()
+    assert "tmp_path_retention_count = 1" in text
