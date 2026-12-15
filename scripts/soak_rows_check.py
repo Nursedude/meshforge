@@ -38,6 +38,19 @@ _T0 = re.compile(r"\bt0 (\d{4}-\d\d-\d\d \d\d:\d\d:\d\d) ([A-Z]{2,5})\b")
 _TITLE = re.compile(r"^# REL-1 (v\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?)\b", re.M)
 _SHA = re.compile(r"`([0-9a-f]{7,40})`")
 _EXIT0 = re.compile(r"\bexit 0\b")
+#: the ledger's verdict is BOLDED; anything outside ** … ** is a quote
+_BOLD = re.compile(r"\*\*(.+?)\*\*")
+#: a backtick code span — its '*' are text, never bold markers (review r1 #4)
+_CODE = re.compile(r"`[^`]*`")
+#: clause separators the rows use between a failed run and its re-run
+_CLAUSE_SEP = re.compile(r"[;→·—|]")
+#: a ruling names its sha(s) with ACCEPTED right after (every real ruling:
+#: "→ `fc9aac4c` ACCEPTED", "ruling on `dd113cbf`:** ACCEPTED"); a list
+#: "`a`, `b` and `c` ACCEPTED" rules each (review r1 #5). A sha the ruling
+#: merely CITES ("superseded by `55d0a149` exit 0") is not ruled.
+_RULED = re.compile(
+    r"((?:`[0-9a-f]{7,40}`(?:\s*,\s*(?:and\s+)?|\s+and\s+|\s*&\s*))*`[0-9a-f]{7,40}`)"
+    r":?(?:\*\*)?:?\s*ACCEPTED\b", re.I)
 _REFLOG = re.compile(r"^([0-9a-f]{40}) HEAD@\{(\d+)\} (.*)$")
 #: fleet checkouts live at /opt/meshforge on every box (fleet_pull's path)
 _REFLOG_CMD = (f"git -C /opt/meshforge reflog -n {REFLOG_N} --date=unix "
@@ -73,10 +86,42 @@ def parse_rows(text: str) -> Dict[str, List[str]]:
     return rows
 
 
-def parse_ruled(text: str) -> Set[str]:
-    """shas named in the ``## Rulings on gaps`` section only."""
+def row_has_exit0(cell: str) -> bool:
+    """True iff a BOLDED span of the honest_status cell says ``exit 0`` and is
+    not a ``--quick`` run. 12-14 audit: ``exit 0`` anywhere in the cell passed
+    three rows whose gate run was exit 1 or --quick — the match came from a
+    quoted sub-result ("suite 35492 passed … exit 0"). A failed run followed
+    by a bolded FULL re-run at exit 0 still counts (ce3db40e, a3246963).
+    A 'quick' anywhere in the verdict's own CLAUSE (last separator before the
+    bold → its end) disqualifies it; one earlier in the cell does not.
+
+    KNOWN HOLES (Fable r2 12-14, NOT CLEAN, shipped as strictly tighter than
+    the old any-`exit 0` read by operator call — prose cannot be parsed
+    safely; the durable fix is a machine witness): (1) 'quick' after the bold
+    or before a `time→time ·` prefix is not seen — `**exit 0** (--quick)`
+    passes; (2) ANY bolded span containing `exit 0` counts, so a bolded
+    sub-result (`**exit 1 (suite exit 0)**`) passes. Write the gate verdict
+    as the ONLY bolded `exit N`, never bold a quick run's exit."""
+    flat = _CODE.sub(lambda m: m.group(0).replace("*", ""), cell)
+    for m in _BOLD.finditer(flat):
+        if not _EXIT0.search(m.group(1)):
+            continue
+        start = max((s.end() for s in _CLAUSE_SEP.finditer(flat, 0, m.start())), default=0)
+        if "quick" not in flat[start:m.end()].lower():
+            return True
+    return False
+
+
+def _rulings_section(text: str) -> str:
     m = re.search(r"^## Rulings on gaps.*?$(.*?)(?=^## |\Z)", text, re.M | re.S)
-    return set(_SHA.findall(m.group(1))) if m else set()
+    return m.group(1) if m else ""
+
+
+def parse_ruled(text: str) -> Set[str]:
+    """shas ACCEPTED in the ``## Rulings on gaps`` section — not every sha the
+    section mentions (12-14: a cited sha was silently ruled)."""
+    return {s.lower() for m in _RULED.finditer(_rulings_section(text))
+            for s in re.findall(r"`([0-9A-Fa-f]{7,40})`", m.group(1))}
 
 
 def _deploys(logs: List[str], t0: int) -> Tuple[Dict[str, int], bool, bool]:
@@ -115,21 +160,27 @@ def verdict(text: str, logs: List[str], tagged: bool,
     if not any_pull:
         return "unknown", f"{ver}: no reachable box shows a pull since t0 — deploys unobserved"
     rows, ruled = parse_rows(text), parse_ruled(text)
+    # a gap the Rulings section names but does not ACCEPT is said, never
+    # silent: a ruling in a form this reader misses (review r1 #5)
+    named = set(_SHA.findall(_rulings_section(text)))
+
+    def label(sha: str) -> str:
+        return sha[:8] + (" [named in Rulings, not ACCEPTED]" if _match(sha, named) else "")
     order = sorted(seen, key=seen.get, reverse=True)
     newest = order[0]
     in_grace = now - seen[newest] <= NEWEST_GRACE_S
     owed, no_row, no_exit0 = "", [], []
     for sha in order:
         cells = [c for k in _match(sha, rows) for c in rows[k]]
-        ok = _match(sha, ruled) or any(_EXIT0.search(c) for c in cells)
+        ok = _match(sha, ruled) or any(row_has_exit0(c) for c in cells)
         if ok:
             continue
         if sha == newest and in_grace:
             owed = f"; row for newest {sha[:8]} owed (≤ {NEWEST_GRACE_S // 3600} h after its pull)"
         elif cells:
-            no_exit0.append(sha[:8])
+            no_exit0.append(label(sha))
         else:
-            no_row.append(sha[:8])
+            no_row.append(label(sha))
     if no_row or no_exit0:
         parts = ([f"NO row: {', '.join(no_row)}"] if no_row else []) + (
             [f"row without exit 0 or a ruling: {', '.join(no_exit0)}"] if no_exit0 else [])

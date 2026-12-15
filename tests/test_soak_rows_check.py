@@ -34,7 +34,7 @@ SOAK = """# REL-1 v0.8.0-beta — soak record for X = `3fb0ddb0`
 
 ## Rulings on gaps (operator words only)
 
-- operator: accept `cccccccc`.
+- operator, verbatim: "accept it" → `cccccccc` ACCEPTED (superseded by `5cc604e2` exit 0).
 
 ## On cut day
 1. something mentioning `dddddddd` is not a ruling.
@@ -78,6 +78,72 @@ def test_version_from_title():
 
 def test_rulings_section_only():
     assert src.parse_ruled(SOAK) == {"cccccccc"}
+
+
+@pytest.mark.parametrize("cell", [
+    # 07ada94c / fcf8a105 (12-13): the SUITE's exit 0 inside an exit-1 gate run
+    "11:08→11:47 · full honest_status **exit 1, 9/10** — suite 35492 passed exit 0",
+    # d1e42419 (12-11): a --quick run, quoting an older full suite's exit 0
+    "18:30 · **`--quick` exit 2 (suite skipped by design)** — last ran (35424 passed, exit 0)",
+    "18:30 · **`--quick` exit 0, 9/9** (suite skipped by design)",
+    # an unbolded exit 0 is a quote, never the verdict
+    "13:01 · exit 1 then exit 0 owed on the next run",
+    # review r1 #3: --quick in the verdict's own clause, outside the bold
+    "18:30 · `--quick` re-run **exit 0, 9/9**",
+    "18:30 · quick run **exit 0**",
+    # review r1 #4: a stray ** in a code span must not re-pair the bold
+    "pattern `tests/**` exit 0 quoted; **exit 1, 9/10** — suite exit 0",
+])
+def test_only_the_bolded_full_verdict_counts_as_exit0(cell):
+    """12-14 audit: `exit 0` ANYWHERE in the honest_status cell passed three
+    exit-1/--quick rows (07ada94c, fcf8a105, d1e42419). The ledger's verdict is
+    the BOLDED `exit N` of a FULL run; a quoted sub-result is not the gate."""
+    assert not src.row_has_exit0(cell)
+
+
+@pytest.mark.parametrize("cell", [
+    "12-02 00:08 · **exit 0**, 9/9",
+    "12-08 · **honest_status exit 0** (fleet SHA 10/10)",
+    # ce3db40e / a3246963 / adc80daf: a failed run, then a FULL re-run at exit 0
+    "06:00→06:33 exit 2 (8/9: …); **06:36→07:09 exit 0, 9/9 PASS, suite 33187**",
+    "09:06 · exit 1 → MA pulled → **FULL re-run 09:48→10:26 · exit 0, 10/10 PASS**",
+    # a --quick EARLIER in the cell does not taint a later full re-run's clause
+    "06:00 exit 2 (`--quick` re-derive PASS); **06:36→07:09 exit 0, 9/9 PASS**",
+    # review r1 #4 mirror: a code-span ** must not unbold the real verdict
+    "glob `a/**` named; **exit 0, 10/10 PASS**",
+])
+def test_a_bolded_full_exit0_counts(cell):
+    assert src.row_has_exit0(cell)
+
+
+def test_a_sha_only_cited_in_a_ruling_is_not_ruled():
+    """12-14: `superseded by `55d0a149` exit 0` inside a ruling silently ruled
+    55d0a149 (and 07ada94c by mention). Ruled = the sha that ACCEPTED follows."""
+    assert "5cc604e2" not in src.parse_ruled(SOAK)
+    text = SOAK.replace("## On cut day", "- **Operator ruling on `bbbbbbbb`:** ACCEPTED, "
+                        "cites `aaaaaaaa` as context.\n\n## On cut day")
+    assert src.parse_ruled(text) == {"cccccccc", "bbbbbbbb"}
+
+
+@pytest.mark.parametrize("ruling,want", [
+    ("→ `aaaaaaaa` and `bbbbbbbb` ACCEPTED.", {"aaaaaaaa", "bbbbbbbb"}),
+    ("→ `aaaaaaaa`, `bbbbbbbb`, `dddddddd` ACCEPTED.", {"aaaaaaaa", "bbbbbbbb", "dddddddd"}),
+    ("→ `aaaaaaaa` accepted.", {"aaaaaaaa"}),
+])
+def test_a_listed_or_lowercase_ruling_rules_every_named_sha(ruling, want):
+    """Review r1 #5: only the LAST of a list (or nothing, lowercase) was ruled."""
+    text = SOAK.replace("## On cut day", f"- operator: {ruling}\n\n## On cut day")
+    assert want <= src.parse_ruled(text)
+
+
+def test_a_gap_the_rulings_only_mention_is_said_loudly():
+    """Review r1 #5: a ruling in a form the gate cannot read must not fail
+    silently — the verdict names the sha as mentioned-but-not-ACCEPTED."""
+    text = SOAK.replace("## On cut day",
+                        "- operator: dddddddd is fine, see `dddddddd`.\n\n## On cut day")
+    log = _reflog(("dddddddd", T0 + 900, PULL), *BASE)
+    state, note = _v(text, log)
+    assert state == "fail" and "dddddddd" in note and "not ACCEPTED" in note
 
 
 def test_every_past_deploy_with_exit0_passes():
@@ -200,3 +266,9 @@ def test_the_live_ledger_parses():
     rows = src.parse_rows(text)
     assert {"3fb0ddb0", "c79e5c80", "7c0e4be1"} <= set(rows)
     assert {"fc9aac4c", "c79e5c80"} <= src.parse_ruled(text)
+    # 12-14 audit, on the real rows: the three false passes stay false and
+    # the four failed-then-re-run rows stay true. Rulings are NOT pinned here
+    # (review r1 #2): ruling on these shas is exactly how the gap closes.
+    has0 = {s: any(src.row_has_exit0(c) for c in cells) for s, cells in rows.items()}
+    assert not any(has0[s] for s in ("07ada94c", "fcf8a105", "d1e42419"))
+    assert all(has0[s] for s in ("ce3db40e", "b2b72a44", "a3246963", "adc80daf"))

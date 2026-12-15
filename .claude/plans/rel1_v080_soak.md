@@ -16,6 +16,13 @@ could not pass the gate-5 "text ARRIVES" leg.
 Step 2 says every deploy in the window carries X (X or later) and `scripts/honest_status.sh`
 exited 0 on it. A row with no exit-0 run is a gap: X fails the soak unless the operator rules on it
 in writing below. Do not fill a row from memory: quote the run's time, HEAD, and captured rc.
+**What the gate reads** (`scripts/soak_rows_check.py`, 12-14): a row passes only on a **bolded**
+`exit 0` of a FULL run (`**exit 0, 10/10 PASS**`); an unbolded `exit 0` is a quote. **Writer's
+duty — the reader cannot enforce it** (known holes, Fable r2 12-14): bold ONLY the gate run's own
+`exit N`; never bold a `--quick` run's exit or a sub-result's `exit 0` — either would read as a
+pass. A ruling below names its sha(s) with `ACCEPTED` right after (`` `abcd1234` ACCEPTED ``,
+or a list `` `a`, `b` and `c` ACCEPTED ``); any other sha a ruling mentions is context, not
+ruled, and a gap so named is flagged `[named in Rulings, not ACCEPTED]`.
 
 | Deploy (fleet_pull time, HST) | Fleet HEAD | Carries X? | honest_status (FULL) run · rc | Note |
 |---|---|---|---|---|
