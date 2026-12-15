@@ -164,6 +164,11 @@
   "class": "rns-config",
   "count": 1
  },
+ "src/commands/messages_rx_dedup.py::_migrate::open": {
+  "audited": "2026-12-15 os.open O_CREAT|O_EXCL 0600 creates the EMPTY pre-merge copy target (messages.db.pre-rx-dedup-*) that VACUUM INTO then fills; reads nothing — never the RNS config",
+  "class": "other",
+  "count": 1
+ },
  "src/commands/rnode.py::get_usb_info::read_text": {
   "audited": "r12 2026-11-22 line-audited: not the RNS config",
   "class": "other",

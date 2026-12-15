@@ -33,6 +33,7 @@ from typing import Optional, List, Dict, Any, Callable
 from dataclasses import dataclass, field
 
 from .base import CommandResult
+from . import messages_rx_dedup as rx_dedup
 from utils.db_helpers import connect_tuned, ensure_column
 from utils.paths import get_real_user_home
 
@@ -326,6 +327,8 @@ def _maybe_prune_messages(now: Optional[float] = None) -> None:
             deleted = cursor.rowcount
             _drop_orphan_heard_rows(conn)
             conn.commit()
+            rx_dedup.prune_backups(_get_db_path(), now, min(
+                rx_dedup.COPY_KEEP_DAYS, _MESSAGE_RETENTION_DAYS))
             _last_message_prune_ts = now
             if deleted > 0:
                 logger.info(
@@ -764,18 +767,15 @@ def store_incoming(
         pid = _valid_packet_id(packet_id)   # validated ONCE (one warning, not two)
         conn = _init_db()
         try:
-            cursor = conn.cursor()
-            cursor.execute('''
-                INSERT INTO messages
-                (network, from_id, to_id, content, channel, is_dm, snr, rssi,
-                 delivered, packet_id)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
-            ''', (network, from_id, to_id, content, channel, to_id is not None,
-                  snr, rssi, pid))
+            # writers only (never a reader): merge what older writers left
+            rx_dedup.ensure_migrated(conn, _get_db_path())   # never raises
+            # a second writer of the same packet (bridge + listener) inside the
+            # inbox's window lands on the one row (BIC-2, messages_rx_dedup)
+            message_id = rx_dedup.insert_received(
+                conn, network, from_id, to_id, content, channel, snr, rssi, pid)
             if pid is not None and from_id != "local":
                 _record_rx_era(conn)   # before commit, before _maybe_prune below
             conn.commit()
-            message_id = cursor.lastrowid
         finally:
             # a failed write must not hold the write lock until GC (r6 MED:
             # every other writer then stalled the 30 s busy timeout)
@@ -1231,6 +1231,8 @@ def clear_messages(older_than_days: int = 30) -> CommandResult:
         _drop_orphan_heard_rows(conn)
         conn.commit()
         conn.close()
+        # r2 nit 10 + r3 nit 1: pre-merge copies hold text — a clear takes them all
+        rx_dedup.prune_backups(_get_db_path(), time.time(), 0)
 
         return CommandResult.ok(
             f"Deleted {deleted} messages older than {older_than_days} days",
