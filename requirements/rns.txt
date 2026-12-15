@@ -93,7 +93,14 @@
 #                     1.3.8+mf.11). Canary moc3 12h (10-26 19:39 -> 10-27
 #                     07:40): rnsd NRestarts 0, owns @rns/ + rpc, tracer 73/73
 #                     ok; interop vs STOCK 1.3.9 direct + public both ways.
-# MF-FORK-PIN rns 1.3.9+mf.0
+# 1.3.9 base, +mf.1 (2026-12-14): a client disconnect (gracious persist) writes
+#                     packet_hashlist at most HOURLY (was every 5 min: a whole
+#                     ~17 MB msgpack rewrite — strace 12-13: ~4.5 GB/day of
+#                     moc's SD writes). Path/tunnel/identity tables still 5 min;
+#                     12 h periodic + shutdown always write it (shutdown wait
+#                     bounded to one 5 s budget). Local dedup state only — no
+#                     wire change. Fable r1-r2 folded, r3 CLEAN by running.
+# MF-FORK-PIN rns 1.3.9+mf.1
 # lxmf 1.0.1+mf.8 (2026-10-10): pin-only follow of rns +mf.5 (exact pin
 #                     rns==1.3.8+mf.5; mf.6's rns==mf.4 made a fresh install
 #                     ResolutionImpossible, CI run 38116130221). Carries mf.7's
@@ -115,9 +122,11 @@
 # lxmf 1.0.1+mf.14 (2026-10-26): pin-only follow of rns 1.3.9+mf.0 (exact pin
 #                     rns==1.3.9+mf.0 — mf.13's rns==1.3.8+mf.11 would break
 #                     `pip check` beside it); mf.12's code unchanged.
-# MF-FORK-PIN lxmf 1.0.1+mf.14
-rns @ git+https://github.com/Nursedude/reticulum.git@e915dcf4ef44a221792c6c1d4ef8d8a3b0170e7b
-lxmf @ git+https://github.com/Nursedude/lxmf.git@774c6434e3873f1833d454042eda0b61a16c76bc
+# lxmf 1.0.1+mf.15 (2026-12-14): pin-only follow of rns 1.3.9+mf.1 (exact pin
+#                     rns==1.3.9+mf.1); mf.12's code unchanged.
+# MF-FORK-PIN lxmf 1.0.1+mf.15
+rns @ git+https://github.com/Nursedude/reticulum.git@6b22d53ab27b00f6f2e13d69af882de7a6e53257
+lxmf @ git+https://github.com/Nursedude/lxmf.git@b0c57d6401888eebbad1ad0ceb420d0ea5db4b78
 
 # Cryptography / PyOpenSSL version alignment — BOTH bounds are load-bearing,
 # and the two packages MOVE TOGETHER. RNS's own constraint is only
