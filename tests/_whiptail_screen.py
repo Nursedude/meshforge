@@ -26,15 +26,39 @@ import time
 
 ROWS, COLS = 24, 80
 
+# The capture ends on an OBSERVED screen, not elapsed time (12-14: a fixed
+# 1.5 s drain read a loaded box's late draw as a BLANK screen — 5 false FAILs
+# in honest_status). Read until the screen shows something and the output has
+# then been idle IDLE_S, capped at FIRST_OUTPUT_S. A whiptail that never draws
+# still yields a blank screen.
+FIRST_OUTPUT_S = 15.0
+IDLE_S = 0.5
+
 
 def available() -> bool:
     return shutil.which("whiptail") is not None
 
 
-def _drain(fd: int, seconds: float) -> bytes:
-    buf, end = b"", time.monotonic() + seconds
-    while time.monotonic() < end:
-        r, _, _ = select.select([fd], [], [], 0.1)
+def _screen_of(data: bytes, cols: int) -> list:
+    screen = [[" "] * cols for _ in range(ROWS)]
+    _feed(screen, [0, 0], data, cols)
+    return ["".join(r).rstrip() for r in screen]
+
+
+def _drain_until_drawn(fd: int, cols: int) -> bytes:
+    """Read until the screen SHOWS something and the output has then been idle
+    IDLE_S, or FIRST_OUTPUT_S overall. Idle before anything is drawn does not
+    end it: whiptail writes a blank backdrop first and the dialog after it
+    (2 writes, Fable 12-14) — a stall between them must not read as a blank
+    screen."""
+    buf, start, last, drawn = b"", time.monotonic(), None, False
+    while True:
+        now = time.monotonic()
+        if now - start > FIRST_OUTPUT_S:
+            break
+        if drawn and now - last >= IDLE_S:
+            break
+        r, _, _ = select.select([fd], [], [], 0.05)
         if not r:
             continue
         try:
@@ -44,6 +68,8 @@ def _drain(fd: int, seconds: float) -> bytes:
         if not d:
             break
         buf += d
+        last = time.monotonic()
+        drawn = drawn or any(_screen_of(buf, cols))
     return buf
 
 
@@ -109,9 +135,7 @@ def render(text: str, tmp_path, title: str = "T", cols: int = COLS,
     try:
         fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", ROWS, cols, 0, 0))
         os.kill(pid, signal.SIGWINCH)
-        screen = [[" "] * cols for _ in range(ROWS)]
-        _feed(screen, [0, 0], _drain(fd, 1.5), cols)
-        return ["".join(r).rstrip() for r in screen]
+        return _screen_of(_drain_until_drawn(fd, cols), cols)
     finally:
         try:
             os.write(fd, b"\r")
