@@ -431,9 +431,14 @@ def _chain_distinct_dirs(etc, confd, tmp):
     """r5 F1: DISTINCT empty dirs behind the chain — scandir ran before any
     charge, so a spent budget still paid one slow walk per dir (2.00 s ×3)."""
     top = _slow_chain(tmp, leaf_is_dir=True)
+    leaf = tmp / "chain" / "leaf"           # the chain's REAL target
     lines = [f"include_dir {confd}\n"]
     for i in range(1900):
-        (top / f"s{i}").mkdir()
+        # Build through the real path, never through the 39-hop chain: the
+        # kernel allows 40 follows, and 1900 fixture mkdirs through it threw
+        # an intermittent ELOOP (12-14, 4th sighting, ~1/5 with a long
+        # TMPDIR). Only the SCAN must walk the chain — that is the subject.
+        (leaf / f"s{i}").mkdir()
         lines.append(f"include_dir {top}/s{i}\n")
     (etc / "mosquitto.conf").write_text("".join(lines))
 
