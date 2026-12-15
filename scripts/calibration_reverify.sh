@@ -18,6 +18,12 @@
 #
 # Exit codes (consumed by cron_verdict.sh in the crontab line):
 #   0 = reverify ran to completion (held/broke recorded in the ledger)
+#   4 = ran, but minted NO verdict N nights in a row (default 2): the suite
+#       UNKNOWN/VOID (an OOM kill every night, an interrupt, RuntimeMaxSec) or
+#       a dirty tree. One such night stays exit 0 (alarm on a RUN, not one
+#       event); a clean held/broke night resets it; an unwritable counter is
+#       4 at once. cron_verdict records FAIL(4); the cause is on stderr
+#       (~/calibration_reverify.log via the crontab line).
 #   3 = could not run (repo / env / ledger problem) — an infra failure, NOT a
 #       claim verdict; cron_verdict records it FAIL so #78 surfaces the dead job.
 set -u
@@ -103,6 +109,7 @@ fi
 # verdict events into the ledger. Reuses the unit-tested rederive_and_persist —
 # no duplicated fold logic (honest_failure_modes #5).
 HV_HEAD="$HEAD" HV_EXIT="$code_exit" HV_PY="$pyrc" HV_LINT="$lintrc" \
+  CR_DIRTY_FILE="$CR_TMP/dirty" \
   HV_SUITE="$suite_verdict" \
   "$PY" - <<'PY' || { echo "reverify: re-derivation step failed" >&2; exit 3; }
 import os, sys, time
@@ -134,6 +141,10 @@ if marker["dirty_tree"]:
     print(f"reverify: tree at {repo} is dirty (or unreadable) — the marker "
           "is stamped dirty_tree and mints no verdict; claims stay open",
           file=sys.stderr)
+# Hand the SHARED predicate's answer to the shell's UNKNOWN-run counter (a
+# dirty morning mints no verdict — it must not reset the run). One predicate.
+with open(os.environ["CR_DIRTY_FILE"], "w") as fh:
+    fh.write("1" if marker["dirty_tree"] else "0")
 state = cl.rederive_and_persist(cl.ledger_path(), head, marker, time.time())
 ratio = state["ratio"]
 print(f"reverify head={head[:7]} code={green} -> held={state['n_held']} "
@@ -141,4 +152,46 @@ print(f"reverify head={head[:7]} code={green} -> held={state['n_held']} "
       f"ratio={'n/a' if ratio is None else round(ratio, 3)}")
 PY
 
+# The UNKNOWN run (operator 12-14: OOM kills stay UNKNOWN for the code claim;
+# this keeps a nightly no-verdict from reading OK forever). A night COUNTS when
+# it minted no verdict: the suite was UNKNOWN/VOID/disagreed (code_exit 2) OR
+# the tree was dirty (the marker refuses to mint — Fable 12-14: resetting on a
+# dirty morning hid a run, and "untouched" stayed silent forever). Only a clean
+# held/broke night resets it. One counter file, one writer (this daily cron),
+# replaced atomically; an unreadable counter restarts the run at this night,
+# never invents a longer one; a counter that cannot be WRITTEN on a no-verdict
+# night is exit 4 at once — it could never reach the threshold otherwise.
+CR_STATE="${CR_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/meshforge}"
+run_file="$CR_STATE/calibration_reverify_unknown_run"
+threshold="${CR_UNKNOWN_RUN:-2}"
+dirty="$(head -c 1 "$CR_TMP/dirty" 2>/dev/null)"
+cause=""
+if [ "$code_exit" = 2 ]; then
+  cause="suite not a verdict (${suite_line:-no verdict line})"
+elif [ "$dirty" != 0 ]; then
+  cause="tree dirty (or unreadable) at $REPO — no verdict minted"
+fi
+prev="$(head -c 16 "$run_file" 2>/dev/null)"
+[[ "$prev" =~ ^[0-9]+$ ]] || prev=0
+if [ -n "$cause" ]; then run=$((10#$prev + 1)); else run=0; fi
+mkdir -p "$CR_STATE" 2>/dev/null
+t=""
+if t="$(mktemp "$CR_STATE/.reverify_run.XXXXXX" 2>/dev/null)" && echo "$run" >"$t" && mv -f "$t" "$run_file"; then
+  wrote=1
+else
+  rm -f "${t:-}" 2>/dev/null
+  wrote=0
+  echo "reverify: could not record the no-verdict run in $run_file" >&2
+fi
+if [ -n "$cause" ]; then
+  echo "reverify: $cause — no-verdict run $run/$threshold" >&2
+  if [ "$wrote" = 0 ]; then
+    echo "reverify: the run counter is unwritable — failing NOW, it could never reach $threshold" >&2
+    exit 4
+  fi
+  if [ "$run" -ge "$threshold" ]; then
+    echo "reverify: $run no-verdict nights in a row — this job has verified nothing since; read the causes above (OOM? interrupt? dirty tree?)" >&2
+    exit 4
+  fi
+fi
 exit 0

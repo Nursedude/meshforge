@@ -89,6 +89,8 @@ def _run(repo, ledger, rc, out, launcher=None, no_id=False):
         CR_RUN_SUITE=str(launcher or tmp / "run_suite.sh"),
         FAKE_RS_RC=str(rc), FAKE_RS_OUT=out, FAKE_RS_REC=str(tmp / "rs.rec"),
         FAKE_RS_NO_ID="1" if no_id else "",
+        # the UNKNOWN-run counter lives here, never in the real state dir
+        CR_STATE_DIR=str(tmp / "state"),
     )
     return subprocess.run(["bash", str(SCRIPT)], env=env, capture_output=True,
                           text=True, timeout=300)
@@ -225,6 +227,97 @@ class TestVerdictsStillFlow(_Sandbox):
         self.assertIn(f"MF_REPO_ROOT={self.repo}", rec)
         self.assertIn(f"MF_PYTEST_PY={sys.executable}", rec)
         self.assertIn("ARGS=--wait", rec)
+
+
+class TestAnUnknownRunIsNotSilentForever(_Sandbox):
+    """Operator 12-14: an OOM kill stays UNKNOWN for the code claim — so a
+    suite that is UNKNOWN EVERY night must not read OK forever. One UNKNOWN
+    is exit 0 (alarm on a run, not an event); the 2nd in a row is exit 4
+    (cron_verdict FAIL(4)) naming the cause; a real verdict resets the run."""
+
+    OOM = "UNKNOWN OOM-killed under the unit's MemoryMax (oom_kill 0→1; pytest exit 1) — not a verdict about the code"
+
+    def _counter(self):
+        f = Path(self.tmp) / "state" / "calibration_reverify_unknown_run"
+        return f.read_text().strip() if f.exists() else None
+
+    def test_one_unknown_is_quiet_two_in_a_row_fail(self):
+        r1 = _run(self.repo, self.ledger, 2, self.OOM)
+        self.assertEqual(r1.returncode, 0, r1.stderr)
+        self.assertEqual(self._counter(), "1")
+        self.assertIn("no-verdict run 1/2", r1.stderr)
+        r2 = _run(self.repo, self.ledger, 2, self.OOM)
+        self.assertEqual(r2.returncode, 4, r2.stderr)
+        self.assertIn("OOM-killed", r2.stderr)
+        self.assertIn("2 no-verdict nights in a row", r2.stderr)
+        self.assertEqual(_verdicts(self.ledger), [], "an UNKNOWN run minted a verdict")
+
+    def test_void_counts_toward_the_run(self):
+        _run(self.repo, self.ledger, 5, "VOID the tree changed during the run")
+        r = _run(self.repo, self.ledger, 2, self.OOM)
+        self.assertEqual(r.returncode, 4, r.stderr)
+
+    def test_a_real_verdict_resets_the_run(self):
+        _run(self.repo, self.ledger, 2, self.OOM)
+        r = _run(self.repo, self.ledger, 0, "PASS 1 passed")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self._counter(), "0")
+        r = _run(self.repo, self.ledger, 2, self.OOM)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self._counter(), "1")
+
+    def test_a_garbage_counter_restarts_the_run_never_invents_one(self):
+        st = Path(self.tmp) / "state"
+        st.mkdir()
+        (st / "calibration_reverify_unknown_run").write_text("not-a-number\n")
+        r = _run(self.repo, self.ledger, 2, self.OOM)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self._counter(), "1")
+
+    def test_a_dirty_morning_counts_never_resets(self):
+        # Fable 12-14 (reproduced): UNKNOWN, dirty+PASS, UNKNOWN read 0,0,0
+        # with the counter 1,0,1 — a dirty morning hid the run.
+        _run(self.repo, self.ledger, 2, self.OOM)
+        (self.repo / "tests" / "test_uncommitted.py").write_text("def test_x():\n    pass\n")
+        r = _run(self.repo, self.ledger, 0, "PASS 1 passed")
+        self.assertEqual(r.returncode, 4, r.stderr)
+        self.assertIn("tree dirty", r.stderr)
+        self.assertEqual(_verdicts(self.ledger), [])
+
+    def test_two_dirty_mornings_page(self):
+        (self.repo / "tests" / "test_uncommitted.py").write_text("def test_x():\n    pass\n")
+        self.assertEqual(_run(self.repo, self.ledger, 0, "PASS 1 passed").returncode, 0)
+        self.assertEqual(_run(self.repo, self.ledger, 0, "PASS 1 passed").returncode, 4)
+
+    def test_an_unwritable_counter_fails_at_once_on_a_no_verdict_night(self):
+        # reproduced: rc 0,0,0,0 with "run 1/2" every night — silent forever
+        st = Path(self.tmp) / "state"
+        st.write_text("a FILE where the state DIR should be\n")
+        r = _run(self.repo, self.ledger, 2, self.OOM)
+        self.assertEqual(r.returncode, 4, r.stderr)
+        self.assertIn("unwritable", r.stderr)
+
+    def test_an_unwritable_counter_on_a_verdict_night_is_still_a_verdict(self):
+        st = Path(self.tmp) / "state"
+        st.write_text("x\n")
+        r = _run(self.repo, self.ledger, 0, "PASS 1 passed")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual([v["outcome"] for v in _verdicts(self.ledger)], ["held"])
+
+    def test_a_leading_zero_counter_is_base_ten(self):
+        st = Path(self.tmp) / "state"
+        st.mkdir()
+        (st / "calibration_reverify_unknown_run").write_text("08\n")
+        r = _run(self.repo, self.ledger, 2, self.OOM)
+        self.assertEqual(r.returncode, 4, r.stderr)
+        self.assertEqual(self._counter(), "9")
+
+    def test_a_not_run_does_not_touch_the_run(self):
+        # exit 3 (nothing ran) is its own FAIL already; it neither extends nor resets
+        _run(self.repo, self.ledger, 2, self.OOM)
+        r = _run(self.repo, self.ledger, 3, "")
+        self.assertEqual(r.returncode, 3, r.stderr)
+        self.assertEqual(self._counter(), "1")
 
 
 if __name__ == "__main__":
