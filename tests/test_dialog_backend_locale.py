@@ -9,10 +9,10 @@
    anyway); all loadable with a C/POSIX CTYPE → CTYPE only (``LC_ALL``'s value
    moves to ``LANG``, messages/collation kept); otherwise inherit untouched.
 
-2. EXIT LOGGING. Cancel (1) and a plain Escape (255, empty output) are the
-   operator's answers, not faults — they log at DEBUG. A 255 carrying the
-   TOOL's error text (``_is_tool_error``) and any other non-zero code stay
-   WARNING: that warning is the witness for a broken dialog.
+2. EXIT LOGGING. Cancel (1) and a plain Escape (255), both with EMPTY output,
+   are the operator's answers, not faults — they log at DEBUG. Exit 1/255
+   carrying the tool's own error text (a usage error, no tty) and any other
+   non-zero code stay WARNING: that warning is the witness for a broken dialog.
 """
 
 import logging
