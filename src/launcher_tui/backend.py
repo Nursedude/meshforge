@@ -93,6 +93,102 @@ ARGV_CHANNEL_KEY_POSTURE = _argv_posture("Channel keys (custom PSK, channel URLs
                                          "the meshtastic tool")
 
 
+#: The CTYPE a dialog child gets when its inherited one cannot draw UTF-8.
+#: C.UTF-8 ships with glibc (measured on all 10 fleet boxes 2026-12-15).
+DIALOG_UTF8_CTYPE = 'C.UTF-8'
+
+
+#: Every category ``setlocale(LC_ALL, "")`` loads. glibc's call is ALL OR
+#: NOTHING: one unloadable name leaves the child entirely in C (Fable r1 F1).
+_LC_CATEGORIES = ('LC_CTYPE', 'LC_NUMERIC', 'LC_TIME', 'LC_COLLATE',
+                  'LC_MONETARY', 'LC_MESSAGES', 'LC_PAPER', 'LC_NAME',
+                  'LC_ADDRESS', 'LC_TELEPHONE', 'LC_MEASUREMENT',
+                  'LC_IDENTIFICATION')
+_ALWAYS_LOADABLE = frozenset({'C', 'POSIX', ''})
+
+
+def _norm_locale(name: str) -> str:
+    """glibc's normalization: only the CODESET is case/punctuation-folded
+    ('en_US.UTF-8' == 'en_US.utf8'); language, territory and @modifier stay
+    case-sensitive (Fable r1 F4: 'EN_us.utf8' does not load)."""
+    name = name.strip()
+    lang, at, modifier = name.partition('@')
+    base, dot, codeset = lang.partition('.')
+    if dot:
+        codeset = ''.join(c for c in codeset.lower() if c.isalnum())
+    return base + dot + codeset + at + modifier
+
+
+_LOCALES_CACHE: List[frozenset] = []
+
+
+def _available_locales() -> Optional[frozenset]:
+    """Normalized ``locale -a`` names; None = unknown (never cached, so one
+    failed or odd read cannot pin "unknown" for the life of the TUI)."""
+    if _LOCALES_CACHE:
+        return _LOCALES_CACHE[0]
+    try:
+        out = subprocess.run(['locale', '-a'], capture_output=True,
+                             text=True, timeout=5, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    stdout = getattr(out, 'stdout', None)
+    if getattr(out, 'returncode', None) != 0 or not isinstance(stdout, str):
+        return None
+    names = frozenset(_norm_locale(n) for n in stdout.split())
+    if not names:
+        return None
+    _LOCALES_CACHE.append(names)
+    return names
+
+
+def _dialog_env(environ, available: Optional[frozenset]) -> Optional[dict]:
+    """The environment for a dialog child, or None to inherit unchanged.
+
+    whiptail/dialog call ``setlocale(LC_ALL, "")`` and draw by the resulting
+    CTYPE; under C/POSIX any non-ASCII title or line clips or ends early.
+    glibc's call is all-or-nothing, so EVERY category's effective name
+    (LC_ALL > LC_<cat> > LANG) decides, not CTYPE alone (Fable r1 F1/F2):
+
+    * any name unloadable → the child was going to be all-C anyway, so
+      ``LC_ALL=C.UTF-8`` loses nothing and draws UTF-8;
+    * all loadable, CTYPE C/POSIX → change CTYPE ONLY (LC_ALL's value moves
+      to LANG, the LC_* it overrode dropped), messages/collation kept;
+    * all loadable, CTYPE anything else (UTF-8, or a deliberately generated
+      Latin-1) → inherit: the operator's choice works.
+
+    ``available`` None (``locale -a`` unreadable) cannot judge loadability:
+    only a C/POSIX CTYPE gets the CTYPE-only change. If C.UTF-8 is known NOT
+    to exist, inherit — adding an unloadable name would make things worse.
+    """
+    def effective(cat: str) -> str:
+        return (environ.get('LC_ALL') or environ.get(cat)
+                or environ.get('LANG') or '')
+
+    if available is not None and 'C.utf8' not in available:
+        return None
+    ctype = _norm_locale(effective('LC_CTYPE'))
+    if available is not None:
+        unloadable = [
+            c for c in _LC_CATEGORIES
+            if _norm_locale(effective(c)) not in _ALWAYS_LOADABLE
+            and _norm_locale(effective(c)) not in available]
+        if unloadable:
+            env = dict(environ)
+            env['LC_ALL'] = DIALOG_UTF8_CTYPE
+            return env
+    if ctype not in _ALWAYS_LOADABLE:
+        return None
+    env = dict(environ)
+    lc_all = env.pop('LC_ALL', '')
+    if lc_all:
+        for key in [k for k in env if k.startswith('LC_')]:
+            del env[key]
+        env['LANG'] = lc_all
+    env['LC_CTYPE'] = DIALOG_UTF8_CTYPE
+    return env
+
+
 def _is_tool_error(code: int, output: str) -> bool:
     """True when exit 255 is the TOOL's own error, not the operator's Escape.
 
@@ -260,9 +356,13 @@ class DialogBackend:
             # No default timeout — whiptail opens /dev/tty so SIGHUP
             # handles terminal disconnect. The old 3600s timeout caused
             # the TUI to silently exit after 1 hour of idle.
+            # A UTF-8 CTYPE for the child when the inherited one can't draw it
+            # (LC_ALL=C, sudo's C, an ungenerated LANG) — None inherits as-is.
+            child_env = _dialog_env(os.environ, _available_locales())
             with open(tmp_path, 'w') as stderr_file:
                 result = subprocess.run(
                     cmd_parts, stderr=stderr_file, timeout=timeout,
+                    env=child_env,
                 )
 
             # Read the captured selection
@@ -280,7 +380,15 @@ class DialogBackend:
                     term_info = f"{term_size.lines}x{term_size.columns}"
                 except (ValueError, OSError):
                     term_info = "unknown"
-                logger.warning(
+                # Cancel (1) and a plain Escape (255, no tool text) are the
+                # operator's answers — DEBUG. A tool error or any other code
+                # stays WARNING: the witness for a broken dialog.
+                # Exit 1 with text is whiptail's usage error ('--editbox:
+                # unknown option'), not a Cancel (Fable r1 F3).
+                answered = (result.returncode in (1, 255)
+                            and not (output and output.strip()))
+                logger.log(
+                    logging.DEBUG if answered else logging.WARNING,
                     "Dialog exited %d (cmd=%s, term=%s, output=%r)",
                     result.returncode,
                     ' '.join(cmd_parts[:6]),
