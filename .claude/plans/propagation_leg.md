@@ -148,7 +148,7 @@ registry row is the only mirror slice 1 has too — MA carries no probe body) +
 eval case `oracle-lxmf-propagation-node-dark-vs-rns-wide-wedge` + 9 tests.
 Design notes the next session should not have to re-derive:
 
-- **Evidence** = the same `~/.cache/meshforge/rns_nodes.json` slice 1 reads.
+- **Evidence** = the same `~/.config/meshforge/rns_nodes.json` (moved from `~/.cache` 2026-12-16) slice 1 reads.
   Verified live 2026-07-20: both gateways carry our node under the FULL
   `rns_hash` `3968a2eeac25e2e7a7961f25842d3d85` *and* the short `id` form
   `rns_3968a2eeac25e2e7`, so the matcher accepts either.

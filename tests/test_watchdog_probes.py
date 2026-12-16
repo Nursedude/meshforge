@@ -9916,7 +9916,7 @@ def test_lxmf_propagation_cache_reader_rejects_stale_and_skewed(tmp_path):
     import datetime as dt
 
     home = tmp_path / "home"
-    cache = home / ".cache" / "meshforge"
+    cache = home / ".config" / "meshforge"
     cache.mkdir(parents=True)
     now = 1_784_000_000.0
     iso = lambda off: dt.datetime.fromtimestamp(now + off).isoformat()
@@ -10120,7 +10120,7 @@ def test_lxmf_propagation_dark_reader_discards_future_stamps(tmp_path):
     DISCARDED, never counted fresh — that direction would hide a dead node."""
     from utils.watchdog_probes_gateway import _read_propagation_liveness
     home = tmp_path / "h"
-    cache = home / ".cache" / "meshforge"
+    cache = home / ".config" / "meshforge"
     cache.mkdir(parents=True)
     now = 1_784_000_000.0
     path = cache / "rns_nodes.json"
@@ -10161,7 +10161,7 @@ def test_lxmf_propagation_dark_reader_handles_the_real_cache_shape(tmp_path):
     import datetime as dt
     from utils.watchdog_probes_gateway import _read_propagation_liveness
     home = tmp_path / "h"
-    cache = home / ".cache" / "meshforge"
+    cache = home / ".config" / "meshforge"
     cache.mkdir(parents=True)
     now = dt.datetime(2026, 7, 20, 10, 6, 56).timestamp()
 
@@ -10200,7 +10200,7 @@ def test_lxmf_propagation_reader_consumes_the_writers_own_shape(tmp_path):
     from utils.watchdog_probes_gateway import _read_fresh_propagation_nodes
 
     home = tmp_path / "h"
-    cache = home / ".cache" / "meshforge"
+    cache = home / ".config" / "meshforge"
     cache.mkdir(parents=True)
     now = 1_784_000_000.0
 

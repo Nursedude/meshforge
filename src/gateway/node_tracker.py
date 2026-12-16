@@ -54,7 +54,7 @@ from ._node_tracker_rns import NodeTrackerRNSMixin
 )
 
 # Import centralized path utility
-from utils.paths import get_real_user_home
+from utils.paths import NODE_CACHE_REL, get_real_user_home
 
 # Import event bus for node update events
 from utils.event_bus import emit_node_update
@@ -131,7 +131,7 @@ class UnifiedNodeTracker(NodeTrackerRNSMixin):
     @classmethod
     def get_cache_file(cls) -> Path:
         """Get the cache file path (evaluated at runtime, not import time)"""
-        return get_real_user_home() / ".config" / "meshforge" / "node_cache.json"
+        return get_real_user_home() / NODE_CACHE_REL
 
     def __init__(self):
         self._nodes: Dict[str, UnifiedNode] = {}
@@ -918,7 +918,7 @@ class UnifiedNodeTracker(NodeTrackerRNSMixin):
             self._last_cache_save = time.monotonic()
 
             # Also save an operator-owned cache for cross-process web-API access.
-            # Under ~/.cache/meshforge (not world-writable /tmp) so another local
+            # Under ~/.config/meshforge since 12-16 (not world-writable /tmp) so another local
             # user can't pre-create it with hostile node data. atomic_write_text
             # (mkstemp 0600 + fsync + replace) is symlink-safe AND atomic — the
             # old O_TRUNC fd-dance could expose a torn/empty JSON to the map
@@ -947,6 +947,30 @@ class UnifiedNodeTracker(NodeTrackerRNSMixin):
                         f"root-owned leftover? chown it to the operator): {e}")
             except Exception as e:
                 logger.debug(f"Could not save web API cache: {e}")
+
+            # The pre-2026-12-16 web copy (~/.cache) stops updating once this
+            # code runs; a stale file that looks live is the worst input a
+            # reader can get, so retire it. Checked every save (one lstat),
+            # because an older tree on this box could re-create it.
+            try:
+                from utils.paths import MeshForgePaths as _MP
+                legacy = _MP.legacy_rns_nodes_cache_path()
+                # samefile, not a path compare: ~/.cache/meshforge symlinked to
+                # ~/.config/meshforge makes the legacy NAME the live web copy,
+                # and a textual guard deleted it every save (Fable r1 #2).
+                # A compat symlink pointing at the live file is kept likewise.
+                same = False
+                if legacy.exists() and web_path.exists():
+                    same = os.path.samefile(legacy, web_path)
+                if not same and (legacy.exists() or legacy.is_symlink()):
+                    legacy.unlink()
+                    logger.info(f"Removed the pre-move web cache {legacy} "
+                                f"(now {web_path})")
+            except OSError as e:
+                if not getattr(self, "_legacy_web_cache_warned", False):
+                    self._legacy_web_cache_warned = True
+                    logger.warning(f"Could not remove the stale pre-move web "
+                                   f"cache (readers of it see frozen data): {e}")
 
         except Exception as e:
             # A save that raised did not happen: restore the gate so the next

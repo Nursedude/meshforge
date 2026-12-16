@@ -975,6 +975,19 @@ class ReticulumPaths:
         return str(d)
 
 
+# The gateway node cache and its operator-readable web copy, relative to the
+# operator's home. The web copy is DERIVED from the primary so they share one
+# directory by construction: the gateway unit runs ProtectHome=read-only with
+# one ReadWritePaths= per directory, each its own bind mount inside the
+# service, and link() across mounts is EXDEV even on one card — measured live
+# on moc + moc3 2026-12-16, where the hard link (atomic_write_text_linked)
+# fell back to a full second write every save. Readers that get a home
+# directory instead of a Path (watchdog probes) join these, never a literal.
+NODE_CACHE_REL = Path('.config') / 'meshforge' / 'node_cache.json'
+RNS_NODES_CACHE_REL = NODE_CACHE_REL.with_name('rns_nodes.json')
+LEGACY_RNS_NODES_CACHE_REL = Path('.cache') / 'meshforge' / 'rns_nodes.json'
+
+
 class MeshForgePaths:
     """Paths related to MeshForge application"""
 
@@ -998,10 +1011,17 @@ class MeshForgePaths:
         """RNS nodes position cache — written by gateway.node_tracker, read by
         the RNS + tracker map collectors. SINGLE source of this path (writer and
         readers import it here so they can't drift — honest_failure_modes #5).
-        Under ~/.cache/meshforge (operator-owned) instead of the world-writable
-        /tmp so another local user can't pre-create it with hostile node data.
-        (QA deferred low/perf, 2026-07-06.)"""
-        return cls.get_cache_dir() / 'rns_nodes.json'
+        Operator-owned instead of the world-writable /tmp so another local user
+        can't pre-create it with hostile node data (QA deferred low/perf,
+        2026-07-06). Beside the primary node cache since 2026-12-16 — see
+        RNS_NODES_CACHE_REL for why the directory is load-bearing."""
+        return get_real_user_home() / RNS_NODES_CACHE_REL
+
+    @classmethod
+    def legacy_rns_nodes_cache_path(cls) -> Path:
+        """Where rns_nodes.json lived until 2026-12-16. The gateway unlinks it
+        so no reader can trust a copy that stopped updating."""
+        return get_real_user_home() / LEGACY_RNS_NODES_CACHE_REL
 
     @classmethod
     def get_plugins_dir(cls) -> Path:

@@ -1598,6 +1598,8 @@ class TestCacheWriteChurn20260803:
         with patch.object(UnifiedNodeTracker, 'get_cache_file', return_value=cache_file), \
              patch.object(UnifiedNodeTracker, '_load_cache'), \
              patch('utils.paths.MeshForgePaths.rns_nodes_cache_path', return_value=web_cache), \
+             patch('utils.paths.MeshForgePaths.legacy_rns_nodes_cache_path',
+                   return_value=tmp_path / "legacy" / "rns_nodes.json"), \
              patch('utils.paths.chown_to_operator'):
             t = UnifiedNodeTracker()
             t.add_node(UnifiedNode(id="n1", network="meshtastic", name="One"))
@@ -1666,8 +1668,104 @@ class TestCacheWriteChurn20260803:
         leftovers = [p.name for p in tmp_path.iterdir() if p.name.endswith('.tmp')]
         assert leftovers == []
 
+    # --- the link must be POSSIBLE in production (2026-12-16 live drill) ---
+    # The unit runs ProtectHome=read-only with one ReadWritePaths= per dir, so
+    # each dir is its own bind mount inside the service and link() across
+    # them is EXDEV even on one ext4 card: live on moc + moc3 the web copy
+    # fell back to a full write every time. Pinned as the invariant that
+    # makes the link reachable: both files in ONE directory.
+
+    def test_web_copy_lives_in_the_primarys_directory(self):
+        from utils.paths import NODE_CACHE_REL, RNS_NODES_CACHE_REL
+        assert RNS_NODES_CACHE_REL.parent == NODE_CACHE_REL.parent, (
+            f"web copy {RNS_NODES_CACHE_REL} is not beside the primary "
+            f"{NODE_CACHE_REL}: separate ReadWritePaths mounts make link() EXDEV")
+        assert RNS_NODES_CACHE_REL != NODE_CACHE_REL
+
+    def test_both_writers_paths_come_from_the_constants(self, tmp_path):
+        """get_cache_file / rns_nodes_cache_path are patched suite-wide by
+        conftest, so call the ORIGINALS off a fresh import of the source."""
+        import importlib.util
+        from utils.paths import NODE_CACHE_REL, RNS_NODES_CACHE_REL
+        root = Path(__file__).resolve().parent.parent / "src"
+        spec = importlib.util.spec_from_file_location(
+            "_paths_fresh", root / "utils" / "paths.py")
+        fresh = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(fresh)
+        with patch.object(fresh, 'get_real_user_home', return_value=tmp_path):
+            assert fresh.MeshForgePaths.rns_nodes_cache_path() == \
+                tmp_path / RNS_NODES_CACHE_REL
+            assert fresh.MeshForgePaths.legacy_rns_nodes_cache_path() == \
+                tmp_path / '.cache' / 'meshforge' / 'rns_nodes.json'
+        import inspect
+        import src.gateway.node_tracker as nt
+        assert "NODE_CACHE_REL" in inspect.getsource(nt), (
+            "node_tracker builds the primary path by hand, not from the constant")
+
+    def test_probes_read_the_same_constant(self, tmp_path):
+        """The two LXMF propagation readers hardcoded ~/.cache; they must
+        read the writer's path or the move blinds them ('absent' = INERT)."""
+        from utils.paths import RNS_NODES_CACHE_REL
+        from utils.watchdog_probes_gateway_lxmf import (
+            _read_fresh_propagation_nodes)
+        p = tmp_path / RNS_NODES_CACHE_REL
+        p.parent.mkdir(parents=True)
+        p.write_text(json.dumps({"saved_at": datetime.now().isoformat(),
+                                 "nodes": []}))
+        _, state = _read_fresh_propagation_nodes(str(tmp_path), time.time())
+        assert state != "absent", "probe does not read the writer's path"
+
+    def test_probes_hold_when_only_the_pre_move_copy_exists(self, tmp_path):
+        """Fable r1 #1: legacy-only must read STALE (hold the streak), never
+        'absent' = INERT "gateway never ran here" — a gateway did run, it just
+        has not saved since the move (not restarted, dead at deploy)."""
+        from utils.paths import LEGACY_RNS_NODES_CACHE_REL
+        from utils.watchdog_probes_gateway_lxmf import (
+            _read_fresh_propagation_nodes, _read_propagation_liveness)
+        legacy = tmp_path / LEGACY_RNS_NODES_CACHE_REL
+        legacy.parent.mkdir(parents=True)
+        legacy.write_text(json.dumps({"saved_at": datetime.now().isoformat(),
+                                      "nodes": []}))
+        now = time.time()
+        assert _read_fresh_propagation_nodes(str(tmp_path), now)[1] == "stale"
+        assert _read_propagation_liveness(str(tmp_path), now)[2] == "stale"
+        legacy.unlink()
+        assert _read_fresh_propagation_nodes(str(tmp_path), now)[1] == "absent"
+        assert _read_propagation_liveness(str(tmp_path), now)[2] == "absent"
+
+    def test_symlinked_cache_dir_never_deletes_the_live_copy(self, tmp_path):
+        """Fable r1 #2: ~/.cache/meshforge -> ~/.config/meshforge makes the
+        legacy NAME the live web copy; a textual guard deleted it each save."""
+        cfg = tmp_path / ".config" / "meshforge"
+        cfg.mkdir(parents=True)
+        (tmp_path / ".cache").mkdir()
+        (tmp_path / ".cache" / "meshforge").symlink_to(cfg)
+        primary, web = cfg / "node_cache.json", cfg / "rns_nodes.json"
+        legacy = tmp_path / ".cache" / "meshforge" / "rns_nodes.json"
+        with patch.object(UnifiedNodeTracker, 'get_cache_file', return_value=primary), \
+             patch.object(UnifiedNodeTracker, '_load_cache'), \
+             patch('utils.paths.MeshForgePaths.rns_nodes_cache_path', return_value=web), \
+             patch('utils.paths.MeshForgePaths.legacy_rns_nodes_cache_path',
+                   return_value=legacy), \
+             patch('utils.paths.chown_to_operator'):
+            t = UnifiedNodeTracker()
+            t.add_node(UnifiedNode(id="n1", network="meshtastic", name="One"))
+            t._save_cache()
+            t._save_cache()
+        assert web.exists() and os.stat(web).st_ino == os.stat(primary).st_ino
+
+    def test_save_removes_the_pre_move_copy(self, tracker, tmp_path):
+        """A stale file that looks live is the worst input a reader can get."""
+        t, _, _ = tracker
+        legacy = tmp_path / "legacy" / "rns_nodes.json"
+        legacy.parent.mkdir()
+        legacy.write_text('{"nodes": []}')
+        t._save_cache()
+        assert not legacy.exists()
+        t._save_cache()  # already gone: no error, nothing else touched
+
     def test_link_impossible_falls_back_to_a_full_write(self, tracker):
-        """EXDEV (~/.cache on another fs) or EPERM must cost bytes, never the copy."""
+        """EXDEV (a dir on another mount, e.g. a per-dir ReadWritePaths bind) or EPERM must cost bytes, never the copy."""
         import errno
         t, cache_file, web_cache = tracker
         with patch('utils.paths.os.link',

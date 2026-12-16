@@ -13,6 +13,8 @@ import json
 import os
 from typing import Optional
 
+from utils.paths import (LEGACY_RNS_NODES_CACHE_REL, RNS_NODES_CACHE_REL,
+                         path_present)
 from utils.watchdog_probe_core import (
     Signal,
     _load_parity_streak,
@@ -104,6 +106,25 @@ def _read_configured_propagation_node(home: str):
         return None, "unreadable"
 
 
+def _missing_cache_state(home: str) -> str:
+    """State for "no cache at the current path".
+
+    ``absent`` (INERT: no gateway ever ran here) is only true when the
+    pre-2026-12-16 copy is gone too. A legacy copy without a current one means
+    a gateway DID run but has not saved since the move — not restarted onto
+    the new code, dead at deploy, or an old watchdog/new gateway mix. That
+    cannot speak for the present: ``stale`` (HOLD, keep the streak), never a
+    confident "never ran" that resets it (honest_failure_modes #2; Fable r1
+    finding 1, 12-16).
+    """
+    legacy = os.path.join(home, LEGACY_RNS_NODES_CACHE_REL)
+    try:
+        present = path_present(legacy, follow_symlinks=False)
+    except OSError:
+        return "unreadable"   # EACCES/ELOOP is not "missing": hold
+    return "stale" if present else "absent"
+
+
 def _read_fresh_propagation_nodes(home: str, now: float):
     """``(candidates, state)`` — propagation nodes heard within the freshness
     window, newest first. state is ok | absent | stale | unreadable.
@@ -112,9 +133,13 @@ def _read_fresh_propagation_nodes(home: str, now: float):
     ``stale`` = the cache exists but the gateway stopped updating it, so it
     cannot speak for the present (HOLD, never fire).
     """
-    path = os.path.join(home, ".cache", "meshforge", "rns_nodes.json")
-    if not os.path.exists(path):
-        return [], "absent"
+    path = os.path.join(home, RNS_NODES_CACHE_REL)
+    try:
+        present = path_present(path)
+    except OSError:
+        return [], "unreadable"   # EACCES/ELOOP: indeterminate, hold
+    if not present:
+        return [], _missing_cache_state(home)
     try:
         with open(path, "r", encoding="utf-8") as fh:
             data = json.load(fh)
@@ -222,9 +247,13 @@ def _read_propagation_liveness(home: str, now: float):
     exactly the "degraded state mapped to a confident claim" defect this
     fleet keeps paying for. State is ok | absent | stale | unreadable.
     """
-    path = os.path.join(home, ".cache", "meshforge", "rns_nodes.json")
-    if not os.path.exists(path):
-        return {}, None, "absent"
+    path = os.path.join(home, RNS_NODES_CACHE_REL)
+    try:
+        present = path_present(path)
+    except OSError:
+        return {}, None, "unreadable"   # EACCES/ELOOP: indeterminate, hold
+    if not present:
+        return {}, None, _missing_cache_state(home)
     try:
         with open(path, "r", encoding="utf-8") as fh:
             data = json.load(fh)

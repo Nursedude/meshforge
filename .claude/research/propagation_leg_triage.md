@@ -75,7 +75,7 @@ So "the watchdog is silent about it" does **not** mean store-and-forward is
 working. Silence can mean INERT, indeterminate, or held.
 
 **Evidence is the durable operator-owned cache**
-`~/.cache/meshforge/rns_nodes.json` — **never the journal**. Fleet boxes run
+`~/.config/meshforge/rns_nodes.json` (`~/.cache/…` before 2026-12-16) — **never the journal**. Fleet boxes run
 `Storage=volatile`, so an absence of log lines proves nothing.
 
 **Detection is bounded below by roughly 18 h**, because a propagation node

@@ -643,7 +643,7 @@ EXISTS_ABSENT_BASELINE = {
     ("src/monitoring/traffic_pulse.py", "if path is None or not path.exists():"): 2,
     ("src/utils/user_unit_templates.py", "if not path.exists():"): 1,
     ("src/utils/watchdog_probes_aredn.py", "if not os.path.exists(path):"): 1,
-    ("src/utils/watchdog_probes_gateway_lxmf.py", "if not os.path.exists(path):"): 3,
+    ("src/utils/watchdog_probes_gateway_lxmf.py", "if not os.path.exists(path):"): 1,
     ("scripts/provision_role.py", "elif not tpl.is_file():"): 1,
 }
 

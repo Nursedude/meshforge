@@ -781,7 +781,7 @@ def _isolate_node_cache_files(_per_test_isolation_dir):
     ``UnifiedNodeTracker._save_cache`` writes TWO files: the one
     ``get_cache_file()`` names (``~/.config/meshforge/node_cache.json``) and an
     operator-owned copy at ``MeshForgePaths.rns_nodes_cache_path()``
-    (``~/.cache/meshforge/rns_nodes.json``). Any test that constructs a bare
+    (``~/.config/meshforge/rns_nodes.json``; ``~/.cache`` before 2026-12-16). Any test that constructs a bare
     ``UnifiedNodeTracker()`` therefore reads and overwrites real fleet data —
     measured 2026-08-03: a full-suite run on this box replaced a live
     ``rns_nodes.json`` with 917 KB it had loaded from the box's own config,
@@ -813,19 +813,34 @@ def _isolate_node_cache_files(_per_test_isolation_dir):
     targets = [
         ('utils.paths.MeshForgePaths.rns_nodes_cache_path', root / "rns_nodes.json"),
         ('src.utils.paths.MeshForgePaths.rns_nodes_cache_path', root / "rns_nodes.json"),
+        # 2026-12-16: the writer now UNLINKS the pre-move copy — unisolated,
+        # a test save would delete the box's live ~/.cache one.
+        ('utils.paths.MeshForgePaths.legacy_rns_nodes_cache_path',
+         root / "legacy_rns_nodes.json"),
+        ('src.utils.paths.MeshForgePaths.legacy_rns_nodes_cache_path',
+         root / "legacy_rns_nodes.json"),
         ('gateway.node_tracker.UnifiedNodeTracker.get_cache_file', root / "node_cache.json"),
         ('src.gateway.node_tracker.UnifiedNodeTracker.get_cache_file', root / "node_cache.json"),
     ]
     with ExitStack() as stack:
         patched = 0
+        legacy_patched = False
         for target, value in targets:
             try:
                 stack.enter_context(patch(target, return_value=value))
                 patched += 1
+                legacy_patched |= target.endswith('legacy_rns_nodes_cache_path')
             except (ImportError, AttributeError, ModuleNotFoundError):
                 # An alias that is not importable in this environment cannot
                 # be the one writing to the live path either.
                 continue
+        if patched and not legacy_patched:
+            # The writer DELETES this path; a rename that silently drops the
+            # patch would let any tracker save remove the box's live copy
+            # (Fable r1 #3 planted exactly that: sentinel deleted).
+            raise RuntimeError(
+                "node cache isolation did not patch legacy_rns_nodes_cache_path"
+                " — a test save would unlink the live ~/.cache rns_nodes.json")
         for target in ('utils.paths.chown_to_operator',
                        'src.utils.paths.chown_to_operator'):
             try:
