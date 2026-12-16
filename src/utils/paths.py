@@ -1101,6 +1101,71 @@ def atomic_write_text(path: Path, content: str) -> None:
         raise
 
 
+def atomic_write_text_linked(primary: Path, secondary: Optional[Path],
+                             content: str) -> bool:
+    """Atomically write ``primary``; publish ``secondary`` as a HARD LINK to
+    the same new inode. Returns True when ``secondary`` was published.
+
+    For two paths that must carry identical bytes (the gateway's node cache +
+    its operator-readable web copy): the second full write was measured at
+    ~1.6 GB/day of SD-card writes on moc (2026-12-16) and bought nothing a
+    link does not.
+
+    Order is the point: the link is taken from the PRIMARY'S TEMP FILE before
+    it is renamed into place, so ``secondary`` can only ever receive these
+    bytes — never whatever another writer renamed onto ``primary`` meanwhile.
+    Each call makes a fresh inode and renames it over both paths, so a reader
+    holding the old copy open keeps reading the old bytes (nothing is ever
+    written into a shared inode).
+
+    Raises only if ``primary`` could not be written (nothing is renamed then).
+    Any failure on the secondary side (EXDEV, EPERM, a rename refused) returns
+    False with no temp file left behind: the caller publishes it the old way
+    and owns that path's error reporting.
+    """
+    import secrets
+    primary.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(dir=str(primary.parent),
+                                    prefix=f'.{primary.name}.', suffix='.tmp')
+    tmp = Path(tmp_name)
+    link_tmp: Optional[Path] = None
+    try:
+        data = memoryview(content.encode('utf-8'))
+        while data:
+            data = data[os.write(fd, data):]
+        os.fsync(fd)
+        os.close(fd)
+        fd = None
+        if secondary is not None:
+            candidate = secondary.parent / (
+                f'.{secondary.name}.{secrets.token_hex(6)}.tmp')
+            try:
+                secondary.parent.mkdir(parents=True, exist_ok=True)
+                os.link(tmp, candidate)
+                link_tmp = candidate
+            except OSError:
+                link_tmp = None
+        os.replace(tmp, primary)
+    except BaseException:
+        if fd is not None:
+            os.close(fd)
+        tmp.unlink(missing_ok=True)
+        if link_tmp is not None:
+            link_tmp.unlink(missing_ok=True)
+        raise
+    if link_tmp is None:
+        return False
+    try:
+        os.replace(link_tmp, secondary)
+    except OSError:
+        try:
+            link_tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+        return False
+    return True
+
+
 def atomic_write_text_preserving(path: Path, content: str) -> None:
     """``atomic_write_text`` that KEEPS the existing file's owner and mode.
 

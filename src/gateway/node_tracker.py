@@ -97,7 +97,17 @@ class UnifiedNodeTracker(NodeTrackerRNSMixin):
     # cap does the heavy lifting: measured on moc, 4.44 MB/pass means 3.2
     # GB/day here versus 33.3 GB/day this morning. Restore a longer interval
     # only once shutdown genuinely flushes.
-    CACHE_SAVE_INTERVAL = 120
+    #
+    # 2026-12-16: it does now. bridge_cli reclaims SIGTERM after RNS init, and
+    # moc's journal shows "Node tracker stopped" (stop() → unconditional
+    # _save_cache) before 61 of 65 gateway starts in 30 days; the other 4 sit
+    # on boot/power-loss boundaries, where no interval saves anything. With
+    # the cache at 2.2 MB x 2 files per pass the gateway was STILL the largest
+    # SD-card writer (3.0-4.1 GB/day, moc + moc3, 2 windows each) against the
+    # operator's 1-2 GB/day per-box budget (REL-1 gate). Back to the 300s the
+    # loop was designed for; the loss window is only a crash's, and announces
+    # rebuild it.
+    CACHE_SAVE_INTERVAL = 300
     # Backstop for a missed dirty marker. The dirty flag is an optimization,
     # never a correctness dependency — if a future mutation path forgets to
     # mark, the cache must go stale for minutes, not forever
@@ -884,14 +894,21 @@ class UnifiedNodeTracker(NodeTrackerRNSMixin):
                 'nodes': nodes_data
             }
 
-            from utils.paths import atomic_write_text
+            from utils.paths import MeshForgePaths, atomic_write_text_linked
             # ONE serialization, reused for both files. The indent=2 copy cost
             # 2.8 MB more per write than the compact one and nothing reads a
             # 10 MB file by eye; dumping twice also doubled the transient
             # allocation swing the soak measured (peak 86.5 MB vs current
             # 45.2 MB traced).
             payload = json.dumps(cache_data)
-            atomic_write_text(cache_file, payload)
+            # ONE write, too (2026-12-16): the web copy is a hard link to the
+            # primary's new inode — the second full write was ~1.6 GB/day of
+            # SD-card writes on moc. A symlinked web path is never linked
+            # through (refused below, as before).
+            web_path = MeshForgePaths.rns_nodes_cache_path()
+            web_linked = atomic_write_text_linked(
+                cache_file, None if web_path.is_symlink() else web_path,
+                payload)
             # The authoritative write landed. Advance the cadence clock HERE,
             # not at the end: the operator-owned copy below is best-effort and
             # must not make a save that already succeeded look like it didn't
@@ -908,14 +925,17 @@ class UnifiedNodeTracker(NodeTrackerRNSMixin):
             # collectors mid-write. chown_to_operator hands a sudo-created file
             # back so a root first-write can't wedge later operator-uid
             # writers/readers (2026-07-09 review).
+            # Linked already → only the ownership hand-back remains; otherwise
+            # (EXDEV, EPERM, a refused rename) fall back to the full write.
             try:
-                from utils.paths import (MeshForgePaths, atomic_write_text as _awt,
+                from utils.paths import (atomic_write_text as _awt,
                                          chown_to_operator)
-                cache_path = MeshForgePaths.rns_nodes_cache_path()
+                cache_path = web_path
                 if cache_path.is_symlink():
                     logger.warning(f"Refusing to write to symlink: {cache_path}")
                 else:
-                    _awt(cache_path, payload)
+                    if not web_linked:
+                        _awt(cache_path, payload)
                     chown_to_operator(cache_path.parent, cache_path)
             except PermissionError as e:
                 # A permission failure here silently freezes RNS positions on

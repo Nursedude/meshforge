@@ -5,6 +5,7 @@ Run: python3 -m pytest tests/test_node_tracker.py -v
 """
 
 import json
+import os
 import pytest
 import threading
 import time
@@ -1626,6 +1627,68 @@ class TestCacheWriteChurn20260803:
             t._save_cache()
         assert dumps.call_count == 1, f"serialized {dumps.call_count}x per save"
 
+    # --- one WRITE, not two: the web copy is a hard link (2026-12-16) -------
+    # Measured on moc + moc3 (2 x 600 s windows each, /proc/<pid>/io net of
+    # cancelled bytes vs mmcblk0 sectors): the gateway was the largest card
+    # writer at 3.0-4.1 GB/day, and an mtime poll put 2 x 2.2 MB rewrites per
+    # 120 s on exactly these two files. The bytes are identical, so the second
+    # full write bought nothing a link does not.
+
+    def test_web_copy_is_a_hard_link_of_the_primary(self, tracker):
+        t, cache_file, web_cache = tracker
+        t._save_cache()
+        assert os.stat(cache_file).st_ino == os.stat(web_cache).st_ino, (
+            "the web copy was written in full a second time")
+        assert cache_file.read_bytes() == web_cache.read_bytes()
+
+    def test_each_save_publishes_a_fresh_inode_to_both(self, tracker):
+        """A link shares the inode, so the NEXT save must replace both paths —
+        never write into the shared inode, which a reader may hold open."""
+        t, cache_file, web_cache = tracker
+        t._save_cache()
+        first = os.stat(cache_file).st_ino
+        held = open(web_cache, 'rb')  # a reader mid-read of the old copy
+        try:
+            old_bytes = held.read()
+            t.add_node(UnifiedNode(id="n2", network="rns", name="Two"))
+            t._save_cache()
+            held.seek(0)
+            assert held.read() == old_bytes, "the shared inode was written in place"
+        finally:
+            held.close()
+        assert os.stat(cache_file).st_ino == os.stat(web_cache).st_ino != first
+        assert b'"n2"' in web_cache.read_bytes()
+
+    def test_no_temp_files_left_in_either_dir(self, tracker, tmp_path):
+        t, cache_file, web_cache = tracker
+        t._save_cache()
+        t._save_cache()
+        leftovers = [p.name for p in tmp_path.iterdir() if p.name.endswith('.tmp')]
+        assert leftovers == []
+
+    def test_link_impossible_falls_back_to_a_full_write(self, tracker):
+        """EXDEV (~/.cache on another fs) or EPERM must cost bytes, never the copy."""
+        import errno
+        t, cache_file, web_cache = tracker
+        with patch('utils.paths.os.link',
+                   side_effect=OSError(errno.EXDEV, "cross-device")):
+            t._save_cache()
+        assert web_cache.read_bytes() == cache_file.read_bytes()
+        assert os.stat(cache_file).st_ino != os.stat(web_cache).st_ino
+        assert t._cache_dirty is False
+
+    def test_web_copy_failure_does_not_undo_the_primary(self, tracker):
+        """The primary landed: a failing web publish must not restore dirty or
+        rewind the cadence clock (the 69ad7ee half-state class)."""
+        t, cache_file, web_cache = tracker
+        t._mark_cache_dirty()
+        with patch('utils.paths.os.link', side_effect=OSError("no link")), \
+             patch('utils.paths.atomic_write_text',
+                   side_effect=PermissionError("root-owned leftover")):
+            t._save_cache()
+        assert cache_file.exists()
+        assert t._cache_dirty is False
+
     # --- cadence: 5 minutes, not every 60 s tick ----------------------------
 
     def test_cadence_follows_the_constant_not_the_tick(self, tracker):
@@ -1746,13 +1809,20 @@ class TestCacheWriteChurn20260803:
 
     def test_failed_write_keeps_dirty_for_retry(self, tracker):
         """A save that raised did not happen — the gate must not clear."""
-        t, _, _ = tracker
+        t, cache_file, web_cache = tracker
         t._mark_cache_dirty()
         before = t._last_cache_save
-        with patch('utils.paths.atomic_write_text', side_effect=OSError("disk full")):
+        # fsync, not the helper: since 12-16 the primary goes through
+        # atomic_write_text_linked; failing inside it drills the PRIMARY temp's
+        # cleanup. fsync fails before the link is taken, so the link-temp
+        # cleanup branches are NOT covered here (Fable 12-16 nit).
+        with patch('utils.paths.os.fsync', side_effect=OSError("disk full")):
             t._save_cache()   # swallowed + logged by design
         assert t._cache_dirty is True, "failed write cleared the dirty gate"
         assert t._last_cache_save == before, "failed write advanced the cadence clock"
+        assert not cache_file.exists() and not web_cache.exists()
+        assert [p for p in cache_file.parent.iterdir()
+                if p.name.endswith('.tmp')] == [], "temp/link left behind"
 
     def test_mutation_racing_the_write_is_not_lost(self, tracker):
         """A node added mid-serialization must still be dirty afterwards.
