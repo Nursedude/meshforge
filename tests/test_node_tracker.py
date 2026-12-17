@@ -2210,12 +2210,18 @@ class TestHotColdSplit20261217:
             pytest.skip("state machine unavailable in this build")
         node.update_seen()
         t._save_cache()
+        assert "n1" not in t._hot_ids
         node.last_seen = datetime.now() - timedelta(hours=6)
-        clock = [10_000.0]
-        with patch('src.gateway.node_tracker.time.monotonic', side_effect=lambda: clock[0]), \
+        # The loop's save step is stubbed: this test pins the MARK. It used to
+        # pin time.monotonic to 10 000 instead, which made the verdict depend on
+        # the machine's uptime — green on a Pi up for days (fake clock behind
+        # the last save → nothing due), red on a fresh CI runner (fake clock
+        # ahead → a full save emptied the hot list first). CI 50094667196.
+        with patch.object(t, '_maybe_save_cache') as save, \
              patch.object(t._stop_event, 'wait', side_effect=[False, True]):
             t._running = True
             t._cleanup_loop()
+        assert save.call_count == 1
         assert "n1" in t._hot_ids
 
     def test_topology_hop_change_goes_hot(self, tracker):
