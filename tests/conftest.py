@@ -886,6 +886,10 @@ _OPERATOR_STORE_MODULES = (
     # overwrote the manager box's real file with a test's {"broker": "x"}; the
     # original was unrecoverable. Every module that resolves that path:
     "monitoring.mqtt_subscriber",      # saved_mqtt_config_path / save_config
+    # traffic_capture.db + packet_archive.db + .cache/meshforge/logs — every
+    # TrafficInspector() builds a default-path PacketArchive (2026-12-17,
+    # found adding the traffic_capture WAL anchor tests).
+    "monitoring.traffic_storage",
     "launcher_tui.handlers.mqtt",      # load/save_mqtt_config (+ alias below)
     "handlers.mqtt",
     # rf_segments_declared.json — READ only, but a live declaration flips

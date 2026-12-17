@@ -36,7 +36,7 @@ from .packet_dissectors import (
 )
 
 # Sudo-safe home directory — first-party, always available (MF001)
-from utils.db_helpers import connect_tuned
+from utils.db_helpers import connect_tuned, hold_wal_anchor, release_wal_anchor
 from utils.paths import get_real_user_home
 
 logger = logging.getLogger(__name__)
@@ -72,7 +72,8 @@ class TrafficCapture:
 
     def __init__(self, db_path: Optional[str] = None,
                  max_packets: int = DEFAULT_MAX_PACKETS,
-                 retention_hours: float = DEFAULT_RETENTION_HOURS):
+                 retention_hours: float = DEFAULT_RETENTION_HOURS,
+                 hold_anchor: bool = False):
         if db_path is None:
             config_dir = get_real_user_home() / ".config" / "meshforge"
             config_dir.mkdir(parents=True, exist_ok=True)
@@ -100,9 +101,27 @@ class TrafficCapture:
             "bytes_captured": 0,
             "dissect_errors": 0,  # witnessed per-packet dissector failures
             "cleanup_errors": 0,  # witnessed retention-prune failures
+            "wal_anchor_held": False,
         }
 
         self._init_db()
+        # WAL anchor (REL-1 SD writes, 2026-12-17): opt-in for the ONE
+        # long-lived owner (get_traffic_inspector). Unheld, every
+        # capture_packet's close was the LAST close -> checkpoint + -wal
+        # unlink + recreate (+ dir fsync): measured on moc as the gateway's
+        # biggest fsync source. A failed hold is counted by the seam
+        # (wal_anchor_failures) and logged there; capture keeps working.
+        held = bool(hold_anchor) and hold_wal_anchor(self._db_path)
+        with self._lock:
+            self._stats["wal_anchor_held"] = held
+
+    def close(self) -> None:
+        """Release the WAL anchor if this instance holds one (idempotent;
+        never releases a hold it does not own)."""
+        with self._lock:
+            held, self._stats["wal_anchor_held"] = self._stats["wal_anchor_held"], False
+        if held:
+            release_wal_anchor(self._db_path)
 
     @contextmanager
     def _get_connection(self):

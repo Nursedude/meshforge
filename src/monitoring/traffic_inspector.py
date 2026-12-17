@@ -139,8 +139,10 @@ class TrafficInspector:
 
     def __init__(self, db_path: Optional[str] = None,
                  max_packets: int = 10000,
-                 enable_logging: bool = True):
-        self._capture = TrafficCapture(db_path, max_packets)
+                 enable_logging: bool = True,
+                 hold_anchor: bool = False):
+        self._capture = TrafficCapture(db_path, max_packets,
+                                       hold_anchor=hold_anchor)
         self._analyzer = TrafficAnalyzer(self._capture)
         self._running = False
 
@@ -153,6 +155,10 @@ class TrafficInspector:
             self._logger = TrafficLogger()
             # Register logger as callback for new packets
             self._capture.register_callback(self._log_packet)
+
+    def close(self) -> None:
+        """Release the capture DB's WAL anchor if held (idempotent)."""
+        self._capture.close()
 
     def _log_packet(self, packet: MeshPacket) -> None:
         """Internal callback to log packets."""
@@ -386,7 +392,10 @@ def get_traffic_inspector() -> TrafficInspector:
     """Get or create the global traffic inspector instance."""
     global _global_inspector
     if _global_inspector is None:
-        _global_inspector = TrafficInspector()
+        # The process-global inspector is the long-lived capture owner (the
+        # gateway's): it holds traffic_capture.db's WAL anchor (REL-1 SD
+        # writes, 2026-12-17). Ad-hoc TrafficInspector() stays per-use.
+        _global_inspector = TrafficInspector(hold_anchor=True)
     return _global_inspector
 
 
