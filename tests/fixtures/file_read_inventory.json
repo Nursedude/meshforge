@@ -1994,6 +1994,16 @@
   "class": "rns-config",
   "count": 1
  },
+ "src/utils/paths.py::file_text_equals::fdopen": {
+  "audited": "2026-12-17 reads a small state file to skip a same-bytes rewrite (watchdog debounce files) \u2014 REL-1 SD 12-17; never the RNS config",
+  "class": "other",
+  "count": 1
+ },
+ "src/utils/paths.py::file_text_equals::open": {
+  "audited": "2026-12-17 os.open(O_NONBLOCK) of a small state file (S_ISREG-checked, then fdopen) to skip a same-bytes rewrite (watchdog debounce files) \u2014 REL-1 SD 12-17; never the RNS config",
+  "class": "other",
+  "count": 1
+ },
  "src/utils/prometheus_exporter.py::PrometheusExporter.write_to_file::open": {
   "audited": "r12 2026-11-22 module never names the RNS config (marker scan) \u2014 not line-audited",
   "class": "other",

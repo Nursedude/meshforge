@@ -1364,20 +1364,19 @@ def note_state_write_failure(state_path: str, exc: BaseException) -> None:
 
 
 def _save_parity_streak(state_path: str, streak: int) -> None:
-    """Persist the streak counter (atomic-rename, never raises).
-
-    Records the value in-process FIRST, so ``_load_parity_streak`` can hold it
-    when the disk write fails — the streak then survives per-tick in-process;
-    only restart survival is lost while the path stays broken.
-    """
+    """Persist the streak (atomic rename, never raises). In-process value FIRST, so a
+    failed disk write still holds per tick (#60). Same bytes on disk = no write (REL-1 SD)."""
     _streak_mem_fallback[state_path] = max(0, int(streak))
+    from utils.paths import file_text_equals   # ~63k same-bytes renames/day on moc (12-17)
+    if file_text_equals(state_path, payload := json.dumps({"streak": int(streak)}, separators=(",", ":"))):
+        return   # READABLE is not WRITABLE: only a real write may close the error count
     try:
         parent = os.path.dirname(state_path)
         if parent:
             os.makedirs(parent, exist_ok=True)
         tmp = state_path + ".tmp"
         with open(tmp, "w", encoding="utf-8") as fh:
-            json.dump({"streak": int(streak)}, fh, separators=(",", ":"))
+            fh.write(payload)
         os.replace(tmp, state_path)
     except OSError as e:
         note_state_write_failure(state_path, e)

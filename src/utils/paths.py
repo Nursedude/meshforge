@@ -1085,6 +1085,33 @@ class SystemPaths:
 # Atomic file operations
 # ============================================================================
 
+def file_text_equals(path, text: str) -> bool:
+    """True only when ``path`` exists and already holds exactly ``text``.
+
+    The skip test for state writers that would otherwise rewrite the same
+    bytes every tick (REL-1 SD budget, 2026-12-17: the watchdog's debounce
+    files). Compares against the DISK, never a memory of the last write, so a
+    deleted or altered file is rewritten. Any read failure is False — the
+    caller then writes, and its own failure path is the witness."""
+    try:
+        # O_NONBLOCK + regular-file check: a FIFO at the path blocked the
+        # watchdog tick forever on a plain open() (Fable r1 NIT).
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+    except (OSError, ValueError, TypeError):
+        return False
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return False
+        with os.fdopen(fd, "r", encoding="utf-8") as fh:
+            fd = None
+            return fh.read(len(text) + 1) == text
+    except (OSError, ValueError):
+        return False
+    finally:
+        if fd is not None:
+            os.close(fd)
+
+
 def atomic_write_text(path: Path, content: str) -> None:
     """Write text to a file atomically using temp-file-then-rename.
 

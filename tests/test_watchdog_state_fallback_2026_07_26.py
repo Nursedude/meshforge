@@ -308,3 +308,101 @@ class TestWriteWitnessRecovery:
             _save_parity_streak(sp, 3)
         assert any(r.levelno == logging.INFO for r in caplog.records)
         assert _load_parity_streak(sp) == 3
+
+
+# ─────────────────────────────────────────────────────────────────────
+# REL-1 SD budget 2026-12-17 — an UNCHANGED streak is not rewritten
+# ─────────────────────────────────────────────────────────────────────
+# Measured on moc: ~25 debounce files rewritten EVERY 34 s tick, nearly all
+# the same 12 bytes {"streak":0} — a new inode + a 4 KB block each, ~63k
+# renames/day, while the watchdog was 0.35 GB/day of the card's 4.4.
+
+class TestUnchangedStreakIsNotRewritten:
+    def test_same_value_keeps_the_file(self, tmp_path):
+        import os
+        sp = str(tmp_path / "streak.json")
+        _save_parity_streak(sp, 0)
+        ino = os.stat(sp).st_ino
+        for _ in range(3):
+            _save_parity_streak(sp, 0)
+        assert os.stat(sp).st_ino == ino, "an unchanged streak was rewritten"
+        assert _load_parity_streak(sp) == 0
+
+    def test_changed_value_is_written(self, tmp_path):
+        sp = str(tmp_path / "streak.json")
+        _save_parity_streak(sp, 0)
+        _save_parity_streak(sp, 2)
+        with open(sp, "r", encoding="utf-8") as fh:
+            assert json.load(fh) == {"streak": 2}
+
+    def test_a_fresh_process_does_not_rewrite_an_equal_file(self, tmp_path):
+        """After a restart the in-process record is empty; the file on disk
+        is what decides (a restart must not cost a write per probe)."""
+        import os
+        sp = str(tmp_path / "streak.json")
+        with open(sp, "w", encoding="utf-8") as fh:
+            json.dump({"streak": 0}, fh, separators=(",", ":"))
+        ino = os.stat(sp).st_ino
+        _save_parity_streak(sp, 0)
+        assert os.stat(sp).st_ino == ino
+
+    def test_a_deleted_or_altered_file_is_rewritten(self, tmp_path):
+        """The comparison is against the DISK, never a memory of the last
+        write: a removed or tampered file must come back right."""
+        import os
+        sp = str(tmp_path / "streak.json")
+        _save_parity_streak(sp, 1)
+        os.unlink(sp)
+        _save_parity_streak(sp, 1)
+        with open(sp, "r", encoding="utf-8") as fh:
+            assert json.load(fh) == {"streak": 1}
+        with open(sp, "w", encoding="utf-8") as fh:
+            fh.write("{torn")
+        _save_parity_streak(sp, 1)
+        with open(sp, "r", encoding="utf-8") as fh:
+            assert json.load(fh) == {"streak": 1}
+
+    def test_skip_still_updates_the_in_process_value(self, tmp_path):
+        sp = str(tmp_path / "streak.json")
+        _save_parity_streak(sp, 0)
+        core._streak_mem_fallback.clear()
+        _save_parity_streak(sp, 0)
+        assert core._streak_mem_fallback[sp] == 0
+
+    def test_a_skip_is_not_a_recovery(self, tmp_path, caplog):
+        """Fable r1 IMPORTANT: a skip proves the file is READABLE, not that
+        the path is writable. Clearing the failure counter on a skip lost the
+        RECOVERED line and re-armed the ERROR on every flap."""
+        import os
+        d = tmp_path / "ro"
+        d.mkdir()
+        sp = str(d / "streak.json")
+        _save_parity_streak(sp, 0)                 # {"streak":0} on disk
+        os.chmod(d, 0o555)
+        if os.access(str(d), os.W_OK):             # root ignores modes
+            os.chmod(d, 0o755)
+            pytest.skip("running as root: directory modes are not enforced")
+        try:
+            with caplog.at_level(logging.DEBUG, logger="watchdog"):
+                for v in (1, 2, 0, 1, 0):          # flaps on a broken dir
+                    _save_parity_streak(sp, v)
+            errors = [r for r in caplog.records if r.levelno == logging.ERROR]
+            assert len(errors) == 1, [r.getMessage()[:60] for r in errors]
+        finally:
+            os.chmod(d, 0o755)
+        caplog.clear()
+        with caplog.at_level(logging.INFO, logger="watchdog"):
+            _save_parity_streak(sp, 1)
+        assert any("RECOVERED" in r.getMessage() for r in caplog.records)
+        assert _load_parity_streak(sp) == 1
+
+    def test_a_fifo_at_the_path_does_not_block_the_tick(self, tmp_path):
+        """Fable r1 NIT: open(r) on a FIFO with no writer blocks forever."""
+        import os
+        import threading
+        sp = str(tmp_path / "streak.json")
+        os.mkfifo(sp)
+        t = threading.Thread(target=_save_parity_streak, args=(sp, 0), daemon=True)
+        t.start()
+        t.join(timeout=3)
+        assert not t.is_alive(), "a FIFO at the state path hung the save"
