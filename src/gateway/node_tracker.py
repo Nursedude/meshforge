@@ -54,6 +54,7 @@ from ._node_tracker_rns import NodeTrackerRNSMixin
 )
 
 # Import centralized path utility
+from utils.node_cache_reader import load_node_cache
 from utils.paths import NODE_CACHE_REL, get_real_user_home
 
 # Import event bus for node update events
@@ -734,13 +735,28 @@ class UnifiedNodeTracker(NodeTrackerRNSMixin):
     def _load_cache(self):
         """Load node cache from file"""
         cache_file = self.get_cache_file()
-        if not cache_file.exists():
+        # The ONE reader seam: overlays the hot sibling (nodes changed since
+        # the last full save — REL-1 SD split), so a restart between a hot
+        # and a full save loses nothing. DEGRADED (hot unreadable) still
+        # restores the full snapshot — real data beats an empty tracker.
+        cache = load_node_cache(cache_file)
+        if cache.state == "absent":
             return
+        if cache.state == "unreadable":
+            logger.warning(f"Node cache unreadable: {cache.error}")
+            if cache.corrupt:
+                # Back up a CORRUPT file for debugging (matches SettingsManager
+                # pattern) — never one that merely failed to open.
+                try:
+                    backup = cache_file.with_suffix('.json.bak')
+                    cache_file.rename(backup)
+                    logger.info(f"Corrupted cache backed up to {backup}")
+                except Exception:
+                    pass  # Backup failure is non-critical
+            return
+        data = cache.data
 
         try:
-            with open(cache_file, 'r') as f:
-                data = json.load(f)
-
             for node_data in data.get('nodes', []):
                 node = UnifiedNode(
                     id=node_data['id'],
@@ -857,17 +873,10 @@ class UnifiedNodeTracker(NodeTrackerRNSMixin):
                 node.next_hop = node_data.get('next_hop')
                 self._nodes[node.id] = node
 
-            logger.info(f"Loaded {len(self._nodes)} nodes from cache")
+            logger.info(f"Loaded {len(self._nodes)} nodes from cache"
+                        + (" (DEGRADED: hot sibling unreadable)"
+                           if cache.state == "degraded" else ""))
 
-        except json.JSONDecodeError as e:
-            logger.warning(f"Corrupted node cache: {e}")
-            # Backup corrupted file for debugging (matches SettingsManager pattern)
-            try:
-                backup = cache_file.with_suffix('.json.bak')
-                cache_file.rename(backup)
-                logger.info(f"Corrupted cache backed up to {backup}")
-            except Exception:
-                pass  # Backup failure is non-critical
         except Exception as e:
             logger.warning(f"Failed to load node cache: {e}")
 

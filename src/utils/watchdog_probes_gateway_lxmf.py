@@ -13,6 +13,7 @@ import json
 import os
 from typing import Optional
 
+from utils.node_cache_reader import load_node_cache, parse_epoch
 from utils.paths import (LEGACY_RNS_NODES_CACHE_REL, RNS_NODES_CACHE_REL,
                          path_present)
 from utils.watchdog_probe_core import (
@@ -140,23 +141,18 @@ def _read_fresh_propagation_nodes(home: str, now: float):
         return [], "unreadable"   # EACCES/ELOOP: indeterminate, hold
     if not present:
         return [], _missing_cache_state(home)
-    try:
-        with open(path, "r", encoding="utf-8") as fh:
-            data = json.load(fh)
-    except (OSError, ValueError, TypeError):
-        return [], "unreadable"     # incl. a torn read — indeterminate, hold
+    # Through the ONE reader seam: the hot sibling carries hears newer than
+    # the full snapshot (REL-1 SD split). A torn full read OR a degraded hot
+    # read is indeterminate — hold, never judge on maybe-stale data.
+    cache = load_node_cache(path)
+    if cache.state != "ok":
+        return [], "unreadable"
+    data = cache.data
 
-    import datetime as _dt
-
-    def _epoch(val):
-        if isinstance(val, (int, float)):
-            return float(val)
-        if isinstance(val, str):
-            try:
-                return _dt.datetime.fromisoformat(val).timestamp()
-            except ValueError:
-                return None
-        return None
+    # ONE timestamp parser, shared with the seam (Fable r3: the private
+    # copies here caught only ValueError, so a 400-digit stamp raised
+    # OverflowError out of the probe — hfm #5, two consumers one impl).
+    _epoch = parse_epoch
 
     saved = _epoch(data.get("saved_at"))
     if saved is None or (now - saved) > _PROPAGATION_CACHE_FRESH_S:
@@ -254,23 +250,15 @@ def _read_propagation_liveness(home: str, now: float):
         return {}, None, "unreadable"   # EACCES/ELOOP: indeterminate, hold
     if not present:
         return {}, None, _missing_cache_state(home)
-    try:
-        with open(path, "r", encoding="utf-8") as fh:
-            data = json.load(fh)
-    except (OSError, ValueError, TypeError):
-        return {}, None, "unreadable"    # incl. a torn read — indeterminate
+    cache = load_node_cache(path)    # hot overlay; see _read_fresh_propagation_nodes
+    if cache.state != "ok":
+        return {}, None, "unreadable"    # torn full or degraded hot: hold
+    data = cache.data
 
-    import datetime as _dt
-
-    def _epoch(val):
-        if isinstance(val, (int, float)):
-            return float(val)
-        if isinstance(val, str):
-            try:
-                return _dt.datetime.fromisoformat(val).timestamp()
-            except ValueError:
-                return None
-        return None
+    # ONE timestamp parser, shared with the seam (Fable r3: the private
+    # copies here caught only ValueError, so a 400-digit stamp raised
+    # OverflowError out of the probe — hfm #5, two consumers one impl).
+    _epoch = parse_epoch
 
     saved = _epoch(data.get("saved_at"))
     if saved is None or (now - saved) > _PROPAGATION_CACHE_FRESH_S:

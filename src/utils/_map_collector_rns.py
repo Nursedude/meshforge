@@ -8,14 +8,14 @@ Expects the following on the host class:
 - self._is_node_online(last_heard, source): online status check
 """
 
-import json
 import logging
 import threading
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from utils.paths import get_real_user_home
+from utils.node_cache_reader import load_node_cache
+from utils.paths import NODE_CACHE_REL, get_real_user_home
 from utils.safe_import import safe_import
 
 _RNS, _HAS_RNS = safe_import('RNS')
@@ -487,9 +487,10 @@ class RNSDataCollectorMixin:
         rns_cache = MeshForgePaths.rns_nodes_cache_path()
         if rns_cache.exists():
             try:
-                with open(rns_cache) as f:
-                    data = json.load(f)
-                nodes_list = data if isinstance(data, list) else data.get("nodes", [])
+                cache = load_node_cache(rns_cache)   # + hot overlay (REL-1 SD)
+                if cache.data is None:
+                    raise ValueError(cache.error or cache.state)
+                nodes_list = cache.data.get("nodes", [])
                 for node in nodes_list:
                     rns_hash = node.get("id", node.get("rns_hash", ""))
                     if isinstance(rns_hash, str):
@@ -515,13 +516,14 @@ class RNSDataCollectorMixin:
                 logger.debug(f"RNS position cache load error: {e}")
 
         # Source 2: Node tracker cache (RNS entries)
-        cache_path = get_real_user_home() / ".config" / "meshforge" / "node_cache.json"
+        cache_path = get_real_user_home() / NODE_CACHE_REL
 
         if cache_path.exists():
             try:
-                with open(cache_path) as f:
-                    data = json.load(f)
-                nodes_list = data if isinstance(data, list) else data.get("nodes", [])
+                cache = load_node_cache(cache_path)  # + hot overlay (REL-1 SD)
+                if cache.data is None:
+                    raise ValueError(cache.error or cache.state)
+                nodes_list = cache.data.get("nodes", [])
                 for node in nodes_list:
                     if node.get("network") == "rns":
                         rns_hash = node.get("id", node.get("rns_hash", ""))

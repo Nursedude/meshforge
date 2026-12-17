@@ -18,6 +18,14 @@ import time
 from pathlib import Path
 from typing import Dict, List
 
+from utils.node_cache_reader import load_node_cache
+from utils.paths import NODE_CACHE_REL
+
+
+class _CacheUnreadable(Exception):
+    """The node-cache seam returned no data (torn or unopenable full file)."""
+
+
 logger = logging.getLogger(__name__)
 
 
@@ -276,15 +284,17 @@ class TrackerDataCollectorMixin:
         features = []
 
         # Check node_cache.json
-        cache_path = _hub().get_real_user_home() / ".config" / "meshforge" / "node_cache.json"
+        cache_path = _hub().get_real_user_home() / NODE_CACHE_REL
 
         if cache_path.exists():
             try:
                 age = time.time() - cache_path.stat().st_mtime
                 max_age = self.get_node_cache_max_age_seconds()
                 if age < max_age:  # Configurable, default 48 hours
-                    with open(cache_path) as f:
-                        data = json.load(f)
+                    cache = load_node_cache(cache_path)   # + hot overlay (REL-1 SD)
+                    if cache.data is None:
+                        raise _CacheUnreadable(cache.error or cache.state)
+                    data = cache.data
 
                     # Count nodes for logging
                     total_nodes = 0
@@ -311,8 +321,8 @@ class TrackerDataCollectorMixin:
                     age_hours = age / 3600
                     max_hours = max_age / 3600
                     logger.debug(f"node_cache.json too old: {age_hours:.1f}h > {max_hours:.1f}h max")
-            except json.JSONDecodeError as e:
-                logger.warning(f"node_cache.json JSON parse error: {e}")
+            except _CacheUnreadable as e:
+                logger.warning(f"node_cache.json unreadable: {e}")
             except PermissionError as e:
                 logger.warning(f"node_cache.json permission denied: {e}")
             except Exception as e:
@@ -329,8 +339,10 @@ class TrackerDataCollectorMixin:
                 age = time.time() - rns_cache.stat().st_mtime
                 max_age = self.get_rns_cache_max_age_seconds()
                 if age < max_age:  # Configurable, default 1 hour
-                    with open(rns_cache) as f:
-                        data = json.load(f)
+                    cache = load_node_cache(rns_cache)    # + hot overlay (REL-1 SD)
+                    if cache.data is None:
+                        raise _CacheUnreadable(cache.error or cache.state)
+                    data = cache.data
 
                     # Handle both list and dict-with-nodes format
                     nodes_list = []

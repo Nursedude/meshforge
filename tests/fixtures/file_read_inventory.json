@@ -359,11 +359,6 @@
   "class": "other",
   "count": 1
  },
- "src/gateway/node_tracker.py::UnifiedNodeTracker._load_cache::open": {
-  "audited": "r12 2026-11-22 line-audited: not the RNS config",
-  "class": "other",
-  "count": 1
- },
  "src/gateway/profiles/__init__.py::ProfileManager.load_profile::open": {
   "audited": "r12 2026-11-22 module never names the RNS config (marker scan) \u2014 not line-audited",
   "class": "other",
@@ -1439,20 +1434,10 @@
   "class": "other",
   "count": 1
  },
- "src/utils/_map_collector_rns.py::RNSDataCollectorMixin._load_rns_position_cache::open": {
-  "audited": "r12 2026-11-22 line-audited: not the RNS config",
-  "class": "other",
-  "count": 2
- },
  "src/utils/_map_collector_trackers.py::TrackerDataCollectorMixin._collect_mqtt::open": {
   "audited": "r12 2026-11-22 module never names the RNS config (marker scan) \u2014 not line-audited",
   "class": "other",
   "count": 1
- },
- "src/utils/_map_collector_trackers.py::TrackerDataCollectorMixin._collect_node_tracker::open": {
-  "audited": "r12 2026-11-22 module never names the RNS config (marker scan) \u2014 not line-audited",
-  "class": "other",
-  "count": 2
  },
  "src/utils/_map_fleet_endpoints.py::FleetEndpointsMixin._serve_fleet_dups::read_text": {
   "audited": "r12 2026-11-22 line-audited: not the RNS config",
@@ -1973,6 +1958,11 @@
   "audited": "SEC-3/B scan 2026-12-04 line-audited (moved from broker_profiles, MF025 split): os.open + open(fd) of /etc/mosquitto/mosquitto.conf, include_dir *.conf and conf.d/meshforge.conf (installed_listener) - mosquitto configs, not the RNS config",
   "class": "other",
   "count": 2
+ },
+ "src/utils/node_cache_reader.py::_read_json::open": {
+  "audited": "2026-12-16 line-audited: the gateway node cache (node_cache.json / rns_nodes.json + _hot siblings), not the RNS config",
+  "class": "other",
+  "count": 1
  },
  "src/utils/node_inventory.py::NodeInventory._load::read_text": {
   "audited": "r12 2026-11-22 module never names the RNS config (marker scan) \u2014 not line-audited",
@@ -2545,16 +2535,6 @@
   "count": 1
  },
  "src/utils/watchdog_probes_gateway_lxmf.py::_read_configured_propagation_node::open": {
-  "audited": "r12 2026-11-22 module never names the RNS config (marker scan) \u2014 not line-audited",
-  "class": "other",
-  "count": 1
- },
- "src/utils/watchdog_probes_gateway_lxmf.py::_read_fresh_propagation_nodes::open": {
-  "audited": "r12 2026-11-22 module never names the RNS config (marker scan) \u2014 not line-audited",
-  "class": "other",
-  "count": 1
- },
- "src/utils/watchdog_probes_gateway_lxmf.py::_read_propagation_liveness::open": {
   "audited": "r12 2026-11-22 module never names the RNS config (marker scan) \u2014 not line-audited",
   "class": "other",
   "count": 1
