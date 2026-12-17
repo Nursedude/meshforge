@@ -109,6 +109,15 @@ class UnifiedNodeTracker(NodeTrackerRNSMixin):
     # loop was designed for; the loss window is only a crash's, and announces
     # rebuild it.
     CACHE_SAVE_INTERVAL = 300
+    # REL-1 SD slice 3 (2026-12-17). CACHE_SAVE_INTERVAL is now the HOT
+    # cadence: node_cache.hot.json carries only the nodes changed since the
+    # last FULL save (measured on moc: 38 of 1,954 nodes, 75 KB of 2.15 MB,
+    # change inside 30 min) and the full file is rewritten every
+    # CACHE_FULL_INTERVAL. Readers overlay hot on full through
+    # utils.node_cache_reader, which accepts a hot file only when its
+    # ``base`` is the full file's ``saved_at`` (generation marker). A
+    # deletion cannot ride a hot file; it waits for the next full save.
+    CACHE_FULL_INTERVAL = 1800
     # Backstop for a missed dirty marker. The dirty flag is an optimization,
     # never a correctness dependency — if a future mutation path forgets to
     # mark, the cache must go stale for minutes, not forever
@@ -158,6 +167,12 @@ class UnifiedNodeTracker(NodeTrackerRNSMixin):
         # fleet's Pis are RTC-less and NTP steps the wall clock (#74).
         self._cache_dirty = True
         self._last_cache_save = 0.0
+        # Hot/full split (slice 3): ids changed since the last FULL save, the
+        # full save they extend (its saved_at = the hot file's ``base``; None
+        # until this process has written one), and when that was.
+        self._hot_ids: set = set()
+        self._full_base: Optional[str] = None
+        self._last_full_save = 0.0
 
         # Retention pins — hashes that must survive any TTL sweep (the
         # configured propagation node, peer gateways, default LXMF
@@ -272,7 +287,7 @@ class UnifiedNodeTracker(NodeTrackerRNSMixin):
                 is_new = True
                 logger.debug(f"Added new node: {node.id} ({node.name})")
 
-            self._mark_cache_dirty()
+            self._mark_cache_dirty(node.id)
             self._notify_callbacks("update", node)
 
         # Add topology edge for Meshtastic nodes (outside lock to avoid deadlock)
@@ -680,26 +695,96 @@ class UnifiedNodeTracker(NodeTrackerRNSMixin):
             )
         return evicted
 
-    def _mark_cache_dirty(self):
-        """Record that in-memory node state has diverged from the cache file."""
+    def _mark_cache_dirty(self, node_id=None):
+        """Record that in-memory node state has diverged from the cache file.
+
+        With ``node_id`` the change can ride the HOT file; without one
+        (a removal or eviction) it waits for the next full save."""
         self._cache_dirty = True
+        if node_id is not None:
+            self._hot_ids.add(node_id)
 
     def _maybe_save_cache(self) -> bool:
         """Write the node cache only if it is due. Returns True if written.
 
-        Two gates, in order: unchanged state is not worth a 20 MB fsync'd
-        write, and changed state is not worth writing more than once per
-        CACHE_SAVE_INTERVAL. CACHE_MAX_STALENESS is the backstop — a mutation
-        path that forgets to mark dirty costs staleness, never permanence.
+        Unchanged state is not worth a write, and changed state is not worth
+        writing more than once per CACHE_SAVE_INTERVAL. A due write is FULL
+        when there is no full generation yet or CACHE_FULL_INTERVAL has
+        passed since the last one, else HOT (only the changed nodes).
+        CACHE_MAX_STALENESS is the backstop — a mutation path that forgets
+        to mark dirty costs staleness, never permanence.
         """
-        elapsed = time.monotonic() - self._last_cache_save
+        now = time.monotonic()
+        elapsed = now - self._last_cache_save
+        since_full = now - self._last_full_save
         if self._cache_dirty:
             if elapsed < self.CACHE_SAVE_INTERVAL:
                 return False
-        elif elapsed < self.CACHE_MAX_STALENESS:
+        elif since_full < self.CACHE_MAX_STALENESS:
             return False
-        self._save_cache()
+        if self._full_base is None or since_full >= self.CACHE_FULL_INTERVAL \
+                or not self._cache_dirty:
+            self._save_cache()
+            return True
+        if not self._hot_ids:
+            return False        # removals only: they ride the next full save
+        self._save_hot_cache()
         return True
+
+    def _save_hot_cache(self):
+        """Write only the nodes changed since the last full save, stamped with
+        that save's ``saved_at`` as ``base``. Falls back to a full save when
+        this process has no full generation to extend."""
+        if self._full_base is None:
+            self._save_cache()
+            return
+        from utils.node_cache_reader import hot_sibling
+        from utils.paths import MeshForgePaths, atomic_write_text_linked
+        try:
+            with self._lock:
+                nodes_data = [self._nodes[nid].to_dict(include_signal_history=True)
+                              for nid in self._hot_ids if nid in self._nodes]
+                # Cleared against THIS snapshot under the lock (as the full
+                # save does); the ids stay — hot is cumulative since full.
+                self._cache_dirty = False
+                base = self._full_base
+            payload = json.dumps({'version': 1,
+                                  'saved_at': datetime.now().isoformat(),
+                                  'base': base, 'nodes': nodes_data})
+            web_hot = hot_sibling(MeshForgePaths.rns_nodes_cache_path())
+            web_linked = atomic_write_text_linked(
+                hot_sibling(self.get_cache_file()),
+                None if web_hot.is_symlink() else web_hot, payload)
+            self._last_cache_save = time.monotonic()
+            if not web_linked and not web_hot.is_symlink():
+                from utils.paths import atomic_write_text
+                atomic_write_text(web_hot, payload)
+            try:
+                from utils.paths import chown_to_operator
+                if not web_hot.is_symlink():
+                    chown_to_operator(web_hot.parent, web_hot)
+            except OSError as e:
+                logger.debug(f"Could not hand the web hot cache back: {e}")
+        except Exception as e:
+            # Not written: the next tick retries (honest_failure_modes #9).
+            self._cache_dirty = True
+            logger.warning(f"Failed to save hot node cache: {e}")
+
+    def _retire_hot_pair(self):
+        """After a full save, the hot files extend a generation that no longer
+        exists; the reader would ignore them, but a stale file that looks live
+        is the worst input a reader can get."""
+        from utils.node_cache_reader import hot_sibling
+        from utils.paths import MeshForgePaths
+        for p in (hot_sibling(self.get_cache_file()),
+                  hot_sibling(MeshForgePaths.rns_nodes_cache_path())):
+            try:
+                p.unlink(missing_ok=True)
+            except OSError as e:
+                if not getattr(self, "_hot_retire_warned", False):
+                    self._hot_retire_warned = True
+                    logger.warning(f"Could not remove superseded hot cache {p} "
+                                   f"(readers ignore it — base mismatch): {e}")
 
     def _cleanup_loop(self):
         """Periodically check node timeouts; write the cache when it is due."""
@@ -713,13 +798,13 @@ class UnifiedNodeTracker(NodeTrackerRNSMixin):
                     # Use state machine for timeout checking if available
                     if node._state_machine is not None:
                         if node.check_timeout():
-                            self._mark_cache_dirty()
+                            self._mark_cache_dirty(node.id)
                     elif node.last_seen:
                         # Fallback to simple threshold check
                         age = (now - node.last_seen).total_seconds()
                         if age > self.OFFLINE_THRESHOLD:
                             if node.is_online:
-                                self._mark_cache_dirty()
+                                self._mark_cache_dirty(node.id)
                             node.is_online = False
 
             # Same pass, so the population sweep is free: we already walked
@@ -881,7 +966,9 @@ class UnifiedNodeTracker(NodeTrackerRNSMixin):
             logger.warning(f"Failed to load node cache: {e}")
 
     def _save_cache(self):
-        """Save node cache to file"""
+        """Save the FULL node cache (a new generation) and retire the hot pair."""
+        hot_snapshot: set = set()
+        landed = False
         try:
             cache_file = self.get_cache_file()
             cache_file.parent.mkdir(parents=True, exist_ok=True)
@@ -896,6 +983,9 @@ class UnifiedNodeTracker(NodeTrackerRNSMixin):
                 # it, and wait out CACHE_MAX_STALENESS. Restored below if the
                 # write fails.
                 self._cache_dirty = False
+                # Same discipline for the hot ids: this snapshot contains
+                # them; a mutation after it lands in the NEXT hot file.
+                hot_snapshot, self._hot_ids = self._hot_ids, set()
 
             cache_data = {
                 'version': 1,
@@ -925,6 +1015,11 @@ class UnifiedNodeTracker(NodeTrackerRNSMixin):
             # misreporting a completed publish is the half-state bug that
             # caught us on 69ad7ee).
             self._last_cache_save = time.monotonic()
+            landed = True
+            # A new generation: hot files now extend nothing (slice 3).
+            self._full_base = cache_data['saved_at']
+            self._last_full_save = self._last_cache_save
+            self._retire_hot_pair()
 
             # Also save an operator-owned cache for cross-process web-API access.
             # Under ~/.config/meshforge since 12-16 (not world-writable /tmp) so another local
@@ -986,6 +1081,9 @@ class UnifiedNodeTracker(NodeTrackerRNSMixin):
             # tick retries, rather than letting a cleared flag hide the loss
             # until the staleness ceiling (honest_failure_modes #9).
             self._cache_dirty = True
+            if not landed:
+                with self._lock:
+                    self._hot_ids |= hot_snapshot
             logger.warning(f"Failed to save node cache: {e}")
 
     def to_geojson(self) -> dict:
@@ -1202,6 +1300,9 @@ class UnifiedNodeTracker(NodeTrackerRNSMixin):
                             and (nv > 0 or (nv == 0 and from_path_table))):
                         node.hops = nv
                         node.update_seen()
+                        # Slice-3 Fable r2 #1: a change with no hot mark stays
+                        # off disk until the next FULL save (up to 30 min).
+                        self._mark_cache_dirty(node_id)
                         logger.debug(f"Updated node {node_id[:12]} hops: {event.new_value}")
 
         except Exception as e:

@@ -22,7 +22,7 @@ SRC = Path(__file__).resolve().parent.parent / "src"
 
 _CACHE = re.compile(
     r"node_cache\.json|rns_nodes\.json|NODE_CACHE_REL|RNS_NODES_CACHE_REL"
-    r"|rns_nodes_cache_path|get_cache_file|node_cache_hot|rns_nodes_hot")
+    r"|rns_nodes_cache_path|get_cache_file|node_cache_hot|rns_nodes_hot|node_cache\.hot|rns_nodes\.hot")
 
 ALLOWED = {
     # The seam.

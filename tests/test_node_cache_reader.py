@@ -13,6 +13,19 @@ from utils.node_cache_reader import load_node_cache
 
 
 def _write(path, data):
+    """Write a cache doc. A ``*.hot.json`` dict without ``base`` gets the
+    GENERATION MARKER the real writer always stamps (slice 3): ``base`` = the
+    full sibling's ``saved_at``, read from disk now — so write the full file
+    first. Tests about a missing/mismatched base write raw text instead."""
+    if (path.name.endswith(".hot.json") and isinstance(data, dict)
+            and "base" not in data):
+        full = path.with_name(path.name.replace(".hot.json", ".json"))
+        try:
+            saved = json.loads(full.read_text(encoding="utf-8")).get("saved_at")
+        except (OSError, ValueError, AttributeError):
+            saved = None
+        if saved is not None:
+            data = dict(data, base=saved)
     path.write_text(json.dumps(data), encoding="utf-8")
 
 
@@ -45,7 +58,7 @@ def test_hot_sibling_overlays_full_by_id(tmp_path):
     _write(p, {"version": 1, "saved_at": "2026-12-16T22:30:00",
                "nodes": [_node("rns_a", "2026-12-16T22:00:00", name="old"),
                          _node("rns_b", "2026-12-10T08:00:00")]})
-    _write(tmp_path / "node_cache_hot.json",
+    _write(tmp_path / "node_cache.hot.json",
            {"version": 1, "saved_at": "2026-12-16T22:55:00",
             "nodes": [_node("rns_a", "2026-12-16T22:54:00", name="new"),
                       _node("rns_c", "2026-12-16T22:50:00")]})
@@ -64,25 +77,30 @@ def test_web_twin_overlays_its_own_hot_sibling(tmp_path):
     p = tmp_path / "rns_nodes.json"
     _write(p, {"saved_at": "2026-12-16T22:30:00",
                "nodes": [_node("rns_a", "2026-12-16T22:00:00")]})
-    _write(tmp_path / "rns_nodes_hot.json",
+    _write(tmp_path / "rns_nodes.hot.json",
            {"saved_at": "2026-12-16T22:55:00",
             "nodes": [_node("rns_a", "2026-12-16T22:54:00")]})
     r = load_node_cache(p)
     assert r.data["nodes"][0]["last_seen"] == "2026-12-16T22:54:00"
 
 
-def test_older_or_garbled_hot_entry_does_not_win(tmp_path):
+def test_same_generation_hot_wins_even_with_an_older_or_garbled_stamp(tmp_path):
+    """Slice-3 Fable r1 #6: within ONE generation the hot entry IS the
+    gateway's later state by construction (written after that full save
+    from the same memory). A stamp comparison could only reject good data —
+    a backward wall-clock step (RTC-less Pis, honest_failure_modes #6) made
+    the full entry 'newer' and hid the live one for up to 30 min."""
     p = tmp_path / "node_cache.json"
     _write(p, {"saved_at": "2026-12-16T22:30:00",
                "nodes": [_node("rns_a", "2026-12-16T22:20:00", name="full"),
                          _node("rns_b", "2026-12-16T22:20:00", name="full")]})
-    _write(tmp_path / "node_cache_hot.json",
+    _write(tmp_path / "node_cache.hot.json",
            {"saved_at": "2026-12-16T22:35:00",
             "nodes": [_node("rns_a", "2026-12-16T22:10:00", name="older"),
                       _node("rns_b", "not-a-time", name="garbled")]})
     by_id = {n["id"]: n for n in load_node_cache(p).data["nodes"]}
-    assert by_id["rns_a"]["name"] == "full"
-    assert by_id["rns_b"]["name"] == "full"
+    assert by_id["rns_a"]["name"] == "older"
+    assert by_id["rns_b"]["name"] == "garbled"
 
 
 def test_unreadable_full_file_is_unreadable_never_empty(tmp_path):
@@ -101,7 +119,7 @@ def test_unreadable_hot_is_degraded_with_the_full_data(tmp_path):
             "nodes": [_node("rns_a", "2026-12-16T22:20:00")]}
     p = tmp_path / "node_cache.json"
     _write(p, full)
-    (tmp_path / "node_cache_hot.json").write_text("{torn", encoding="utf-8")
+    (tmp_path / "node_cache.hot.json").write_text("{torn", encoding="utf-8")
     r = load_node_cache(p)
     assert r.state == "degraded"
     assert r.data == full
@@ -115,7 +133,7 @@ def _home_with_cache(tmp_path, full, hot=None):
     d.mkdir(parents=True)
     _write(d / "rns_nodes.json", full)
     if hot is not None:
-        _write(d / "rns_nodes_hot.json", hot)
+        _write(d / "rns_nodes.hot.json", hot)
     return str(tmp_path)
 
 
@@ -149,7 +167,7 @@ def test_lxmf_propagation_probe_holds_on_degraded_cache(tmp_path):
               rns_hash="ab" * 16, service_type="LXMF_PROPAGATION")
     home = _home_with_cache(
         tmp_path, {"saved_at": "2026-12-17T05:31:00", "nodes": [pn]})
-    (tmp_path / ".config/meshforge/rns_nodes_hot.json").write_text("{torn")
+    (tmp_path / ".config/meshforge/rns_nodes.hot.json").write_text("{torn")
     _ages, _freshest, state = _read_propagation_liveness(home, now)
     assert state == "unreadable"     # indeterminate: HOLD, never judge
 
@@ -163,7 +181,7 @@ def test_gateway_restart_restores_hot_nodes(tmp_path):
     p = tmp_path / "node_cache.json"
     _write(p, {"version": 1, "saved_at": "2026-12-16T22:30:00",
                "nodes": [_node("rns_a", "2026-12-16T22:00:00", name="old")]})
-    _write(tmp_path / "node_cache_hot.json",
+    _write(tmp_path / "node_cache.hot.json",
            {"version": 1, "saved_at": "2026-12-16T22:55:00",
             "nodes": [_node("rns_a", "2026-12-16T22:54:00", name="new"),
                       _node("rns_c", "2026-12-16T22:50:00", name="only-hot")]})
@@ -226,7 +244,7 @@ _FULL = {"saved_at": "2026-12-16T22:30:00",
 def test_wrong_shaped_hot_is_degraded_never_raises(tmp_path, hot):
     p = tmp_path / "node_cache.json"
     _write(p, _FULL)
-    _write(tmp_path / "node_cache_hot.json", hot)
+    _write(tmp_path / "node_cache.hot.json", hot)
     r = load_node_cache(p)
     assert r.state == "degraded"
     assert r.data == _FULL
@@ -238,7 +256,7 @@ def test_bad_hot_entries_are_skipped_not_fatal(tmp_path):
     the hot file still overlays."""
     p = tmp_path / "node_cache.json"
     _write(p, _FULL)
-    _write(tmp_path / "node_cache_hot.json",
+    _write(tmp_path / "node_cache.hot.json",
            {"saved_at": "2026-12-16T22:55:00",
             "nodes": [{"id": ["x"], "last_seen": 1},
                       _node("rns_a", 10 ** 400, name="overflow"),
@@ -246,7 +264,9 @@ def test_bad_hot_entries_are_skipped_not_fatal(tmp_path):
     r = load_node_cache(p)
     assert r.state == "ok"
     by_id = {n["id"]: n for n in r.data["nodes"]}
-    assert by_id["rns_a"]["name"] == "full"      # overflow stamp never wins
+    # Same generation: hot wins without a stamp comparison (slice-3 Fable r1
+    # #6); an absurd stamp merges WITHOUT raising — parse_epoch reads it None.
+    assert by_id["rns_a"]["name"] == "overflow"
     assert by_id["rns_c"]["name"] == "good"
     assert len(r.data["nodes"]) == 2
 
@@ -254,7 +274,7 @@ def test_bad_hot_entries_are_skipped_not_fatal(tmp_path):
 def test_wrong_shaped_full_is_unreadable(tmp_path):
     p = tmp_path / "node_cache.json"
     _write(p, {"nodes": 5})
-    _write(tmp_path / "node_cache_hot.json", {"nodes": []})
+    _write(tmp_path / "node_cache.hot.json", {"nodes": []})
     r = load_node_cache(p)
     assert r.state == "unreadable"
     assert r.data is None
@@ -262,8 +282,8 @@ def test_wrong_shaped_full_is_unreadable(tmp_path):
 
 def test_nan_full_stamp_is_displaced_by_a_real_hot_stamp(tmp_path):
     p = tmp_path / "node_cache.json"
-    p.write_text('{"nodes": [{"id": "rns_a", "last_seen": NaN, "name": "full"}]}')
-    _write(tmp_path / "node_cache_hot.json",
+    p.write_text('{"saved_at": "2026-12-16T22:30:00", "nodes": [{"id": "rns_a", "last_seen": NaN, "name": "full"}]}')
+    _write(tmp_path / "node_cache.hot.json",
            {"nodes": [_node("rns_a", "2026-12-16T22:50:00", name="hot")]})
     assert load_node_cache(p).data["nodes"][0]["name"] == "hot"
 
@@ -274,7 +294,7 @@ def test_gateway_survives_a_wrong_shaped_hot_file(tmp_path):
     p = tmp_path / "node_cache.json"
     _write(p, {"version": 1, "saved_at": "2026-12-16T22:30:00",
                "nodes": [_node("rns_a", "2026-12-16T22:00:00", name="full")]})
-    _write(tmp_path / "node_cache_hot.json", {"nodes": 5})
+    _write(tmp_path / "node_cache.hot.json", {"nodes": 5})
     with patch.object(UnifiedNodeTracker, "get_cache_file", return_value=p):
         t = UnifiedNodeTracker()
     assert t._nodes["rns_a"].name == "full"
@@ -308,7 +328,7 @@ def test_seam_never_raises_on_a_hostile_full_file(tmp_path, bad):
 def test_seam_never_raises_on_a_hostile_hot_file(tmp_path, bad):
     p = tmp_path / "node_cache.json"
     _write(p, _FULL)
-    (tmp_path / "node_cache_hot.json").write_text(bad, encoding="utf-8",
+    (tmp_path / "node_cache.hot.json").write_text(bad, encoding="utf-8",
                                                   errors="surrogateescape")
     r = load_node_cache(p)
     assert r.state in ("ok", "degraded")
@@ -330,7 +350,7 @@ def test_null_nodes_in_hot_is_degraded(tmp_path):
     """honest_failure_modes #3: null for a list is not 'no hot nodes'."""
     p = tmp_path / "node_cache.json"
     _write(p, _FULL)
-    _write(tmp_path / "node_cache_hot.json", {"nodes": None})
+    _write(tmp_path / "node_cache.hot.json", {"nodes": None})
     assert load_node_cache(p).state == "degraded"
 
 
@@ -338,8 +358,9 @@ def test_partial_hot_entry_merges_onto_the_full_entry(tmp_path):
     """Fable r2: a hot entry without 'network' REPLACED the full dict and the
     gateway restore aborted (0 of 5 nodes). Hot fields overlay full fields."""
     p = tmp_path / "node_cache.json"
-    _write(p, {"nodes": [_node("rns_a", "2026-12-16T22:00:00", name="full")]})
-    _write(tmp_path / "node_cache_hot.json",
+    _write(p, {"saved_at": "2026-12-16T22:30:00",
+               "nodes": [_node("rns_a", "2026-12-16T22:00:00", name="full")]})
+    _write(tmp_path / "node_cache.hot.json",
            {"nodes": [{"id": "rns_a", "last_seen": "2026-12-16T22:55:00"}]})
     n = load_node_cache(p).data["nodes"][0]
     assert n["network"] == "rns" and n["name"] == "full"
@@ -348,8 +369,9 @@ def test_partial_hot_entry_merges_onto_the_full_entry(tmp_path):
 
 def test_equal_stamps_go_to_hot(tmp_path):
     p = tmp_path / "node_cache.json"
-    _write(p, {"nodes": [_node("rns_a", "2026-12-16T22:00:00", name="full")]})
-    _write(tmp_path / "node_cache_hot.json",
+    _write(p, {"saved_at": "2026-12-16T22:30:00",
+               "nodes": [_node("rns_a", "2026-12-16T22:00:00", name="full")]})
+    _write(tmp_path / "node_cache.hot.json",
            {"nodes": [_node("rns_a", "2026-12-16T22:00:00", name="hot")]})
     assert load_node_cache(p).data["nodes"][0]["name"] == "hot"
 
@@ -396,8 +418,146 @@ def test_seam_warns_once_per_distinct_failure(tmp_path, caplog):
     import logging
     p = tmp_path / "node_cache.json"
     _write(p, _FULL)
-    (tmp_path / "node_cache_hot.json").write_text("{torn")
+    (tmp_path / "node_cache.hot.json").write_text("{torn")
     with caplog.at_level(logging.WARNING, logger="utils.node_cache_reader"):
         for _ in range(5):
             assert load_node_cache(p).state == "degraded"
     assert len([r for r in caplog.records if r.levelno >= logging.WARNING]) == 1
+
+
+# ── Slice 3: the GENERATION MARKER (Fable r1 must-handle a + b) ──────────
+# The hot file extends ONE full snapshot: it carries ``base`` = that full
+# file's ``saved_at``. A hot whose base is not the full file on disk is
+# from another generation — left behind by a rollback to a full-only tree
+# (which would resurrect evicted nodes as ok), or half of a torn pair read
+# across a full save. It is IGNORED (the full file is self-consistent and
+# newer), never overlaid; ``hot_ignored`` says why.
+
+def test_hot_from_another_generation_is_ignored(tmp_path):
+    p = tmp_path / "node_cache.json"
+    full = {"version": 1, "saved_at": "2026-12-17T05:00:00",
+            "nodes": [_node("rns_a", "2026-12-17T04:59:00", name="full")]}
+    _write(p, full)
+    (tmp_path / "node_cache.hot.json").write_text(json.dumps(
+        {"version": 1, "saved_at": "2026-12-17T04:55:00",
+         "base": "2026-12-17T04:30:00",
+         "nodes": [_node("rns_a", "2026-12-17T04:54:00", name="stale-hot"),
+                   _node("rns_evicted", "2026-12-17T04:50:00")]}))
+    r = load_node_cache(p)
+    assert r.state == "ok"
+    assert r.data == full
+    assert r.hot_ignored and "2026-12-17T04:30:00" in r.hot_ignored
+
+
+def test_hot_without_a_base_is_ignored(tmp_path):
+    """No writer produces a base-less hot (honest_failure_modes #3)."""
+    p = tmp_path / "node_cache.json"
+    full = {"saved_at": "2026-12-17T05:00:00",
+            "nodes": [_node("rns_a", "2026-12-17T04:59:00")]}
+    _write(p, full)
+    (tmp_path / "node_cache.hot.json").write_text(json.dumps(
+        {"saved_at": "2026-12-17T05:04:00",
+         "nodes": [_node("rns_b", "2026-12-17T05:03:00")]}))
+    r = load_node_cache(p)
+    assert r.state == "ok" and r.data == full and r.hot_ignored
+
+
+def test_matching_generation_is_overlaid_and_not_flagged(tmp_path):
+    p = tmp_path / "node_cache.json"
+    _write(p, {"saved_at": "2026-12-17T05:00:00",
+               "nodes": [_node("rns_a", "2026-12-17T04:59:00")]})
+    (tmp_path / "node_cache.hot.json").write_text(json.dumps(
+        {"saved_at": "2026-12-17T05:04:00", "base": "2026-12-17T05:00:00",
+         "nodes": [_node("rns_b", "2026-12-17T05:03:00")]}))
+    r = load_node_cache(p)
+    assert r.state == "ok" and r.hot_ignored is None
+    assert {n["id"] for n in r.data["nodes"]} == {"rns_a", "rns_b"}
+
+
+# ── Slice 3: freshness by mtime reads the NEWER of the pair (must-handle c) ──
+
+def test_cache_mtime_is_the_newer_of_full_and_hot(tmp_path):
+    from utils.node_cache_reader import node_cache_mtime
+    p = tmp_path / "node_cache.json"
+    assert node_cache_mtime(p) is None
+    _write(p, _FULL)
+    os.utime(p, (1000.0, 1000.0))
+    assert node_cache_mtime(p) == 1000.0
+    hot = tmp_path / "node_cache.hot.json"
+    _write(hot, {"nodes": []})
+    os.utime(hot, (2500.0, 2500.0))
+    assert node_cache_mtime(p) == 2500.0
+    os.utime(hot, (500.0, 500.0))             # an older hot never ages the full
+    assert node_cache_mtime(p) == 1000.0
+
+
+def test_cache_mtime_is_total(tmp_path):
+    from utils.node_cache_reader import node_cache_mtime
+    assert node_cache_mtime(None) is None
+
+
+# ── Slice 3 must-handle (c): the TUI "saved N ago" reads the pair ──
+# (The map collectors' mtime gates default to 24 h/48 h against a full
+# file rewritten at least every 30 min — the split cannot trip them, so
+# they are deliberately unchanged.)
+
+def test_topology_source_age_reads_the_fresh_hot_sibling(tmp_path):
+    import time as _t
+    from unittest.mock import patch
+    from launcher_tui.handlers.topology import TopologyHandler
+    p = tmp_path / "node_cache.json"
+    _write(p, _FULL)
+    _write(tmp_path / "node_cache.hot.json", {"nodes": []})
+    now = _t.time()
+    os.utime(p, (now - 54 * 86400, now - 54 * 86400))
+    os.utime(tmp_path / "node_cache.hot.json", (now - 120, now - 120))
+    with patch("gateway.node_tracker.UnifiedNodeTracker.get_cache_file",
+               return_value=p):
+        line = TopologyHandler._node_cache_source(TopologyHandler.__new__(TopologyHandler))
+    assert "saved 2m ago" in line, line
+
+
+
+# ── Slice-3 Fable r1 folds ──────────────────────────────────────────────
+
+def test_hot_name_is_invisible_to_the_previous_reader():
+    """Fable r1 #1 (IMPORTANT): the generation guard lives in the reader, so
+    a ROLLBACK takes it away. The deployed slice-1 reader overlays
+    ``<stem>_hot.json`` unconditionally; a hot file left by an unclean stop
+    under that name resurrected evicted nodes as ok on every read. The hot
+    sibling must be a name the previous reader never opens."""
+    from pathlib import Path
+    from utils.node_cache_reader import hot_sibling
+    for name in ("node_cache.json", "rns_nodes.json"):
+        p = Path("/x") / name
+        assert hot_sibling(p).name != f"{p.stem}_hot{p.suffix}"
+        assert hot_sibling(p).parent == p.parent
+
+
+def test_hot_retired_between_check_and_open_is_no_hot_not_degraded(tmp_path, caplog):
+    """Fable r1 #3: a full save unlinks hot every 1800 s; a reader caught
+    between path_present(hot) and open(hot) read DEGRADED + WARNING."""
+    import logging
+    from unittest.mock import patch
+    p = tmp_path / "node_cache.json"
+    _write(p, _FULL)
+    with patch("utils.node_cache_reader.path_present", return_value=True), \
+         caplog.at_level(logging.WARNING, logger="utils.node_cache_reader"):
+        r = load_node_cache(p)
+    assert r.state == "ok" and r.hot_error is None
+    assert r.data == _FULL
+    assert not [x for x in caplog.records if x.levelno >= logging.WARNING]
+
+
+
+def test_null_base_never_matches_a_full_file_without_saved_at(tmp_path):
+    """Slice-3 Fable r2 #3: dropping the str guard survived every test. The
+    TUI creates a full file with no saved_at; a hot with base null must not
+    'match' it (None == None is not a generation)."""
+    p = tmp_path / "node_cache.json"
+    p.write_text(json.dumps({"version": 1, "nodes": [_node("rns_a", "2026-12-17T04:00:00")]}))
+    (tmp_path / "node_cache.hot.json").write_text(json.dumps(
+        {"base": None, "nodes": [_node("rns_z", "2026-12-17T05:00:00")]}))
+    r = load_node_cache(p)
+    assert r.state == "ok" and r.hot_ignored
+    assert {n["id"] for n in r.data["nodes"]} == {"rns_a"}

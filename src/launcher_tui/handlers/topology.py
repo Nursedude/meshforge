@@ -190,7 +190,11 @@ class TopologyHandler(BaseHandler):
             return f"Source: UNKNOWN ({type(e).__name__})"
         try:
             import time as _t
-            age = _t.time() - path.stat().st_mtime
+            from utils.node_cache_reader import node_cache_mtime
+            # The NEWER of node_cache.json and its hot sibling (REL-1 SD
+            # slice 3): the full file alone is up to 30 min old by design.
+            mtime = node_cache_mtime(path)
+            age = _t.time() - (mtime if mtime is not None else path.stat().st_mtime)
         except OSError:
             return f"Source: {path} (absent — nodes above are this session's only)"
         h = int(age // 3600)

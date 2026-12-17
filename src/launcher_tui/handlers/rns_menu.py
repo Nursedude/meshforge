@@ -478,7 +478,11 @@ class RNSMenuHandler(BaseHandler):
 
             # Save to cache
             err = self._save_rns_node_position(node.id, new_name, lat, lon)
-            if err:
+            if err and err.startswith("saved to "):
+                # The full file landed; only the hot copy did not (slice-3
+                # Fable r2 #4: "NOT saved: saved to …" contradicted itself).
+                print(f"\nSaved: {new_name} at ({lat:.6f}, {lon:.6f}) — but {err}")
+            elif err:
                 print(f"\nNOT saved: {err}")
             else:
                 print(f"\nSaved: {new_name} at ({lat:.6f}, {lon:.6f})")
@@ -545,4 +549,43 @@ class RNSMenuHandler(BaseHandler):
             atomic_write_text_preserving(cache_path, json.dumps(data, indent=2))
         except OSError as e:
             return f"could not write {cache_path}: {e}"
+        return self._patch_hot_node_position(cache_path, node_id, name, lat, lon)
+
+    @staticmethod
+    def _patch_hot_node_position(cache_path, node_id, name, lat, lon):
+        """Carry the edit into node_cache.hot.json too (REL-1 SD slice 3).
+
+        Every reader overlays the hot sibling on the full file with hot
+        fields winning, so a hot entry for this node — the gateway's view,
+        position null — hid an edit made to the full file alone. No hot file,
+        or none for this node: nothing to do. Returns None, or why the edit
+        is in the full file only."""
+        from utils.node_cache_reader import hot_sibling
+        hot_path = hot_sibling(cache_path)
+        if not hot_path.exists():
+            return None
+        try:
+            with open(hot_path) as f:
+                hot = json.load(f)
+            entries = [n for n in hot.get('nodes') or []
+                       if isinstance(n, dict) and n.get('id') == node_id]
+        except Exception as e:  # noqa: BLE001 — the full file already landed
+            # TOTAL (slice-3 Fable r1 #2): any hot file the reader would call
+            # unreadable (wrong shape, bad UTF-8, 60 000-deep nesting) must
+            # not raise past an edit that was saved — the caller printed
+            # "Invalid input" for a UnicodeDecodeError.
+            return (f"saved to {cache_path.name}, but {hot_path.name} is "
+                    f"unreadable ({type(e).__name__}); readers may not show the edit")
+        if not entries:
+            return None
+        for n in entries:
+            n['name'] = name
+            n['position'] = {'latitude': lat, 'longitude': lon, 'altitude': 0}
+            n['network'] = 'rns'
+        from utils.paths import atomic_write_text_preserving
+        try:
+            atomic_write_text_preserving(hot_path, json.dumps(hot))
+        except OSError as e:
+            return (f"saved to {cache_path.name}, but could not update "
+                    f"{hot_path.name} ({e}); readers may not show the edit")
         return None

@@ -9,6 +9,8 @@
 """
 
 import json
+from types import SimpleNamespace
+import pytest
 import os
 import stat
 import sys
@@ -88,6 +90,54 @@ class TestNodeCache:
         assert err is None
         ids = [n["id"] for n in json.loads(cache.read_text())["nodes"]]
         assert ids == ["keep", "new"]
+
+    @pytest.mark.parametrize("hot_bytes", [
+        b'{"nodes": 5}', b"\xff\xfe not utf-8", b"[" * 60000 + b"]" * 60000,
+        b'{"nodes": [{"id": "abc"}], "x": 1}' * 0 + b'["abc"]'])
+    def test_hostile_hot_file_never_raises_after_the_full_write(self, tmp_path, hot_bytes):
+        """Fable r1 #2: the hot patch runs AFTER the full file landed; a raise
+        there reported 'Invalid input' for an edit that was saved."""
+        cache = self._cache(tmp_path)
+        cache.write_text(json.dumps({"version": 1, "saved_at": "S", "nodes": []}))
+        cache.with_name("node_cache.hot.json").write_bytes(hot_bytes)
+        with patch("handlers.rns_menu.get_real_user_home", return_value=tmp_path):
+            err = _rns_menu()._save_rns_node_position("abc", "N", 21.3, -157.8)
+        assert err is None or "node_cache.hot.json" in err
+        assert json.loads(cache.read_text())["nodes"][0]["id"] == "abc"
+
+    def test_a_hot_side_warning_is_not_reported_as_not_saved(self, tmp_path, capsys):
+        """Slice-3 Fable r2 #4: 'NOT saved: saved to node_cache.json, but …'
+        contradicted itself — the full file HAD landed."""
+        h = _rns_menu()
+        node = SimpleNamespace(id="abc", name="A",
+                               position=SimpleNamespace(is_valid=lambda: False))
+        with patch("builtins.input", side_effect=["21.3", "-157.8", "", ""]), \
+             patch.object(h, "_save_rns_node_position",
+                          return_value="saved to node_cache.json, but node_cache.hot.json is unreadable (X)"), \
+             patch("handlers.rns_menu.clear_screen"):
+            h._set_single_node_position(node)
+        out = capsys.readouterr().out
+        assert "NOT saved" not in out and "node_cache.hot.json" in out
+
+    def test_operator_position_is_not_hidden_by_the_hot_sibling(self, tmp_path):
+        """REL-1 SD slice 3: readers overlay node_cache.hot.json on the full
+        file, hot fields winning. A hot entry for this node carries the
+        gateway's position (null), so an edit written to the full file
+        alone was invisible to every reader."""
+        from utils.node_cache_reader import load_node_cache
+        cache = self._cache(tmp_path)
+        cache.write_text(json.dumps({"version": 1, "saved_at": "2026-12-17T05:00:00",
+                                     "nodes": [{"id": "abc", "name": "A", "position": None,
+                                                "last_seen": "2026-12-17T04:00:00"}]}))
+        cache.with_name("node_cache.hot.json").write_text(json.dumps(
+            {"version": 1, "saved_at": "2026-12-17T05:05:00", "base": "2026-12-17T05:00:00",
+             "nodes": [{"id": "abc", "name": "A", "position": None,
+                        "last_seen": "2026-12-17T05:04:00"}]}))
+        with patch("handlers.rns_menu.get_real_user_home", return_value=tmp_path):
+            err = _rns_menu()._save_rns_node_position("abc", "Peak", 21.3, -157.8)
+        assert err is None
+        node = load_node_cache(cache).data["nodes"][0]
+        assert node["position"]["latitude"] == 21.3 and node["name"] == "Peak"
 
 
 # ------------------------------------------------------------- SPI

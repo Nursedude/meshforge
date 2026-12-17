@@ -984,6 +984,11 @@
   "class": "other",
   "count": 1
  },
+ "src/launcher_tui/handlers/rns_menu.py::RNSMenuHandler._patch_hot_node_position::open": {
+  "audited": "2026-12-17 reads node_cache_hot.json (gateway node cache hot sibling, JSON) to carry an operator position edit into it \u2014 REL-1 SD slice 3; never the RNS config",
+  "class": "other",
+  "count": 1
+ },
  "src/launcher_tui/handlers/rns_menu.py::RNSMenuHandler._save_rns_node_position::open": {
   "audited": "r12 2026-11-22 line-audited: not the RNS config",
   "class": "other",

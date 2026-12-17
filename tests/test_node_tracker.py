@@ -2038,6 +2038,253 @@ class TestCacheWriteChurn20260803:
         save.assert_not_called()
 
 
+# The fixtures below patch _load_cache out for their lifetime; the restart
+# test needs the real one, captured at import time.
+_REAL_LOAD_CACHE = UnifiedNodeTracker._load_cache
+
+
+class TestHotColdSplit20261217:
+    """REL-1 SD slice 3: the full file every CACHE_FULL_INTERVAL, a small HOT
+    sibling (nodes changed since that full save) every CACHE_SAVE_INTERVAL.
+
+    Measured on moc 12-17: the full file is 2.15 MB and 38 nodes (75 KB,
+    3.5%) change inside a 30-min window, so the writes drop from ~288 full
+    files/day to 48 + ~288 hot ones of tens of KB. Every reader overlays
+    through utils.node_cache_reader, which only accepts a hot file whose
+    ``base`` is the full file's ``saved_at`` (the generation marker).
+    """
+
+    @pytest.fixture
+    def tracker(self, tmp_path):
+        cache_file = tmp_path / "node_cache.json"
+        web_cache = tmp_path / "rns_nodes.json"
+        with patch.object(UnifiedNodeTracker, 'get_cache_file', return_value=cache_file), \
+             patch.object(UnifiedNodeTracker, '_load_cache'), \
+             patch('utils.paths.MeshForgePaths.rns_nodes_cache_path', return_value=web_cache), \
+             patch('utils.paths.MeshForgePaths.legacy_rns_nodes_cache_path',
+                   return_value=tmp_path / "legacy" / "rns_nodes.json"), \
+             patch('utils.paths.chown_to_operator'):
+            t = UnifiedNodeTracker()
+            t.add_node(UnifiedNode(id="n1", network="meshtastic", name="One"))
+            yield t, cache_file, web_cache
+
+    @staticmethod
+    def _hot(path):
+        from utils.node_cache_reader import hot_sibling
+        return hot_sibling(path)
+
+    @staticmethod
+    def _ids(path):
+        return {n["id"] for n in json.loads(path.read_text())["nodes"]}
+
+    def test_hot_write_carries_only_changed_nodes_and_leaves_full_alone(self, tracker):
+        t, cache_file, _ = tracker
+        t._save_cache()
+        full_bytes = cache_file.read_bytes()
+        t.add_node(UnifiedNode(id="n2", network="rns", name="Two"))
+        t._save_hot_cache()
+        hot = json.loads(self._hot(cache_file).read_text())
+        assert {n["id"] for n in hot["nodes"]} == {"n2"}
+        assert hot["base"] == json.loads(full_bytes)["saved_at"]
+        assert cache_file.read_bytes() == full_bytes, "a hot save rewrote the full file"
+
+    def test_every_reader_sees_the_hot_change(self, tracker):
+        """Both names (gateway's node_cache + the web twin rns_nodes) overlay
+        their own hot sibling — one inode, like the full pair."""
+        from utils.node_cache_reader import load_node_cache
+        t, cache_file, web_cache = tracker
+        t._save_cache()
+        t.add_node(UnifiedNode(id="n2", network="rns", name="Two"))
+        t._save_hot_cache()
+        for p in (cache_file, web_cache):
+            r = load_node_cache(p)
+            assert r.state == "ok" and r.hot_ignored is None
+            assert {n["id"] for n in r.data["nodes"]} == {"n1", "n2"}
+        assert (os.stat(self._hot(cache_file)).st_ino
+                == os.stat(self._hot(web_cache)).st_ino)
+
+    def test_hot_is_cumulative_since_the_full_save(self, tracker):
+        """Each hot file must stand alone against the full file it extends."""
+        t, cache_file, _ = tracker
+        t._save_cache()
+        t.add_node(UnifiedNode(id="n2", network="rns", name="Two"))
+        t._save_hot_cache()
+        t.add_node(UnifiedNode(id="n3", network="rns", name="Three"))
+        t._save_hot_cache()
+        assert self._ids(self._hot(cache_file)) == {"n2", "n3"}
+
+    def test_full_save_retires_the_hot_pair(self, tracker):
+        t, cache_file, web_cache = tracker
+        t._save_cache()
+        t.add_node(UnifiedNode(id="n2", network="rns", name="Two"))
+        t._save_hot_cache()
+        t._save_cache()
+        assert not self._hot(cache_file).exists()
+        assert not self._hot(web_cache).exists()
+        assert self._ids(cache_file) == {"n1", "n2"}
+        t.add_node(UnifiedNode(id="n3", network="rns", name="Three"))
+        t._save_hot_cache()
+        assert self._ids(self._hot(cache_file)) == {"n3"}, "hot ids survived a full save"
+
+    def test_no_full_base_yet_means_the_hot_save_writes_full(self, tracker):
+        """A hot file needs a full file to extend; the first write is full."""
+        t, cache_file, _ = tracker
+        t._save_hot_cache()
+        assert cache_file.exists() and not self._hot(cache_file).exists()
+
+    def test_cadence_hot_between_fulls(self, tracker):
+        t, _, _ = tracker
+        clock = [10_000.0]
+        with patch.object(t, '_save_cache', wraps=t._save_cache) as full, \
+             patch.object(t, '_save_hot_cache', wraps=t._save_hot_cache) as hot, \
+             patch('src.gateway.node_tracker.time.monotonic', side_effect=lambda: clock[0]):
+            t._save_cache()                       # the generation every hot extends
+            full.reset_mock()
+            span = UnifiedNodeTracker.CACHE_FULL_INTERVAL
+            for i in range(span // UnifiedNodeTracker.CLEANUP_TICK):
+                clock[0] += UnifiedNodeTracker.CLEANUP_TICK
+                t.add_node(UnifiedNode(id=f"x{i}", network="rns", name="x"))
+                t._maybe_save_cache()
+        assert full.call_count == 1, f"{full.call_count} full writes in one full interval"
+        assert hot.call_count >= span // UnifiedNodeTracker.CACHE_SAVE_INTERVAL - 1
+        assert UnifiedNodeTracker.CACHE_FULL_INTERVAL <= UnifiedNodeTracker.CACHE_MAX_STALENESS
+
+    def test_removal_alone_rides_the_next_full_save(self, tracker):
+        """A hot file cannot carry a deletion; it must not write an empty one."""
+        t, cache_file, _ = tracker
+        clock = [10_000.0]
+        with patch('src.gateway.node_tracker.time.monotonic', side_effect=lambda: clock[0]):
+            t._save_cache()
+            t.remove_node("n1")
+            clock[0] += UnifiedNodeTracker.CACHE_SAVE_INTERVAL + 1
+            t._maybe_save_cache()
+            assert not self._hot(cache_file).exists()
+            assert t._cache_dirty is True
+            clock[0] += UnifiedNodeTracker.CACHE_FULL_INTERVAL
+            t._maybe_save_cache()
+        assert self._ids(cache_file) == set()
+
+    def test_failed_hot_write_keeps_dirty_and_the_ids(self, tracker):
+        t, cache_file, _ = tracker
+        t._save_cache()
+        t.add_node(UnifiedNode(id="n2", network="rns", name="Two"))
+        before = t._last_cache_save
+        with patch('utils.paths.os.fsync', side_effect=OSError("disk full")):
+            t._save_hot_cache()
+        assert t._cache_dirty is True
+        assert t._last_cache_save == before
+        assert not self._hot(cache_file).exists()
+        assert [p for p in cache_file.parent.iterdir() if p.name.endswith('.tmp')] == []
+        t._save_hot_cache()
+        assert self._ids(self._hot(cache_file)) == {"n2"}
+
+    def test_failed_full_write_keeps_the_hot_ids(self, tracker):
+        t, cache_file, _ = tracker
+        t._save_cache()
+        t.add_node(UnifiedNode(id="n2", network="rns", name="Two"))
+        with patch('utils.paths.os.fsync', side_effect=OSError("disk full")):
+            t._save_cache()
+        t._save_hot_cache()
+        assert self._ids(self._hot(cache_file)) == {"n2"}
+
+    def test_mutation_racing_the_full_write_lands_in_the_next_hot(self, tracker):
+        t, cache_file, _ = tracker
+        import src.gateway.node_tracker as nt
+        real_dumps = nt.json.dumps
+
+        def racing_dumps(obj, *a, **kw):
+            if not getattr(t, "_raced", False):
+                t._raced = True
+                t.add_node(UnifiedNode(id="racer", network="rns", name="Racer"))
+            return real_dumps(obj, *a, **kw)
+
+        with patch.object(nt.json, 'dumps', side_effect=racing_dumps):
+            t._save_cache()
+        t._save_hot_cache()
+        assert "racer" in self._ids(self._hot(cache_file))
+
+    def test_timeout_change_goes_hot(self, tracker):
+        t, cache_file, _ = tracker
+        node = t.get_node("n1")
+        if node._state_machine is None:
+            pytest.skip("state machine unavailable in this build")
+        node.update_seen()
+        t._save_cache()
+        node.last_seen = datetime.now() - timedelta(hours=6)
+        clock = [10_000.0]
+        with patch('src.gateway.node_tracker.time.monotonic', side_effect=lambda: clock[0]), \
+             patch.object(t._stop_event, 'wait', side_effect=[False, True]):
+            t._running = True
+            t._cleanup_loop()
+        assert "n1" in t._hot_ids
+
+    def test_topology_hop_change_goes_hot(self, tracker):
+        """Slice-3 Fable r2 #1 (IMPORTANT): _on_topology_event set hops and
+        last_seen with NO dirty mark. Before the split any other node's mark
+        rewrote the whole file within 300 s; now the 300 s write carries
+        _hot_ids only, so the change sat off disk for up to 30 min."""
+        from types import SimpleNamespace
+        import src.gateway.node_tracker as nt
+        t, cache_file, _ = tracker
+        h = bytes.fromhex("ab" * 16)
+        t.add_node(UnifiedNode.from_rns(h, name="", app_data=None))
+        nid = f"rns_{h.hex()[:16]}"
+        t._save_cache()
+        assert nid not in t._hot_ids
+        ev = SimpleNamespace(dest_hash=h, new_value=3,
+                             event_type=nt.TopologyEventType.HOP_COUNT_CHANGED)
+        with patch.object(nt, "RNS_SERVICES_AVAILABLE", True):
+            t._on_topology_event(ev)
+        assert t.get_node(nid).hops == 3
+        assert nid in t._hot_ids and t._cache_dirty is True
+
+    def test_every_node_mutating_method_marks_its_id(self):
+        """The CLASS behind r2 #1: a tracker method that changes a node must
+        put its id on the hot list (or go through add_node, which does).
+        AST scan of the tracker modules; a new mutator fails HERE."""
+        import ast
+        from pathlib import Path
+        # Methods whose node writes are covered elsewhere: _merge_node runs
+        # only inside add_node (which marks); _load_cache restores what is
+        # already on disk.
+        allowed = {"_merge_node", "_load_cache"}
+        src = Path(__file__).resolve().parent.parent / "src" / "gateway"
+        bad = []
+        for f in ("node_tracker.py", "_node_tracker_rns.py"):
+            for fn in ast.walk(ast.parse((src / f).read_text())):
+                if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)) \
+                        or fn.name in allowed:
+                    continue
+                mutates = marks = False
+                for n in ast.walk(fn):
+                    if isinstance(n, (ast.Assign, ast.AugAssign)):
+                        tg = n.targets if isinstance(n, ast.Assign) else [n.target]
+                        mutates |= any(isinstance(x, ast.Attribute)
+                                       and isinstance(x.value, ast.Name)
+                                       and x.value.id in ("node", "existing", "n")
+                                       for x in tg)
+                    if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute):
+                        if n.func.attr in ("update_seen", "check_timeout"):
+                            mutates = True
+                        if (n.func.attr == "_mark_cache_dirty" and n.args) \
+                                or n.func.attr == "add_node":
+                            marks = True
+                if mutates and not marks:
+                    bad.append(f"{f}::{fn.name}")
+        assert bad == [], f"node mutated without a hot mark: {bad}"
+
+    def test_restart_restores_from_full_plus_hot(self, tracker, tmp_path):
+        t, cache_file, _ = tracker
+        t._save_cache()
+        t.add_node(UnifiedNode(id="n2", network="rns", name="Two"))
+        t._save_hot_cache()
+        with patch.object(UnifiedNodeTracker, 'get_cache_file', return_value=cache_file):
+            t2 = UnifiedNodeTracker()
+            assert t2._nodes == {}
+            _REAL_LOAD_CACHE(t2)
+        assert set(t2._nodes) == {"n1", "n2"}
+
+
 class TestPopulationRetention20260803:
     """The tracker held the whole reachable Reticulum announce space.
 
