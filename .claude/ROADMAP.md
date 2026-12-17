@@ -153,12 +153,18 @@ the RNS/LXMF forks. Offering: S standalone · F fleet.
 
 ### NOW
 
-Operator's order. **30-day ship plan 11-04 → 12-04**: a stranger installs,
-sends a message, sees the truth about it. Measured 11-11..11-17: harness 40 %,
-product 39 % (`harness_share.py --days 7`). Target to 12-04: ≥ 50 %
-product, `--days 7` logged in each handoff (a measure, not a gate; operator 11-14).
+Operator's order. **Cut to 3 on 12-16 until the v0.8.0 tag**: ship the release,
+its security slice, its delivery truth. Product share ≥ 50 % (`harness_share.py
+--days 7`, logged in each handoff; a measure, not a gate; operator 11-14).
 
 
+- **REL-1** [MF] S — a release every month: tag + a changelog a ham can read; each runs the gate-5 virtual drill (brief 42fbS7, 10-27)
+  v0.8.0-beta = first GitHub Release (rule 3). 12-01: known-issues release, no cherry-picks (`compatibility.md`); 12-01: gate-5 virtual END leg PASS mesh→RNS (gate 5 row); 12-02: X = `3fb0ddb0` (operator: wait for the gateway-carrying X), soak to 12-08 23:35, cut ≥12-09 — one row per deploy in `plans/rel1_v080_soak.md`.
+  12-08 cloud adversarial review: cut recipe fixes (release commit gets no CI as planned; MF024 pins; cite X's SECURITY.md; `MESHFORGE_REF`) + 4 operator calls: soak plan § 12-08.
+  SD budget (gate 8, op 12-16): re-run `resource_baseline.py` (stalled 11-01); ≤ baseline before tag.
+- **SEC-3** [MF][MA] S+F twin→MA — security slice gating REL-1's v0.8.0 tag (= gate 10): every high finding fixed or named in known issues
+  Op 12-03 "go with your take in order"; absorbs SEC-2 + MQTT-SEC. Findings, order A→B→C: provenance 12-03.
+  12-08 review: bot-installer chain (root pip from an operator tree, 11-20) never entered — name it or rule it not high; MA half missing (map 0.0.0.0 as root; SECURITY.md says loopback): gate needs MA, or [MF] + twin row? Provenance 12-08.
 - **BIC-2** [MF][MA] S+F twin→MA — per-leg delivery truth, shown per message, UNKNOWN first-class (= 1.0 gate 3)
   Left: DM view phone acceptance (`plans/bic2_dm_delivery_design_2026_11_25.md`; ack window re-measure), rc1 30-day soak, MA twin, bridged legs. Done + 11-10 scope: provenance § BIC-2.
   Observe before alarming: counters first, then a soak baseline (pass rule: gate 3).
@@ -166,21 +172,17 @@ product, `--days 7` logged in each handoff (a measure, not a gate; operator 11-1
   INBOX-2 FOLDED IN (operator 11-14): steps 1-3 (`f97e053f`) wired (heard-by live 11-15). Queue detail: provenance 11-16. Accept on the operator's phone, never on tests alone.
   public: For every message, MeshForge will say which network legs it crossed and whether each one delivered, failed, or cannot be seen.
   status: planned
-- **REL-1** [MF] S — a release every month: tag + a changelog a ham can read; each runs the gate-5 virtual drill (brief 42fbS7, 10-27)
-  v0.8.0-beta = first GitHub Release (rule 3). 12-01: known-issues release, no cherry-picks (`compatibility.md`); 12-01: gate-5 virtual END leg PASS mesh→RNS (gate 5 row); 12-02: X = `3fb0ddb0` (operator: wait for the gateway-carrying X), soak to 12-08 23:35, cut ≥12-09 — one row per deploy in `plans/rel1_v080_soak.md`.
-  12-08 cloud adversarial review: cut recipe fixes (release commit gets no CI as planned; MF024 pins; cite X's SECURITY.md; `MESHFORGE_REF`) + 4 operator calls: soak plan § 12-08.
-- **SEC-3** [MF][MA] S+F twin→MA — security slice gating REL-1's v0.8.0 tag (= gate 10): every high finding fixed or named in known issues
-  Op 12-03 "go with your take in order"; absorbs SEC-2 + MQTT-SEC. Findings, order A→B→C: provenance 12-03.
-  12-08 review: bot-installer chain (root pip from an operator tree, 11-20) never entered — name it or rule it not high; MA half missing (map 0.0.0.0 as root; SECURITY.md says loopback): gate needs MA, or [MF] + twin row? Provenance 12-08.
+
+### NEXT
+
+MOVED from NOW 12-16 (operator; back only by operator word):
+
 - **COMPUTE-1** [MF] S+F — distribute compute: VolcanoAI coordinates, radio-less workers compute, radios stay production; a result counts only for its tree + env (op 12-06)
   Phases 0-4, failover drill = END, evidence: provenance 12-06 COMPUTE-1.
 - **MAP-H** [MF] S+F — map never draws healthy when blind; H16+H12 11-20; H4a 11-21 (`e8c82d8d`); H4 measured 11-27; H5, H9-retired 12-01; next CoreScope. `plans/maps_audit_2026_11_06.md`
 - **EVAL-PF** [MF][MA] F — planted-fault benchmark per model, END-graded: the evidence for the harness's second purpose (README "How it's built")
-  Grilled 11-13 (30 Q): `plans/eval_pf_grilling_2026_11_13.md`; cases + keys OFF-repo. Grades a fresh session, harness ON vs OFF; +1/0/−1. ACCEPT slice 1: one model, both arms, n=3, case 1 + null = 12 scored rows; every plant pre-checked + restore verified; wrapper log only allowlisted; refusal test in CI; a hand-fed wrong answer scores −1. Order Q29; Fable review by running before the first score. ⚠️ RNS AI-dataset clause.
-  CAPPED at slice 1 (operator 11-14): leaves NOW once scored + Fable-reviewed; slice 2 needs operator words.
+  CAPPED at slice 1 (op 11-14). ACCEPT + grilling: provenance 12-16 EVAL-PF (moved verbatim, MF012).
 - **DOC-SHOW** [MF][MA] S twin→MA — README shows the product `plans/doc_show_grilling_2026_12_08.md`
-
-### NEXT
 
 PARKED 11-04, revisit 12-04:
 
@@ -341,6 +343,14 @@ PRUNED from NEXT 11-14 (operator: no ID-named commit ≥30 d; revisit 12-04):
   DECIDED 11-14 (operator): Pilina is built IN the fork (`meshing-around@meshforge`, lehua) — supersedes 11-13's companion; a TUI choice in MF (exists) + MA (none yet). The bot is our syn/ack proof. Bot first: ACK truth (own-radio ack = relayed, not delivered), byte-sized chunks, reply off the receive thread, tri-state alerts — `research/bot_lehua_improvement_2026_11_14.md`. Hawaiʻi has no public police/fire/power feed; power + internet stay mesh-measured.
   +Bot Contract v1 (op order 5): key-gated JSON /health /events /alerts, after the admin-by-node-number fix.
 - **LAND-1** [MF] S — monthly landscape check: peer repos' commits/releases/top issues + PyPI rns, diffed month to month; settle footprint before build
+
+IDEAS 12-16 (deferred ledger, batch D):
+
+- **BOT-IDEAS** [meshbot] S — operator 11-14 bot ideas
+- **BOT-LLMWIKI** [meshbot] S — llm.py wiki filter precedence bug
+- **STUDIO-1** [MF] S — Axiometa Studio for dev, someday
+- **FW28-READY** [MF][MA] S+F — fw 2.8 readiness drill (NodeNum re-key)
+- **TRAFFIC-MT** [MF] S — Traffic Inspector hears Meshtastic
 
 ## Rules that shape the roadmap
 
