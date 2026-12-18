@@ -1112,7 +1112,7 @@ def file_text_equals(path, text: str) -> bool:
             os.close(fd)
 
 
-def atomic_write_text(path: Path, content: str) -> None:
+def atomic_write_text(path: Path, content: str, *, durable: bool = True) -> None:
     """Write text to a file atomically using temp-file-then-rename.
 
     On POSIX systems, os.replace() is atomic, so either the old file
@@ -1124,6 +1124,19 @@ def atomic_write_text(path: Path, content: str) -> None:
     Args:
         path: Target file path.
         content: Text content to write.
+        durable: True (default) fsyncs the temp file before the rename.
+            Pass False ONLY for a REGENERABLE file — rewritten every publish
+            tick, never read back as state of record — where losing the
+            newest version to a power cut costs one tick. Each fsync forces
+            its own ext4 journal commit (REL-1 SD budget, moc 2026-12-17:
+            commits are fsync-driven, ~20/min vs the 12/min timer floor);
+            without it the rename rides the 5 s timer commit. On ext4
+            data=ordered + auto_da_alloc (moc's mount, measured) a rename
+            OVER AN EXISTING file leaves old-or-new after a crash; a FIRST
+            create (or another fs / noauto_da_alloc) can leave a zero-length
+            file. So a durable=False caller OWES readers that map an
+            empty/unparseable file to UNKNOWN, never to "no data" or healthy.
+            Config, keys and operator edits stay durable.
     """
     path.parent.mkdir(parents=True, exist_ok=True)
     fd = None
@@ -1136,7 +1149,8 @@ def atomic_write_text(path: Path, content: str) -> None:
         )
         tmp_path = Path(tmp_name)
         os.write(fd, content.encode('utf-8'))
-        os.fsync(fd)
+        if durable:
+            os.fsync(fd)
         os.close(fd)
         fd = None
         tmp_path.replace(path)  # Atomic on POSIX

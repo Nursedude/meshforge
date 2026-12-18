@@ -1405,7 +1405,8 @@ def write_queue_stats_state(
             "stats": stats,
         }
         target = Path(path) if path is not None else queue_stats_state_path()
-        atomic_write_text(target, json.dumps(payload, separators=(",", ":")))
+        atomic_write_text(target, json.dumps(payload, separators=(",", ":")),
+                          durable=False)  # regenerable, ts-enveloped (REL-1 SD)
         return True
     except Exception:
         logger.debug("queue stats state publish failed", exc_info=True)

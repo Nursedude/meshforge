@@ -596,7 +596,8 @@ class MQTTNodelessSubscriber(MQTTMessageDecoderMixin):
             geojson = self.get_geojson()
             if geojson.get("features"):
                 from utils.paths import atomic_write_text
-                atomic_write_text(cache_file, json.dumps(geojson))
+                atomic_write_text(cache_file, json.dumps(geojson),
+                                  durable=False)  # regenerable map cache (REL-1 SD)
                 logger.debug(f"Map cache: wrote {len(geojson['features'])} nodes")
         except Exception as e:
             logger.debug(f"Map cache write error: {e}")

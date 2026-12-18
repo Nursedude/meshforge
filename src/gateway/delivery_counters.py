@@ -1394,7 +1394,8 @@ def write_content_id_view_state(
             payload_view, host=host, now=now, unconfirmable_sent=usent,
             infra_hashes=infra_hashes)
         target = Path(path) if path is not None else content_id_view_state_path()
-        atomic_write_text(target, json.dumps(payload, separators=(",", ":")))
+        atomic_write_text(target, json.dumps(payload, separators=(",", ":")),
+                          durable=False)  # regenerable, ts-enveloped (REL-1 SD)
         return True
     except Exception:
         logger.debug("content_id_view state publish failed", exc_info=True)
@@ -1464,7 +1465,8 @@ def write_delivery_snapshot_state(
         }
         target = (Path(path) if path is not None
                   else delivery_snapshot_state_path())
-        atomic_write_text(target, json.dumps(payload, separators=(",", ":")))
+        atomic_write_text(target, json.dumps(payload, separators=(",", ":")),
+                          durable=False)  # regenerable, ts-enveloped (REL-1 SD)
         return True
     except Exception:
         logger.debug("delivery snapshot state publish failed", exc_info=True)
