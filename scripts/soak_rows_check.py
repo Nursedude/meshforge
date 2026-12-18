@@ -74,7 +74,7 @@ def parse_version(text: str) -> Optional[str]:
 
 
 #: the row shape the gate reads: Deploy | Fleet HEAD | Carries X? |
-#: honest_status | Note. A narrower row is NOT read positionally (review
+#: honest_status | Note. A row of any other width is NOT read positionally (review
 #: 12-17 C1: a row missing "Carries X?" read its Note as honest_status and
 #: passed on a quoted `exit 0`).
 ROW_COLUMNS = 5
@@ -102,25 +102,25 @@ def _sha_row(line: str) -> Optional[Tuple[str, List[str]]]:
 
 def parse_rows(text: str) -> Dict[str, List[str]]:
     """sha (column 2) → that row's honest_status cells (column 4); only rows
-    of the full ROW_COLUMNS width."""
+    of exactly ROW_COLUMNS width (a stray pipe shifts every later cell)."""
     rows: Dict[str, List[str]] = {}
     for line in text.splitlines():
         hit = _sha_row(line)
-        if hit and len(hit[1]) >= ROW_COLUMNS:
+        if hit and len(hit[1]) == ROW_COLUMNS:
             rows.setdefault(hit[0], []).append(hit[1][3])
     return rows
 
 
 def parse_malformed(text: str) -> List[Tuple[str, int]]:
     """(sha, column count) for every table row that names a sha in the Fleet
-    HEAD column but is narrower than ROW_COLUMNS — the rows parse_rows will
+    HEAD column but is not exactly ROW_COLUMNS wide — the rows parse_rows will
     not read. Said, never absorbed (honest_failure_modes #3): 12-17 a
     3-column 3075baef row was skipped and the gate reported "NO row" while
     the row sat in the ledger."""
     bad: List[Tuple[str, int]] = []
     for line in text.splitlines():
         hit = _sha_row(line)
-        if hit and len(hit[1]) < ROW_COLUMNS:
+        if hit and len(hit[1]) != ROW_COLUMNS:
             bad.append((hit[0], len(hit[1])))
     return bad
 
@@ -231,7 +231,7 @@ def verdict(text: str, logs: List[str], tagged: bool,
             no_row.append(label(sha))
     if no_row or no_exit0 or unreadable:
         parts = ([f"NO row: {', '.join(no_row)}"] if no_row else []) + (
-            [f"row MALFORMED (too few columns to read): {', '.join(unreadable)}"]
+            [f"row MALFORMED (wrong column count — not read): {', '.join(unreadable)}"]
             if unreadable else []) + (
             [f"row without exit 0 or a ruling: {', '.join(no_exit0)}"] if no_exit0 else [])
         n = len(no_row) + len(no_exit0) + len(unreadable)

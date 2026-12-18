@@ -359,3 +359,30 @@ def test_a_malformed_only_deploy_counts_in_the_failure_tally():
 ])
 def test_only_narrow_table_rows_with_a_fleet_head_sha_are_flagged(line):
     assert src.parse_malformed(SOAK + "\n" + line + "\n") == []
+
+
+# ── rows WIDER than 5 columns (review r2 P1, 12-17) ─────────────────────────
+# A stray pipe inside a cell shifts every later cell right; the row was read
+# positionally and column 4 (the tail of "Carries X?") could carry a quoted
+# **exit 0** while the real honest_status said exit 1. Exactly 5 columns, or
+# the row is MALFORMED — the same width rule on both sides.
+WIDE = SOAK.replace(
+    "| 12-02 13:00 | `dddddddd` | X + | **NONE FOUND** | |",
+    "| 12-02 13:00 | `dddddddd` | X + | **NONE FOUND** | |\n"
+    "| 12-02 14:00 | `aaaaaaaa` | X + fix for grep a | prior tree was **exit 0** "
+    "| exit 1, 8/10 PASS | note |")
+
+
+def test_a_wide_row_is_not_read_positionally():
+    assert "aaaaaaaa" not in src.parse_rows(WIDE)
+    assert src.parse_malformed(WIDE) == [("aaaaaaaa", 6)]
+    state, note = _v(WIDE, _reflog(("aaaaaaaa", T0 + 700, PULL), *BASE))
+    assert state == "fail" and "MALFORMED" in note
+
+
+def test_a_non_table_line_with_pipes_and_a_sha_is_not_a_row():
+    """Review r2 N1: the starts-with-a-pipe guard, pinned by a line whose
+    second pipe-field IS a sha (the old prose case left one column)."""
+    line = "x | y | `aaaaaaaa` | z | w | v"
+    assert src.parse_malformed(SOAK + "\n" + line + "\n") == []
+    assert "aaaaaaaa" not in src.parse_rows(SOAK + "\n" + line + "\n")
