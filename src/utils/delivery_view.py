@@ -29,6 +29,7 @@ disagree about what the same file says.
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import socket
@@ -48,7 +49,9 @@ from utils.watchdog_probes_gateway import (
     format_window,
 )
 from utils._delivery_confirmation_window import event_ts
-from utils.stamp_age import FUTURE, MALFORMED, stamp_age
+from utils.stamp_age import (
+    AGE_PRINT_CAP_S, FUTURE, MALFORMED, fmt_secs, stamp_age,
+)
 from utils.watchdog_probes_gateway_flow import (
     PROPAGATION_SOAK_TIMER_UNIT,
     SYNTH_SOAK_TIMER_UNIT,
@@ -141,6 +144,13 @@ class DeliveryView:
 def fmt_age(age_s: Optional[float]) -> str:
     if age_s is None:
         return "age ?"
+    if isinstance(age_s, (int, float)) and not isinstance(age_s, bool):
+        # an absurd span prints as the ONE bound (utils.stamp_age), never
+        # ~300 digits of days; NaN/-inf used to raise out of int()
+        if age_s >= AGE_PRINT_CAP_S:
+            return f"{fmt_secs(age_s)} old"
+        if isinstance(age_s, float) and not math.isfinite(age_s):
+            return "?s old"
     s = max(0, int(age_s))
     if s < 90:
         return f"{s}s old"

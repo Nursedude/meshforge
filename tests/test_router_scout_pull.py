@@ -179,6 +179,57 @@ class TestClockRollback:
         assert m is not None
         assert float(m.group(1)) == FUTURE_SLOP_S
 
+    # ── r1 NITs folded with the cap seam (S2/S2b, S6, S7 survived) ──
+
+    def test_future_bar_is_the_slop_behaviourally(self, sandbox):
+        """The literal pin alone let `age < -3600` (or -400) beside an
+        untouched FUTURE_SLOP_S pass: bracket the bar by behaviour."""
+        rc, log = run(sandbox, make_tick(age_s=-(900 - 60)))
+        assert rc == 0 and "OK owrt-test" in log
+        rc, log = run(sandbox, make_tick(age_s=-(900 + 60)))
+        assert rc == 1 and "ahead" in log
+
+    def test_future_tick_still_reports_ok_false(self, sandbox):
+        rc, log = run(sandbox, make_tick(age_s=-7200, ok=False,
+                                         errors=["ubus unavailable"]))
+        assert rc == 1
+        assert "ahead" in log
+        assert "ok=false" in log and "ubus unavailable" in log
+
+    @pytest.mark.parametrize("cap", ["1e300", "-1e300"])
+    def test_absurd_finite_stamp_prints_a_bound(self, sandbox, cap):
+        """+1e300 = future branch, -1e300 = stale branch: both used to
+        print ~300 digits (stale) or a false exact '1000000000s'."""
+        rc, log = run(sandbox, self._raw(cap))
+        assert rc == 1
+        assert ">10000000000s" in log
+        assert max(len(line) for line in log.splitlines()) < 400
+
+    def test_epoch_zero_stamp_prints_its_exact_age(self, sandbox):
+        """r1 NIT-1: the RTC-less case (a router booted at 1970) must print
+        the real ~1.8e9 s — that number IS the diagnosis."""
+        import re
+        rc, log = run(sandbox, self._raw("0"))
+        assert rc == 1
+        assert re.search(r"tick stale \(\d{10}s old", log), log
+
+    @pytest.mark.parametrize("cap", ["-2e10", "2e10"])
+    def test_bound_applies_past_the_cap_not_only_at_1e300(self, sandbox, cap):
+        """r1 R3: `if s >= 1e12` beside an untouched constant survived."""
+        rc, log = run(sandbox, self._raw(cap))
+        assert rc == 1
+        assert ">10000000000s" in log
+
+    def test_print_cap_pinned_to_stamp_age(self):
+        import re
+        import sys
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+        from utils.stamp_age import AGE_PRINT_CAP_S
+        m = re.search(r"^AGE_PRINT_CAP_S = ([0-9.e]+)", SCRIPT.read_text(),
+                      re.M)
+        assert m is not None
+        assert float(m.group(1)) == AGE_PRINT_CAP_S
+
 
 class TestDegradedNeverClobbers:
     def test_unreachable_fails_and_previous_mirror_untouched(self, sandbox):

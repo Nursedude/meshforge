@@ -140,6 +140,19 @@ if not device or isinstance(cap, bool) or not isinstance(cap, (int, float)):
 # compared False against the stale bar (OK forever) and crashed int(age);
 # 10**400 raised in float().
 FUTURE_SLOP_S = 900.0
+# ...and the twin of stamp_age.fmt_secs: an absurd but finite stamp (±1e300)
+# prints the ONE bound, never ~300 digits or a false exact number (cap
+# pinned to stamp_age.AGE_PRINT_CAP_S by test; both callers pass a finite,
+# POSITIVE span, so only the upper bound exists here — r2 NIT-1).
+AGE_PRINT_CAP_S = 1e10
+
+
+def fmt_secs(s):
+    if s >= AGE_PRINT_CAP_S:
+        return f">{int(AGE_PRINT_CAP_S)}s"
+    return f"{int(s)}s"
+
+
 try:
     cap_f = float(cap)
 except OverflowError:
@@ -158,11 +171,11 @@ if age < -FUTURE_SLOP_S:
     # router clock ahead, or this box's clock rolled back: a negative age
     # never crossed the stale bar, so a dead agent read OK until the
     # clocks met — liveness is unjudgeable, never OK
-    fails.append(f"tick stamped {min(int(-age), 10**9)}s ahead of this box's clock "
+    fails.append(f"tick stamped {fmt_secs(-age)} ahead of this box's clock "
                  f"(either clock may be wrong) — agent liveness cannot be judged "
                  f"until the clocks agree")
 elif age > stale_s:
-    fails.append(f"tick stale ({int(age)}s old > {int(stale_s)}s) — agent cron dark on the router")
+    fails.append(f"tick stale ({fmt_secs(age)} old > {int(stale_s)}s) — agent cron dark on the router")
 mtd = tick.get("meshtasticd") or {}
 maps = mtd.get("maps")
 if isinstance(maps, (int, float)) and not isinstance(maps, bool) and maps > maps_fail:

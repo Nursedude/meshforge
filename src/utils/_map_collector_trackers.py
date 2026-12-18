@@ -20,7 +20,7 @@ from typing import Dict, List
 
 from utils.node_cache_reader import load_node_cache
 from utils.paths import NODE_CACHE_REL
-from utils.stamp_age import FUTURE_SLOP_S
+from utils.stamp_age import FUTURE_SLOP_S, fmt_secs
 
 #: The MQTT cache fallback serves a file only when its mtime age is in
 #: [-MQTT_CACHE_FUTURE_SLOP_S, MQTT_CACHE_FRESH_S). An mtime further ahead is a
@@ -47,9 +47,9 @@ def _future_mtime(path, age: float) -> bool:
         if key not in _FUTURE_WARNED:
             _FUTURE_WARNED.add(key)
             logger.warning(
-                "%s mtime is %ds in the future — box clock went backward? "
+                "%s mtime is %s in the future — box clock went backward? "
                 "Not served until the clock catches up (clock artifact).",
-                key, int(-age))
+                key, fmt_secs(-age))
         return True
     _FUTURE_WARNED.discard(key)
     return False

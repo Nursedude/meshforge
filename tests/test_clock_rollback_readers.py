@@ -17,6 +17,7 @@ The tolerance is the watchdog's (one constant, test-pinned — hfm #5).
 """
 import json
 import os
+import re
 import time
 from unittest.mock import patch
 
@@ -468,3 +469,298 @@ def test_brief_reason_is_identical_across_ticks(tmp_path, offset):
     assert e1 and e1 == e2
     assert ("future" in e1) is (offset > 0)
     assert ("stale" in e1) is (offset < 0)
+
+
+# ── round 3 (12-18): ONE print cap for an age stamp_age judged ──────────────
+# Reviews of 9d76a42e, 02fafaba and the router-scout slice each recorded the
+# same NIT: a finite-but-absurd stamp (±1e300) prints ~300 digits into an
+# operator line, and the 10**9 cap that bounds it had been re-typed at each
+# reader (stamp_age, kilo, the router-scout probe, its pull) — the same
+# "the hole lives in the copies" class stamp_age was built to end. One
+# formatter, every printing reader on it, and a guard against the next copy.
+
+CAP_TXT = ">10000000000s"
+
+
+@pytest.mark.parametrize("s,want", [
+    (0, "0s"), (123.7, "123s"), (-5.2, "-5s"),
+    # the RTC-less case (a 1970 clock or stamp) prints EXACTLY (r1 NIT-1)
+    (1_797_000_000.0, "1797000000s"), (1e9, "1000000000s"),
+    # the boundary, float and int, both signs (r1 NIT-6)
+    (9_999_999_999.9, "9999999999s"), (1e10, CAP_TXT),
+    (10 ** 10 - 1, "9999999999s"), (10 ** 10, CAP_TXT),
+    (-9_999_999_999.9, "-9999999999s"), (-1e10, "<-10000000000s"),
+    (-(10 ** 10) + 1, "-9999999999s"), (-(10 ** 10), "<-10000000000s"),
+    (1e300, CAP_TXT), (10 ** 400, CAP_TXT),
+    (-1e300, "<-10000000000s"), (-(10 ** 400), "<-10000000000s"),
+    (float("nan"), "?s"), (float("inf"), "?s"), (float("-inf"), "?s"),
+    (None, "?s"), (True, "?s"), ("12", "?s"),
+])
+def test_fmt_secs(s, want):
+    from utils.stamp_age import fmt_secs
+    assert fmt_secs(s) == want
+
+
+def test_describe_uses_the_one_cap():
+    from utils.stamp_age import FUTURE, describe
+    assert CAP_TXT in describe(FUTURE, -1e300)
+    assert "1234s" in describe(FUTURE, -1234.0)
+
+
+def test_kilo_future_detail_is_capped_honestly():
+    """min(int(-age), 10**9) printed '1000000000s' — an exact number that
+    was false. The cap reads as a bound."""
+    from kilo.ingest import _tick_clock_error
+    msg = _tick_clock_error(1e300, now=NOW)
+    assert CAP_TXT in msg and len(msg) < 300
+    assert "1234s ahead" in _tick_clock_error(NOW + 1234, now=NOW)
+
+
+def test_delivery_view_fmt_age_is_capped():
+    from utils.delivery_view import fmt_age
+    assert len(fmt_age(1e300)) < 40
+    assert CAP_TXT in fmt_age(1e300)
+    assert fmt_age(float("nan")).startswith("?")
+    assert fmt_age(200000) == "2d old"          # real ages unchanged
+    assert fmt_age(20 * 86400) == "20d old"
+    assert fmt_age(1_780_000_000) == "20601d old"   # epoch-0: exact (NIT-1)
+    assert fmt_age(1e10) == CAP_TXT + " old"     # the boundary (NIT-6)
+    assert fmt_age(9_999_999_999) == "115740d old"
+    assert fmt_age(-30) == "0s old"             # clamp unchanged
+
+
+def test_cache_future_warning_is_capped(tmp_path, caplog):
+    import logging
+    from utils import _map_collector_trackers as t
+    p = tmp_path / "node_cache.json"
+    t._FUTURE_WARNED.discard(str(p))
+    with caplog.at_level(logging.WARNING):
+        assert t._future_mtime(p, -1e300) is True
+    msg = caplog.records[-1].getMessage()
+    assert CAP_TXT in msg and len(msg) < 300
+
+
+def test_router_scout_probe_stale_detail_is_capped(tmp_path):
+    from utils.watchdog_probes_env import probe_router_scout_degraded
+    tick = ('{"device": "r", "captured_at": -1e300, "ok": true, '
+            '"errors": []}')
+    sp = str(tmp_path / "d.json")
+    ticks = [("r_tick.json", tick, NOW - 60)]
+    probe_router_scout_degraded(ticks=ticks, now=NOW, state_path=sp,
+                                declared={})
+    sig = probe_router_scout_degraded(ticks=ticks, now=NOW, state_path=sp,
+                                      declared={})
+    assert sig is not None and CAP_TXT in sig.detail
+    assert len(sig.detail) < 600
+
+
+def test_router_scout_probe_future_detail_is_a_bound(tmp_path):
+    from utils.watchdog_probes_env import probe_router_scout_degraded
+    tick = ('{"device": "r", "captured_at": 1e300, "ok": true, '
+            '"errors": []}')
+    sp = str(tmp_path / "d.json")
+    ticks = [("r_tick.json", tick, NOW - 60)]
+    probe_router_scout_degraded(ticks=ticks, now=NOW, state_path=sp,
+                                declared={})
+    sig = probe_router_scout_degraded(ticks=ticks, now=NOW, state_path=sp,
+                                      declared={})
+    assert sig is not None and CAP_TXT in sig.detail
+
+
+# The guard. r1 NIT-2/3/4: a list of import spellings and literal spellings
+# missed `import utils.stamp_age as _sa`, relative imports, `1e+9`, `1.0e9`,
+# `int(1E9)`, `pow(10, 9)` — a guard covering PART of the tree is the one
+# shape the 12-18 NIT measurement saw escalate. So: any file that NAMES
+# stamp_age is a reader (noise over blindness); every numeric token is
+# EVALUATED, not spelled; the old 1e9 cap counts as a copy too; comments are
+# ignored; a deliberate non-age use opts out per line with `noqa: age-cap`.
+_NUM_TOKEN = re.compile(r"(?<![\w.])\d[\d_]*(?:\.\d*)?(?:[eE][+-]?\d+)?")
+_CAP_EXPR = re.compile(
+    r"\b10\s*\*\*\s*(?:9|10)\b|\b1000\s*\*\*\s*3\b"
+    r"|\bpow\(\s*10\s*,\s*(?:9|10)\s*\)")
+_CAP_VALUES = (1e9, 1e10)
+
+
+def _line_retypes_cap(line: str) -> bool:
+    if "noqa: age-cap" in line.lower():
+        return False
+    code = line.split("#", 1)[0]
+    if _CAP_EXPR.search(code):
+        return True
+    for tok in _NUM_TOKEN.findall(code):
+        try:
+            if float(tok.replace("_", "")) in _CAP_VALUES:
+                return True
+        except (ValueError, OverflowError):
+            continue
+    return False
+
+
+def _cap_retypes(root):
+    """Files under root/src and root/scripts that name stamp_age and
+    re-type the cap (stamp_age.py itself excepted)."""
+    offenders = []
+    for base in ("src", "scripts"):
+        for p in sorted((root / base).rglob("*.py")):
+            if p.name == "stamp_age.py":
+                continue
+            text = p.read_text(encoding="utf-8", errors="replace")
+            if not re.search(r"\bstamp_age\b", text):
+                continue
+            if any(_line_retypes_cap(ln) for ln in text.splitlines()):
+                offenders.append(str(p.relative_to(root)))
+    return offenders
+
+
+def test_no_reader_of_stamp_age_retypes_the_cap():
+    """THE guard (hfm #5): a file that takes its age from stamp_age prints
+    it through fmt_secs — it never re-types the cap. Four copies existed
+    before this; the next one fails here, not in a review NIT."""
+    from pathlib import Path
+    assert _cap_retypes(Path(__file__).resolve().parent.parent) == []
+
+
+@pytest.mark.parametrize("typed", [
+    "min(int(-age), 10**9)", "x = 10 ** 9", "1e9", "1E9", "int(1E9)",
+    "1e+9", "1.0e9", "1e09", "10e8", "1_000_000_000", "1000000000",
+    "pow(10, 9)", "1000**3", "10**10", "1e10", "10_000_000_000",
+])
+def test_the_cap_guard_catches_every_spelling(typed):
+    assert _line_retypes_cap(typed), typed
+
+
+@pytest.mark.parametrize("clean", [
+    "age = now - ts", "x = 1e8", "n = 999_999_999", "y = 10**8",
+    "z = 1e9  # noqa: age-cap  (ns→s, not the age cap)",
+    "# the old cap was 1e9", "v = 2e9",
+])
+def test_the_cap_guard_ignores_non_caps(clean):
+    assert not _line_retypes_cap(clean), clean
+
+
+def test_the_cap_guard_walk_can_fail(tmp_path):
+    """r1 NIT-3: the walk + the name-AND-literal logic, by a planted tree."""
+    (tmp_path / "src" / "pkg").mkdir(parents=True)
+    (tmp_path / "scripts").mkdir()
+    plants = {
+        "src/pkg/a.py": "import utils.stamp_age as _sa\nX = 1e+9\n",
+        "src/pkg/b.py": "from .stamp_age import fmt_secs\nY = pow(10, 9)\n",
+        "scripts/c.py": "from utils import paths, stamp_age\nZ = 10**10\n",
+        "src/pkg/d.py": "X = 1e9\n",                       # no stamp_age
+        "src/pkg/e.py": "from utils import stamp_age\nN = 1e9  # noqa: age-cap\n",
+        "src/utils/stamp_age.py": "AGE_PRINT_CAP_S = 1e10\n",  # the source
+    }
+    for rel, body in plants.items():
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text(body)
+    assert sorted(_cap_retypes(tmp_path)) == [
+        "scripts/c.py", "src/pkg/a.py", "src/pkg/b.py"]
+
+
+def test_stamp_age_is_byte_identical_tracked_in_parity_check():
+    """The MeshAnchor copy is byte-identical by intent; without a
+    parity_check entry nothing would notice it drift."""
+    import importlib.util
+    from pathlib import Path
+    root = Path(__file__).resolve().parent.parent
+    spec = importlib.util.spec_from_file_location(
+        "parity_check_mod", root / "scripts" / "parity_check.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    assert "src/utils/stamp_age.py" in mod.BYTE_IDENTICAL
+
+
+# ── wan_path details name the STAMP, never an age (cap-seam r2 IMPORTANT) ───
+# Every condition detail is re-rendered each 30 s tick and the mini brief
+# prints it (engine last_detail → brief "Still active now"). A detail that
+# embeds an age differs every tick and defeats the brief's unchanged-skip,
+# the SD-wear guard 0e5d1dd0 restored for the END line. r2 measured the
+# 1e10 cap fold turning a 1970 box's future reason from a constant into an
+# exact, per-tick age: brief rewrites 1/6 → 6/6.
+
+@pytest.mark.parametrize("ts,want", [
+    (True, "an unrepresentable time"), ("1800000000", "an unrepresentable time"),
+    (None, "an unrepresentable time"), (float("nan"), "an unrepresentable time"),
+    (float("inf"), "an unrepresentable time"), (1e300, "an unrepresentable time"),
+    (-1e300, "an unrepresentable time"), (10 ** 400, "an unrepresentable time"),
+])
+def test_stamp_label_never_raises(ts, want):
+    from utils.stamp_age import stamp_label
+    assert stamp_label(ts) == want
+
+
+def test_stamp_label_names_the_stamp_with_its_year():
+    import datetime as _dt
+    from utils.stamp_age import stamp_label
+    want = _dt.datetime.fromtimestamp(NOW).strftime("%Y-%m-%d %H:%M")
+    assert stamp_label(NOW) == want
+    assert stamp_label(int(NOW)) == want
+
+
+T0 = 1_797_000_000.0
+
+
+def _wan(tmp_path, gen, *, status="fail", trace_gen=None):
+    from mini_dudeai.sources.wan_path import WanPathSource
+    lp = tmp_path / "wan_path.json"
+    lp.write_text(json.dumps({"generated_at": gen, "status": status,
+                              "cause": "transit", "message": "m"}))
+    tp = tmp_path / "wan_trace.json"
+    if trace_gen is not None:
+        tp.write_text(json.dumps({"generated_at": trace_gen,
+                                  "summary": "loss at hop 3"}))
+    return WanPathSource(ladder_path=str(lp), trace_path=str(tp))
+
+
+def _details_at(monkeypatch, src, now):
+    from types import SimpleNamespace
+    from mini_dudeai.sources import wan_path as wp
+    monkeypatch.setattr(wp, "time", SimpleNamespace(time=lambda: now))
+    return [c.detail for c in src.collect()]
+
+
+@pytest.mark.parametrize("now,gen,trace_gen", [
+    (T0, T0 - 7200, None),               # stale
+    (T0, T0 + 5000, None),               # future (small)
+    (100_000.0, T0, None),               # a 1970 box reading a real stamp
+    (T0, T0 + 2.2e10, None),             # future past the print cap
+    (T0, -1e300, None),                  # absurd but finite → stale
+    (T0, "x", None),                     # malformed
+    (T0, T0 - 60, T0 - 300),             # fresh fail + latest trace
+    (T0, T0 - 60, T0 + 5000),            # fresh fail + future trace
+    (T0, T0 - 60, T0 - 7200),            # fresh fail + HISTORICAL trace
+])
+def test_wan_path_details_are_tick_stable(tmp_path, monkeypatch, now, gen,
+                                          trace_gen):
+    """THE gate: unchanged inputs → byte-identical details across ticks."""
+    src = _wan(tmp_path, gen, trace_gen=trace_gen)
+    seen = [_details_at(monkeypatch, src, now + dt) for dt in (0, 30, 600)]
+    assert seen[0], seen
+    assert seen[0] == seen[1] == seen[2], seen
+
+
+def test_wan_path_stale_names_the_stamp(tmp_path, monkeypatch):
+    from utils.stamp_age import stamp_label
+    d = _details_at(monkeypatch, _wan(tmp_path, T0 - 7200), T0)[0]
+    assert "last ran %s (more than 25 min ago)" % stamp_label(T0 - 7200) in d
+
+
+def test_wan_path_future_names_the_stamp(tmp_path, monkeypatch):
+    from utils.stamp_age import stamp_label
+    d = _details_at(monkeypatch, _wan(tmp_path, T0), 100_000.0)[0]
+    assert ("stamped %s, in the future (more than 900s ahead"
+            % stamp_label(T0)) in d
+    assert "box clock went backward?" in d
+
+
+def test_wan_path_absurd_stamps_stay_short(tmp_path, monkeypatch):
+    for gen in (-1e300, T0 + 1e300):
+        d = _details_at(monkeypatch, _wan(tmp_path, gen), T0)[0]
+        assert "an unrepresentable time" in d and len(d) < 400, d
+
+
+def test_wan_path_trace_names_its_stamp(tmp_path, monkeypatch):
+    from utils.stamp_age import stamp_label
+    d = _details_at(monkeypatch, _wan(tmp_path, T0 - 60,
+                                      trace_gen=T0 - 300), T0)[0]
+    assert "latest trace (from %s): loss at hop 3" % stamp_label(T0 - 300) in d

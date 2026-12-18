@@ -32,7 +32,9 @@ from __future__ import annotations
 import time
 from typing import Any, Dict, Iterable, Optional
 
-from utils.stamp_age import OK, describe, stamp_age
+from utils.stamp_age import (
+    FUTURE, FUTURE_SLOP_S, OK, describe, stamp_age, stamp_label,
+)
 
 from .._util import read_json
 from .base import Condition, Source
@@ -53,6 +55,20 @@ DEFAULT_STALE_S = 25 * 60
 #: in wan_path_history.jsonl, and in the ladder's own CONCERN cron_verdict
 #: line. What is withheld is the escalation, never the record.
 CONCERN_CONFIRM_TICKS = 2
+
+
+def _clock_note(clock: str, gen, age) -> str:
+    """Why a stamp cannot be judged — naming the STAMP, never an age.
+
+    Every detail here is re-rendered each 30 s tick and the mini brief prints
+    it; an embedded age changed every tick and defeated the brief's
+    unchanged-skip (SD wear; 12-18 cap-seam r2 IMPORTANT). A stamp is stable.
+    """
+    if clock == FUTURE:
+        return ("stamped %s, in the future (more than %ds ahead of this box's "
+                "clock) — box clock went backward? (clock artifact, not live)"
+                % (stamp_label(gen), int(FUTURE_SLOP_S)))
+    return describe(clock, age)     # MALFORMED: constant text
 
 
 class WanPathSource(Source):
@@ -81,13 +97,14 @@ class WanPathSource(Source):
         if gen is not None:
             clock, age = stamp_age(gen, now)
             if clock != OK:      # any non-OK: age is None for MALFORMED
-                return " · trace (%s): %s" % (describe(clock, age), summary)
-            age_min = max(0.0, age / 60.0)
+                return " · trace (%s): %s" % (_clock_note(clock, gen, age),
+                                              summary)
             # A trace older than the ladder sample it is shown beside describes a
             # DIFFERENT moment. Say so rather than let it read as current.
+            # Named by its stamp, not "N min ago" (tick-stable, see _clock_note).
             stale = isinstance(ladder_at, (int, float)) and gen < float(ladder_at) - self.stale_after_s
-            return " · %s trace (%.0f min ago): %s" % (
-                "HISTORICAL" if stale else "latest", age_min, summary)
+            return " · %s trace (from %s): %s" % (
+                "HISTORICAL" if stale else "latest", stamp_label(gen), summary)
         return " · trace (age unknown): %s" % summary
 
     def collect(self) -> Iterable[Condition]:
@@ -116,7 +133,7 @@ class WanPathSource(Source):
                 detail=("the path ladder's stamp cannot be judged — %s — "
                         "its last verdict was %r and is NOT current; check "
                         "the box clock (NTP) and the wan_path cron"
-                        % (describe(clock, age), last_status)),
+                        % (_clock_note(clock, gen, age), last_status)),
                 source=self.name,
                 extras={"age_s": None, "clock": clock,
                         "last_status": last_status},
@@ -126,10 +143,11 @@ class WanPathSource(Source):
             yield Condition(
                 kind="wan_path_stale",
                 subject="wan_path",
-                detail=("the path ladder has not run for %.0f min (threshold %.0f min) — "
+                detail=("the path ladder last ran %s (more than %.0f min ago) — "
                         "its last verdict was %r and is NOT current; check the "
                         "wan_path cron"
-                        % (age / 60.0, self.stale_after_s / 60.0, last_status)),
+                        % (stamp_label(gen), self.stale_after_s / 60.0,
+                           last_status)),
                 source=self.name,
                 extras={"age_s": age, "last_status": last_status},
             )

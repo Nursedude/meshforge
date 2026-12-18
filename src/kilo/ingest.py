@@ -178,14 +178,14 @@ def _tick_clock_error(ts, now: Optional[float] = None) -> Optional[str]:
     went backward, RTC-less Pi) lands rows that read fresh — the node can't
     age toward DARK — until the clock catches up; NaN lands NaN stamps and
     10**400 raised out of ``float()``. One reader rule: ``utils.stamp_age``."""
-    from utils.stamp_age import FUTURE, OK, stamp_age
+    from utils.stamp_age import FUTURE, OK, fmt_secs, stamp_age
     status, age = stamp_age(ts, time.time() if now is None else now)
     if status == OK:
         return None
     if status == FUTURE:
         # The stamp is the DEVICE's clock (a scout tick is the router's), so
         # either clock may be the wrong one — don't blame this box (r1 nit).
-        return (f"tick captured_at rejected: stamped {min(int(-age), 10**9)}s "
+        return (f"tick captured_at rejected: stamped {fmt_secs(-age)} "
                 f"ahead of this box's clock (either clock may be wrong) — "
                 f"readings would read fresh until the clocks agree")
     return "tick captured_at rejected: not a finite number"

@@ -72,6 +72,10 @@ BYTE_IDENTICAL = (
     # repos disagreeing about which processes are RNS clients (hfm #5).
     "src/utils/observation.py",
     "scripts/hs_substrate_skew.py",
+    # The one reader rule for a wall-clock stamp + its one print cap
+    # (2026-12-18, hfm #6/#5): ok/future/malformed and fmt_secs. MeshAnchor's
+    # map cache gates read it; a drifted copy would judge one stamp two ways.
+    "src/utils/stamp_age.py",
     "src/gateway/canonical_message.py",
     # The MeshCore contact resolver (MA BIC-2 1c → MF port, 2026-12-12, Q8):
     # ONE rule for "which contact does @x / a DM destination mean" across

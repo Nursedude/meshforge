@@ -18,6 +18,7 @@ the copies (reviews of 17d6f49b and b034e928). New readers call
 """
 from __future__ import annotations
 
+import datetime
 import math
 from typing import Optional, Tuple
 
@@ -51,17 +52,62 @@ def stamp_age(ts, now: float, *, future_slop_s: float = FUTURE_SLOP_S
     return OK, age
 
 
-#: Beyond this the seconds are noise (and 1e308 prints 309 digits).
-_DESCRIBE_CAP_S = 1e9
+#: Past this many seconds an age is noise to a human — and a finite but
+#: absurd stamp (±1e300) would print ~300 digits into an operator line.
+#: 1e10 s (~317 y), deliberately ABOVE today's epoch (~1.8e9): the classic
+#: RTC-less case — a box or stamp at 1970 — must still print its exact age
+#: (~1.8e9 s reads as "≈ now, so epoch 0"), never the bound (r1 NIT-1).
+#: THE one print cap: every reader that prints an age stamp_age judged goes
+#: through ``fmt_secs`` and never re-types this number (guard test:
+#: test_no_reader_of_stamp_age_retypes_the_cap). scripts/router_scout_pull.sh
+#: cannot import the repo; its inline twin is pinned to this by test.
+AGE_PRINT_CAP_S = 1e10
+
+
+def fmt_secs(seconds) -> str:
+    """A signed span in whole seconds, bounded: ``"123s"``, ``"-5s"``,
+    ``">10000000000s"`` / ``"<-10000000000s"`` at or past the cap (a bound,
+    never a false exact number), ``"?s"`` for anything not a finite real
+    number. The caller picks the sign (``-age`` for "ahead"). Never raises."""
+    if isinstance(seconds, bool) or not isinstance(seconds, (int, float)):
+        return "?s"
+    cap = int(AGE_PRINT_CAP_S)
+    if isinstance(seconds, int):            # 10**400 overflows float()
+        if seconds >= cap:
+            return f">{cap}s"
+        if seconds <= -cap:
+            return f"<-{cap}s"
+        return f"{seconds}s"
+    if not math.isfinite(seconds):
+        return "?s"
+    if seconds >= AGE_PRINT_CAP_S:
+        return f">{cap}s"
+    if seconds <= -AGE_PRINT_CAP_S:
+        return f"<-{cap}s"
+    return f"{int(seconds)}s"
 
 
 def describe(status: str, age: Optional[float]) -> str:
     """Operator-facing reason for a non-ok status ('' for ok). Never raises."""
     if status == FUTURE and isinstance(age, float) and math.isfinite(age):
-        ahead = (f"{int(-age)}s" if -age < _DESCRIBE_CAP_S
-                 else f">{int(_DESCRIBE_CAP_S)}s")
-        return (f"stamped {ahead} in the future — box clock went "
+        return (f"stamped {fmt_secs(-age)} in the future — box clock went "
                 f"backward? (clock artifact, not live)")
     if status in (FUTURE, MALFORMED):
         return "timestamp missing or not a finite number"
     return ""
+
+
+def stamp_label(ts) -> str:
+    """The record's OWN stamp as local ``YYYY-MM-DD HH:MM`` — for text that is
+    re-rendered every tick. An age changes every tick; a stamp does not.
+    A condition detail that embeds an age makes the mini brief (which prints
+    every active rule's detail) differ every tick, which defeats its
+    unchanged-skip — the SD-wear guard (0e5d1dd0 for the END line; the
+    12-18 cap-seam r2 IMPORTANT for wan_path). "an unrepresentable time"
+    for anything that cannot be rendered. Never raises."""
+    if isinstance(ts, bool) or not isinstance(ts, (int, float)):
+        return "an unrepresentable time"
+    try:
+        return datetime.datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M")
+    except (OverflowError, OSError, ValueError):
+        return "an unrepresentable time"

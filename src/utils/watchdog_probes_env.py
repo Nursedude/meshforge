@@ -23,11 +23,7 @@ from utils.watchdog_probe_core import (
 # for the kernel-reboot probe and the TUI Update Readiness screen (hfm #5,
 # 2026-12-10). Resolved off the module at call time.
 from utils import fleet_platform as _fplat
-from utils.stamp_age import FUTURE, MALFORMED, stamp_age
-
-# A future-stamp detail prints at most this many seconds (a 1e300 stamp
-# must not print 300 digits into the page).
-_CLOCK_DETAIL_CAP_S = 10 ** 9
+from utils.stamp_age import FUTURE, MALFORMED, fmt_secs, stamp_age
 
 
 # Probe: router scout degraded (2026-07-11 OpenWrt-router arc)
@@ -273,14 +269,14 @@ def probe_router_scout_degraded(
             if clock == FUTURE:
                 bad.append((device,
                             f"tick stamped "
-                            f"{min(int(-age), _CLOCK_DETAIL_CAP_S)}s ahead "
+                            f"{fmt_secs(-age)} ahead "
                             f"of the last pull (either clock may be wrong) "
                             f"— agent liveness cannot be judged until the "
                             f"clocks agree"))
             elif age > tick_stale_s:
                 bad.append((device,
                             f"agent dark on the router — tick was "
-                            f"already {int(age)}s old at the last pull "
+                            f"already {fmt_secs(age)} old at the last pull "
                             f"(pull keeps copying a corpse)"))
                 continue
             if tick.get("ok") is False:
