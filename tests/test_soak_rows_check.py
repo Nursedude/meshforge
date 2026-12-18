@@ -272,3 +272,90 @@ def test_the_live_ledger_parses():
     has0 = {s: any(src.row_has_exit0(c) for c in cells) for s, cells in rows.items()}
     assert not any(has0[s] for s in ("07ada94c", "fcf8a105", "d1e42419"))
     assert all(has0[s] for s in ("ce3db40e", "b2b72a44", "a3246963", "adc80daf"))
+
+
+# ── malformed rows are SAID, never absorbed (honest_failure_modes #3) ──────
+# 12-17: the 3075baef row was written with 3 columns (honest_status and
+# "written by" merged into the note). parse_rows skipped it and the gate
+# reported "NO row: 3075baef" while the row sat in the ledger. Review r1
+# (Fable, 12-17): the first fix still read a 4-column row POSITIONALLY —
+# ROW_COLUMNS is now enforced by one width rule for both parsers.
+MALFORMED = SOAK.replace(
+    "| 12-02 13:00 | `dddddddd` | X + | **NONE FOUND** | |",
+    "| 12-02 13:00 | `dddddddd` | X + | **NONE FOUND** | |\n"
+    "| 12-02 14:00 | `aaaaaaaa` | X + note with **exit 0** merged in |")
+
+
+def test_parse_malformed_names_a_short_row_and_its_width():
+    assert src.parse_malformed(MALFORMED) == [("aaaaaaaa", 3)]
+
+
+def test_well_formed_tables_report_nothing_malformed():
+    assert src.parse_malformed(SOAK) == []
+
+
+def test_a_deploy_whose_only_row_is_malformed_fails_as_malformed_not_no_row():
+    log = _reflog(("aaaaaaaa", T0 + 700, PULL), *BASE)
+    state, note = _v(MALFORMED, log)
+    assert state == "fail"
+    assert "MALFORMED" in note and "aaaaaaaa" in note
+    assert "NO row: aaaaaaaa" not in note
+
+
+def test_a_malformed_row_is_said_even_when_the_verdict_passes():
+    state, note = _v(MALFORMED, _reflog(*BASE))
+    assert state == "pass"
+    assert "MALFORMED" in note and "aaaaaaaa" in note
+
+
+def test_the_live_ledger_has_no_malformed_rows():
+    live = (Path(__file__).resolve().parent.parent / ".claude" / "plans"
+            / "rel1_v080_soak.md")
+    if not live.exists():
+        pytest.skip("soak ledger not present")
+    assert src.parse_malformed(live.read_text(encoding="utf-8")) == []
+
+
+FOUR_COL = SOAK.replace(
+    "| 12-02 13:00 | `dddddddd` | X + | **NONE FOUND** | |",
+    "| 12-02 13:00 | `dddddddd` | X + | **NONE FOUND** | |\n"
+    "| 12-02 14:00 | `aaaaaaaa` | exit 1, 8/10 | re-run later **exit 0** elsewhere |")
+
+
+def test_a_four_column_row_is_not_read_positionally():
+    """Review r1 C1: "Carries X?" dropped → the Note sat in the honest_status
+    position and its quoted **exit 0** passed the deploy."""
+    assert "aaaaaaaa" not in src.parse_rows(FOUR_COL)
+    assert src.parse_malformed(FOUR_COL) == [("aaaaaaaa", 4)]
+    state, note = _v(FOUR_COL, _reflog(("aaaaaaaa", T0 + 700, PULL), *BASE))
+    assert state == "fail" and "MALFORMED" in note
+
+
+def test_width_is_counted_without_a_trailing_pipe():
+    text = SOAK + "\n| 12-02 15:00 | `aaaaaaaa` | X + | **exit 0**\n"
+    assert src.parse_malformed(text) == [("aaaaaaaa", 4)]
+
+
+def test_a_failing_verdict_still_names_a_malformed_row_elsewhere():
+    """Review r1 M4: the fail path dropped the note unpinned."""
+    log = _reflog(("bbbbbbbb", T0 + 800, PULL), *BASE)
+    state, note = _v(MALFORMED, log)
+    assert state == "fail" and "NO row: bbbbbbbb" in note
+    assert "MALFORMED row(s) ignored" in note and "aaaaaaaa" in note
+
+
+def test_a_malformed_only_deploy_counts_in_the_failure_tally():
+    """Review r1 M11: the N in "N of M" must include unreadable rows."""
+    log = _reflog(("bbbbbbbb", NOW - 5 * 3600, PULL),
+                  ("aaaaaaaa", T0 + 700, PULL), *BASE)
+    state, note = _v(MALFORMED, log)
+    assert state == "fail" and "2 of 4 deploy(s)" in note
+
+
+@pytest.mark.parametrize("line", [
+    "see `aaaaaaaa` | not a table row",          # prose (review r1 M9)
+    "| `aaaaaaaa` |",                            # one column (M12)
+    "| 12-02 | text | `aaaaaaaa` |",             # sha not the Fleet HEAD cell (M7)
+])
+def test_only_narrow_table_rows_with_a_fleet_head_sha_are_flagged(line):
+    assert src.parse_malformed(SOAK + "\n" + line + "\n") == []

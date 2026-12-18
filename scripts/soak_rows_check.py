@@ -73,17 +73,56 @@ def parse_version(text: str) -> Optional[str]:
     return m.group(1) if m else None
 
 
+#: the row shape the gate reads: Deploy | Fleet HEAD | Carries X? |
+#: honest_status | Note. A narrower row is NOT read positionally (review
+#: 12-17 C1: a row missing "Carries X?" read its Note as honest_status and
+#: passed on a quoted `exit 0`).
+ROW_COLUMNS = 5
+
+
+def _columns(line: str) -> Optional[List[str]]:
+    """A table line's columns, edge pipes removed; None for a non-table line.
+    ONE width rule for parse_rows and parse_malformed (they disagreed by one
+    before: the 12-17 incident row was 3 columns, recorded as 4)."""
+    if not line.startswith("|"):
+        return None
+    cells = [c.strip() for c in line.split("|")][1:]
+    if cells and cells[-1] == "" and line.rstrip().endswith("|"):
+        cells = cells[:-1]
+    return cells
+
+
+def _sha_row(line: str) -> Optional[Tuple[str, List[str]]]:
+    cols = _columns(line)
+    if not cols or len(cols) < 2:
+        return None
+    m = _SHA.fullmatch(cols[1])
+    return (m.group(1), cols) if m else None
+
+
 def parse_rows(text: str) -> Dict[str, List[str]]:
-    """sha (column 2) → that row's honest_status cells (column 4)."""
+    """sha (column 2) → that row's honest_status cells (column 4); only rows
+    of the full ROW_COLUMNS width."""
     rows: Dict[str, List[str]] = {}
     for line in text.splitlines():
-        cells = [c.strip() for c in line.split("|")]
-        if len(cells) < 6 or not line.startswith("|"):
-            continue
-        m = _SHA.fullmatch(cells[2])
-        if m:
-            rows.setdefault(m.group(1), []).append(cells[4])
+        hit = _sha_row(line)
+        if hit and len(hit[1]) >= ROW_COLUMNS:
+            rows.setdefault(hit[0], []).append(hit[1][3])
     return rows
+
+
+def parse_malformed(text: str) -> List[Tuple[str, int]]:
+    """(sha, column count) for every table row that names a sha in the Fleet
+    HEAD column but is narrower than ROW_COLUMNS — the rows parse_rows will
+    not read. Said, never absorbed (honest_failure_modes #3): 12-17 a
+    3-column 3075baef row was skipped and the gate reported "NO row" while
+    the row sat in the ledger."""
+    bad: List[Tuple[str, int]] = []
+    for line in text.splitlines():
+        hit = _sha_row(line)
+        if hit and len(hit[1]) < ROW_COLUMNS:
+            bad.append((hit[0], len(hit[1])))
+    return bad
 
 
 def row_has_exit0(cell: str) -> bool:
@@ -160,6 +199,13 @@ def verdict(text: str, logs: List[str], tagged: bool,
     if not any_pull:
         return "unknown", f"{ver}: no reachable box shows a pull since t0 — deploys unobserved"
     rows, ruled = parse_rows(text), parse_ruled(text)
+    # a row too narrow to read is SAID, never absorbed (12-17: a 3-column
+    # 3075baef row read as "NO row" while it sat in the ledger)
+    malformed = parse_malformed(text)
+    bad = {sha for sha, _ in malformed}
+    said = ("; MALFORMED row(s) ignored (want %d columns): %s" % (
+        ROW_COLUMNS, ", ".join(f"{s[:8]} ({n} col)" for s, n in malformed))
+        if malformed else "")
     # a gap the Rulings section names but does not ACCEPT is said, never
     # silent: a ruling in a form this reader misses (review r1 #5)
     named = set(_SHA.findall(_rulings_section(text)))
@@ -169,7 +215,7 @@ def verdict(text: str, logs: List[str], tagged: bool,
     order = sorted(seen, key=seen.get, reverse=True)
     newest = order[0]
     in_grace = now - seen[newest] <= NEWEST_GRACE_S
-    owed, no_row, no_exit0 = "", [], []
+    owed, no_row, no_exit0, unreadable = "", [], [], []
     for sha in order:
         cells = [c for k in _match(sha, rows) for c in rows[k]]
         ok = _match(sha, ruled) or any(row_has_exit0(c) for c in cells)
@@ -179,14 +225,19 @@ def verdict(text: str, logs: List[str], tagged: bool,
             owed = f"; row for newest {sha[:8]} owed (≤ {NEWEST_GRACE_S // 3600} h after its pull)"
         elif cells:
             no_exit0.append(label(sha))
+        elif _match(sha, bad):
+            unreadable.append(label(sha))
         else:
             no_row.append(label(sha))
-    if no_row or no_exit0:
+    if no_row or no_exit0 or unreadable:
         parts = ([f"NO row: {', '.join(no_row)}"] if no_row else []) + (
+            [f"row MALFORMED (too few columns to read): {', '.join(unreadable)}"]
+            if unreadable else []) + (
             [f"row without exit 0 or a ruling: {', '.join(no_exit0)}"] if no_exit0 else [])
-        return "fail", f"{ver}: {len(no_row) + len(no_exit0)} of {len(order)} deploy(s) since t0 — {'; '.join(parts)}{owed}"
+        n = len(no_row) + len(no_exit0) + len(unreadable)
+        return "fail", f"{ver}: {n} of {len(order)} deploy(s) since t0 — {'; '.join(parts)}{owed}{said}"
     done = len(order) - (1 if owed else 0)
-    return "pass", f"{ver}: {done}/{done} deploys since t0 have an exit-0 row or a ruling{owed}"
+    return "pass", f"{ver}: {done}/{done} deploys since t0 have an exit-0 row or a ruling{owed}{said}"
 
 
 def _one(host: str) -> str:
