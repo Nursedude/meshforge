@@ -21,6 +21,15 @@ from typing import Dict, List
 from utils.node_cache_reader import load_node_cache
 from utils.paths import NODE_CACHE_REL
 
+#: The MQTT cache fallback serves a file only when its mtime age is in
+#: [-MQTT_CACHE_FUTURE_SLOP_S, MQTT_CACHE_FRESH_S). An mtime further ahead is a
+#: clock artifact (RTC-less box, clock came back behind the file) — a negative
+#: age passed ``age < 300`` and served it as fresh (review 12-17, hfm #6).
+#: The slop is test-pinned equal to the watchdog's; not imported, to keep the
+#: map service off the watchdog probe modules.
+MQTT_CACHE_FRESH_S = 300.0
+MQTT_CACHE_FUTURE_SLOP_S = 900.0
+
 
 class _CacheUnreadable(Exception):
     """The node-cache seam returned no data (torn or unopenable full file)."""
@@ -251,7 +260,7 @@ class TrackerDataCollectorMixin:
             mqtt_cache = self._cache_dir / "mqtt_nodes.json"
             if mqtt_cache.exists():
                 age = time.time() - mqtt_cache.stat().st_mtime
-                if age < 300:  # Less than 5 minutes old
+                if -MQTT_CACHE_FUTURE_SLOP_S <= age < MQTT_CACHE_FRESH_S:
                     with open(mqtt_cache) as f:
                         data = json.load(f)
                     if data.get("type") == "FeatureCollection":

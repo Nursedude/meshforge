@@ -182,6 +182,12 @@ def _age(now_ts: float, ts: float | None) -> str:
 DELIVERY_SNAPSHOT_SUBPATH = os.path.join(
     ".local", "share", "meshforge", "delivery_snapshot.json")
 END_FRESH_S = 300.0
+#: a record stamped further ahead than this is a clock artifact (an RTC-less
+#: box whose clock came back behind the record), never fresh — hfm #6.
+#: Test-pinned per twin: MeshForge → the gateway probe's
+#: ``_DELIVERY_SNAPSHOT_FUTURE_SLOP_S``; MeshAnchor → its delivery window's
+#: ``active_health_checks_delivery.FUTURE_SLOP_S``.
+END_FUTURE_SLOP_S = 900.0
 
 
 def read_delivery_snapshot(path: str, now_ts: float) -> tuple:
@@ -198,10 +204,15 @@ def read_delivery_snapshot(path: str, now_ts: float) -> tuple:
         return None, "unreadable or corrupt"
     if not isinstance(doc, dict) or not isinstance(doc.get("snapshot"), dict):
         return None, "misshaped"
-    try:
-        age = now_ts - float(doc.get("ts") or 0)
-    except (TypeError, ValueError):
+    ts = finite(doc.get("ts"))
+    if ts is None:
+        # NaN / inf / 10**400 / a string: a NaN age failed every comparison
+        # below and testified as fresh (review 12-17).
         return None, "misshaped"
+    age = now_ts - ts
+    if age < -END_FUTURE_SLOP_S:
+        return None, (f"future-stamped ({int(-age)}s ahead — clock went "
+                      "backward?)")
     if age > END_FRESH_S:
         return None, f"stale ({int(age)}s old, > {int(END_FRESH_S)}s)"
     return doc["snapshot"], None

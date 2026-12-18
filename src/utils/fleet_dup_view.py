@@ -35,6 +35,14 @@ from __future__ import annotations
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
+from utils.finite_stamp import finite
+
+#: A view stamped further ahead than this is a clock artifact (an RTC-less
+#: box whose clock came back behind the record) — a gap, never "covered"
+#: (hfm #6). Test-pinned equal to the watchdog's
+#: ``_DELIVERY_SNAPSHOT_FUTURE_SLOP_S`` (hfm #5).
+FUTURE_SLOP_S = 900.0
+
 # Default freshness window for a published view. The producer republishes
 # every ~60s; a view older than this is treated as a coverage gap rather
 # than read as live (a down gateway must not look like "0 dups"). Generous
@@ -65,7 +73,7 @@ def classify_box_view(
       ``{"schema", "host", "ts", "content_id_view", "unconfirmable_sent"}``.
 
     Returns ``{host, status, reason, age_s, ts, view, unconfirmable_sent}``
-    with ``status`` in {covered, error, absent, stale, malformed}. Only a
+    with ``status`` in {covered, error, absent, stale, future, malformed}. Only a
     ``covered`` box contributes to the JOIN; everything else is a gap.
     """
     host = str(item.get("host") or "?")
@@ -92,13 +100,21 @@ def classify_box_view(
         out["reason"] = "content_id_view missing or not an object"
         return out
 
-    ts = state.get("ts")
-    if not isinstance(ts, (int, float)) or isinstance(ts, bool):
+    ts = finite(state.get("ts"))
+    if ts is None:
+        # NaN clamped to age 0 → "covered"; 10**400 raised (review 12-17)
         out["status"] = "malformed"
-        out["reason"] = "ts missing or non-numeric"
+        out["reason"] = "ts missing, non-numeric or non-finite"
         return out
-    age_s = max(0.0, float(now) - float(ts))
-    out["ts"] = float(ts)
+    raw_age = float(now) - ts
+    out["ts"] = ts
+    if raw_age < -FUTURE_SLOP_S:
+        out["status"] = "future"
+        out["age_s"] = raw_age
+        out["reason"] = (f"view stamped {-raw_age:.0f}s in the future — "
+                         f"box clock went backward? (clock artifact, not live)")
+        return out
+    age_s = max(0.0, raw_age)
     out["age_s"] = age_s
     if age_s > fresh_window_s:
         out["status"] = "stale"
