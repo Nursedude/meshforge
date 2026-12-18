@@ -210,12 +210,24 @@ def read_delivery_snapshot(path: str, now_ts: float) -> tuple:
         # below and testified as fresh (review 12-17).
         return None, "misshaped"
     age = now_ts - ts
+    # The reason names the record's own STAMP, never the age: an age changes
+    # every tick and defeated the brief's unchanged-skip SD guard, rewriting
+    # the brief every 30 s for as long as the record stayed stale (12-18).
     if age < -END_FUTURE_SLOP_S:
-        return None, (f"future-stamped ({int(-age)}s ahead — clock went "
-                      "backward?)")
+        return None, (f"future-stamped ({_stamp_label(ts)}, more than "
+                      f"{int(END_FUTURE_SLOP_S)}s ahead — clock went backward?)")
     if age > END_FRESH_S:
-        return None, f"stale ({int(age)}s old, > {int(END_FRESH_S)}s)"
+        return None, (f"stale (stamped {_stamp_label(ts)}, more than "
+                      f"{int(END_FRESH_S)}s old)")
     return doc["snapshot"], None
+
+
+def _stamp_label(ts: float) -> str:
+    """Local ``MM-DD HH:MM`` for a finite stamp; never raises."""
+    try:
+        return datetime.datetime.fromtimestamp(ts).strftime("%m-%d %H:%M")
+    except (OverflowError, OSError, ValueError):
+        return "an unrepresentable time"
 
 
 def end_line(snapshot: dict | None, err: str | None, now_ts: float) -> str:

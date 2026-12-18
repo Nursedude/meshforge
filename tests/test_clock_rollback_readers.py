@@ -451,3 +451,20 @@ def test_dups_probes_say_why_the_rollup_is_stale(tmp_path, probe, fresh, want):
         assert getattr(gw, probe)(**kw) is None
     reasons = [r for _c, d, r in seen if d == "indeterminate"]
     assert reasons and want in reasons[-1], seen
+
+
+# ── brief reason text is stable across ticks (12-18, SD) ────────────────────
+
+@pytest.mark.parametrize("offset", [-3000.0, 3000.0])   # stale, future
+def test_brief_reason_is_identical_across_ticks(tmp_path, offset):
+    """The reason used to embed int(age), which changes every tick: the
+    brief's unchanged-skip (an SD-wear guard) then rewrote the brief every
+    30 s for as long as the record stayed stale. The record's own stamp is
+    stable; the age is not."""
+    from mini_dudeai.brief import read_delivery_snapshot
+    path = _snap_file(tmp_path, NOW + offset)
+    _s1, e1 = read_delivery_snapshot(path, NOW)
+    _s2, e2 = read_delivery_snapshot(path, NOW + 30)
+    assert e1 and e1 == e2
+    assert ("future" in e1) is (offset > 0)
+    assert ("stale" in e1) is (offset < 0)
