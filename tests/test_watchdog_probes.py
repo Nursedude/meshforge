@@ -6609,6 +6609,73 @@ class TestRouterScoutDegraded:
         assert sig is not None
         assert "captured_at" in sig.detail
 
+    # ----- clock rollback / forward (hfm #6, utils.stamp_age) -----
+
+    def _raw_tick(self, cap_literal):
+        """A tick whose captured_at is spliced in as a raw JSON token
+        (NaN / Infinity / 1e400 are legal to Python's json.loads)."""
+        return ('{"schema": 1, "device": "owrt-test", "captured_at": %s, '
+                '"ok": true, "errors": [], "notes": []}' % cap_literal)
+
+    @pytest.mark.parametrize("lit", ["NaN", "Infinity", "-Infinity",
+                                     "1" + "0" * 400])
+    def test_non_finite_captured_at_fires_not_healthy(self, tmp_path, lit):
+        """A NaN age compares False against the stale bar, so a NaN stamp
+        read as a HEALTHY agent forever. It is no stamp at all."""
+        ticks = [("owrt-test_tick.json", self._raw_tick(lit), self.NOW - 60)]
+        sig = self._fire(tmp_path, ticks)
+        assert sig is not None
+        assert "captured_at" in sig.detail
+        assert "finite" in sig.detail
+
+    def test_future_stamped_tick_fires_not_healthy(self, tmp_path):
+        """Router clock ahead (or this box's clock rolled back): a dead
+        agent's last tick stamped 2 h after the pull read age -7200 s and
+        never crossed the stale bar — agent death masked until the clocks
+        met. Liveness is unjudgeable; say so."""
+        ticks = [("owrt-test_tick.json", self._tick(age_s=-7200.0 - 60),
+                  self.NOW - 60)]
+        sig = self._fire(tmp_path, ticks)
+        assert sig is not None
+        assert sig.severity == "degraded"
+        assert "ahead" in sig.detail
+        assert "either clock may be wrong" in sig.detail
+        assert "corpse" not in sig.detail
+
+    def test_future_within_slop_is_healthy(self, tmp_path):
+        """Ordinary NTP skew (a router a few minutes ahead) stays clean —
+        the slop is utils.stamp_age.FUTURE_SLOP_S."""
+        from utils.stamp_age import FUTURE_SLOP_S
+        # pulled at NOW-60; stamped SLOP-60 s after that pull
+        ticks = [("owrt-test_tick.json",
+                  self._tick(age_s=-(FUTURE_SLOP_S - 120)),
+                  self.NOW - 60)]
+        assert self._fire(tmp_path, ticks) is None
+        # ...and 60 s past the slop is the clock branch
+        ticks = [("owrt-test_tick.json",
+                  self._tick(age_s=-(FUTURE_SLOP_S + 0)),
+                  self.NOW - 60)]
+        sig = self._fire(tmp_path, ticks)
+        assert sig is not None and "ahead" in sig.detail
+
+    def test_future_stamped_tick_still_reports_ok_false(self, tmp_path):
+        """The agent's self-report does not depend on either clock — a
+        future stamp must not swallow its ok=false witness."""
+        tick = json.loads(self._tick(age_s=-7200.0, ok=False,
+                                     errors=["ubus unavailable"]))
+        ticks = [("owrt-test_tick.json", json.dumps(tick), self.NOW - 60)]
+        sig = self._fire(tmp_path, ticks)
+        assert sig is not None
+        assert "ahead" in sig.detail
+        assert "ubus unavailable" in sig.detail
+
+    def test_future_detail_is_capped(self, tmp_path):
+        ticks = [("owrt-test_tick.json", self._raw_tick("1e300"),
+                  self.NOW - 60)]
+        sig = self._fire(tmp_path, ticks)
+        assert sig is not None
+        assert len(sig.detail) < 600
+
     # ----- disposition honesty (fail-dark; adversarial-review fixes) -----
 
     def _home_probe(self, tmp_path, monkeypatch):

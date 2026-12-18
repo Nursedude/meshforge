@@ -23,6 +23,11 @@ from utils.watchdog_probe_core import (
 # for the kernel-reboot probe and the TUI Update Readiness screen (hfm #5,
 # 2026-12-10). Resolved off the module at call time.
 from utils import fleet_platform as _fplat
+from utils.stamp_age import FUTURE, MALFORMED, stamp_age
+
+# A future-stamp detail prints at most this many seconds (a 1e300 stamp
+# must not print 300 digits into the page).
+_CLOCK_DETAIL_CAP_S = 10 ** 9
 
 
 # Probe: router scout degraded (2026-07-11 OpenWrt-router arc)
@@ -119,6 +124,10 @@ def probe_router_scout_degraded(
         pull slot must not read as agent death) — the agent cron died on
         the router while the pull keeps re-copying the same old tick (a
         fresh mtime hides the corpse from mtime-only consumers);
+      * the tick's ``captured_at`` is stamped more than
+        ``stamp_age.FUTURE_SLOP_S`` AFTER the mirror's mtime (router clock
+        ahead, or this box's clock rolled back — agent liveness cannot be
+        judged), or is not a finite number (``utils.stamp_age``, hfm #6);
       * the tick self-reports ``ok=false`` (its ``errors[]`` are the
         agent's own tri-state witnesses: tmpfs data_dir, unreadable
         /proc, dead radio TCP, ...);
@@ -241,9 +250,6 @@ def probe_router_scout_degraded(
                 continue
             device = str(tick.get("device") or name)
             cap = tick.get("captured_at")
-            if isinstance(cap, bool) or not isinstance(cap, (int, float)):
-                bad.append((device, "tick has no captured_at"))
-                continue
             # Age at the LAST OBSERVATION (mirror mtime = when the pull
             # copied the router's tick), never at `now`: time since the
             # last pull is unobserved, not evidence of agent death — a
@@ -253,8 +259,25 @@ def probe_router_scout_degraded(
             # same tick, so this delta grows past the bar within one
             # pull cycle.
             observed_at = float(mtime) if mtime is not None else now
-            age = observed_at - float(cap)
-            if age > tick_stale_s:
+            # Both clocks are forgeable (hfm #6): the router's stamps
+            # captured_at, this box's stamps the mirror. A NaN age compared
+            # False against the bar (a healthy agent forever); a tick
+            # stamped AFTER the pull read a negative age, so a dead agent's
+            # last tick never crossed the bar until the clocks met. One
+            # rule: utils.stamp_age (bool/str/NaN/Inf/10**400 = malformed).
+            clock, age = stamp_age(cap, observed_at)
+            if clock == MALFORMED:
+                bad.append((device, "tick has no captured_at (missing or "
+                                    "not a finite number)"))
+                continue
+            if clock == FUTURE:
+                bad.append((device,
+                            f"tick stamped "
+                            f"{min(int(-age), _CLOCK_DETAIL_CAP_S)}s ahead "
+                            f"of the last pull (either clock may be wrong) "
+                            f"— agent liveness cannot be judged until the "
+                            f"clocks agree"))
+            elif age > tick_stale_s:
                 bad.append((device,
                             f"agent dark on the router — tick was "
                             f"already {int(age)}s old at the last pull "

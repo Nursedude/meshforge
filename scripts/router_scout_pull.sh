@@ -115,6 +115,7 @@ fi
 #   INVALID <reason...>
 EVAL="$(SCOUT_RAW="$RAW" python3 - "$AGENT_STALE_S" "$MAPS_FAIL" <<'PYEOF'
 import json
+import math
 import os
 import re
 import sys
@@ -134,14 +135,33 @@ cap = tick.get("captured_at")
 if not device or isinstance(cap, bool) or not isinstance(cap, (int, float)):
     print("INVALID missing device/captured_at — writer/reader shape drift?")
     sys.exit(0)
+# hfm #6 — the inline twin of utils.stamp_age (this script imports no repo
+# code; the slop is pinned to stamp_age.FUTURE_SLOP_S by test). NaN/Inf
+# compared False against the stale bar (OK forever) and crashed int(age);
+# 10**400 raised in float().
+FUTURE_SLOP_S = 900.0
+try:
+    cap_f = float(cap)
+except OverflowError:
+    cap_f = math.nan
+if not math.isfinite(cap_f):
+    print("INVALID captured_at is not a finite number — writer/reader shape drift?")
+    sys.exit(0)
 # device becomes a filename component — refuse anything path-shaped.
 if not re.fullmatch(r"[A-Za-z0-9._-]{1,64}", device):
     print(f"INVALID device {device!r} not filename-safe")
     sys.exit(0)
 
 fails = []
-age = time.time() - float(cap)
-if age > stale_s:
+age = time.time() - cap_f
+if age < -FUTURE_SLOP_S:
+    # router clock ahead, or this box's clock rolled back: a negative age
+    # never crossed the stale bar, so a dead agent read OK until the
+    # clocks met — liveness is unjudgeable, never OK
+    fails.append(f"tick stamped {min(int(-age), 10**9)}s ahead of this box's clock "
+                 f"(either clock may be wrong) — agent liveness cannot be judged "
+                 f"until the clocks agree")
+elif age > stale_s:
     fails.append(f"tick stale ({int(age)}s old > {int(stale_s)}s) — agent cron dark on the router")
 mtd = tick.get("meshtasticd") or {}
 maps = mtd.get("maps")

@@ -135,6 +135,51 @@ class TestThresholds:
         assert "ok=false" in log and "ubus unavailable" in log
 
 
+class TestClockRollback:
+    """hfm #6: the router's clock and this box's clock are both forgeable
+    (RTC-less, NTP steps). A future stamp read age < 0 → OK forever; a NaN
+    stamp crashed the OK detail's int(age)."""
+
+    def _raw(self, cap_literal):
+        t = make_tick()
+        t["captured_at"] = 0
+        return json.dumps(t).replace('"captured_at": 0',
+                                     '"captured_at": %s' % cap_literal)
+
+    def test_future_stamped_tick_fails_but_lands(self, sandbox):
+        rc, log = run(sandbox, make_tick(age_s=-7200))
+        assert rc == 1
+        assert "ahead" in log
+        assert "either clock may be wrong" in log
+        assert mirrored(sandbox) is not None   # real data still reaches the probe
+
+    def test_future_within_slop_is_ok(self, sandbox):
+        rc, log = run(sandbox, make_tick(age_s=-300))
+        assert rc == 0
+        assert "OK owrt-test" in log
+
+    @pytest.mark.parametrize("lit", ["NaN", "Infinity", "-Infinity",
+                                     "1" + "0" * 400])
+    def test_non_finite_captured_at_is_invalid(self, sandbox, lit):
+        run(sandbox, make_tick(maps=111))
+        before = mirrored(sandbox)
+        rc, log = run(sandbox, self._raw(lit))
+        assert rc == 1
+        assert "finite" in log
+        assert mirrored(sandbox) == before     # garbage never clobbers
+
+    def test_future_slop_pinned_to_stamp_age(self):
+        """Two readers of one rule share one constant (hfm #5): the pull
+        cannot import the repo, so its literal is pinned here."""
+        import re
+        import sys
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+        from utils.stamp_age import FUTURE_SLOP_S
+        m = re.search(r"^FUTURE_SLOP_S = ([0-9.]+)", SCRIPT.read_text(), re.M)
+        assert m is not None
+        assert float(m.group(1)) == FUTURE_SLOP_S
+
+
 class TestDegradedNeverClobbers:
     def test_unreachable_fails_and_previous_mirror_untouched(self, sandbox):
         run(sandbox, make_tick(maps=111))
