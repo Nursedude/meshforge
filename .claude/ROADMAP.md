@@ -159,9 +159,10 @@ its security slice, its delivery truth. Product share ≥ 50 % (`harness_share.p
 
 
 - **REL-1** [MF] S — a release every month: tag + a changelog a ham can read; each runs the gate-5 virtual drill (brief 42fbS7, 10-27)
-  v0.8.0-beta = first GitHub Release (rule 3). 12-01: known-issues release, no cherry-picks (`compatibility.md`); 12-01: gate-5 virtual END leg PASS mesh→RNS (gate 5 row); 12-02: X = `3fb0ddb0` (operator: wait for the gateway-carrying X), soak to 12-08 23:35, cut ≥12-09 — one row per deploy in `plans/rel1_v080_soak.md`.
+  v0.8.0-beta = first GitHub Release (rule 3). 12-01: known-issues release, no cherry-picks (`compatibility.md`); 12-02: X = `3fb0ddb0`, soak to 12-08 23:35, cut ≥12-09 — one row per deploy in `plans/rel1_v080_soak.md`.
   12-08 cloud adversarial review: cut recipe fixes (release commit gets no CI as planned; MF024 pins; cite X's SECURITY.md; `MESHFORGE_REF`) + 4 operator calls: soak plan § 12-08.
   SD budget (gate 8, op 12-16): re-run `resource_baseline.py` (stalled 11-01); ≤ baseline before tag.
+  NEXT (op 12-17, after 3075baef re-trace): moc3 card-swap drill — clone→HE card, same-box check + runbook.
 - **SEC-3** [MF][MA] S+F twin→MA — security slice gating REL-1's v0.8.0 tag (= gate 10): every high finding fixed or named in known issues
   Op 12-03 "go with your take in order"; absorbs SEC-2 + MQTT-SEC. Findings, order A→B→C: provenance 12-03.
   12-08 review: bot-installer chain (root pip from an operator tree, 11-20) never entered — name it or rule it not high; MA half missing (map 0.0.0.0 as root; SECURITY.md says loopback): gate needs MA, or [MF] + twin row? Provenance 12-08.
