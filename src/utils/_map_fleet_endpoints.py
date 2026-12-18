@@ -38,6 +38,26 @@ _MessageQueue, _HAS_MSG_QUEUE = safe_import(
 )
 
 
+def _freshness_axis(doc: dict, threshold_s: float, now: float = None) -> dict:
+    """The ``freshness`` axis for a cron-written state doc's ``generated_at``.
+
+    One reader rule (``utils.stamp_age``): a future stamp (box clock went
+    backward) or a non-finite / missing one is STALE with a reason, never
+    age 0 and fresh (hfm #6). A non-finite float ``generated_at`` is replaced
+    by None in the served doc so the body stays strict JSON."""
+    import math
+    from utils.stamp_age import OK, describe, stamp_age
+    gen = doc.get("generated_at")
+    status, age = stamp_age(gen, time.time() if now is None else now)
+    if isinstance(gen, float) and not math.isfinite(gen):
+        doc["generated_at"] = None
+    if status == OK:
+        return {"age_s": max(0.0, age), "stale": age > threshold_s,
+                "threshold_s": threshold_s}
+    return {"age_s": age, "stale": True, "threshold_s": threshold_s,
+            "clock": status, "reason": describe(status, age)}
+
+
 class FleetEndpointsMixin:
     """Fleet dashboard, gateway introspection and lab rollup endpoints."""
 
@@ -234,7 +254,6 @@ class FleetEndpointsMixin:
         #2). Born 2026-09-06, the night 25% transit loss went unmeasured while
         every other surface read fine."""
         import json as _json
-        import time as _time
         try:
             from utils import wan_path as _wp
             try:
@@ -247,14 +266,7 @@ class FleetEndpointsMixin:
                 }, status=200)
                 return
             state = _json.loads(raw)
-            gen = state.get("generated_at")
-            if isinstance(gen, (int, float)) and not isinstance(gen, bool):
-                age = max(0.0, _time.time() - float(gen))
-                state["freshness"] = {"age_s": age, "stale": age > self._FLEET_WAN_STALE_S,
-                                      "threshold_s": self._FLEET_WAN_STALE_S}
-            else:
-                state["freshness"] = {"age_s": None, "stale": True,
-                                      "threshold_s": self._FLEET_WAN_STALE_S}
+            state["freshness"] = _freshness_axis(state, self._FLEET_WAN_STALE_S)
             state["history"] = _wp.read_history()
             # The localization, when the ladder cron runs with --auto-trace.
             # Carried here rather than left in mini's brief alone: a reader on
@@ -264,14 +276,7 @@ class FleetEndpointsMixin:
                 from utils.wan_autotrace import TRACE_STALE_S, read_trace_state
                 tr = read_trace_state()
                 if isinstance(tr, dict):
-                    tgen = tr.get("generated_at")
-                    tage = (_time.time() - float(tgen)) if isinstance(
-                        tgen, (int, float)) and not isinstance(tgen, bool) else None
-                    tr["freshness"] = {
-                        "age_s": tage,
-                        "stale": tage is None or tage > TRACE_STALE_S,
-                        "threshold_s": TRACE_STALE_S,
-                    }
+                    tr["freshness"] = _freshness_axis(tr, TRACE_STALE_S)
                     state["trace"] = tr
                 else:
                     state["trace_absent"] = (
@@ -421,7 +426,6 @@ class FleetEndpointsMixin:
         The JOIN's own ``status`` (ok / indeterminate) is left intact —
         collection-freshness and the dup-verdict are two separate axes."""
         import json as _json
-        import time as _time
         try:
             from utils.fleet_dup_collector import rollup_state_path
             try:
@@ -435,17 +439,7 @@ class FleetEndpointsMixin:
                 }, status=200)
                 return
             rollup = _json.loads(raw)
-            gen = rollup.get("generated_at")
-            if isinstance(gen, (int, float)) and not isinstance(gen, bool):
-                age = max(0.0, _time.time() - float(gen))
-                rollup["freshness"] = {
-                    "age_s": age,
-                    "stale": age > self._FLEET_DUPS_STALE_S,
-                    "threshold_s": self._FLEET_DUPS_STALE_S,
-                }
-            else:
-                rollup["freshness"] = {"age_s": None, "stale": True,
-                                       "threshold_s": self._FLEET_DUPS_STALE_S}
+            rollup["freshness"] = _freshness_axis(rollup, self._FLEET_DUPS_STALE_S)
             self._serve_json(rollup, status=200)
         except Exception as e:
             self._serve_json(

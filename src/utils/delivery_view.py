@@ -48,6 +48,7 @@ from utils.watchdog_probes_gateway import (
     format_window,
 )
 from utils._delivery_confirmation_window import event_ts
+from utils.stamp_age import FUTURE, MALFORMED, stamp_age
 from utils.watchdog_probes_gateway_flow import (
     PROPAGATION_SOAK_TIMER_UNIT,
     SYNTH_SOAK_TIMER_UNIT,
@@ -170,11 +171,13 @@ def _read_published(path: str, key: str, now: float
         return None, None, f"unreadable ({type(e).__name__})"
     if not isinstance(doc, dict) or not isinstance(doc.get(key), dict):
         return None, None, "misshaped (no '%s' object)" % key
-    ts = _num(doc.get("ts"))
-    if ts is None:
-        return None, None, "misshaped (ts missing)"
-    age = now - ts
-    if age < -_DELIVERY_SNAPSHOT_FUTURE_SLOP_S:
+    # One reader rule (utils.stamp_age): NaN read fresh and was served as
+    # age NaN (invalid JSON on /fleet/delivery); 10**400 raised here.
+    status, age = stamp_age(doc.get("ts"), now,
+                            future_slop_s=_DELIVERY_SNAPSHOT_FUTURE_SLOP_S)
+    if status == MALFORMED:
+        return None, None, "misshaped (ts missing or not a finite number)"
+    if status == FUTURE:
         return None, age, ("stamped in the FUTURE — a clock artifact, not an "
                            "observation")
     if age > _DELIVERY_SNAPSHOT_FRESH_S:

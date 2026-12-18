@@ -171,6 +171,26 @@ def collect_claw_all(conn, registry: List[KiloNode], home=None) -> dict:
             "legs": legs}
 
 
+def _tick_clock_error(ts, now: Optional[float] = None) -> Optional[str]:
+    """Why a tick's ``captured_at`` must not land readings, or None.
+
+    Readings carry the tick's own stamp, so a FUTURE-stamped tick (box clock
+    went backward, RTC-less Pi) lands rows that read fresh — the node can't
+    age toward DARK — until the clock catches up; NaN lands NaN stamps and
+    10**400 raised out of ``float()``. One reader rule: ``utils.stamp_age``."""
+    from utils.stamp_age import FUTURE, OK, stamp_age
+    status, age = stamp_age(ts, time.time() if now is None else now)
+    if status == OK:
+        return None
+    if status == FUTURE:
+        # The stamp is the DEVICE's clock (a scout tick is the router's), so
+        # either clock may be the wrong one — don't blame this box (r1 nit).
+        return (f"tick captured_at rejected: stamped {min(int(-age), 10**9)}s "
+                f"ahead of this box's clock (either clock may be wrong) — "
+                f"readings would read fresh until the clocks agree")
+    return "tick captured_at rejected: not a finite number"
+
+
 def collect_claw(conn, registry: List[KiloNode], tick_path: str) -> dict:
     """Ingest the WireClaw last-tick capture — ZERO new I/O to the claw:
     claw_metrics_push already polls the device every 5 min and persists
@@ -209,6 +229,11 @@ def collect_claw(conn, registry: List[KiloNode], tick_path: str) -> dict:
                         "writer/reader shape drift?")
         return leg
     leg["device"] = device
+    clock_err = _tick_clock_error(ts)
+    if clock_err:
+        leg["state"] = "error"
+        leg["error"] = clock_err
+        return leg
     leg["tick_age_s"] = round(max(0.0, time.time() - float(ts)), 1)
     # The tick's own health verdict is a WITNESS the numeric rows can't
     # carry: a half-unreachable capture (ok=false, e.g. BLE leg errored)
@@ -307,6 +332,11 @@ def collect_scout(conn, registry: List[KiloNode], tick_path: str) -> dict:
                         "writer/reader shape drift?")
         return leg
     leg["device"] = device
+    clock_err = _tick_clock_error(ts)
+    if clock_err:
+        leg["state"] = "error"
+        leg["error"] = clock_err
+        return leg
     leg["tick_age_s"] = round(max(0.0, time.time() - float(ts)), 1)
     leg["tick_ok"] = bool(tick.get("ok"))
     leg["tick_errors"] = len(tick.get("errors") or [])

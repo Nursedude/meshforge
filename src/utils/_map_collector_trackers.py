@@ -20,15 +20,39 @@ from typing import Dict, List
 
 from utils.node_cache_reader import load_node_cache
 from utils.paths import NODE_CACHE_REL
+from utils.stamp_age import FUTURE_SLOP_S
 
 #: The MQTT cache fallback serves a file only when its mtime age is in
 #: [-MQTT_CACHE_FUTURE_SLOP_S, MQTT_CACHE_FRESH_S). An mtime further ahead is a
 #: clock artifact (RTC-less box, clock came back behind the file) — a negative
 #: age passed ``age < 300`` and served it as fresh (review 12-17, hfm #6).
-#: The slop is test-pinned equal to the watchdog's; not imported, to keep the
-#: map service off the watchdog probe modules.
+#: The slop is utils.stamp_age's (one constant, hfm #5); the node_cache and
+#: rns cache age gates below use the same lower bound (12-18).
 MQTT_CACHE_FRESH_S = 300.0
-MQTT_CACHE_FUTURE_SLOP_S = 900.0
+MQTT_CACHE_FUTURE_SLOP_S = FUTURE_SLOP_S
+
+#: Paths whose future-mtime refusal was already logged; re-armed by a sane
+#: read so the journal gets one WARNING per episode, not one per collect.
+_FUTURE_WARNED: set = set()
+
+
+def _future_mtime(path, age: float) -> bool:
+    """True when ``path``'s mtime is ahead of the clock beyond the slop.
+
+    A negative age passed ``age < max_age`` and served node_cache.json /
+    rns_nodes.json as fresh after the box clock came back behind the file
+    (hfm #6, 12-18). Refused with one WARNING per episode (hfm #9)."""
+    key = str(path)
+    if age < -FUTURE_SLOP_S:
+        if key not in _FUTURE_WARNED:
+            _FUTURE_WARNED.add(key)
+            logger.warning(
+                "%s mtime is %ds in the future — box clock went backward? "
+                "Not served until the clock catches up (clock artifact).",
+                key, int(-age))
+        return True
+    _FUTURE_WARNED.discard(key)
+    return False
 
 
 class _CacheUnreadable(Exception):
@@ -299,7 +323,9 @@ class TrackerDataCollectorMixin:
             try:
                 age = time.time() - cache_path.stat().st_mtime
                 max_age = self.get_node_cache_max_age_seconds()
-                if age < max_age:  # Configurable, default 48 hours
+                if _future_mtime(cache_path, age):
+                    pass   # clock artifact — not served, witnessed once
+                elif age < max_age:  # Configurable, default 48 hours
                     cache = load_node_cache(cache_path)   # + hot overlay (REL-1 SD)
                     if cache.data is None:
                         raise _CacheUnreadable(cache.error or cache.state)
@@ -347,7 +373,9 @@ class TrackerDataCollectorMixin:
             try:
                 age = time.time() - rns_cache.stat().st_mtime
                 max_age = self.get_rns_cache_max_age_seconds()
-                if age < max_age:  # Configurable, default 1 hour
+                if _future_mtime(rns_cache, age):
+                    pass   # clock artifact — not served, witnessed once
+                elif age < max_age:  # Configurable, default 1 hour
                     cache = load_node_cache(rns_cache)    # + hot overlay (REL-1 SD)
                     if cache.data is None:
                         raise _CacheUnreadable(cache.error or cache.state)

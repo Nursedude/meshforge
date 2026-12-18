@@ -946,6 +946,16 @@ def _classify_dups_unreachable(*, suffix: str = "") -> tuple:
             "no map at all by design)")
 
 
+def _stale_rollup_reason(fresh: dict) -> str:
+    """Why a /fleet/dups rollup reads stale. A future/non-finite stamp is
+    stale too (12-18) and carries its own ``freshness.reason`` — "collector
+    cron dead" would send the operator to the wrong fix."""
+    why = fresh.get("reason")
+    if isinstance(why, str) and why:
+        return f"rollup stale ({why})"
+    return "rollup stale (collector cron dead)"
+
+
 def _note_dups_rollup_not_ok(cls: str, payload: dict, *,
                              suffix: str = "") -> None:
     """Classify a non-``ok`` ``/fleet/dups`` status honestly (2026-07-28).
@@ -1113,7 +1123,7 @@ def probe_gateway_dup_degraded(
     fresh = payload.get("freshness")
     if isinstance(fresh, dict) and fresh.get("stale") is True:
         note_disposition("gateway_dup_degraded", "indeterminate",
-                         reason="rollup stale (collector cron dead)")
+                         reason=_stale_rollup_reason(fresh))
         return None  # frozen rollup (dead collector) → HOLD, INERT
 
     dup_pairs = payload.get("fleet_duplicate_pairs")
@@ -1341,7 +1351,7 @@ def probe_gateway_dual_homed_exposure(
     fresh = payload.get("freshness")
     if isinstance(fresh, dict) and fresh.get("stale") is True:
         note_disposition("gateway_dual_homed_exposure", "indeterminate",
-                         reason="rollup stale (collector cron dead)")
+                         reason=_stale_rollup_reason(fresh))
         return None
 
     hashes = payload.get("dual_homed_recipient_hashes")

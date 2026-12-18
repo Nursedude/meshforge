@@ -907,6 +907,13 @@
         if (s < 172800) return (s / 3600).toFixed(1) + 'h';
         return (s / 86400).toFixed(1) + 'd';
     }
+    function staleAge(fr) {
+        // A future/non-finite stamp (freshness.clock, 12-18) has no honest
+        // age — fmtAge would print "0s". Say what it is instead.
+        if (fr && fr.clock) return '<span title="' + esc(fr.reason || '') +
+            '">CLOCK? (' + esc(fr.clock) + ' stamp)</span>';
+        return fmtAge(fr && fr.age_s);
+    }
 
     // Verdict pill class — OK-but-stale is CONCERN (can't claim current),
     // anything unrecognized is dark. Never green by default.
@@ -1214,7 +1221,7 @@
             : tr.status === 'unknown' ? 'dark' : 'fail';
         return '<span class="vstatus ' + cls + (fr.stale ? ' stale' : '') + '" title="' +
             esc(tr.reason || '') + '">trace' + (fr.stale ? ' (STALE ' : ' (') +
-            fmtAge(fr.age_s) + (fr.stale ? ')' : ' ago)') + ' · ' + esc(tr.summary) + '</span>';
+            staleAge(fr) + (fr.stale ? ')' : ' ago)') + ' · ' + esc(tr.summary) + '</span>';
     }
     function renderWan(doc) {
         const el = document.getElementById('wan');
@@ -1228,7 +1235,7 @@
         const cls = doc.status === 'ok' ? 'ok' : doc.status === 'concern' ? 'warn' : doc.status === 'fail' ? 'fail' : 'dark';
         const head = '<div class="soak-chips"><span class="vstatus ' + cls + (fr.stale ? ' stale' : '') + '">' +
             esc(String(doc.status).toUpperCase()) + ' · ' + esc(doc.cause) +
-            (fr.stale ? ' · STALE ' + fmtAge(fr.age_s) : ' · ' + fmtAge(fr.age_s) + ' ago') +
+            (fr.stale ? ' · STALE ' + staleAge(fr) : ' · ' + fmtAge(fr.age_s) + ' ago') +
             '</span><span class="vstatus dark">' + esc(doc.message || '') + '</span>' +
             wanTrace(doc.trace) +
             (!(doc.trace && doc.trace.summary) && doc.trace_absent
