@@ -8,6 +8,8 @@ instrument logged FAIL every ten minutes for seven hours and mini's brief never
 mentioned it once. A tool that is silent has no diagnostic meaning to a user.
 """
 import json
+
+import pytest
 import os
 import sys
 
@@ -156,3 +158,101 @@ class TestConcernNeedsPersistence:
     def test_an_unknown_never_waits_for_a_second_tick(self, tmp_path):
         path = _ladder(tmp_path, status="unknown", unclean_streak=1)
         assert len(list(WanPathSource(ladder_path=path).collect())) == 1
+
+
+class TestClockRollback:
+    """hfm #6 (12-18, utils.stamp_age): a ladder stamped AHEAD of the clock
+    (RTC-less box, clock came back behind the file) or with a non-finite
+    stamp gave age < 0 / NaN, never crossed stale_after_s, and its frozen
+    verdict was reported as current."""
+
+    def _gen(self, which):
+        import time
+        return {"future": time.time() + 3000, "nan": float("nan"),
+                "inf": float("inf")}[which]
+
+    def test_a_future_stamped_ladder_is_stale_not_current(self, tmp_path):
+        lp = _ladder(tmp_path, generated_at=self._gen("future"), status="ok",
+                     cause="clean")
+        conds = list(WanPathSource(ladder_path=lp).collect())
+        assert [c.kind for c in conds] == ["wan_path_stale"]
+        assert "future" in conds[0].detail and "NOT current" in conds[0].detail
+
+    def test_a_future_stamped_fail_is_not_reported_as_live(self, tmp_path):
+        lp = _ladder(tmp_path, generated_at=self._gen("future"))
+        kinds = [c.kind for c in WanPathSource(ladder_path=lp).collect()]
+        assert kinds == ["wan_path_stale"]
+
+    def test_a_non_finite_stamp_is_stale_not_current(self, tmp_path):
+        p = tmp_path / "wan_path.json"
+        p.write_text('{"generated_at": NaN, "status": "ok", "cause": "clean"}')
+        conds = list(WanPathSource(ladder_path=str(p)).collect())
+        assert [c.kind for c in conds] == ["wan_path_stale"]
+        import json as _j
+        _j.dumps(conds[0].extras, allow_nan=False)
+
+    def test_small_forward_skew_is_still_current(self, tmp_path):
+        import time
+        lp = _ladder(tmp_path, generated_at=time.time() + 60, status="ok",
+                     cause="clean")
+        assert list(WanPathSource(ladder_path=lp).collect()) == []
+
+    def test_a_future_trace_is_not_shown_as_latest(self, tmp_path):
+        import time
+        tp = _write(tmp_path / "trace.json",
+                    {"generated_at": time.time() + 3000, "summary": "hop 4"})
+        c = list(WanPathSource(ladder_path=_ladder(tmp_path),
+                               trace_path=tp).collect())[0]
+        assert "latest trace (0 min ago)" not in c.detail
+        assert "future" in c.detail
+
+
+class TestClockRollbackR1Folds:
+    """Fable r1 (12-18): a bool stamp regressed to current under an outer
+    isinstance gate; missing/str stamps always read current; a NaN status
+    leaked into extras; several branches were unpinned."""
+
+    @pytest.mark.parametrize("raw", ["true", "false", '"1800000000"', "null",
+                                     "1" + "0" * 400, "-" + "1" + "0" * 400,
+                                     "Infinity", "-Infinity"])
+    @pytest.mark.parametrize("status", ["ok", "fail"])
+    def test_an_unjudgeable_stamp_is_stale_never_current(self, tmp_path, raw,
+                                                         status):
+        p = tmp_path / "wan_path.json"
+        p.write_text('{"generated_at": %s, "status": "%s", "cause": "x", '
+                     '"message": "m"}' % (raw, status))
+        conds = list(WanPathSource(ladder_path=str(p)).collect())
+        assert [c.kind for c in conds] == ["wan_path_stale"]
+        assert conds[0].extras == {"age_s": None, "clock": "malformed",
+                                   "last_status": status}
+        json.dumps(conds[0].extras, allow_nan=False)
+
+    def test_a_missing_stamp_is_stale(self, tmp_path):
+        p = _write(tmp_path / "wan_path.json", {"status": "ok"})
+        assert [c.kind for c in WanPathSource(ladder_path=p).collect()] \
+            == ["wan_path_stale"]
+
+    def test_future_extras_exactly(self, tmp_path):
+        import time
+        lp = _ladder(tmp_path, generated_at=time.time() + 3000, status="ok")
+        c = list(WanPathSource(ladder_path=lp).collect())[0]
+        assert c.extras == {"age_s": None, "clock": "future",
+                            "last_status": "ok"}
+
+    def test_a_nan_status_stays_strict_json(self, tmp_path):
+        import time
+        p = tmp_path / "wan_path.json"
+        p.write_text('{"generated_at": %r, "status": NaN}' % (time.time() - 9999))
+        c = list(WanPathSource(ladder_path=str(p)).collect())[0]
+        assert c.kind == "wan_path_stale"
+        json.dumps(c.extras, allow_nan=False)
+
+    @pytest.mark.parametrize("raw", ["NaN", "1" + "0" * 400, "true"])
+    def test_an_unjudgeable_trace_stamp_never_raises_or_reads_latest(
+            self, tmp_path, raw):
+        tp = tmp_path / "trace.json"
+        tp.write_text('{"generated_at": %s, "summary": "hop 4"}' % raw)
+        c = list(WanPathSource(ladder_path=_ladder(tmp_path),
+                               trace_path=str(tp)).collect())[0]
+        assert "latest trace" not in c.detail
+        assert "not a finite number" in c.detail and "hop 4" in c.detail

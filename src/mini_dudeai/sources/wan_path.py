@@ -32,6 +32,8 @@ from __future__ import annotations
 import time
 from typing import Any, Dict, Iterable, Optional
 
+from utils.stamp_age import OK, describe, stamp_age
+
 from .._util import read_json
 from .base import Condition, Source
 
@@ -76,8 +78,11 @@ class WanPathSource(Source):
         if not summary:
             return " · a trace ran but produced no finding: %s" % (data.get("reason") or "?")
         gen = data.get("generated_at")
-        if isinstance(gen, (int, float)):
-            age_min = max(0.0, (now - float(gen)) / 60.0)
+        if gen is not None:
+            clock, age = stamp_age(gen, now)
+            if clock != OK:      # any non-OK: age is None for MALFORMED
+                return " · trace (%s): %s" % (describe(clock, age), summary)
+            age_min = max(0.0, age / 60.0)
             # A trace older than the ladder sample it is shown beside describes a
             # DIFFERENT moment. Say so rather than let it read as current.
             stale = isinstance(ladder_at, (int, float)) and gen < float(ladder_at) - self.stale_after_s
@@ -95,20 +100,40 @@ class WanPathSource(Source):
         status = data.get("status")
         gen = data.get("generated_at")
 
-        if isinstance(gen, (int, float)):
-            age = now - float(gen)
-            if age > self.stale_after_s:
-                yield Condition(
-                    kind="wan_path_stale",
-                    subject="wan_path",
-                    detail=("the path ladder has not run for %.0f min (threshold %.0f min) — "
-                            "its last verdict was %r and is NOT current; check the "
-                            "wan_path cron"
-                            % (age / 60.0, self.stale_after_s / 60.0, status)),
-                    source=self.name,
-                    extras={"age_s": age, "last_status": status},
-                )
-                return
+        # One reader rule (utils.stamp_age, hfm #6/#2): a stamp AHEAD of the
+        # clock, non-finite, missing or not a number cannot say WHEN the
+        # verdict was taken, so the verdict is never current (12-18; before,
+        # a future stamp gave age < 0 and a missing one skipped the check —
+        # both read a frozen verdict as live). The writer always stamps a
+        # float, so only a broken or forged file lands here.
+        last_status = status if isinstance(status, str) or status is None \
+            else repr(status)          # extras stay strict JSON (NaN status)
+        clock, age = stamp_age(gen, now)
+        if clock != OK:
+            yield Condition(
+                kind="wan_path_stale",
+                subject="wan_path",
+                detail=("the path ladder's stamp cannot be judged — %s — "
+                        "its last verdict was %r and is NOT current; check "
+                        "the box clock (NTP) and the wan_path cron"
+                        % (describe(clock, age), last_status)),
+                source=self.name,
+                extras={"age_s": None, "clock": clock,
+                        "last_status": last_status},
+            )
+            return
+        if age > self.stale_after_s:
+            yield Condition(
+                kind="wan_path_stale",
+                subject="wan_path",
+                detail=("the path ladder has not run for %.0f min (threshold %.0f min) — "
+                        "its last verdict was %r and is NOT current; check the "
+                        "wan_path cron"
+                        % (age / 60.0, self.stale_after_s / 60.0, last_status)),
+                source=self.name,
+                extras={"age_s": age, "last_status": last_status},
+            )
+            return
 
         if status not in ("fail", "concern", "unknown"):
             return
