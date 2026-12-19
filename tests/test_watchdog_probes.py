@@ -1813,7 +1813,9 @@ class TestNomadnetCrashloop:
         assert sig.issue_ref is None
         assert sig.extra["restarts"] == 5
         # detail names the diagnosis + recovery
-        assert "journalctl --user" in sig.detail
+        # the sound form only (a bare "journalctl --user" matched the stale
+        # `--user -u` hint too — Fable r1 NIT-5, 12-18)
+        assert "journalctl --user-unit=nomadnet.service" in sig.detail
         assert "restart nomadnet" in sig.detail
         assert "exit 75" in sig.detail
 

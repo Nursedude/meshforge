@@ -14,7 +14,7 @@
 #      ~/.config/systemd/user/meshforge-echo.service
 #   systemctl --user daemon-reload
 #   systemctl --user enable --now meshforge-echo.service
-#   journalctl --user -u meshforge-echo --since "1 min ago" \
+#   journalctl --user-unit=meshforge-echo --since "1 min ago" \
 #       | grep "lab-echo destination"
 #
 # Bootstrap (one-time, to seed peers' lab_peers files before enabling):

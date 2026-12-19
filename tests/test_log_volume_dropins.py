@@ -481,31 +481,10 @@ class TestJournalInRam:
         assert "RuntimeMaxUse" not in "".join(
             ln for ln in VOLATILE.read_text().splitlines() if not ln.startswith("#"))
 
-    def test_no_code_reads_a_user_unit_with_dash_dash_user(self):
-        """`journalctl --user -u X` opens only user-<uid> files, which a
-        journal in RAM never writes: measured on the lab Pi 2026-12-08, a
-        fresh line from a transient user unit read [] that way and was found
-        by `--user-unit=X`. Every reader and every printed hint uses the latter."""
-        import re
-        # r4 widened it: any `journalctl ... --user` (not --user-unit), and an
-        # EXEC-form `--user-unit` (an argv element: under sudo it filters on
-        # root's uid). A printed hint "journalctl --user-unit=X" stays legal.
-        bad = re.compile(r"journalctl\b[^#\n]*--user(?![-\w])|'--user',\s*'-u'"
-                         r"|\"--user\",\s*\"-u\"|['\"]--user-unit"
-                         r"|journalctl\s+\"?\$\{?\w*scope")   # r5: the audit's form
-        # Known blind spots (r5, recorded): an argv built by append
-        # (`cmd.append('--user')`) or split across lines — those readers are
-        # pinned by behaviour tests, not by this text guard.
-        hits = []
-        for root in ("src", "scripts", "templates"):
-            for f in (REPO / root).rglob("*"):
-                if f.suffix in (".py", ".sh", ".service") and f.is_file() \
-                        and f.name != "eval_pf_readonly.sh":   # an argv allowlist, not a reader
-                    for n, ln in enumerate(f.read_text(errors="ignore").splitlines(), 1):
-                        if bad.search(ln) and not ln.lstrip().startswith("#") \
-                                and "``journalctl" not in ln:   # docstring prose
-                            hits.append(f"{f.relative_to(REPO)}:{n}")
-        assert not hits, hits
+    # The `journalctl --user -u X` text guard that lived here moved to
+    # tests/test_user_journal_hint_form.py (2026-12-18, Fable r1 IMP-1): two
+    # copies with different regexes contradicted each other on one docstring,
+    # and this one skipped `#` lines — where the stale template hints lived.
 
     def test_tui_journal_helper_reads_a_user_unit_without_dash_dash_user(self):
         import sys

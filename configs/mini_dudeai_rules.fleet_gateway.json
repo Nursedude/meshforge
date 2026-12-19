@@ -259,7 +259,7 @@
         "kind": "propose_escalation"
       },
       "cooldown_s": 1800,
-      "annotation": "2026-07-19: an enabled USER timer's job is failing on EVERY firing (repeated failures, newest fresh, no success since). Invisible to the other user-unit legs -- a oneshot is inactive between firings by design (user_unit_inactive can't judge it) and it never crashloops (nomadnet_crashloop can't either). Origin: kiai's meshforge-tracer.timer exited 2 every 10 min for a WEEK unnoticed because its lab_peers file was missing. Check: systemctl --user status <unit>; journalctl --user -u <unit> -n 50. Usual cause is a missing input (config/peers file) -- the job then fails every cadence forever without paging anyone. Side-effect-free escalation; NO ntfy page. 2026-10-08: meshforge-sdr.service is EXCLUDED here -- it pages via sdr_receiver_wedged_any."
+      "annotation": "2026-07-19: an enabled USER timer's job is failing on EVERY firing (repeated failures, newest fresh, no success since). Invisible to the other user-unit legs -- a oneshot is inactive between firings by design (user_unit_inactive can't judge it) and it never crashloops (nomadnet_crashloop can't either). Origin: kiai's meshforge-tracer.timer exited 2 every 10 min for a WEEK unnoticed because its lab_peers file was missing. Check: systemctl --user status <unit>; journalctl --user-unit=<unit> -n 50. Usual cause is a missing input (config/peers file) -- the job then fails every cadence forever without paging anyone. Side-effect-free escalation; NO ntfy page. 2026-10-08: meshforge-sdr.service is EXCLUDED here -- it pages via sdr_receiver_wedged_any."
     },
     {
       "id": "sdr_receiver_wedged_any",
@@ -891,7 +891,7 @@
         ]
       },
       "cooldown_s": 3600,
-      "annotation": "2026-06-19 — the NomadNet user unit is crashlooping (the NRestarts=7842, 10-day-silent class; probe_service_inactive is structurally blind to user units). Usually exit 75 from the rnstatus boot-gate (rnsd not hosting) or exit 87 rpc_key mismatch. Check: journalctl --user -u nomadnet -n 50; systemctl --user status nomadnet. Recovery: fix the start-pre gate / rpc_key, then systemctl --user restart nomadnet."
+      "annotation": "2026-06-19 — the NomadNet user unit is crashlooping (the NRestarts=7842, 10-day-silent class; probe_service_inactive is structurally blind to user units). Usually exit 75 from the rnstatus boot-gate (rnsd not hosting) or exit 87 rpc_key mismatch. Check: journalctl --user-unit=nomadnet -n 50; systemctl --user status nomadnet. Recovery: fix the start-pre gate / rpc_key, then systemctl --user restart nomadnet."
     },
     {
       "id": "nomadnet_crashloop_escalate",

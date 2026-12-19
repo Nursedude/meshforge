@@ -953,7 +953,7 @@ def _journal_user_unit_has_lines(
     watchdog_probes_user's header). The other two had lines and were judged.
 
     ⚠️ Do NOT justify this by "the user journal is dark on that box".
-    ``journalctl --user`` there reports *No journal files were found*, but that
+    journalctl's per-user mode (``--user``) there reports *No journal files were found*, but that
     is the per-user client path; the root ``USER_UNIT=`` selector this helper
     uses works fine. Two different access routes — checked 2026-08-13 after an
     earlier read of mine conflated them.

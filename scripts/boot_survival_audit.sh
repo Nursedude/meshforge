@@ -217,7 +217,7 @@ dep_cause() {  # $1 scope, $2 unit → "" or " — <cause>"
     # an early cancel followed by a clean run and stop is not the cause
     # (Fable D-1). An unparseable time claims nothing.
     [ -n "$scope" ] && field=USER_UNIT
-    # No $scope here: `journalctl --user` opens only user-<uid> files, which a
+    # No $scope here: journalctl's per-user mode (`--user`) opens only user-<uid> files, which a
     # journal in RAM never writes (2026-12-08); USER_UNIT= matches either way.
     rec=$(journalctl -b -q --no-pager -o short-monotonic -n 1 "$field=$u" \
               JOB_TYPE=start JOB_RESULT=dependency 2>/dev/null)

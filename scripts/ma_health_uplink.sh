@@ -15,7 +15,7 @@
 #     judges rnsd and NOTHING meshanchor-shaped. "A dead meshanchor unit
 #     pages no one" still holds — via a narrowed scope, not an absent probe.
 #   * A mini runs there too: MeshAnchor's OWN meshanchor-mini-dudeai.service,
-#     as a USER unit. Its journal is a black hole (`journalctl --user` →
+#     as a USER unit. Its journal is a black hole (journalctl's per-user mode (`--user`) →
 #     "No journal files were found", still true 2026-08-12), so user-unit
 #     warnings there vanish rather than page.
 # The load-bearing reason for an OFF-box probe was never "nothing watches

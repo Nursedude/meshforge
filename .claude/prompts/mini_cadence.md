@@ -44,7 +44,7 @@ everyone kept calling "good." Do not regress that. Concretely:
 
 2. **For each proposed delta**, investigate live truth with your tools before deciding:
    - `curl -s http://127.0.0.1:5000/api/status | jq …` (federation, watchdog signals)
-   - `journalctl --user -u meshforge-mini-dudeai`, `sudo journalctl -u rnsd`, etc.
+   - `journalctl --user-unit=meshforge-mini-dudeai`, `sudo journalctl -u rnsd`, etc.
    - cross-check timing against known operator actions (a delta that coincides with a
      deliberate restart is benign; one that doesn't may be real).
 
