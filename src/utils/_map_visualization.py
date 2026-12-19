@@ -15,7 +15,7 @@ mixed into ``MapRequestHandler`` via inheritance.
 from __future__ import annotations
 
 import gzip
-import json
+from utils.strict_json import dumps_bytes
 import logging
 import threading
 import time
@@ -188,7 +188,7 @@ class VisualizationEndpointsMixin:
             if links_only:
                 body = {"links": links, "evidence_counts": evidence,
                         "timestamp": datetime.now().isoformat()}
-                raw = json.dumps(body).encode()
+                raw = dumps_bytes(body)
                 gz = (gzip.compress(raw, compresslevel=6)
                       if len(raw) >= self._GZIP_MIN_BYTES else None)
                 return raw, gz
@@ -204,7 +204,7 @@ class VisualizationEndpointsMixin:
                 },
                 "timestamp": datetime.now().isoformat()
             }
-            raw = json.dumps(body).encode()
+            raw = dumps_bytes(body)
             gz = (
                 gzip.compress(raw, compresslevel=6)
                 if len(raw) >= self._GZIP_MIN_BYTES

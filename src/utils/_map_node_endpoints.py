@@ -27,6 +27,7 @@ mixed into ``MapRequestHandler`` via inheritance and rely on the hub's
 
 import gzip
 import json
+from utils.strict_json import dumps_bytes
 import logging
 import math
 import os
@@ -381,7 +382,7 @@ def build_geojson_response(
     except Exception as e:
         logger.debug(f"cross-protocol collapse skipped: {e}")
 
-    raw = json.dumps(geojson).encode()
+    raw = dumps_bytes(geojson)
     gz = (
         gzip.compress(raw, compresslevel=6)
         if len(raw) >= gzip_min_bytes
@@ -623,7 +624,7 @@ class NodeDataEndpointsMixin:
                 "nodes_without_position": position_less,
                 "nodes_without_position_by_network": by_network,
             }
-            raw = json.dumps(body).encode()
+            raw = dumps_bytes(body)
             gz = (
                 gzip.compress(raw, compresslevel=6)
                 if len(raw) >= self._GZIP_MIN_BYTES
@@ -762,12 +763,12 @@ class NodeDataEndpointsMixin:
 
     def _serve_terrain_busy(self):
         """503 + Retry-After: every terrain slot on this box is in use."""
-        body = json.dumps({
+        body = dumps_bytes({
             "error": "terrain busy",
             "detail": (f"this box is already running its maximum concurrent "
                        f"terrain computations; retry in {_TERRAIN_RETRY_AFTER_S}s"),
             "retry_after_s": _TERRAIN_RETRY_AFTER_S,
-        }).encode()
+        })
         self.send_response(503)
         self.send_header('Content-Type', 'application/json')
         self.send_header('Content-Length', str(len(body)))

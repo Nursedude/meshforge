@@ -21,6 +21,7 @@ import threading
 import time
 from typing import Dict, List, Optional
 
+from utils.finite_stamp import finite
 from utils.map_federation import canonical_node_id
 from utils.meshtastic_http import get_http_client
 from utils.meshtastic_connection import (
@@ -624,6 +625,8 @@ class MeshtasticDataCollectorMixin:
         device_metrics = data.get('deviceMetrics', {})
 
         last_heard = data.get('lastHeard', 0)
+        if finite(last_heard) is None:   # NaN/±inf/junk → unknown, never a raise
+            last_heard = 0
         # Wall clock is forgeable (RTC-less Pis, NTP steps, a hostile sender): a
         # future lastHeard makes (now - last_heard) negative → "online" forever
         # and a nonsense "-42s ago" string. Treat a meaningfully-future stamp as
@@ -695,6 +698,8 @@ class MeshtasticDataCollectorMixin:
         formatted_id = self._canonical_meshtastic_id(node_id, data.get('num', 0))
 
         last_heard = data.get('lastHeard', 0)
+        if finite(last_heard) is None:   # NaN/±inf/junk → unknown, never a raise
+            last_heard = 0
         is_online = self._is_node_online(last_heard, source="meshtastic")
 
         if last_heard:
@@ -799,6 +804,8 @@ class MeshtasticDataCollectorMixin:
                             user = data.get('user', {})
                             device_metrics = data.get('deviceMetrics', {})
                             cli_last_heard = data.get('lastHeard', 0)
+                            if finite(cli_last_heard) is None:   # same rule as the TCP parsers
+                                cli_last_heard = 0
                             feature = self._make_feature(
                                 node_id=self._canonical_meshtastic_id(
                                     data.get('id') or user.get('id'), data.get('num')),

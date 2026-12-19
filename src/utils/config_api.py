@@ -45,6 +45,7 @@ from __future__ import annotations
 
 import copy
 import json
+from utils.strict_json import dumps_str
 import logging
 import os
 import re
@@ -833,8 +834,8 @@ class ConfigurationAPI:
         with self._lock:
             config = self._settings.all()
             if pretty:
-                return json.dumps(config, indent=2, sort_keys=True)
-            return json.dumps(config)
+                return dumps_str(config, indent=2, sort_keys=True)
+            return dumps_str(config)
 
     def import_json(
         self,
@@ -946,13 +947,13 @@ class ConfigAPIHandler(BaseHTTPRequestHandler):
     def _send_json(self, data: Any, status: int = 200):
         """Send JSON response."""
         self._set_json_headers(status)
-        response = json.dumps(data, indent=2)
+        response = dumps_str(data, indent=2)
         self.wfile.write(response.encode())
 
     def _send_error_json(self, status: int, error: str):
         """Send JSON error response."""
         self._set_json_headers(status)
-        response = json.dumps({"error": error})
+        response = dumps_str({"error": error})
         self.wfile.write(response.encode())
 
     def _parse_path(self) -> Tuple[str, str]:

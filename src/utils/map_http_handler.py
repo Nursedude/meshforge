@@ -47,6 +47,7 @@ Radio Control API (MeshForge-owned):
 
 import gzip
 import json
+from utils.strict_json import dumps_bytes
 import ipaddress
 import logging
 import mimetypes
@@ -1131,7 +1132,7 @@ class MapRequestHandler(
                 (Issue #64). Observer exceptions are swallowed —
                 observability must never break the request.
         """
-        data = json.dumps(obj).encode()
+        data = dumps_bytes(obj)
         raw_bytes = len(data)
         encoding: Optional[str] = None
         if len(data) >= self._GZIP_MIN_BYTES and self._client_accepts_gzip():

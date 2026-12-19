@@ -14,9 +14,15 @@ The END pinned here is each consumer that COERCES a cached stamp:
 `_node_cache_to_feature`. Each must yield JSON that serializes under
 `allow_nan=False`, the stamp read as unknown (0).
 
-⚠️ STILL OPEN — the serving-seam slice (Fable r1 12-18, IMP-3). Paths that
-JUDGE a stamp through `_is_node_online` (coerced) and then STORE the RAW
-value as `last_heard`, so a non-finite stamp still reaches JSON:
+CLOSED 2026-12-19 by the serving-seam slice — `tests/test_map_serving_seam_finite.py`:
+the SERVE layer (`utils.strict_json`, tree-guarded in every response-writing
+module) nulls any non-finite float in any field; the SOURCE layer scrubs
+inside `_make_feature` (which flipped the xfails that stood below) and the
+two TCP parsers coerce `lastHeard` through `finite_stamp.finite`. Passthroughs
+that skip `_make_feature` (tracker `to_geojson`, federation `last_seen`,
+meshcore `last_heard`) are covered by the serve layer only. The open list as
+it stood (Fable r1 12-18, IMP-3) — paths that JUDGE a stamp through
+`_is_node_online` (coerced) and then STORE the RAW value as `last_heard`:
   - `_parse_rmap_node` (`last_seen_ts` NaN / 1e999 → NaN / Infinity)
   - `_parse_meshmap_node` (`lastMapReport` NaN / ±inf)
   - `_parse_meshcore_public_node` (`last_advert` NaN / 1e999 / -Infinity)
@@ -114,15 +120,10 @@ def test_rns_position_cache_with_a_non_finite_stamp_is_valid_json(
     assert positions["0123456789abcdef"]["last_heard"] == 0.0
 
 
-#: See the module docstring: raw `last_seen` reaches the feature verbatim.
-_SERVING_SEAM = pytest.mark.xfail(
-    strict=True, raises=ValueError,
-    reason="raw last_seen float reaches json.dumps — serving-seam slice")
-
+#: The last_seen float cases were strict xfails until `_make_feature`
+#: scrubbed non-finite floats (serving-seam slice 12-19).
 _CASES = [
-    pytest.param(field, stamp, id=f"{field}-{stamp!r}",
-                 marks=(_SERVING_SEAM if field == "last_seen"
-                        and isinstance(stamp, float) else ()))
+    pytest.param(field, stamp, id=f"{field}-{stamp!r}")
     for field in ("last_heard", "last_seen")
     for stamp in (float("nan"), float("inf"), float("-inf"),
                   "nan", "inf", "1e999")

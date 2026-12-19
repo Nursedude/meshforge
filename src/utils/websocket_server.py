@@ -27,6 +27,7 @@ Usage:
 
 import asyncio
 import json
+from utils.strict_json import dumps_str
 import logging
 from http import HTTPStatus
 import threading
@@ -279,13 +280,13 @@ class MessageWebSocketServer:
         try:
             # Send message history on connect
             if self._history:
-                await websocket.send(json.dumps({
+                await websocket.send(dumps_str({
                     'type': 'history',
                     'messages': list(self._history)
                 }))
 
             # Send connection confirmation
-            await websocket.send(json.dumps({
+            await websocket.send(dumps_str({
                 'type': 'connected',
                 'message': 'Connected to MeshForge message stream',
                 'timestamp': datetime.now().isoformat()
@@ -322,18 +323,18 @@ class MessageWebSocketServer:
             return
 
         if msg_type == 'ping':
-            await websocket.send(json.dumps({
+            await websocket.send(dumps_str({
                 'type': 'pong',
                 'timestamp': datetime.now().isoformat()
             }))
         elif msg_type == 'get_history':
             limit = min(int(data.get('limit', 50)), self._history_max)
-            await websocket.send(json.dumps({
+            await websocket.send(dumps_str({
                 'type': 'history',
                 'messages': list(self._history[-limit:])
             }))
         elif msg_type == 'get_stats':
-            await websocket.send(json.dumps({
+            await websocket.send(dumps_str({
                 'type': 'stats',
                 'connected_clients': len(self._clients),
                 'messages_broadcast': self._stats.messages_broadcast,
@@ -345,7 +346,7 @@ class MessageWebSocketServer:
         if not self._clients:
             return
 
-        payload = json.dumps({
+        payload = dumps_str({
             'type': 'message',
             'data': message
         })

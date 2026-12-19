@@ -20,7 +20,7 @@ or "empty" — unobservable ≠ absent (honest_failure_modes #1/#2).
 
 from __future__ import annotations
 
-import json
+from utils.strict_json import dumps_bytes
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
@@ -188,7 +188,7 @@ def handle_get(handler: Any) -> None:
         body, status = build_contacts(), 200
     else:
         body, status = {"error": f"unknown meshcore path: {path}"}, 404
-    raw = json.dumps(body, indent=2, default=str).encode("utf-8")
+    raw = dumps_bytes(body, indent=2, default=str)
     handler.send_response(status)
     handler.send_header("Content-Type", "application/json")
     handler.send_header("Content-Length", str(len(raw)))

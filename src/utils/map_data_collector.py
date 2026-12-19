@@ -1340,7 +1340,23 @@ class MapDataCollector(
         ``hops_away`` is meshtasticd's own hop count to the node (0 = heard
         directly). Set only when the radio reported one — absent stays absent,
         because "unknown" is not "far" (2026-09-23: the positioned TCP path
-        dropped it, so no topology screen could show hops)."""
+        dropped it, so no topology screen could show hops).
+
+        No non-finite float is stored (hfm #1, serving-seam slice 12-19): a
+        NaN/±inf reading is UNKNOWN (absent / None), a non-finite stamp reads
+        unknown (last_heard 0, last_seen falls to its default label). Every
+        positioned-node parser funnels through here, so this is the source
+        layer; ``utils.strict_json`` is the serve-side guarantee."""
+        def _nf(v):
+            return None if isinstance(v, float) and not math.isfinite(v) else v
+
+        snr, rssi, battery, voltage = _nf(snr), _nf(rssi), _nf(battery), _nf(voltage)
+        temperature, humidity, pressure = _nf(temperature), _nf(humidity), _nf(pressure)
+        pm25, co2, iaq = _nf(pm25), _nf(co2), _nf(iaq)
+        channel_utilization, air_util_tx = _nf(channel_utilization), _nf(air_util_tx)
+        hops_away, last_heard = _nf(hops_away), _nf(last_heard)
+        if isinstance(last_seen, float) and not math.isfinite(last_seen):
+            last_seen = ""
         props = {
             "id": str(node_id),
             "name": name or str(node_id),
