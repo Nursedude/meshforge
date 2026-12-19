@@ -100,6 +100,18 @@ case "$box" in
       *WDSEP*) echo "$(date +%s)"; echo "active"; echo "loaded"; echo "---WDSEP---"
                echo "{\"ts\": $(date +%s), \"signals\": [{\"class\": \"service_inactive\", \"severity\": \"degraded\", \"extra\": {}}]}" ;;
     esac ;;
+  box-finding)                                 # an observe-only class SAW its fault: coverage finding, NO signal
+    case "$cmd" in
+      *rev-parse*) echo "HSUP"; echo "$FAKE_HEAD" ;;
+      *WDSEP*) echo "$(date +%s)"; echo "active"; echo "loaded"; echo "---WDSEP---"
+               echo "{\"ts\": $(date +%s), \"signals\": [], \"coverage\": {\"meshtasticd_clock_unrated\": {\"disp\": \"finding\", \"reason\": \"TIMEOUT START NOT RE-RATED: x\"}, \"service_inactive\": {\"disp\": \"clean\"}}}" ;;
+    esac ;;
+  box-indet)                                   # coverage with only clean/indeterminate: no finding
+    case "$cmd" in
+      *rev-parse*) echo "HSUP"; echo "$FAKE_HEAD" ;;
+      *WDSEP*) echo "$(date +%s)"; echo "active"; echo "loaded"; echo "---WDSEP---"
+               echo "{\"ts\": $(date +%s), \"signals\": [], \"coverage\": {\"meshtasticd_clock_unrated\": {\"disp\": \"indeterminate\"}, \"x\": \"finding\"}}" ;;
+    esac ;;
   box-noisyclock)                              # a .bashrc echo pollutes the `date +%s` line; snapshot is DAYS old
     case "$cmd" in
       *rev-parse*) echo "HSUP"; echo "$FAKE_HEAD" ;;
@@ -462,6 +474,32 @@ printf 'box-degraded\n' > "$hosts"
 out="$(MESHFORGE_FLEET_HOSTS="$hosts" HONEST_WD_PATH="$WD_FIX" run)"
 check "control: a degraded box ALONE still reads WARN" \
   "$(echo "$out" | grep 'watchdog (degraded)' | grep -q '1 degraded, 0 wedge' && echo ok)"
+
+# ── 2026-12-19: an observe-only FINDING is a WARN, never "clean" ──────
+# moc2+moc3 read 0 nodes online 12-11 -> 12-18 while this gate said "fully
+# verified green" on every deploy: the watchdog leg read Signals only, and an
+# observe-only class (meshtasticd_clock_unrated) never builds one. Since
+# decision (d) it notes the coverage disposition `finding`; this leg reads it.
+printf 'box-finding\n' > "$hosts"
+out="$(MESHFORGE_FLEET_HOSTS="$hosts" HONEST_WD_PATH="$WD_FIX" run)"
+check "a finding box reads WARN, never a clean PASS" \
+  "$(echo "$out" | grep 'watchdog (finding)' | grep 'WARN' | grep -q '1 observe-only finding' && echo ok)"
+check "and the WARN names the box and the class" \
+  "$(echo "$out" | grep 'watchdog (finding)' | grep -q 'box-finding:\[meshtasticd_clock_unrated(finding)\]' && echo ok)"
+check "and no 'watchdog signals ... clean' PASS line" \
+  "$(echo "$out" | grep 'watchdog signals' | grep -q 'PASS' || echo ok)"
+printf 'box-finding\nbox-degraded\n' > "$hosts"
+out="$(MESHFORGE_FLEET_HOSTS="$hosts" HONEST_WD_PATH="$WD_FIX" run)"
+check "finding + degraded: the degraded WARN also counts the finding" \
+  "$(echo "$out" | grep 'watchdog (degraded)' | grep -q '1 degraded + 1 observe-only finding' && echo ok)"
+printf 'box-finding\nbox-heldonly\n' > "$hosts"
+out="$(MESHFORGE_FLEET_HOSTS="$hosts" HONEST_WD_PATH="$WD_FIX" run)"
+check "finding + held-blind: UNKNOWN outranks the WARN, the finding stays named" \
+  "$(echo "$out" | grep 'watchdog signals' | grep 'UNKNOWN' | grep -q 'meshtasticd_clock_unrated(finding)' && echo ok)"
+printf 'box-indet\n' > "$hosts"
+out="$(MESHFORGE_FLEET_HOSTS="$hosts" HONEST_WD_PATH="$WD_FIX" run)"
+check "control: indeterminate (or a non-dict cell) is not a finding — the leg stays PASS" \
+  "$(echo "$out" | grep 'watchdog signals' | grep 'PASS' | grep -q 'clean, 0 signals' && echo ok)"
 
 # ── finding 14a: a polluted remote clock is UNKNOWN, never a fresh age ──
 # `awk "BEGIN{… $rnow - $ts}"` yielded EMPTY on a non-numeric rnow and the

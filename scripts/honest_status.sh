@@ -1083,7 +1083,7 @@ if [ -n "${HONEST_WD_STALE_S:-}" ]; then WD_STALE_S="$HONEST_WD_STALE_S"
 elif [ -n "${HONEST_WD_PATH:-}" ]; then WD_STALE_S=0
 else WD_STALE_S=300; fi
 
-wedge_t=0; deg_t=0; held_t=0; clean=0; unreach=0; nowd=0; wdfault=0; wddormant=0; sigdesc=""
+wedge_t=0; deg_t=0; held_t=0; fnd_t=0; clean=0; unreach=0; nowd=0; wdfault=0; wddormant=0; sigdesc=""
 wdmissing=0; nowdunk=0
 btotal=$(echo $BOXES | wc -w)
 # DECLARED watchdog state per box, resolved ONCE (one python call, not one per
@@ -1198,8 +1198,14 @@ ts=d.get("ts")
 tsf=("%.3f"%ts) if isinstance(ts,(int,float)) else "NOTS"
 def _fmt(xs,suf=""):
     return ",".join("%s(%s%s)"%(x.get("class","?"),x.get("severity","?"),suf) for x in xs)
-cl=",".join(z for z in (_fmt(live), _fmt(held,",held-blind")) if z)
-print("%d %d %d %s %s"%(wg,dg,hd,tsf,cl))' 2>/dev/null)
+# 2026-12-19: an OBSERVE-ONLY class never builds a Signal; when it SAW its
+# fault it notes the coverage disposition finding (decision (d)). Reading
+# Signals alone, this gate said fully verified green while two radios read 0
+# nodes online for 7 days. Only dict cells with disp == finding count.
+cov=d.get("coverage")
+fnd=sorted(k for k,v in (cov.items() if isinstance(cov,dict) else []) if isinstance(v,dict) and v.get("disp")=="finding")
+cl=",".join(z for z in (_fmt(live), _fmt(held,",held-blind"), ",".join("%s(finding)"%k for k in fnd)) if z)
+print("%d %d %d %d %s %s"%(wg,dg,hd,len(fnd),tsf,cl))' 2>/dev/null)
   # Unreadable/garbage watchdog.json is UNKNOWN, never "clean" — a file I
   # can't parse must not read as healthy (the exact false-green this tool
   # exists to prevent; caught by the classifier drill 2026-06-15).
@@ -1207,8 +1213,8 @@ print("%d %d %d %s %s"%(wg,dg,hd,tsf,cl))' 2>/dev/null)
     unreach=$((unreach+1)); sigdesc="$sigdesc $b:unparseable"; continue
   fi
   wg=$(printf '%s' "$p" | awk "{print \$1}"); dg=$(printf '%s' "$p" | awk "{print \$2}")
-  hd=$(printf '%s' "$p" | awk "{print \$3}")
-  ts=$(printf '%s' "$p" | awk "{print \$4}"); cl=$(printf '%s' "$p" | cut -d" " -f5-)
+  hd=$(printf '%s' "$p" | awk "{print \$3}"); fn=$(printf '%s' "$p" | awk "{print \$4}")
+  ts=$(printf '%s' "$p" | awk "{print \$5}"); cl=$(printf '%s' "$p" | cut -d" " -f6-)
   # Freshness gate: a valid-but-stale snapshot (wedged loop) is NOT clean.
   # Same UNKNOWN tier as unparseable — old signals are not current truth.
   # A snapshot with NO usable ts cannot prove its age either: it read
@@ -1243,8 +1249,8 @@ print("%d %d %d %s %s"%(wg,dg,hd,tsf,cl))' 2>/dev/null)
     fi
   fi
   held_t=$((held_t+${hd:-0}))
-  if [ "${wg:-0}" = 0 ] && [ "${dg:-0}" = 0 ] && [ "${hd:-0}" = 0 ]; then clean=$((clean+1))
-  else sigdesc="$sigdesc $b:[$cl]"; wedge_t=$((wedge_t+wg)); deg_t=$((deg_t+dg)); fi
+  if [ "${wg:-0}" = 0 ] && [ "${dg:-0}" = 0 ] && [ "${hd:-0}" = 0 ] && [ "${fn:-0}" = 0 ]; then clean=$((clean+1))
+  else sigdesc="$sigdesc $b:[$cl]"; wedge_t=$((wedge_t+wg)); deg_t=$((deg_t+dg)); fnd_t=$((fnd_t+${fn:-0})); fi
 done
 # Order is deliberate: proven-bad outranks unobservable outranks WARN. A held
 # signal is last-known evidence from a BLIND observer — UNKNOWN by this
@@ -1264,7 +1270,11 @@ elif [ "$wdfault" -gt 0 ]; then bad "watchdog (unit down)" "$wdfault box(es) wit
 elif [ "$wdmissing" -gt 0 ]; then bad "watchdog (missing)" "$wdmissing box(es) whose ROLE declares meshforge-watchdog enabled but no unit is installed — provisioning drift, not an absent organ:$sigdesc"
 elif [ "$unreach" -gt 0 ]; then unk "watchdog signals" "$clean/$wdtotal clean, $unreach unreachable/stale:$sigdesc"
 elif [ "$held_t" -gt 0 ]; then unk "watchdog signals" "$held_t held-blind (last-known, observer cannot see) beside $deg_t live degraded, 0 wedge:$sigdesc"
-elif [ "$deg_t" -gt 0 ]; then warnf "watchdog (degraded)" "$deg_t degraded, 0 wedge:$sigdesc"
+elif [ "$deg_t" -gt 0 ]; then warnf "watchdog (degraded)" "$deg_t degraded$( [ "$fnd_t" -gt 0 ] && printf ' + %s observe-only finding(s) (seen, not paged)' "$fnd_t"), 0 wedge:$sigdesc"
+# An observe-only FINDING (no Signal by design) is a WARN like a degraded
+# signal — a seen fault, never "clean"; not a FAIL (paging waits for an
+# unforgeable source, operator 12-18). --strict promotes it like any WARN.
+elif [ "$fnd_t" -gt 0 ]; then warnf "watchdog (finding)" "$fnd_t observe-only finding(s) (seen, not paged), 0 degraded, 0 wedge:$sigdesc"
 elif [ "$wdtotal" = 0 ]; then unk "watchdog signals" "no box ran a watchdog:$sigdesc"
 elif [ "$FLEET_SSOT" = 0 ]; then
   # Clean on the one box we could enumerate. A real signal here still outranks
