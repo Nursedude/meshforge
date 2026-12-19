@@ -224,6 +224,38 @@ def _coverage_blind_extractor(data):
     return out
 
 
+def _coverage_finding_extractor(data):
+    """Project watchdog.json `coverage` → one Condition per FINDING.
+
+    The third projection of the same file (2026-12-19, operator decision (d)):
+    an OBSERVE-ONLY class (``OBSERVE_ONLY_CLASSES`` — never a Signal) that SAW
+    its fault notes ``finding``. It is neither "what is wrong" (no Signal, so
+    no page) nor "what could we not see" (it saw): filed under
+    ``detector_blind`` it read as furniture — moc2+moc3 sat 7 days frozen under
+    an authenticated NTP-gate TIMEOUT rendered as a blind detector. Its own
+    kind lets the seed rule annotate it without ever paging (paging waits for
+    decision (b): an unforgeable nodedb source + a soak).
+
+    Same torn-input contract as the blind extractor: a missing/!dict block or
+    a non-dict entry yields NOTHING, never an invented finding.
+    """
+    coverage = (data or {}).get("coverage")
+    if not isinstance(coverage, dict):
+        return []
+    out = []
+    for cls, entry in sorted(coverage.items()):
+        if not isinstance(entry, dict) or entry.get("disp") != "finding":
+            continue
+        reason = entry.get("reason") or "no reason reported"
+        out.append({
+            "subject": cls,
+            "detail": f"observe-only finding (not paged): {reason}",
+            "class": cls,
+            "disp": "finding",
+        })
+    return out
+
+
 class FederationPeerSource(Source):
     """One Condition per UN-healthy peer pulled from /api/status.federation.peer_status.
 
@@ -432,6 +464,14 @@ def build_engine(
             kind="detector_blind",
             extractor=_coverage_blind_extractor,
             name="watchdog_coverage",
+        ))
+        # Third projection: an observe-only class that SAW its fault
+        # (decision (d), 12-19) — never blind, never a page.
+        sources.append(JsonFileSource(
+            path=watchdog_path,
+            kind="detector_finding",
+            extractor=_coverage_finding_extractor,
+            name="watchdog_findings",
         ))
     # Federation reads the box's OWN :5000 — wired on every MAP-RUNNING box for
     # a per-vantage view (row 6, 2026-07-19), "0" only where no local map exists.

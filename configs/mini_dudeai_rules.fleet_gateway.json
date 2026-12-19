@@ -1135,6 +1135,19 @@
       "annotation": "2026-07-26 second-brain taxonomy T1 -- a WATCHDOG DETECTOR has been unable to observe for >=24h continuously (as OBSERVED -- daemon downtime is not observation). Subject is the signal class; detail carries the probe's own reason. Why this exists: a blind probe returns nothing, and nothing is exactly what a healthy probe returns, so its silence is indistinguishable from health at every consumer -- the coverage block has recorded this every tick since fleet-truth Phase 0 and NOTHING has ever read it. Fire count measures the phenomenon; DISPOSITION measures the detector. Disjoint from the Pri-2 hold, which covers blind-AND-signalling; this is blind-AND-QUIET (e.g. kernel_reboot_pending, which has never fired and could not read the modules dir on 2026-07-26). ANNOTATE ONLY, NO ntfy -- deliberately unsoaked: a gateway box legitimately cannot observe some classes at all, and those should be reclassified `inert` at the PROBE rather than paged for here. Read the annotations for a week before anyone proposes escalating this. `inert` is never scored -- a legitimately-absent organ is not a blind one."
     },
     {
+      "id": "detector_finding_any",
+      "match": {
+        "kind": "detector_finding",
+        "subject_glob": "*"
+      },
+      "action": {
+        "kind": "annotate_digest"
+      },
+      "grace_s": 0,
+      "cooldown_s": 86400,
+      "annotation": "2026-12-19 operator decision (d) of 12-18 -- an OBSERVE-ONLY watchdog class (OBSERVE_ONLY_CLASSES; today meshtasticd_clock_unrated) SAW its fault and noted the `finding` disposition. It never builds a Signal, so before this its only voice was `indeterminate`, filed under detector_blind_any: moc2+moc3 sat 7 days at 0 nodes online under an AUTHENTICATED NTP-gate TIMEOUT rendered as a blind detector, and nobody acted. Subject is the class; detail carries the probe's reason (for the clock class: the consequence, unverified, and the auto-cure's state). ANNOTATE ONLY, NO ntfy, BY OPERATOR DECISION: paging waits for (b) an unforgeable nodedb source + a soak. grace 0: the probe already judged; a 24h wait is how the 7 days happened."
+    },
+    {
       "id": "wan_path_degraded_any",
       "match": {
         "kind": "wan_path_degraded",

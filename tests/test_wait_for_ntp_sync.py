@@ -305,9 +305,9 @@ class TestReviewR6:
 # ---------------------------------------------------------------------------
 # 2026-12-18 AUTO-CURE (operator decision (c), 12-18 ~23:00): a TIMED-OUT gate
 # arms ONE re-rate waiter; once timedatectl syncs it try-restarts meshtasticd
-# ONCE — the armed start, or a later start it SAW active on the still-unsynced
-# clock (Fable r1 I-1) — and claims RESTARTED only when the InvocationID
-# changed (r1 I-2). Measured motive: moc3 + moc2 read 0 online for 7 days
+# ONCE — the start RUNNING at sync, judged by that start's own authenticated
+# gate line (the r2 seam; r1 I-1's poll-based takeover is gone) — and claims
+# RESTARTED only when the InvocationID changed (r1 I-2). Measured motive: moc3 + moc2 read 0 online for 7 days
 # (12-11 -> 12-18) after a 12-11 start whose gate logged TIMEOUT. Every
 # external command is a STUB first on PATH that logs its argv; the systemctl
 # stub keeps unit state in a file (try-restart of a non-active unit is a
@@ -365,13 +365,19 @@ def _cure_env(tmp_path: Path, synced: str, invocation: str = "inv-armed",
     # authentication the waiter must ask for); argv logged.
     gates = tmp_path / "gates"
     gates.mkdir(exist_ok=True)
+    # ``-n N`` is honoured like journald (the NEWEST N): r3 M28, a waiter
+    # asking ``-n 1`` sees only the ARMED line after TIMEOUT and never cures.
     jc_body = (
-        'inv=""; comm=""\n'
-        'for a in "$@"; do case "$a" in\n'
-        '  _SYSTEMD_INVOCATION_ID=*) inv="${a#_SYSTEMD_INVOCATION_ID=}";;\n'
-        '  _COMM=*) comm="${a#_COMM=}";;\n'
-        'esac; done\n'
-        f'[ "$comm" = "wait_for_ntp_sy" ] && [ -f "{gates}/$inv" ] && cat "{gates}/$inv"\n'
+        'inv=""; comm=""; n=""; prev=""\n'
+        'for a in "$@"; do\n'
+        '  [ "$prev" = "-n" ] && n="$a"\n'
+        '  case "$a" in\n'
+        '    _SYSTEMD_INVOCATION_ID=*) inv="${a#_SYSTEMD_INVOCATION_ID=}";;\n'
+        '    _COMM=*) comm="${a#_COMM=}";;\n'
+        '  esac; prev="$a"\n'
+        'done\n'
+        f'[ "$comm" = "wait_for_ntp_sy" ] && [ -f "{gates}/$inv" ] || exit 0\n'
+        f'if [ -n "$n" ]; then tail -n "$n" "{gates}/$inv"; else cat "{gates}/$inv"; fi\n'
         "exit 0")
     jc_log = _logging_stub(bindir, "journalctl", jc_body)
     env = {"PATH": f"{bindir}:/usr/bin:/bin", "HOME": str(tmp_path)}
@@ -479,6 +485,20 @@ class TestAutoCureWaiter:
         assert _restarts(c) == ["try-restart meshtasticd.service"], _lines(c["systemctl"])
         assert ("re-rate RESTARTED meshtasticd: start inv-armed (gate TIMEOUT) -> "
                 "inv-restarted (new gate: synced)") in p.stderr
+
+    def test_the_verdict_is_found_behind_the_lines_the_gate_prints_after_it(self, tmp_path):
+        """r3 M28: the TIMEOUT line is NOT the gate's newest line — the arm
+        line (and on a slow box more) follows it. A read of only the newest
+        line(s) sees ARMED, judges "unknown" and never cures. Pinned with a
+        stub that honours -n like journald."""
+        c = _cure_env(tmp_path, "yes")
+        _set_gate(c, "inv-armed", GATE_TIMEOUT + "\n" + "\n".join(
+            f"wait_for_ntp_sync: re-rate note {i}" for i in range(5)))
+        p = self._rerate(c)
+        assert _restarts(c) == ["try-restart meshtasticd.service"], p.stderr
+        q = _lines(c["journalctl"])
+        n = [x.split()[x.split().index("-n") + 1] for x in q if "-n" in x.split()]
+        assert n and all(int(v) >= 20 for v in n), q
 
     def test_the_gate_line_read_is_authenticated_by_comm(self, tmp_path):
         """The journal is mesh-writable: the waiter must ask for the gate's

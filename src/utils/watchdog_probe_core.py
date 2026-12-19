@@ -145,6 +145,7 @@ SEVERITIES = ("info", "degraded", "wedge")
 #     inert          — the organ is LEGITIMATELY not present on this box
 #     indeterminate  — the probe could NOT observe (journal unavailable,
 #                      parse error, stale input, debounce-pending candidate)
+#     finding        — OBSERVE_ONLY_CLASSES only (12-19): SAW it, may not page
 #
 # Probes disambiguate by calling ``note_disposition`` at their return
 # sites. THE CONTRACT IS FAIL-DARK: a class nothing noted renders
@@ -154,14 +155,14 @@ SEVERITIES = ("info", "degraded", "wedge")
 # no note — the runner derives ``active`` from the returned Signal, and
 # an active signal outranks any note.
 #
-# Worst-wins merge per class per tick (indeterminate > inert > clean):
+# Worst-wins merge per class per tick (finding > indeterminate > inert > clean):
 # a probe covering N subjects reads clean only if EVERY subject is clean.
 # The recorder is module-global, reset by the runner at tick start —
 # single-threaded within a tick like the probes themselves.
 # ─────────────────────────────────────────────────────────────────────
 
-DISPOSITIONS = ("clean", "inert", "indeterminate")
-_DISP_RANK = {"clean": 0, "inert": 1, "indeterminate": 2}
+DISPOSITIONS = ("clean", "inert", "indeterminate", "finding")
+_DISP_RANK = {"clean": 0, "inert": 1, "indeterminate": 2, "finding": 3}
 
 _tick_dispositions: dict = {}
 #: cls -> {subject}: subjects a probe POSITIVELY observed healthy this tick.
@@ -211,8 +212,8 @@ def note_disposition(cls: str, disp: str, *, reason: Optional[str] = None,
     never raised, and never invents a shortfall: both counts must be
     non-negative ints with ``judged <= enrolled``.
     """
-    if disp not in _DISP_RANK:
-        reason = f"invalid disposition {disp!r} noted (probe bug)"
+    if disp not in _DISP_RANK or (disp == "finding" and cls not in OBSERVE_ONLY_CLASSES):
+        reason = f"invalid disposition {disp!r} noted (probe bug; 'finding' is observe-only)"
         disp = "indeterminate"
     prev = _tick_dispositions.get(cls)
     if prev is not None and _DISP_RANK[prev["disp"]] >= _DISP_RANK[disp]:

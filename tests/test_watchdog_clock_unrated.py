@@ -73,8 +73,14 @@ def _fresh():
     wc._CONSEQUENCE_CACHE.clear()
 
 
-def run(head, window, props=PROPS, now_s=NOW_S):
-    calls = {"head": 0, "window": 0}
+#: The auto-cure's state as the probe's cure reader returns it:
+#: (meshtasticd-ntp-rerate ActiveState, newest authenticated waiter line this
+#: boot after the start began, or None). Default: no waiter ran.
+CURE_NONE = ("inactive", None)
+
+
+def run(head, window, props=PROPS, now_s=NOW_S, cure=CURE_NONE):
+    calls = {"head": 0, "window": 0, "cure": 0}
 
     def head_fn(inv, stop):
         calls["head"] += 1
@@ -85,10 +91,15 @@ def run(head, window, props=PROPS, now_s=NOW_S):
         calls["window"] += 1
         return window
 
+    def cure_fn(main_start):
+        calls["cure"] += 1
+        assert main_start == START
+        return cure
+
     reset_dispositions()
     sig = wc.probe_meshtasticd_clock_unrated(
         main_pid=1390, show_fn=lambda: props, head_fn=head_fn,
-        window_fn=window_fn, monotonic=lambda: now_s)
+        window_fn=window_fn, cure_fn=cure_fn, monotonic=lambda: now_s)
     return sig, collect_dispositions().get(wc.CLS), calls
 
 
@@ -106,11 +117,19 @@ HEAD_WITNESS_UNAUTH = [(START - 2 * S, WITNESS, None), (START + S, RTC, MTD)]
 
 
 def frozen(res):
-    """Observe-only: the would-be page is an indeterminate disposition with
-    FROZEN_MARK — and NEVER a Signal."""
+    """Observe-only: the would-be page carries FROZEN_MARK — a ``finding``
+    when the gate's TIMEOUT is authenticated (decision (d), 12-19), else
+    ``indeterminate`` — and NEVER a Signal."""
     sig, disp, _ = res
     assert sig is None, "observe-only: the probe must never return a Signal"
-    return bool(disp) and disp["disp"] == "indeterminate" and wc.FROZEN_MARK in disp["reason"]
+    return (bool(disp) and disp["disp"] in ("indeterminate", "finding")
+            and wc.FROZEN_MARK in disp["reason"])
+
+
+def want_disp(head):
+    """Decision (d): an AUTHENTICATED TIMEOUT for the running start is a
+    finding; every other head stays indeterminate."""
+    return "finding" if head is HEAD_WITNESS else "indeterminate"
 
 
 def shape(res):
@@ -149,7 +168,7 @@ class TestAcceptance:
         res = run(HEAD_WITNESS, LEHUA)
         assert not frozen(res)
         disp = res[1]
-        assert disp["disp"] == "indeterminate" and shape(res) == "online"
+        assert disp["disp"] == "finding" and shape(res) == "online"
         assert "32 then 35 node(s)" in disp["reason"] and "unverified" in disp["reason"]
         # a WITNESSED start's cure re-rates the clock; it never promises clean
         assert "re-rates the clock" in disp["reason"]
@@ -178,7 +197,7 @@ class TestAcceptance:
     @pytest.mark.parametrize("window", [[], [(ago(60), tele(0))], [(ago(60), rx())]])
     def test_no_telemetry_pair_is_indeterminate(self, window):
         res = run(HEAD_WITNESS, window)
-        assert res[1]["disp"] == "indeterminate" and shape(res) == "blind"
+        assert res[1]["disp"] == "finding" and shape(res) == "blind"
 
     def test_only_the_last_two_telemetry_lines_count(self):
         recovered = [(ago(3000), tele(0)), (ago(2900), rx()), (ago(2000), tele(0)),
@@ -208,7 +227,7 @@ class TestReviewR1:
         own_only = [(ago(1800), tele(0)), (ago(1700), rx("routing", OWN)),
                     (ago(900), tele(0)), (ago(800), rx("position", OWN))]
         res = run(HEAD_WITNESS, own_only)
-        assert res[1]["disp"] == "indeterminate" and shape(res) == "blind"
+        assert res[1]["disp"] == "finding" and shape(res) == "blind"
         assert "only 1 distinct sender(s) heard between the readings, this radio's own included" in res[1]["reason"]
         assert "other sender" not in res[1]["reason"]   # r5 #2: own id is never inferred
 
@@ -224,7 +243,7 @@ class TestReviewR1:
         w = [(ago(age_s + 900), tele(0)), (ago(age_s + 100), rx()),
              (ago(age_s + 50), rx("text", "0x2")), (ago(age_s), tele(0))]
         res = run(HEAD_WITNESS, w)
-        assert res[1]["disp"] == "indeterminate" and shape(res) == "blind"
+        assert res[1]["disp"] == "finding" and shape(res) == "blind"
         assert "the newest telemetry line is" in res[1]["reason"]   # r4 F3: named, not a dict
 
     def test_long_telemetry_interval_still_judged(self):
@@ -281,7 +300,8 @@ class TestReviewR1:
             for window in (FROZEN, LEHUA, []):
                 wc._HEAD_CACHE.clear(); wc._CONSEQUENCE_CACHE.clear()
                 res = run(head, window)
-                assert res[1]["disp"] == "indeterminate", (head, window)
+                assert res[1]["disp"] == want_disp(head), (head, window)
+                assert res[1]["disp"] != "clean", (head, window)
                 assert shape(res) == want.get(id(window), "blind"), (head, window)
 
     def test_an_unauthenticated_gate_line_is_named_not_called_absent(self):
@@ -360,7 +380,10 @@ class TestUnobservable:
 
     def test_window_read_failure_is_indeterminate(self):
         res = run(HEAD_WITNESS, None)
-        assert res[1]["disp"] == "indeterminate" and shape(res) is None
+        # decision (d): the authenticated TIMEOUT is itself the finding; the
+        # unread consequence is named, never a reason to go blind
+        assert res[1]["disp"] == "finding" and shape(res) is None
+        assert "consequence unread" in res[1]["reason"]
 
     @pytest.mark.parametrize("props", [
         None, {}, dict(PROPS, InvocationID=""),
@@ -632,7 +655,7 @@ class TestReviewR3:
         window = [(START - 2 * S, w), (ago(800), rx("routing", OWN)),
                   (ago(700), rx()), (ago(600), tele(0))]
         res = run(HEAD_WITNESS, window)
-        assert res[1]["disp"] == "indeterminate" and shape(res) == "blind"
+        assert res[1]["disp"] == "finding" and shape(res) == "blind"
 
     @pytest.mark.parametrize("ver", [252, 257])
     def test_witness_never_enters_the_window_via_the_real_readers(self, tmp_path, fake_env, ver):
@@ -974,7 +997,7 @@ class TestReasonSpec:
             res = run(head, window)
             disp, calls = res[1], res[2]
             where = (name, case[0], path)
-            assert disp["disp"] == "indeterminate", where
+            assert disp["disp"] == want_disp(head), where
             assert shape(res) == shape_name, where
             if path == "both_cached":
                 assert calls["head"] == 0 and calls["window"] == 0, where
@@ -1039,3 +1062,209 @@ class TestAutoCureLines:
         assert 'echo "wait_for_ntp_sync: re-rate $*"' in text
         assert text.count('"wait_for_ntp_sync: re-rate ') == 4   # say() + ARMED + 2 NOT armed
         assert wc.RERATE_MARK == "wait_for_ntp_sync: re-rate "
+
+
+
+# ── decision (d), 12-19: an authenticated TIMEOUT start is a FINDING ──────────
+#
+# Operator 12-18: "a TIMEOUT-witnessed frozen shape must not render as
+# blind/indeterminate noise" (moc2+moc3: 7 days at 0 online, rendered blind).
+# The probe still NEVER pages (decision (a) not chosen); it says what the
+# auto-cure (decision (c), e0cf00b8) is doing about the running start.
+
+ARMED = TestAutoCureLines.ARMED
+NOT_ARMED = TestAutoCureLines.NOT_ARMED
+HEAD_ARMED = [(START - 2 * S, WITNESS, GATE), (START - S, ARMED, GATE), (START + S, RTC, MTD)]
+HEAD_NOT_ARMED = [(START - 2 * S, WITNESS, GATE), (START - S, NOT_ARMED, GATE),
+                  (START + S, RTC, MTD)]
+#: The script's own give-up line (scripts/wait_for_ntp_sync.sh rerate()).
+GAVE_UP = ("wait_for_ntp_sync: re-rate NOT restarted: clock never synchronized within "
+           "86400s — the running meshtasticd start may still read every node offline; "
+           "restart it once 'timedatectl' shows synchronized")
+
+
+def finding(res):
+    sig, disp, _ = res
+    assert sig is None, "observe-only: never a Signal"
+    assert disp["disp"] == "finding", disp
+    assert disp["reason"].startswith(wc.FINDING_MARK + ": "), disp["reason"]
+    return disp["reason"]
+
+
+class TestFindingAndCure:
+    def test_the_frozen_moc2_shape_is_a_finding_not_blind(self):
+        reason = finding(run(HEAD_ARMED, FROZEN))
+        assert wc.FROZEN_MARK in reason and wc.BLIND_MARK not in reason
+
+    @pytest.mark.parametrize("window", [LEHUA, [], FROZEN])
+    def test_every_witnessed_consequence_is_a_finding(self, window):
+        finding(run(HEAD_ARMED, window))
+
+    @pytest.mark.parametrize("head", [HEAD_GATE_SILENT, HEAD_GATE_UNAUTH, HEAD_WITNESS_UNAUTH])
+    def test_an_unproven_head_stays_indeterminate_and_never_reads_the_cure(self, head):
+        res = run(head, FROZEN, cure=("active", None))
+        assert res[1]["disp"] == "indeterminate" and shape(res) == "frozen"
+        assert wc.FINDING_MARK not in res[1]["reason"]
+        assert res[2]["cure"] == 0
+
+    @pytest.mark.parametrize("state", ["active", "activating", "reloading"])
+    def test_a_waiting_cure_is_said(self, state):
+        reason = finding(run(HEAD_ARMED, FROZEN, cure=(state, None)))
+        assert wc.CURE_WAITING in reason
+
+    def test_a_waiting_cure_with_an_earlier_line_is_still_waiting(self):
+        """r1 m26: a running waiter is not 'ended' because a line exists."""
+        reason = finding(run(HEAD_ARMED, FROZEN, cure=("active", GAVE_UP)))
+        assert wc.CURE_WAITING in reason and "ended" not in reason
+
+    def test_a_failed_waiter_with_a_line_is_quoted(self):
+        reason = finding(run(HEAD_ARMED, FROZEN, cure=("failed", GAVE_UP)))
+        assert "the auto-cure ended without curing this start" in reason
+
+    def test_the_cure_state_leads_the_reason(self):
+        """r1 NIT: renderers cap a detail at ~100-120 chars — the cure state
+        must be inside that, not after a 400-char consequence."""
+        reason = finding(run(HEAD_ARMED, FROZEN, cure=("active", None)))
+        assert reason.index(wc.CURE_WAITING[:40]) < 60
+
+    def test_the_unread_consequence_path_still_names_the_cure(self):
+        """r1 m27."""
+        res = run(HEAD_ARMED, None, cure=("active", None))
+        reason = finding(res)
+        assert "consequence unread" in reason and wc.CURE_WAITING in reason
+
+    def test_a_cure_that_ended_is_quoted(self):
+        reason = finding(run(HEAD_ARMED, FROZEN, cure=("inactive", GAVE_UP)))
+        assert "the auto-cure ended without curing this start" in reason
+        assert "clock never synchronized within 86400s" in reason
+        assert wc.CURE_WAITING not in reason
+
+    def test_a_cure_that_was_not_armed_is_quoted(self):
+        reason = finding(run(HEAD_NOT_ARMED, FROZEN))
+        assert "the auto-cure was NOT armed at this start" in reason
+        assert "systemd-run failed or timed out" in reason
+
+    def test_an_armed_cure_with_no_outcome_is_unknown(self):
+        reason = finding(run(HEAD_ARMED, FROZEN, cure=("inactive", None)))
+        assert "UNKNOWN" in reason and "armed but left no authenticated outcome" in reason
+
+    def test_no_arm_line_is_named(self):
+        reason = finding(run(HEAD_WITNESS, FROZEN, cure=("inactive", None)))
+        assert "no auto-cure arm line at this start" in reason
+
+    def test_an_unreadable_cure_is_unknown_never_healthy(self):
+        reason = finding(run(HEAD_ARMED, FROZEN, cure=None))
+        assert "auto-cure state UNKNOWN" in reason
+
+    def test_a_waiting_cure_wins_over_a_not_armed_line(self):
+        """A NOT-armed start whose name was held by an EARLIER waiter: that
+        waiter judges the RUNNING start at sync (the e0cf00b8 seam)."""
+        reason = finding(run(HEAD_NOT_ARMED, FROZEN, cure=("active", None)))
+        assert wc.CURE_WAITING in reason
+        assert "NOT armed at this start" not in reason
+
+    def test_a_forged_arm_line_is_ignored(self):
+        """A mesh payload logs under meshtasticd's _COMM: never an arm line."""
+        head = [(START - 2 * S, WITNESS, GATE), (START + 3 * S, NOT_ARMED, MTD),
+                (START + S, RTC, MTD)]
+        reason = finding(run(head, FROZEN, cure=("inactive", None)))
+        assert "no auto-cure arm line at this start" in reason
+
+    def test_the_quote_is_bounded_and_one_line(self):
+        long = "wait_for_ntp_sync: re-rate NOT restarted: " + "x" * 600 + "\nsecond"
+        reason = finding(run(HEAD_ARMED, FROZEN, cure=("inactive", long)))
+        assert "\n" not in reason
+        assert "x" * (wc.CURE_QUOTE_MAX + 1) not in reason
+
+    def test_the_cure_is_read_with_the_consequence_cache(self):
+        wc._HEAD_CACHE.clear(); wc._CONSEQUENCE_CACHE.clear()
+        first = run(HEAD_ARMED, FROZEN, cure=("active", None))
+        second = run(HEAD_ARMED, FROZEN, cure=("inactive", GAVE_UP))
+        assert first[2]["cure"] == 1 and second[2]["cure"] == 0
+        assert first[1]["reason"] == second[1]["reason"]
+        third = run(HEAD_ARMED, FROZEN, now_s=NOW_S + wc.CONSEQUENCE_CACHE_S + 1,
+                    cure=("inactive", GAVE_UP))
+        assert third[2]["cure"] == 1 and "ended without curing" in third[1]["reason"]
+
+
+FAKE_SYSTEMCTL = r"""#!/bin/sh
+echo "$@" >> "$FAKE_SC_LOG"
+[ -n "$FAKE_SC_FAIL" ] && exit 1
+echo "ActiveState=$FAKE_SC_STATE"
+"""
+
+FAKE_CURE_JOURNALCTL = r"""#!/usr/bin/env python3
+import json, os, sys
+with open(os.environ["FAKE_JC_LOG"], "a") as f:
+    f.write(json.dumps(sys.argv[1:]) + "\n")
+if os.environ.get("FAKE_JC_FAIL"):
+    sys.stderr.write("Failed\n"); sys.exit(1)
+for r in json.loads(os.environ["FAKE_JC_ROWS"]):
+    print(json.dumps({"__MONOTONIC_TIMESTAMP": str(r[0]), "MESSAGE": r[1], "_COMM": r[2]}))
+"""
+
+
+class TestCureReader:
+    """The REAL reader against fake binaries: what it asks journald, and what
+    it keeps (only this boot, only after this start began, only the gate's
+    own authenticated re-rate lines — the newest)."""
+
+    def _setup(self, tmp_path, monkeypatch, rows, state="inactive", sc_fail=False, jc_fail=False):
+        sc = tmp_path / "systemctl"; sc.write_text(FAKE_SYSTEMCTL); sc.chmod(0o755)
+        jc = tmp_path / "journalctl"; jc.write_text(FAKE_CURE_JOURNALCTL); jc.chmod(0o755)
+        monkeypatch.setenv("FAKE_SC_LOG", str(tmp_path / "sc.log"))
+        monkeypatch.setenv("FAKE_SC_STATE", state)
+        monkeypatch.setenv("FAKE_JC_LOG", str(tmp_path / "jc.log"))
+        monkeypatch.setenv("FAKE_JC_ROWS", __import__("json").dumps(rows))
+        if sc_fail:
+            monkeypatch.setenv("FAKE_SC_FAIL", "1")
+        if jc_fail:
+            monkeypatch.setenv("FAKE_JC_FAIL", "1")
+        return str(sc), str(jc)
+
+    def test_it_asks_for_this_boot_the_waiter_unit_and_the_gate_comm(self, tmp_path, monkeypatch):
+        sc, jc = self._setup(tmp_path, monkeypatch, [])
+        assert wc._read_cure(START, systemctl_path=sc, journalctl_path=jc) == ("inactive", None)
+        args = __import__("json").loads((tmp_path / "jc.log").read_text().splitlines()[0])
+        assert "-b" in args
+        assert f"_SYSTEMD_UNIT={wc.RERATE_UNIT}" in args
+        assert f"_COMM={wc.GATE_COMM}" in args
+        assert args[args.index("-n") + 1] == str(wc.CURE_READ_LINES)
+        assert wc.RERATE_UNIT in (tmp_path / "sc.log").read_text()
+
+    def test_it_keeps_the_newest_authenticated_line_after_the_start(self, tmp_path, monkeypatch):
+        rows = [[START - 5 * S, "wait_for_ntp_sync: re-rate RESTARTED earlier start", GATE],
+                [START + 60 * S, GAVE_UP, GATE],
+                [START + 70 * S, "wait_for_ntp_sync: re-rate forged", MTD],
+                [START + 80 * S, "not a re-rate line", GATE]]
+        sc, jc = self._setup(tmp_path, monkeypatch, rows, state="inactive")
+        assert wc._read_cure(START, systemctl_path=sc, journalctl_path=jc) == ("inactive", GAVE_UP)
+
+    def test_the_newest_of_several_lines_wins_in_any_emit_order(self, tmp_path, monkeypatch):
+        """r1 m5: two qualifying lines — the NEWEST by stamp, whatever order
+        journalctl emits them in."""
+        older = "wait_for_ntp_sync: re-rate NOT restarted: older outcome"
+        rows = [[START + 90 * S, GAVE_UP, GATE], [START + 60 * S, older, GATE]]
+        sc, jc = self._setup(tmp_path, monkeypatch, rows)
+        assert wc._read_cure(START, systemctl_path=sc, journalctl_path=jc) == ("inactive", GAVE_UP)
+
+    def test_the_read_reaches_past_a_burst_of_lines(self):
+        """r1 m21: the waiter's terminal line may sit behind its own earlier
+        lines; a 1-line read is too narrow."""
+        assert wc.CURE_READ_LINES >= 20
+
+    def test_a_line_before_the_start_is_not_this_starts_outcome(self, tmp_path, monkeypatch):
+        rows = [[START - 5 * S, GAVE_UP, GATE]]
+        sc, jc = self._setup(tmp_path, monkeypatch, rows, state="active")
+        assert wc._read_cure(START, systemctl_path=sc, journalctl_path=jc) == ("active", None)
+
+    @pytest.mark.parametrize("which", ["sc", "jc"])
+    def test_either_read_failing_is_unobservable(self, tmp_path, monkeypatch, which):
+        sc, jc = self._setup(tmp_path, monkeypatch, [], sc_fail=which == "sc",
+                             jc_fail=which == "jc")
+        assert wc._read_cure(START, systemctl_path=sc, journalctl_path=jc) is None
+
+    def test_the_unit_name_is_the_scripts(self):
+        text = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                                 "scripts", "wait_for_ntp_sync.sh"), encoding="utf-8").read()
+        assert f'RERATE_UNIT="{wc.RERATE_UNIT[:-len(".service")]}"' in text

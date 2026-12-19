@@ -31,8 +31,9 @@
 # --rerate mode — one predicate, never two (hfm #5). Once timedatectl says
 # synchronized it judges the start RUNNING at that moment by that start's own
 # authenticated gate line: TIMEOUT -> `try-restart` ONCE; synchronized -> left
-# alone; unreadable -> UNKNOWN, said (rerate()). A stopped radio stays stopped. The fixed unit name
-# is the rate limit: systemd refuses a second waiter while one runs. Every
+# alone; unreadable -> UNKNOWN, said (rerate()). A stopped radio stays stopped.
+# The fixed unit name is the rate limit: systemd refuses a second waiter while
+# one runs. Every
 # outcome speaks under that unit's journal (hfm #9). Never touches rnsd; per
 # box, per start, never fleet-wide.
 #
@@ -197,7 +198,7 @@ rerate() {
             v=$(gate_verdict "$cur")
             if [ "$v" = "synced" ]; then
                 rerate_say "NOT restarted: running start $cur passed its own gate" \
-                    "synchronized — healthy, nothing to cure (armed by $inv)"
+                    "synchronized — left alone (armed by $inv)"
                 return 0
             fi
             if [ "$v" != "timeout" ]; then
@@ -269,8 +270,9 @@ arm_rerate() {
         echo "wait_for_ntp_sync: re-rate ARMED — $RERATE_UNIT.service will try-restart" \
              "meshtasticd ONCE when the clock synchronizes (journalctl -u $RERATE_UNIT)" >&2
     else
-        # r1 N-3: name every cause; a waiter that IS running already takes
-        # over this start if it sees it active while unsynced (rerate()).
+        # r1 N-3: name every cause; a waiter that IS running judges the start
+        # RUNNING at sync by that start's own gate line (rerate()) — this one
+        # included.
         echo "wait_for_ntp_sync: re-rate NOT armed — systemd-run failed or timed out" \
              "(rc=$?: a waiter already running judges the start current at sync by" \
              "its gate line; not root; slow D-Bus). CHECK: systemctl status $RERATE_UNIT — if none runs," \

@@ -176,6 +176,7 @@
         .cov-bar { flex: 1; height: 12px; border-radius: 6px; overflow: hidden; display: flex; background: var(--dark-bg); min-width: 120px; }
         .cov-seg-green { background: var(--healthy); height: 100%; }
         .cov-seg-red   { background: var(--failed); height: 100%; }
+        .cov-seg-finding { background: var(--amber); height: 100%; }
         .cov-seg-dark  { background: #2c3648; height: 100%; }
         .cov-nums { font-size: 10px; color: var(--muted); white-space: nowrap; }
         .cov-nums b.g { color: var(--healthy); } .cov-nums b.r { color: var(--failed); } .cov-nums b.d { color: var(--dark); }
@@ -186,6 +187,10 @@
         }
         .cls-chip.active { background: var(--failed-bg); color: var(--failed); }
         .cls-chip.clean  { background: var(--healthy-bg); color: var(--healthy); }
+        /* finding (12-19, decision (d)): an observe-only class SAW its fault —
+           not a page (no Signal), never dark (it observed) */
+        .cls-chip.finding { background: var(--amber-bg); color: var(--amber); }
+        .cov-nums b.f { color: var(--amber); }
         /* B4: held = the tracker kept the signal because its observation
            channel went dark — last-observed data, dimmed like other stale
            surfaces so it never reads as a fresh observation. */
@@ -669,11 +674,11 @@
         document.getElementById('coverage').innerHTML = boxes.map(b => {
             const cov = b.coverage || {};
             const total = cov.total || 0;
-            const g = cov.green || 0, r = cov.red || 0, d = cov.dark || 0;
+            const g = cov.green || 0, r = cov.red || 0, d = cov.dark || 0, f = cov.finding || 0;
             const pct = n => total ? (100 * n / total) + '%' : '0%';
             const classes = cov.classes || {};
             const chips = Object.keys(classes).sort((a, b2) => {
-                const rk = { active: 0, clean: 2 };  // active first, dark middle, clean last
+                const rk = { active: 0, finding: 0.5, clean: 2 };  // active, finding, dark, clean
                 const ra = rk[classes[a].disp] ?? 1, rb = rk[classes[b2].disp] ?? 1;
                 return ra - rb || a.localeCompare(b2);
             }).map(cls => {
@@ -682,7 +687,8 @@
                 // B4: a held cell is last-observed data (observation channel
                 // dark) — dim it and say so, never render it as fresh.
                 const held = !!info.unobserved_hold;
-                const chipClass = (disp === 'active' ? 'active' : disp === 'clean' ? 'clean' : '')
+                const chipClass = (disp === 'active' ? 'active' : disp === 'clean' ? 'clean'
+                                   : disp === 'finding' ? 'finding' : '')
                                   + (held ? ' held' : '');
                 const title = [cls + ': ' + disp,
                                held ? 'held — observation channel dark; detail is last-observed, not current' : '',
@@ -694,11 +700,14 @@
                 '<span class="cov-alias">' + esc(b.alias) + '</span>' +
                 '<span class="cov-bar">' +
                     '<span class="cov-seg-red" style="width:' + pct(r) + '"></span>' +
+                    '<span class="cov-seg-finding" style="width:' + pct(f) + '"></span>' +
                     '<span class="cov-seg-green" style="width:' + pct(g) + '"></span>' +
                     '<span class="cov-seg-dark" style="width:' + pct(d) + '"></span>' +
                 '</span>' +
                 '<span class="cov-nums"><b class="g">' + g + '</b> / <b class="r">' + r +
-                    '</b> / <b class="d">' + d + '</b> of ' + total + '</span>' +
+                    '</b> / <b class="d">' + d + '</b>' +
+                    (f ? ' / <b class="f" title="observe-only finding(s): seen, not paged">' + f + ' finding</b>' : '') +
+                    ' of ' + total + '</span>' +
                 '</summary><div class="cov-classes">' + chips + '</div></details>';
         }).join('') || '<div class="empty">no boxes</div>';
     }

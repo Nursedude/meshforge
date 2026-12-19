@@ -331,7 +331,7 @@ def merge_coverage(
 ) -> Dict[str, Any]:
     """Build the per-class coverage map for one box from its watchdog block.
 
-    disposition ∈ {active, clean, inert, indeterminate, unknown}:
+    disposition ∈ {active, clean, inert, indeterminate, finding, unknown}:
       - active        — a Signal is currently present for the class
       - clean/inert/  — reported by the watchdog producer (Phase 0). Until Phase
         indeterminate    0 lands, the producer does NOT report these, so every
@@ -409,7 +409,7 @@ def merge_coverage(
         (set(reported) | set(active_by_class)) - set(signal_classes)
     ) if signal_classes else []
 
-    green = red = dark = 0
+    green = red = dark = finding = 0
     for cls in list(signal_classes) + unknown_to_server:
         if cls in active_by_class:
             sig = active_by_class[cls]
@@ -444,6 +444,29 @@ def merge_coverage(
             classes[cls] = {"disp": "indeterminate",
                             "reason": reported_reason.get(cls) or "probe could not observe"}
             dark += 1
+        elif disp == "finding":
+            # An OBSERVE-ONLY class SAW its fault (2026-12-19, decision (d)):
+            # never dark (it observed), never red (red = a Signal, a page).
+            classes[cls] = {"disp": "finding",
+                            "reason": reported_reason.get(cls) or "finding (no reason reported)"}
+            finding += 1
+        elif disp == "unknown" and watchdog_observable:
+            # The producer's OWN "nothing noted this tick" (build_coverage):
+            # keep its reason (Fable r1 I-1 — never "redeploy").
+            classes[cls] = {"disp": "unknown",
+                            "reason": reported_reason.get(cls) or "no disposition reported this tick"}
+            dark += 1
+        elif disp == "active" and watchdog_observable:
+            classes[cls] = {"disp": "unknown",
+                            "reason": "coverage says active but no signal row was published"}
+            dark += 1
+        elif disp is not None and watchdog_observable:
+            # hfm #7: a disposition THIS server's code does not know (box on
+            # newer code). Named — "pre-coverage" says the box reported nothing.
+            classes[cls] = {"disp": "unknown",
+                            "reason": (f"box reported disposition {disp!r}, which this "
+                                       "server's code does not know (restart/redeploy it)")}
+            dark += 1
         elif not watchdog_observable:
             classes[cls] = {"disp": "unknown", "reason": "watchdog unobservable on this box"}
             dark += 1
@@ -459,7 +482,7 @@ def merge_coverage(
         # Counts the classes actually RENDERED, not the server's enum length —
         # otherwise `total` under-reports the very classes we just recovered.
         "total": len(signal_classes) + len(unknown_to_server),
-        "green": green, "red": red, "dark": dark,
+        "green": green, "red": red, "dark": dark, "finding": finding,
         "classes": classes,
         # Empty is the healthy steady state; non-empty means THIS server's code
         # is older than the box's (restart it / check the deploy).

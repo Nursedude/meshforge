@@ -877,7 +877,8 @@ def build_coverage(signals: List[Signal]) -> Dict[str, Dict[str, str]]:
     watchdog.json → ``/api/status.watchdog``. Precedence per class:
 
       1. ``active``  — a Signal of this class was emitted (worst).
-      2. whatever the probes/runner noted (``clean|inert|indeterminate``).
+      2. whatever the probes/runner noted (``clean|inert|indeterminate``,
+         or ``finding`` — an OBSERVE_ONLY class that saw its fault, 12-19).
       3. ``unknown`` — nothing noted: honest fail-dark, renders dark. A
          probe that hasn't adopted the disposition contract stays dark
          rather than silently reading green.
@@ -949,7 +950,7 @@ def write_state(
             ...
           ],
           "coverage": {  # fleet-truth Phase 0; absent on legacy writers
-            "<signal_class>": {"disp": "active|clean|inert|indeterminate|unknown",
+            "<signal_class>": {"disp": "active|clean|inert|indeterminate|finding|unknown",
                                 "reason": "..."},
             ...
           }

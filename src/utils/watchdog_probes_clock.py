@@ -38,7 +38,15 @@ Cure: ``sudo systemctl restart meshtasticd`` once ``timedatectl`` shows
 synchronized — a new invocation re-rates the clock. Since 12-18 the gate arms
 that cure itself on a TIMEOUT (``meshtasticd-ntp-rerate.service``, operator
 decision (c)); its outcome is in ``journalctl -u meshtasticd-ntp-rerate``.
-This probe does not yet read it (decision (d), next slice).
+
+FINDING (operator decision (d), 12-19): an AUTHENTICATED TIMEOUT for the
+running start notes the ``finding`` disposition — seen, said, never paged —
+whatever the (unauthenticated) consequence reads. Before it this read
+``indeterminate`` and every consumer rendered it BLIND: moc2+moc3 sat 7 days
+frozen that way. The reason names the auto-cure's state for THIS start: the
+gate's own arm line (head, authenticated) + the waiter unit's state and its
+newest authenticated line this boot after the start began. An unproven head
+(silent / unauthenticated) stays ``indeterminate``.
 
 OBSERVE-ONLY (operator 11-09, after review r5): this probe NEVER pages. The
 journal is MESH-WRITABLE — the firmware logs a received text message
@@ -94,6 +102,17 @@ WITNESS_MARK = "wait_for_ntp_sync: TIMEOUT"
 #: NOT the gate's verdict: read as one, an ARMED line that kept its _COMM beside
 #: a TIMEOUT line that lost it judged ``gate_clean`` (Fable r1 N-1, hfm #7).
 RERATE_MARK = "wait_for_ntp_sync: re-rate "
+#: Decision (d): the reason prefix of an authenticated-TIMEOUT finding.
+FINDING_MARK = "TIMEOUT START NOT RE-RATED"
+#: The auto-cure's transient unit — ONE value with the script's RERATE_UNIT
+#: (test-pinned, hfm #5).
+RERATE_UNIT = "meshtasticd-ntp-rerate.service"
+#: Newest waiter lines read per refresh (a waiter prints ~1 terminal line).
+CURE_READ_LINES = 20
+#: A quoted waiter/arm line is authenticated but still bounded (one line).
+CURE_QUOTE_MAX = 240
+CURE_WAITING = ("the auto-cure is waiting for the clock to sync — it restarts "
+                "meshtasticd once when it does (journalctl -u meshtasticd-ntp-rerate)")
 #: How far past the main start the head read goes before it stops (the gate
 #: finishes BEFORE the main start; this only bounds the read).
 HEAD_READ_PAST_START_US = 30 * 1_000_000
@@ -156,10 +175,12 @@ JOURNALCTL_NEWEST_MATCHING_MIN = 255
 RAW_TAIL_LINES = 3000
 
 #: InvocationID -> (head verdict, what an UNAUTHENTICATED gate line said:
-#: "TIMEOUT" | "synchronized" | None) — see judge_head.
-_HEAD_CACHE: Dict[str, Tuple[str, Optional[str]]] = {}
-#: InvocationID -> (monotonic ts, verdict tuple) for the consequence leg.
-_CONSEQUENCE_CACHE: Dict[str, Tuple[float, Tuple[str, dict]]] = {}
+#: "TIMEOUT" | "synchronized" | None, arm_of(head)) — see judge_head.
+_HEAD_CACHE: Dict[str, tuple] = {}
+#: InvocationID -> (monotonic ts, verdict tuple, cure state) for the
+#: consequence leg; the cure is read with it (a waiter's end shows within
+#: CONSEQUENCE_CACHE_S).
+_CONSEQUENCE_CACHE: Dict[str, tuple] = {}
 
 
 def _systemctl_show(unit: str, props: List[str], *,
@@ -309,6 +330,85 @@ def _read_last(invocation: str, pattern: Optional[str], n: int, *,
     return out
 
 
+def _read_cure(main_start_mono: int, *, systemctl_path: str = "systemctl",
+               journalctl_path: str = "journalctl") -> Optional[Tuple[str, Optional[str]]]:
+    """The auto-cure's state for the start that began at ``main_start_mono``:
+    ``(waiter ActiveState, newest re-rate line)`` where the line is the gate
+    script's own (journald's trusted ``_COMM``, re-checked here), of THIS boot
+    (``-b``: monotonic stamps compare only within a boot), and stamped AFTER
+    this start began — an earlier start's outcome is not this one's. None =
+    unobservable (either read failed): never "no cure"."""
+    props = _systemctl_show(RERATE_UNIT, ["ActiveState"], systemctl_path=systemctl_path)
+    if props is None:
+        return None
+    cmd = [journalctl_path, "-b", f"_SYSTEMD_UNIT={RERATE_UNIT}", f"_COMM={GATE_COMM}",
+           "-n", str(CURE_READ_LINES), "-o", "json",
+           "--output-fields=MESSAGE,_COMM", "-q", "--no-pager"]
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+    except (subprocess.TimeoutExpired, FileNotFoundError, OSError):
+        return None
+    if proc.returncode > 1 or (proc.returncode == 1 and (proc.stderr or "").strip()):
+        return None
+    newest: Optional[Tuple[int, str]] = None
+    for line in (proc.stdout or "").splitlines():
+        parsed = _parse_head_entry(line)
+        if parsed is None:
+            continue
+        mono, msg, comm = parsed
+        if comm != GATE_COMM or not msg.startswith(RERATE_MARK) or mono <= main_start_mono:
+            continue
+        if newest is None or mono > newest[0]:
+            newest = (mono, msg)
+    return props["ActiveState"], (newest[1] if newest else None)
+
+
+def _quote(line: str) -> str:
+    """One authenticated line, one line long, bounded, without its mark."""
+    text = " ".join(str(line).split())
+    if text.startswith(RERATE_MARK.strip()):
+        text = text[len(RERATE_MARK.strip()):].strip()
+    return text if len(text) <= CURE_QUOTE_MAX else text[:CURE_QUOTE_MAX] + "…"
+
+
+def arm_of(entries) -> Tuple[Optional[str], Optional[str]]:
+    """The gate's own arm line in the invocation head: ("armed" | "not_armed"
+    | None, the line). Authenticated by ``_COMM`` like the witness — a mesh
+    payload logs under meshtasticd's comm and is never an arm line."""
+    arm: Tuple[Optional[str], Optional[str]] = (None, None)
+    for _m, msg, comm in entries or []:
+        if comm != GATE_COMM or not isinstance(msg, str) or not msg.startswith(RERATE_MARK):
+            continue
+        rest = msg[len(RERATE_MARK):]
+        if rest.startswith("ARMED"):
+            arm = ("armed", msg)
+        elif rest.startswith("NOT armed"):
+            arm = ("not_armed", msg)
+    return arm
+
+
+def compose_cure(arm: Optional[str], arm_line: Optional[str],
+                 cure: Optional[Tuple[str, Optional[str]]]) -> str:
+    """What the auto-cure is doing about THIS start (decision (d))."""
+    if cure is None:
+        return ("auto-cure state UNKNOWN — meshtasticd-ntp-rerate unreadable "
+                "(journalctl -u meshtasticd-ntp-rerate)")
+    state, last = cure
+    if state in ("active", "activating", "reloading"):
+        # A waiter armed by an EARLIER start judges the RUNNING start at sync
+        # too (e0cf00b8 seam), so a waiting unit outranks this start's arm line.
+        return CURE_WAITING
+    if last:
+        return f"the auto-cure ended without curing this start: «{_quote(last)}»"
+    if arm == "not_armed":
+        return f"the auto-cure was NOT armed at this start: «{_quote(arm_line or '')}»"
+    if arm == "armed":
+        return ("auto-cure UNKNOWN: armed but left no authenticated outcome this "
+                "boot (killed, or its line lost _COMM — journalctl -u meshtasticd-ntp-rerate)")
+    return ("no auto-cure arm line at this start (a gate older than e0cf00b8, or "
+            "its line lost _COMM)")
+
+
 def _default_window(invocation: str, journalctl_path: str):
     """Telemetry + RX lines for the consequence leg. On systemd >= 255 two
     cheap newest-N-MATCHING reads (any telemetry interval); otherwise — or
@@ -454,7 +554,8 @@ def _blind_cause(facts: dict) -> str:
 def compose_reason(head: str, said: Optional[str], verdict: str, facts: dict) -> str:
     """The ONE reason writer for the consequence branches, checked against an
     independent spec over every reachable input x cache path (review r4).
-    Every cell is ``indeterminate``; only the authenticated gate line reads
+    The caller notes these ``indeterminate`` — or, for an authenticated
+    TIMEOUT (``witness``), ``finding`` (decision (d)); only the authenticated gate line reads
     clean, and that branch never reaches here.
 
     The CURE follows what the gate line SAYS, not whether journald kept its
@@ -521,6 +622,7 @@ def probe_meshtasticd_clock_unrated(
     show_fn: Optional[Callable[[], Optional[Dict[str, str]]]] = None,
     head_fn: Optional[Callable[[str, int], Optional[List[Tuple[int, str]]]]] = None,
     window_fn: Optional[Callable[[str], Optional[List[Tuple[int, str]]]]] = None,
+    cure_fn: Optional[Callable[[int], Optional[Tuple[str, Optional[str]]]]] = None,
     main_pid: Optional[int] = None,
     monotonic: Callable[[], float] = time.monotonic,
 ) -> Optional[Signal]:
@@ -560,7 +662,7 @@ def probe_meshtasticd_clock_unrated(
         return None
 
     cached_head = _HEAD_CACHE.get(invocation)
-    head, said = cached_head if cached_head else (None, None)
+    head, said, (arm, arm_line) = cached_head if cached_head else (None, None, (None, None))
     if head is None:
         entries = (head_fn or (lambda inv, stop: _read_head(
             inv, stop, journalctl_path=journalctl_path)))(
@@ -582,29 +684,51 @@ def probe_meshtasticd_clock_unrated(
                 c[0] == "gate" and c[1]
                 for _, msg, comm in entries if comm is None
                 for c in [classify_line(msg)] if c) else "synchronized")
+        arm, arm_line = arm_of(entries)
         _HEAD_CACHE.clear()                 # one live invocation per box
-        _HEAD_CACHE[invocation] = (head, said)
+        _HEAD_CACHE[invocation] = (head, said, (arm, arm_line))
 
     if head == "gate_clean":
         note_disposition("meshtasticd_clock_unrated", "clean")
         return None
 
+    witnessed = head == "witness"
+    read_cure = cure_fn or (lambda start: _read_cure(
+        start, systemctl_path=systemctl_path, journalctl_path=journalctl_path))
     cached = _CONSEQUENCE_CACHE.get(invocation)
     now = monotonic()
     if cached is not None and 0 <= now - cached[0] < CONSEQUENCE_CACHE_S:
         verdict, facts = cached[1]
+        cure = cached[2]
     else:
         window = (window_fn or (lambda inv: _default_window(
             inv, journalctl_path)))(invocation)
         now = monotonic()   # AFTER the read: a line landing mid-read is not "future" (r2 F3)
         if window is None:
+            if witnessed:
+                # decision (d): the authenticated TIMEOUT IS the finding; an
+                # unread consequence is named, never a reason to read blind.
+                note_disposition(
+                    "meshtasticd_clock_unrated", "finding",
+                    reason=(f"{FINDING_MARK}: "
+                            f"{compose_cure(arm, arm_line, read_cure(main_start))}; "
+                            "the NTP gate timed out at this start; consequence unread "
+                            f"(journalctl unavailable); {CHECK_NODE_LIST}{CURE_RERATE}"))
+                return None
             note_disposition("meshtasticd_clock_unrated", "indeterminate",
                              reason="journalctl unavailable; telemetry/RX lines unread")
             return None
         verdict, facts = judge_consequence(window, int(now * 1_000_000))
+        cure = read_cure(main_start) if witnessed else None
         _CONSEQUENCE_CACHE.clear()
-        _CONSEQUENCE_CACHE[invocation] = (now, (verdict, facts))
+        _CONSEQUENCE_CACHE[invocation] = (now, (verdict, facts), cure)
 
-    note_disposition("meshtasticd_clock_unrated", "indeterminate",
-                     reason=compose_reason(head, said, verdict, facts))
+    reason = compose_reason(head, said, verdict, facts)
+    if witnessed:
+        note_disposition("meshtasticd_clock_unrated", "finding",
+                         # the cure state FIRST: renderers cap at ~120 chars (r1)
+                         reason=(f"{FINDING_MARK}: {compose_cure(arm, arm_line, cure)}; "
+                                 f"{reason}"))
+        return None
+    note_disposition("meshtasticd_clock_unrated", "indeterminate", reason=reason)
     return None
