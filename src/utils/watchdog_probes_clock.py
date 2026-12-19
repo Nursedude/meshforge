@@ -35,7 +35,10 @@ Only the authenticated gate line reads clean (Fable 5.2 review 11-09 F2). system
 run" — it read ``status=0/0 start_time=[n/a]`` on moc4 and lehua (11-09).
 
 Cure: ``sudo systemctl restart meshtasticd`` once ``timedatectl`` shows
-synchronized — a new invocation re-rates the clock.
+synchronized — a new invocation re-rates the clock. Since 12-18 the gate arms
+that cure itself on a TIMEOUT (``meshtasticd-ntp-rerate.service``, operator
+decision (c)); its outcome is in ``journalctl -u meshtasticd-ntp-rerate``.
+This probe does not yet read it (decision (d), next slice).
 
 OBSERVE-ONLY (operator 11-09, after review r5): this probe NEVER pages. The
 journal is MESH-WRITABLE — the firmware logs a received text message
@@ -85,6 +88,12 @@ FROZEN_MARK = "UNVERIFIED FROZEN SHAPE"
 ONLINE_MARK = "UNVERIFIED ONLINE"
 BLIND_MARK = "CONSEQUENCE UNJUDGEABLE"
 WITNESS_MARK = "wait_for_ntp_sync: TIMEOUT"
+#: The 12-18 auto-cure's lines (``re-rate ARMED`` / ``NOT armed`` from the
+#: gate's own pid, so they land in the invocation head; the waiter's own lines
+#: live under ``meshtasticd-ntp-rerate.service``). They share GATE_MARK but are
+#: NOT the gate's verdict: read as one, an ARMED line that kept its _COMM beside
+#: a TIMEOUT line that lost it judged ``gate_clean`` (Fable r1 N-1, hfm #7).
+RERATE_MARK = "wait_for_ntp_sync: re-rate "
 #: How far past the main start the head read goes before it stops (the gate
 #: finishes BEFORE the main start; this only bounds the read).
 HEAD_READ_PAST_START_US = 30 * 1_000_000
@@ -124,6 +133,8 @@ def classify_line(msg: str):
     (the gate's own lines start at column 0 with its name — measured r4)."""
     if not isinstance(msg, str):
         return None
+    if msg.startswith(RERATE_MARK):
+        return None                       # the auto-cure speaking, not the gate's verdict
     if msg.startswith(GATE_MARK):
         return ("gate", msg.startswith(WITNESS_MARK))
     x = _ONLINE_RE.match(msg)

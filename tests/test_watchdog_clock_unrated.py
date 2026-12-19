@@ -1002,3 +1002,40 @@ class TestReasonSpec:
         assert out.startswith("probe bug:")
         for mark in (wc.FROZEN_MARK, wc.ONLINE_MARK, wc.BLIND_MARK, "no NTP-gate line"):
             assert mark not in out
+
+
+class TestAutoCureLines:
+    """12-18 auto-cure (Fable r1 N-1): the gate now also prints
+    ``wait_for_ntp_sync: re-rate ARMED/NOT armed`` on the TIMEOUT path, from
+    the SAME pid, so they land in the invocation head. They start with
+    GATE_MARK but are not the gate's verdict — classify_line read them as a
+    non-witness gate line, so a TIMEOUT line that lost its _COMM plus an
+    ARMED line that kept it read ``gate_clean``: a false clean (hfm #7, the
+    vocabulary grew; its one reader did not)."""
+
+    ARMED = ("wait_for_ntp_sync: re-rate ARMED — meshtasticd-ntp-rerate.service "
+             "will try-restart meshtasticd ONCE when the clock synchronizes")
+    NOT_ARMED = "wait_for_ntp_sync: re-rate NOT armed — systemd-run failed or timed out (rc=1"
+
+    def test_rerate_lines_are_not_gate_verdicts(self):
+        assert wc.classify_line(self.ARMED) is None
+        assert wc.classify_line(self.NOT_ARMED) is None
+
+    def test_an_unauthenticated_timeout_plus_authenticated_armed_is_never_clean(self):
+        head = [(START - 2 * S, WITNESS, None), (START - S, self.ARMED, GATE),
+                (START + S, RTC, MTD)]
+        assert wc.judge_head(head, START) == "gate_unauthenticated"
+
+    def test_an_armed_line_alone_is_never_clean(self):
+        head = [(START - S, self.ARMED, GATE), (START + S, RTC, MTD)]
+        assert wc.judge_head(head, START) == "gate_silent"
+
+    def test_the_real_gate_prints_the_marks_this_reader_ignores(self):
+        """Pin the ONE shared prefix: every auto-cure line the gate emits
+        starts with RERATE_MARK (a reworded line would slip back in)."""
+        with open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                               "scripts", "wait_for_ntp_sync.sh"), encoding="utf-8") as f:
+            text = f.read()
+        assert 'echo "wait_for_ntp_sync: re-rate $*"' in text
+        assert text.count('"wait_for_ntp_sync: re-rate ') == 4   # say() + ARMED + 2 NOT armed
+        assert wc.RERATE_MARK == "wait_for_ntp_sync: re-rate "

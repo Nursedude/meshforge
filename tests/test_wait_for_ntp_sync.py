@@ -298,3 +298,393 @@ class TestReviewR6:
                            timeout=30, env={"PATH": str(bindir), "HOME": str(tmp_path)})
         assert p.returncode == 0
         assert "clock synchronized after 0s" in p.stderr, p.stderr
+
+
+
+
+# ---------------------------------------------------------------------------
+# 2026-12-18 AUTO-CURE (operator decision (c), 12-18 ~23:00): a TIMED-OUT gate
+# arms ONE re-rate waiter; once timedatectl syncs it try-restarts meshtasticd
+# ONCE — the armed start, or a later start it SAW active on the still-unsynced
+# clock (Fable r1 I-1) — and claims RESTARTED only when the InvocationID
+# changed (r1 I-2). Measured motive: moc3 + moc2 read 0 online for 7 days
+# (12-11 -> 12-18) after a 12-11 start whose gate logged TIMEOUT. Every
+# external command is a STUB first on PATH that logs its argv; the systemctl
+# stub keeps unit state in a file (try-restart of a non-active unit is a
+# no-op that exits 0, like the real one) — nothing here touches real systemd.
+# ---------------------------------------------------------------------------
+
+def _logging_stub(bindir: Path, name: str, body: str = "") -> Path:
+    log = bindir / f"{name}.argv"
+    stub = bindir / name
+    stub.write_text(f"#!/bin/sh\necho \"$*\" >> '{log}'\n{body}\n", encoding="utf-8")
+    stub.chmod(0o755)
+    return log
+
+
+def _set_unit(c: dict, state: str = "active", inv: str = "inv-armed") -> None:
+    """The stub unit's state: ``state``/``inv`` may be "" (property missing)."""
+    lines = []
+    if state:
+        lines.append(f"ActiveState={state}")
+    if inv:
+        lines.append(f"InvocationID={inv}")
+    c["unit"].write_text("\n".join(lines) + "\n")
+
+
+def _cure_env(tmp_path: Path, synced: str, invocation: str = "inv-armed",
+              state: str = "active", current: str = "inv-armed",
+              run_rc: int = 0, restart_rc: int = 0) -> dict:
+    """timedatectl answers ``synced`` ("yes"/"no", or a FILE path whose
+    existence means yes). systemctl show prints the unit file; try-restart
+    gives an ACTIVE unit a new InvocationID ("inv-restarted") and is a no-op
+    otherwise, exiting ``restart_rc``. systemd-run exits ``run_rc``."""
+    bindir = tmp_path / "bin"
+    bindir.mkdir(exist_ok=True)
+    if synced in ("yes", "no"):
+        tdc = f"echo 'System clock synchronized: {synced}'"
+    else:
+        tdc = (f"if [ -f '{synced}' ]; then echo 'System clock synchronized: yes';"
+               " else echo 'System clock synchronized: no'; fi")
+    (bindir / "timedatectl").write_text(f"#!/bin/sh\n{tdc}\n")
+    (bindir / "timedatectl").chmod(0o755)
+    unit = tmp_path / "unit.state"
+    sc_body = (
+        'case "$1" in\n'
+        f"  show) cat '{unit}';;\n"
+        "  try-restart)\n"
+        f"    if grep -q '^ActiveState=active$' '{unit}' && [ {restart_rc} -eq 0 ]; then\n"
+        f"      printf 'ActiveState=active\\nInvocationID=inv-restarted\\n' > '{unit}'\n"
+        "    fi\n"
+        f"    exit {restart_rc};;\n"
+        "esac\nexit 0")
+    sc_log = _logging_stub(bindir, "systemctl", sc_body)
+    run_log = _logging_stub(bindir, "systemd-run", f"exit {run_rc}")
+    # journalctl: prints the gate lines recorded for the requested
+    # invocation ONLY when the query carries the gate's trusted _COMM (the
+    # authentication the waiter must ask for); argv logged.
+    gates = tmp_path / "gates"
+    gates.mkdir(exist_ok=True)
+    jc_body = (
+        'inv=""; comm=""\n'
+        'for a in "$@"; do case "$a" in\n'
+        '  _SYSTEMD_INVOCATION_ID=*) inv="${a#_SYSTEMD_INVOCATION_ID=}";;\n'
+        '  _COMM=*) comm="${a#_COMM=}";;\n'
+        'esac; done\n'
+        f'[ "$comm" = "wait_for_ntp_sy" ] && [ -f "{gates}/$inv" ] && cat "{gates}/$inv"\n'
+        "exit 0")
+    jc_log = _logging_stub(bindir, "journalctl", jc_body)
+    env = {"PATH": f"{bindir}:/usr/bin:/bin", "HOME": str(tmp_path)}
+    if invocation:
+        env["INVOCATION_ID"] = invocation
+    c = {"env": env, "systemctl": sc_log, "systemd_run": run_log, "unit": unit,
+         "journalctl": jc_log, "gates": gates}
+    _set_unit(c, state, current)
+    # Defaults: the armed start's gate timed out; a restarted start synced.
+    _set_gate(c, "inv-armed", GATE_TIMEOUT)
+    _set_gate(c, "inv-restarted", GATE_SYNCED)
+    return c
+
+
+GATE_TIMEOUT = ("wait_for_ntp_sync: TIMEOUT after 60s — system clock not NTP-synchronized.\n"
+                "wait_for_ntp_sync: re-rate ARMED — meshtasticd-ntp-rerate.service will "
+                "try-restart meshtasticd ONCE")
+GATE_SYNCED = "wait_for_ntp_sync: clock synchronized after 0s"
+
+
+def _set_gate(c: dict, inv: str, text) -> None:
+    """What start ``inv``'s gate logged (None = no readable line)."""
+    p = c["gates"] / inv
+    if text is None:
+        p.unlink(missing_ok=True)
+    else:
+        p.write_text(text + "\n")
+
+
+def _lines(log: Path):
+    return log.read_text().splitlines() if log.exists() else []
+
+
+def _restarts(c):
+    return [x for x in _lines(c["systemctl"]) if "restart" in x]
+
+
+class TestAutoCureArming:
+    def test_a_timed_out_gate_arms_exactly_one_rerate_waiter(self, tmp_path):
+        """RED on the 12-18 tree: the gate printed the cure and armed nothing."""
+        c = _cure_env(tmp_path, "no")
+        p = subprocess.run(["sh", str(SCRIPT), "1"], capture_output=True,
+                           text=True, timeout=30, env=c["env"])
+        assert p.returncode == 0
+        calls = _lines(c["systemd_run"])
+        assert len(calls) == 1, calls
+        argv = calls[0]
+        assert "--unit=meshtasticd-ntp-rerate" in argv      # fixed name = one waiter
+        assert "--no-block" in argv                          # never delays the radio
+        # r1 N-2: without --collect a FAILED/RuntimeMax-killed waiter holds the
+        # name forever and every later arm is refused.
+        assert "--collect" in argv
+        assert "--property=RuntimeMaxSec=" in argv           # the waiter is bounded
+        assert "--rerate inv-armed" in argv                  # targets THIS invocation
+        assert str(SCRIPT.resolve()) in argv                 # same script, one predicate
+        assert "wait_for_ntp_sync: re-rate ARMED" in p.stderr
+
+    def test_a_synced_gate_arms_nothing(self, tmp_path):
+        c = _cure_env(tmp_path, "yes")
+        p = subprocess.run(["sh", str(SCRIPT), "5"], capture_output=True,
+                           text=True, timeout=30, env=c["env"])
+        assert p.returncode == 0
+        assert _lines(c["systemd_run"]) == []
+        assert "ARMED" not in p.stderr
+
+    def test_no_invocation_id_refuses_to_arm_loudly(self, tmp_path):
+        """Without INVOCATION_ID (a hand run, not systemd) the waiter could not
+        tell which start to cure: it refuses and SAYS so."""
+        c = _cure_env(tmp_path, "no", invocation="")
+        p = subprocess.run(["sh", str(SCRIPT), "1"], capture_output=True,
+                           text=True, timeout=30, env=c["env"])
+        assert p.returncode == 0
+        assert _lines(c["systemd_run"]) == []
+        assert "re-rate NOT armed" in p.stderr and "INVOCATION_ID" in p.stderr
+
+    def test_a_failed_arm_is_named_and_still_fails_open(self, tmp_path):
+        """systemd-run refuses a second unit of the same name (the rate limit)
+        or fails outright — the gate says NOT armed, names its rc and the
+        check, and still exits 0."""
+        c = _cure_env(tmp_path, "no", run_rc=3)
+        p = subprocess.run(["sh", str(SCRIPT), "1"], capture_output=True,
+                           text=True, timeout=30, env=c["env"])
+        assert p.returncode == 0
+        assert "re-rate NOT armed" in p.stderr and "rc=3" in p.stderr
+        assert "systemctl status meshtasticd-ntp-rerate" in p.stderr
+        assert "TIMEOUT" in p.stderr
+
+
+class TestAutoCureWaiter:
+    """THE SEAM (Fable r2, the same defect kind twice): at sync the waiter
+    judges the start RUNNING then by that start's OWN authenticated gate line
+    — never by what its polls happened to see."""
+
+    def _rerate(self, c, *extra, timeout=30):
+        return subprocess.run(["sh", str(SCRIPT), "--rerate", "inv-armed", *extra],
+                              capture_output=True, text=True, timeout=timeout,
+                              env=c["env"])
+
+    def test_synced_and_the_timed_out_start_still_active_restarts_once(self, tmp_path):
+        c = _cure_env(tmp_path, "yes")
+        p = self._rerate(c)
+        assert p.returncode == 0
+        # try-restart, never restart: a deliberately STOPPED radio stays
+        # stopped (memory: a restart STARTS inactive units).
+        assert _restarts(c) == ["try-restart meshtasticd.service"], _lines(c["systemctl"])
+        assert ("re-rate RESTARTED meshtasticd: start inv-armed (gate TIMEOUT) -> "
+                "inv-restarted (new gate: synced)") in p.stderr
+
+    def test_the_gate_line_read_is_authenticated_by_comm(self, tmp_path):
+        """The journal is mesh-writable: the waiter must ask for the gate's
+        trusted _COMM, scoped to the one invocation."""
+        c = _cure_env(tmp_path, "yes")
+        self._rerate(c)
+        q = _lines(c["journalctl"])
+        assert q and all("_COMM=wait_for_ntp_sy" in x for x in q), q
+        assert "_SYSTEMD_INVOCATION_ID=inv-armed" in q[0]
+
+    def test_gate_comm_is_the_probes_one_value(self):
+        """hfm #5: the script and the watchdog probe authenticate the gate by
+        ONE _COMM value."""
+        import utils.watchdog_probes_clock as wc
+        assert f'GATE_COMM="{wc.GATE_COMM}"' in SCRIPT.read_text()
+
+    def test_a_later_start_that_timed_out_is_cured(self, tmp_path):
+        """r1 I-1 / r2 I-A: start B restarted while the clock was still
+        unsynced; its gate timed out and its arm was refused (name held).
+        Whenever B went active — even between polls — its own gate says
+        TIMEOUT, so B is restarted."""
+        c = _cure_env(tmp_path, "yes", current="inv-b")
+        _set_gate(c, "inv-b", GATE_TIMEOUT)
+        p = self._rerate(c)
+        assert _restarts(c) == ["try-restart meshtasticd.service"]
+        assert "RESTARTED meshtasticd: start inv-b (gate TIMEOUT)" in p.stderr
+
+    def test_a_start_whose_own_gate_synced_is_never_restarted(self, tmp_path):
+        """r2 I-B: a sync flap or a slow timedatectl in the waiter made a
+        healthy start look unsynced and it was restarted. Its own gate said
+        synchronized — healthy, left alone, said."""
+        c = _cure_env(tmp_path, "yes", current="inv-b")
+        _set_gate(c, "inv-b", GATE_SYNCED)
+        p = self._rerate(c)
+        assert _restarts(c) == []
+        assert "passed its own gate synchronized" in p.stderr
+
+    def test_a_flapping_clock_never_restarts_a_healthy_start(self, tmp_path):
+        """r2 I-B end to end: unsynced -> B starts with a clean gate -> sync
+        drops (B active, waiter sees unsynced) -> sync returns. No restart."""
+        flag = tmp_path / "synced"
+        c = _cure_env(tmp_path, str(flag))
+        proc = subprocess.Popen(["sh", str(SCRIPT), "--rerate", "inv-armed", "60", "1"],
+                                stderr=subprocess.PIPE, text=True, env=c["env"])
+        time.sleep(1.5)
+        _set_unit(c, "active", "inv-b")
+        _set_gate(c, "inv-b", GATE_SYNCED)
+        time.sleep(2.0)
+        flag.touch()
+        _, err = proc.communicate(timeout=15)
+        assert proc.returncode == 0
+        assert _restarts(c) == []
+        assert "RESTARTED" not in err
+
+    def test_an_unreadable_gate_line_is_unknown_never_a_restart(self, tmp_path):
+        c = _cure_env(tmp_path, "yes")
+        _set_gate(c, "inv-armed", None)
+        p = self._rerate(c)
+        assert _restarts(c) == []
+        assert "NOT restarted: UNKNOWN whether start inv-armed timed out" in p.stderr
+
+    def test_a_forged_gate_line_under_another_comm_is_not_read(self, tmp_path):
+        """Only the _COMM-scoped query returns lines; a stub that would
+        answer an unscoped query must never be asked one."""
+        c = _cure_env(tmp_path, "yes")
+        self._rerate(c)
+        assert not [x for x in _lines(c["journalctl"]) if "_COMM=" not in x]
+
+    def test_a_stopped_radio_is_never_restarted_or_claimed(self, tmp_path):
+        """r1 I-2: inactive units KEEP their InvocationID (measured: tmpfiles-
+        clean, apt-daily, logrotate) — no try-restart, no RESTARTED line."""
+        c = _cure_env(tmp_path, "yes", state="inactive")
+        p = self._rerate(c)
+        assert _restarts(c) == []
+        assert "RESTARTED" not in p.stderr
+        assert "NOT restarted" in p.stderr and "inactive" in p.stderr
+
+    def test_a_start_still_activating_is_left_to_its_own_gate(self, tmp_path):
+        """r2 N-d: a start in ExecStartPre is not a stopped radio — its gate
+        is running and sees the synchronized clock."""
+        c = _cure_env(tmp_path, "yes", state="activating", current="inv-b")
+        p = self._rerate(c)
+        assert _restarts(c) == []
+        assert "still starting" in p.stderr and "stopped radio" not in p.stderr
+
+    def test_a_no_op_try_restart_is_never_claimed(self, tmp_path):
+        """r1 I-2: try-restart exits 0 but the id did not change."""
+        c = _cure_env(tmp_path, "yes")
+        (tmp_path / "bin" / "systemctl").write_text(
+            f"#!/bin/sh\necho \"$*\" >> '{c['systemctl']}'\n"
+            f"case \"$1\" in show) cat '{c['unit']}';; esac\nexit 0\n")
+        p = self._rerate(c)
+        assert _restarts(c) == ["try-restart meshtasticd.service"]
+        assert "RESTARTED" not in p.stderr and "NOT restarted" in p.stderr
+
+    def test_an_unreadable_id_after_restart_is_unknown(self, tmp_path):
+        """r2 N-a / N-b M12: the restart very likely happened — never assert
+        either way; never print "-> _"."""
+        c = _cure_env(tmp_path, "yes")
+        unit = c["unit"]
+        (tmp_path / "bin" / "systemctl").write_text(
+            f"#!/bin/sh\necho \"$*\" >> '{c['systemctl']}'\n"
+            f"case \"$1\" in show) cat '{unit}';;\n"
+            f"  try-restart) printf 'ActiveState=active\\n' > '{unit}';; esac\nexit 0\n")
+        p = self._rerate(c)
+        assert "UNKNOWN whether restarted" in p.stderr
+        assert "RESTARTED" not in p.stderr and "-> _" not in p.stderr
+
+    def test_a_failed_try_restart_is_named_even_if_the_id_moved(self, tmp_path):
+        """r2 N-b M10: rc != 0 is FAILED, whatever the id did."""
+        c = _cure_env(tmp_path, "yes")
+        unit = c["unit"]
+        (tmp_path / "bin" / "systemctl").write_text(
+            f"#!/bin/sh\necho \"$*\" >> '{c['systemctl']}'\n"
+            f"case \"$1\" in show) cat '{unit}';;\n"
+            f"  try-restart) printf 'ActiveState=active\\nInvocationID=inv-x\\n' > '{unit}';"
+            " exit 1;; esac\nexit 0\n")
+        p = self._rerate(c)
+        assert "FAILED rc=1" in p.stderr and "RESTARTED" not in p.stderr
+
+    def test_a_new_start_that_also_timed_out_is_said_not_cured(self, tmp_path):
+        """r2 N-e: the restarted start's own gate timed out too (sync lost);
+        its arm is refused while this waiter holds the name — say NOT cured."""
+        c = _cure_env(tmp_path, "yes")
+        _set_gate(c, "inv-restarted", GATE_TIMEOUT)
+        p = self._rerate(c)
+        assert "ALSO timed out" in p.stderr and "NOT" in p.stderr
+
+    def test_an_unreadable_current_invocation_never_restarts(self, tmp_path):
+        c = _cure_env(tmp_path, "yes", current="")
+        p = self._rerate(c)
+        assert _restarts(c) == []
+        assert "UNKNOWN" in p.stderr and "unreadable" in p.stderr
+
+    def test_an_empty_active_state_never_shifts_the_id(self, tmp_path):
+        c = _cure_env(tmp_path, "yes", state="")
+        p = self._rerate(c)
+        assert _restarts(c) == []
+        assert "NOT restarted" in p.stderr and "unknown" in p.stderr
+
+    def test_a_glob_or_junk_in_systemd_output_is_never_an_id(self, tmp_path):
+        """r2 N-c: `set -- $(...)` globbed `*` into a filename."""
+        c = _cure_env(tmp_path, "yes")
+        c["unit"].write_text("ActiveState=*\nInvocationID=*\n")
+        (tmp_path / "inv-armed").write_text("")        # a file a glob could hit
+        p = subprocess.run(["sh", str(SCRIPT), "--rerate", "inv-armed"],
+                           capture_output=True, text=True, timeout=30,
+                           env=c["env"], cwd=tmp_path)
+        assert _restarts(c) == []
+        assert "UNKNOWN" in p.stderr
+
+    def test_it_waits_for_a_measured_sync_before_acting(self, tmp_path):
+        flag = tmp_path / "synced"
+        c = _cure_env(tmp_path, str(flag))
+        proc = subprocess.Popen(
+            ["sh", str(SCRIPT), "--rerate", "inv-armed", "30", "1"],
+            stderr=subprocess.PIPE, text=True, env=c["env"])
+        time.sleep(2.5)
+        assert proc.poll() is None, "acted before the clock synced"
+        assert _restarts(c) == [] and _lines(c["journalctl"]) == []
+        flag.touch()
+        _, err = proc.communicate(timeout=15)
+        assert proc.returncode == 0
+        assert _restarts(c) == ["try-restart meshtasticd.service"]
+        assert "RESTARTED" in err
+
+    def test_never_synced_means_never_restarted_and_says_so(self, tmp_path):
+        c = _cure_env(tmp_path, "no")
+        p = self._rerate(c, "2", "1")
+        assert p.returncode == 0
+        assert _restarts(c) == []
+        assert "NOT restarted" in p.stderr and "never synchronized" in p.stderr
+
+    def test_a_zero_or_zero_padded_poll_is_not_a_tight_loop(self, tmp_path):
+        """r1 N-2: count timedatectl spawns over a 2 s budget."""
+        c = _cure_env(tmp_path, "no")
+        tdc = tmp_path / "bin" / "timedatectl"
+        count = tmp_path / "tdc.count"
+        tdc.write_text(f"#!/bin/sh\necho x >> '{count}'\n"
+                       "echo 'System clock synchronized: no'\n")
+        for poll in ("0", "00"):
+            count.write_text("")
+            p = self._rerate(c, "2", poll)
+            assert p.returncode == 0 and "never synchronized" in p.stderr
+            assert len(count.read_text().splitlines()) <= 4, poll
+
+    def test_a_bad_invocation_argument_refuses(self, tmp_path):
+        c = _cure_env(tmp_path, "yes")
+        for bad in ("", "a b", "x;reboot", "../x"):
+            p = subprocess.run(["sh", str(SCRIPT), "--rerate", bad],
+                               capture_output=True, text=True, timeout=30, env=c["env"])
+            assert p.returncode == 0
+            assert "NOT restarted" in p.stderr, (bad, p.stderr)
+        assert _restarts(c) == []
+
+
+class TestAutoCurePrivilege:
+    def test_the_gate_runs_privileged_whatever_user_meshtasticd_runs_as(self):
+        """MEASURED 12-18: moc2, moc4 and lehua run meshtasticd with
+        User=meshtasticd. ExecStartPre inherits User=, and an unprivileged
+        systemd-run to the system manager is refused — the cure would only
+        ever print "NOT armed", on moc2 among others (one of the two boxes
+        frozen 12-11 -> 12-18). The `+` prefix runs this one command with full
+        privileges; `-` still keeps a missing script from blocking the radio."""
+        lines = [l for l in CONF.read_text().splitlines()
+                 if l.startswith("ExecStartPre=")]
+        assert len(lines) == 1, lines
+        prefix = lines[0].split("=", 1)[1].split("/", 1)[0]
+        assert set(prefix) == {"-", "+"}, f"ExecStartPre prefix {prefix!r}"
