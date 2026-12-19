@@ -19,6 +19,8 @@ import os
 import re
 
 from utils.finite_stamp import finite
+from utils.stamp_age import OK as STAMP_OK
+from utils.stamp_age import stamp_age
 from utils.mini_state_view import (errors_label, escalation_view, history_view,
                                    mini_state_view, quiet_ok, unreadable_note)
 
@@ -295,7 +297,8 @@ def build_brief(state: dict, history: list[dict], now_ts: float,
     # "content as of".
     lines = [
         f"# mini-dudeai warm brief — {host}",
-        f"{STAMP_PREFIX}{stamp} (rewritten only when content changes — "
+        f"{STAMP_PREFIX}{stamp} (rewritten when content changes; a change "
+        f"in durations alone waits {int(BRIEF_DURATION_REFRESH_S // 60)} min — "
         f"freshness is state last_tick_ts / the warmstart banner) · "
         f"read this FIRST, then "
         f"mini_dudeai_history.jsonl → state → memory_",
@@ -601,7 +604,9 @@ def write_brief(state_path: str, history_path: str, out_path: str,
     with the volatile `_content as of …` stamp line excluded — when nothing else
     changed (the common quiet-box tick), the write is skipped entirely
     instead of burning a tmp+fsync+rename cycle on flash every 30s forever.
-    The file's mtime then honestly reflects the last CONTENT change; the
+    A change in duration-shaped numbers ALONE waits BRIEF_DURATION_REFRESH_S
+    (see _brief_unchanged). The file's mtime and its `_content as of` stamp
+    are then the time its whole text was rendered; the
     freshness story lives in the state file's last_tick_ts, which warmstart
     already re-derives from.
     """
@@ -642,7 +647,7 @@ def write_brief(state_path: str, history_path: str, out_path: str,
                        delta_track_record=track_record,
                        rejection_reasons=reasons,
                        eval_summary=eval_summary)
-    if not _brief_unchanged(out_path, text):
+    if not _brief_unchanged(out_path, text, now_ts):
         atomic_write_text(out_path, text)
     return text
 
@@ -662,15 +667,72 @@ def _strip_volatile(text: str) -> str:
         for l in text.splitlines())
 
 
-def _brief_unchanged(out_path: str, new_text: str) -> bool:
+#: A rewrite caused ONLY by duration-shaped numbers waits until the file's
+#: content is this old. ~20 producers put a live duration in a condition's
+#: detail ("age=6m", "newest 3 min ago", "for 7 consecutive ticks"); the
+#: engine re-renders the detail every 30 s tick, so each new number defeated
+#: the unchanged-skip and cost one tmp+fsync+rename (a jbd2 commit) per tick
+#: for as long as the condition held — 240 writes / 2 h, now ≤ 13. Fixed at
+#: this ONE seam, not per producer (2026-12-18; the third instance after the
+#: END line and wan_path). The header stays exactly true: a held file is
+#: wholly as of its own `_content as of` stamp.
+BRIEF_DURATION_REFRESH_S = 600.0
+
+# A number followed by a time unit, or by "consecutive"/"tick(s)". Bounded on
+# the left by a non-word, non-dot char so an identifier ("moc2", "a3f9") or a
+# version is never a duration; bounded on the right so "Mbps"/"sources" are
+# not units. Case-sensitive: "1.5Mbps" is a rate, never minutes.
+#: A ONE-LETTER unit at the very END of a line is not trusted: the brief slices details
+#: ([:120]/[:100]/[:90]) with no ellipsis, so "KILLED 2 s|ervices" or
+#: "lost 3 m|essages" would read as a duration (Fable r1 NIT-2).
+_DURATION_RE = re.compile(
+    r"(?<![\w.])\d+(?:\.\d+)?"
+    r"(?:\s?(?:minutes?|mins?|hours?|days?|secs?|ms|min)(?!\w)"
+    r"|\s?[smhd](?!\w)(?!$)"
+    r"|(?=\s+(?:consecutive|ticks?)\b))", re.MULTILINE)
+
+
+def _mask_durations(text: str) -> str:
+    """``text`` with every duration-shaped number replaced by ``#``."""
+    return _DURATION_RE.sub("#", text)
+
+
+def _content_stamp(text: str) -> float | None:
+    """Epoch of the existing file's ``_content as of`` stamp (rendered from the
+    same ``now_ts`` clock the caller passes); None when absent/unparseable."""
+    for line in text.splitlines():
+        m = _STAMP_RE.match(line)
+        if m:
+            try:
+                return datetime.datetime.strptime(
+                    line[len(STAMP_PREFIX):len(STAMP_PREFIX) + 19],
+                    "%Y-%m-%d %H:%M:%S").timestamp()
+            except (ValueError, OverflowError, OSError):
+                return None
+    return None
+
+
+def _brief_unchanged(out_path: str, new_text: str,
+                     now_ts: float | None = None) -> bool:
     """True when the existing brief matches new_text modulo the volatile
-    stamp. Never raises — any read problem means 'changed, write it'."""
+    stamp — or differs ONLY in duration-shaped numbers and its content is
+    younger than BRIEF_DURATION_REFRESH_S by its own stamp. Never raises —
+    any read problem, and a missing / malformed / future stamp (hfm #6: the
+    clock went backward), means 'changed, write it'."""
     try:
         with open(out_path, encoding="utf-8", errors="replace") as f:
             existing = f.read()
     except OSError:
         return False
-    return _strip_volatile(existing) == _strip_volatile(new_text)
+    old, new = _strip_volatile(existing), _strip_volatile(new_text)
+    if old == new:
+        return True
+    if now_ts is None or _mask_durations(old) != _mask_durations(new):
+        return False
+    # future_slop_s=0: ANY stamp ahead of now is a clock that stepped back —
+    # the default 900 s slop held such a file up to 1500 s (Fable r1 IMP-1).
+    status, age = stamp_age(_content_stamp(existing), now_ts, future_slop_s=0.0)
+    return status == STAMP_OK and 0.0 <= age < BRIEF_DURATION_REFRESH_S
 
 
 # Tail-read window: 60 entries × ~300-500B each ≈ 30KB; 128KB gives ample

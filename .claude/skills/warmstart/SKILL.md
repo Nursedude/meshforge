@@ -67,7 +67,10 @@ last session's intent.
 
 ## Reading the banner (the part that matters)
 
-- **🟢 FRESH** — last tick recent; the brief is current, trust it.
+- **🟢 FRESH** — last tick recent; the brief is current, trust it. (Durations
+  inside it — "Nm ago", "N consecutive ticks" — may lag up to 10 min: a
+  duration-only change waits for the refresh; the in-file `_content as of`
+  stamp is when every number was rendered.)
 - **🔴 STALE** — last tick older than the stale window; the brief is FROZEN and
   may misreport health. **Verify live before acting** (the brief's own "alive"
   line is from generation time, not now). Check the watcher:
