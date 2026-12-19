@@ -155,8 +155,9 @@ class TrackerDataCollectorMixin:
                 # MAP-H H4 (11-24): ONE coercion with _is_node_online
                 # (_coerce_epoch: numeric/ISO strings parse; bool/None/junk
                 # -> 0). <= 0 is a SENTINEL (`last_heard or 0`), not an age:
-                # unknown, held, never counted stale. nan/-inf fail `e > 0`;
-                # +inf and a FUTURE stamp give a negative age and are held
+                # unknown, held, never counted stale. NaN/±inf/10**400 are
+                # 0.0 too (finite_stamp.finite, 12-18) → held by the same
+                # sentinel; a finite FUTURE stamp gives a negative age and is held
                 # (fail open on a behind clock — test_future_stamp_is_held;
                 # _is_node_online differs there).
                 e = self._coerce_epoch(epoch)
