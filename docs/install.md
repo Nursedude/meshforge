@@ -209,7 +209,7 @@ The installer auto-detects connected USB devices.
 | **Station G2** | CP2102 | Gateway capable, PoE option |
 | **LILYGO T-Beam S3** | CH9102 | Built-in GPS, gateway capable |
 | **RAK4631** | nRF52840 | Ultra-low power, UF2 flashing |
-| **MeshToad / MeshTadpole** | CH340 | MtnMesh devices, 900mA peak draw |
+| **MeshToad / MeshTadpole** | CH341 (USB-SPI, `1a86:5512`) | MtnMesh devices, 900mA peak draw; meshtasticd drives it over SPI, not a serial port |
 | **MeshStick** | Native USB | Official Meshtastic device |
 | **FTDI-based modules** | FT232 | Generic LoRa boards |
 

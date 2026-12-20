@@ -180,7 +180,7 @@ MOVED from NOW 12-16 (operator; back only by operator word):
 
 - **COMPUTE-1** [MF] S+F — distribute compute: VolcanoAI coordinates, radio-less workers compute, radios stay production; a result counts only for its tree + env (op 12-06)
   Phases 0-4, failover drill = END, evidence: provenance 12-06 COMPUTE-1.
-- **MAP-H** [MF] S+F — map never draws healthy when blind; H16+H12 11-20; H4a 11-21 (`e8c82d8d`); H4 measured 11-27; H5, H9-retired 12-01; next CoreScope. `plans/maps_audit_2026_11_06.md`
+- **MAP-H** [MF] S+F — map never draws healthy when blind; done slices: provenance; next CoreScope. `plans/maps_audit_2026_11_06.md`
 - **EVAL-PF** [MF][MA] F — planted-fault benchmark per model, END-graded: the evidence for the harness's second purpose (README "How it's built")
   CAPPED at slice 1 (op 11-14). ACCEPT + grilling: provenance 12-16 EVAL-PF (moved verbatim, MF012).
 - **DOC-SHOW** [MF][MA] S twin→MA — README shows the product `plans/doc_show_grilling_2026_12_08.md`
@@ -192,8 +192,8 @@ PARKED 11-04, revisit 12-04:
 - **DOC-HW-SIZE** [MF] S — Pi sizing, measured: `plans/doc_show_2026_11_30.md`
 - **BOT-PLUGIN** [MF] S — bot plugin clones upstream, not our fork
 - **MA-DIAG** [MA] S+F — MA meshcore public collect: failed ≠ empty `plans/ma_bread_2026_12_08.md`
-- **BR-T2** [MF][MA] S+F twin→MA — `mesh_bridge` residuals after BR-T closed (11-14): WIRE-2 readers `bbae6ee8` left (`wire_ids` doc), #3 dedup by (from, packet id) (still `md5(content)`, `mesh_bridge.py:81`), #7 wall-clock queue dedup, #9 reconcile passes ≤5 % bridge loss, #14b MQTT-leg reachability (design), #15 re-attach drops a packet (frequency unmeasured), #17 wording, T-15, C21-W (a serial leg that WEDGES without closing reads as RF loss). `research/landscape_2026_11_09.md` §B.
-- **FW28-0** [MF] S — 2 m / fw 2.8 / sensors Phase 0, no new edge (artifact S3q4BVaULGGQbRFYvsaWAV; portnum done): MQTT JSON decoder reads nested `device_metrics`, firmware sends flat (0 MQTT rows); amateur band view hides 2 m; slot formula lacks ham padding. Each red-first. ⚠️ Never roll 2.8.2 without upstream #12337 (DMShell ON). +Per-release upstream diff into the topic doc §11 (operator footwork; model BIC-4; MeshCore MA-first). HW-SYNC after BIC-2 slices: presets from upstream + drift test (femtofox.yaml = Pi pins).
+- **BR-T2** [MF][MA] S+F twin→MA — `mesh_bridge` residuals after BR-T: WIRE-2 readers `bbae6ee8` left (`wire_ids` doc), #3 dedup by (from, packet id) (still `md5(content)`, `mesh_bridge.py:81`), #7 wall-clock queue dedup, #9 reconcile passes ≤5 % bridge loss, #14b MQTT-leg reachability (design), #15 re-attach drops a packet (frequency unmeasured), #17 wording, T-15, C21-W (a serial leg that WEDGES without closing reads as RF loss). `research/landscape_2026_11_09.md` §B.
+- **FW28-0** [MF] S — 2 m / fw 2.8 / sensors Phase 0, no new edge (artifact S3q4BVaULGGQbRFYvsaWAV): MQTT JSON decoder reads nested `device_metrics`, firmware sends flat (0 MQTT rows); amateur band view hides 2 m; slot formula lacks ham padding. Each red-first. ⚠️ Never roll 2.8.2 without upstream #12337 (DMShell ON). +Per-release upstream diff into the topic doc §11 (operator footwork; model BIC-4; MeshCore MA-first). HW-SYNC after BIC-2 slices: presets from upstream + drift test (femtofox.yaml = Pi pins).
 - **MIG-1** [MF][MA] S+F — node identity on the PUBLIC KEY, not the node number (fw 2.8): census of stores keyed on node num. Op order 3, 12-03
 - **CATCHUP-1** [MF][MA] S+F — store-and-forward per box, set in the TUI: Meshtastic S&F (meshtasticd builds it, fw 2.8.3), MeshCore room server, LXMF propagation; digest for a returning node. OPEN operator call vs shelved propagation; BR-T2 #3 first. Provenance 12-08
 - **AUTO-1** [MF] S — set Meshtastic `is_automation` on every bot, alert and Pilina send (MeshMonitor ignores flagged senders on new rules). Provenance 12-08
@@ -266,6 +266,8 @@ PARKED 11-04, revisit 12-04:
 
 ### LATER
 
+- **SER-TX** [MF] S+F — RNS→mesh via a meshtasticd-less USB node on mesh_bridge's serial leg; why/END: provenance 12-19
+
 PRUNED from NEXT 11-14 (operator: no ID-named commit ≥30 d; revisit 12-04):
 
 - **TK-1** [MF][MA] S+F twin→MA — typed tri-state on the truth path: `Seen | Unobservable | Failed`, no default collapse, mypy-exhaustive
@@ -284,7 +286,7 @@ PRUNED from NEXT 11-14 (operator: no ID-named commit ≥30 d; revisit 12-04):
 - **ENR-1** [MF] F — `fleet_sync` mini enrollment: a box whose mini never ran gets no `mini_dudeai.env` and no live rules file (seeded by hand on the lab). One enrollment script, test-first.
 - **MC-Q** [MA] S+F — MeshCore ingress `queue.Full` paths (meshcore_handler ~708/~879) WARN per message, uncounted — MA sibling of MF `ff94052a`.
 - **GIT-OWN** [MA] F — find the writer that leaves root-owned objects in meshanchor-server's `/opt/meshanchor/.git` (fleet_pull `HEALED(46)` after 10-19 — re-poisoned every deploy is not clean).
-- **CRONF** [MF] F — `cron_verdict_freshness.sh` reader passes: 5 fail-opens fixed (`7173d488`…`67adc7cc`), still open — the operator's call on #5 (an unanswered remote box under OK). Reminder `cron-freshness-fourth-pass` (11-03).
+- **CRONF** [MF] F — `cron_verdict_freshness.sh` reader passes: still open — the operator's call on #5 (an unanswered remote box under OK). Reminder `cron-freshness-fourth-pass` (11-03).
 - **MAPS-AUD** [MF] S+F — deferred findings from the 07-05 maps-domain QA audit (44 found, ~30 fixed). Reminder `maps-audit-hardening-2026-07-05` (10-28).
 - **FLEET-S1** [MF][MA] S+F twin→MA — `/fleet` slice 1 + witness-test residuals, "not fixed, by choice" across review rounds 1–6 (10-20/21)
   Detail: provenance 12-08 (moved verbatim, MF012).
