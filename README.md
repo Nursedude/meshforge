@@ -74,6 +74,13 @@ report green without quoting the check that produced it.
 scripts/meshforge-launcher.sh
 ```
 
+<p align="center">
+  <img src="docs/img/readme/tui_main_menu.svg" width="640"
+       alt="The MeshForge NOC v0.7.0-beta main menu in a terminal: NOC Home, then numbered sections 1 Dashboard to 8 Extensions, Tactical Ops, Quick Actions, Emergency Mode, About and Exit, with Ok and Exit buttons"><br>
+  <em>The TUI main menu (<strong>Field-Tested</strong>) — real whiptail, rendered to SVG
+  with no radio and no live box (<code>scripts/readme_tui_capture.py</code>). Captured 2026-12-19.</em>
+</p>
+
 **Built for:** hams, engineers and off-grid builders who want to *measure* their
 mesh, not just look at it.
 

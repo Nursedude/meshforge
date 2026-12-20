@@ -183,11 +183,16 @@ def collect_screens(profile_name=None):
 
 # ------------------------------------------------------------------- pty
 
-def render_in_pty(title, subtitle, choices, rows, cols, timeout=25.0):
+def render_in_pty(title, subtitle, choices, rows, cols, timeout=25.0,
+                  menu_kwargs=None, keep_raw=False):
     """Draw one screen with real whiptail on a rows x cols PTY.
 
     Returns a dict: ok, selected, painted (labels seen on screen),
-    total, note.
+    total, note. ``menu_kwargs`` are passed through to the real
+    ``DialogBackend.menu()`` (e.g. the main menu's ``cancel_label``).
+    With ``keep_raw`` the dict also carries ``raw``: the exact bytes
+    whiptail painted BEFORE Enter was sent — the settled screen, not the
+    teardown — for scripts/readme_tui_capture.py to render to SVG.
     """
     fd, result_path = tempfile.mkstemp(prefix="tui_smoke_", suffix=".json")
     os.close(fd)
@@ -212,7 +217,8 @@ def render_in_pty(title, subtitle, choices, rows, cols, timeout=25.0):
             sys.path.insert(0, str(TUI))
             from backend import DialogBackend
             backend = DialogBackend()
-            selected = backend.menu(title, subtitle, choices)
+            selected = backend.menu(title, subtitle, choices,
+                                    **(menu_kwargs or {}))
             size = os.get_terminal_size()
             with open(result_path, "w") as fh:
                 json.dump({"selected": selected, "rows": size.lines,
@@ -234,6 +240,7 @@ def render_in_pty(title, subtitle, choices, rows, cols, timeout=25.0):
     deadline = time.monotonic() + timeout
     last_data = time.monotonic()
     sent_enter = False
+    settled_len = None      # bytes painted when the screen went quiet
     reaped = False
     eof = False
     while time.monotonic() < deadline:
@@ -252,6 +259,7 @@ def render_in_pty(title, subtitle, choices, rows, cols, timeout=25.0):
         # whiptail has finished painting once the terminal goes quiet;
         # Enter then accepts the highlighted (first) row.
         if not sent_enter and painted and time.monotonic() - last_data > 0.6:
+            settled_len = len(painted)
             os.write(master, b"\r")
             sent_enter = True
         done, _code = os.waitpid(pid, os.WNOHANG)
@@ -310,9 +318,12 @@ def render_in_pty(title, subtitle, choices, rows, cols, timeout=25.0):
     elif not note and (payload.get("rows"), payload.get("cols")) != (rows, cols):
         note = (f"child measured {payload.get('rows')}x{payload.get('cols')},"
                 f" PTY was {rows}x{cols}")
-    return {"ok": ok, "selected": payload.get("selected"), "painted": seen,
-            "total": len(choices), "note": note, "missing": missing,
-            "bytes": len(painted)}
+    out = {"ok": ok, "selected": payload.get("selected"), "painted": seen,
+           "total": len(choices), "note": note, "missing": missing,
+           "bytes": len(painted)}
+    if keep_raw:
+        out["raw"] = bytes(painted[:settled_len]) if settled_len else b""
+    return out
 
 
 # ------------------------------------------------------------------ main

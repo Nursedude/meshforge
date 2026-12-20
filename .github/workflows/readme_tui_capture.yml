@@ -1,0 +1,89 @@
+# README TUI capture — DOC-SHOW slice 3, the CI-only part.
+#
+# WHY (operator 12-08 README grilling, .claude/plans/doc_show_grilling_2026_12_08.md):
+# "TUI captures are text rendered to SVG (tui_smoke + freeze), on CI from Demo
+# Mode, never from a live box." A runner has no radio, no fleet registry and
+# no operator config, so nothing it renders can carry a LAN address or a
+# hostname — and scripts/readme_tui_capture.py refuses to write a screen
+# that does (MF015/MF014).
+#
+# What it does: draws the main menu (and the Dashboard screen) with REAL
+# whiptail in a PTY via scripts/tui_smoke.py — no handler's execute() ever
+# runs — renders the settled screen to SVG with pyte, and uploads the SVGs
+# as an artifact. It NEVER commits: a human copies a capture into
+# docs/img/readme/ (the README image guard, tests/test_readme_images.py,
+# then checks it).
+#
+# OBSERVE ONLY on drift: the committed docs/img/readme/tui_main_menu.svg is
+# compared to this run's capture and the result is written to the job
+# summary. A difference means "the menu or the renderer moved — consider
+# re-capturing", never a failure (whiptail versions differ between the
+# runner and a Pi, so byte drift is not by itself a defect).
+#
+# Manual: gh workflow run readme_tui_capture.yml
+
+name: README TUI capture
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'src/launcher_tui/**'
+      - 'scripts/tui_smoke.py'
+      - 'scripts/readme_tui_capture.py'
+      - '.github/workflows/readme_tui_capture.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  capture:
+    name: render TUI screens to SVG
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+
+      - name: Set up Python
+        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6
+        with:
+          python-version: '3.11'
+
+      - name: Install whiptail + the renderer
+        # pyte is a script-only dependency (VT100 emulator), pinned here —
+        # the TUI never imports it, so it is not in requirements*.txt.
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq whiptail
+          python -m pip install --upgrade pip
+          pip install -r requirements/ci.txt
+          pip install 'pyte==0.8.2' 'wcwidth==0.2.14'
+
+      - name: Capture
+        run: |
+          mkdir -p "$RUNNER_TEMP/caps"
+          python scripts/readme_tui_capture.py --screens main,dashboard \
+            --out-dir "$RUNNER_TEMP/caps"
+
+      - name: Compare with the committed README capture (observe only)
+        if: always()
+        run: |
+          {
+            echo "### README TUI capture"
+            echo "whiptail: $(whiptail --version 2>&1 | head -1)"
+            if cmp -s "$RUNNER_TEMP/caps/tui_main_menu.svg" docs/img/readme/tui_main_menu.svg; then
+              echo "docs/img/readme/tui_main_menu.svg: identical to this run's capture"
+            elif [ -f "$RUNNER_TEMP/caps/tui_main_menu.svg" ]; then
+              echo "docs/img/readme/tui_main_menu.svg: DIFFERS from this run's capture — the menu or the renderer moved; consider re-capturing (artifact below)"
+            else
+              echo "UNKNOWN: no capture was produced this run — see the Capture step"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload SVGs
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: readme-tui-capture-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/caps/*.svg
+          if-no-files-found: warn
+          retention-days: 30
