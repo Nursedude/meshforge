@@ -31,6 +31,7 @@ Reference: Inspired by Wireshark's dissector architecture
 https://www.wireshark.org/docs/wsdg_html_chunked/ChDissectAdd.html
 """
 
+import atexit
 import logging
 from datetime import datetime
 from typing import Any, Callable, Dict, List, Optional
@@ -396,6 +397,10 @@ def get_traffic_inspector() -> TrafficInspector:
         # gateway's): it holds traffic_capture.db's WAL anchor (REL-1 SD
         # writes, 2026-12-17). Ad-hoc TrafficInspector() stays per-use.
         _global_inspector = TrafficInspector(hold_anchor=True)
+        # Clean exit settles the persistent writer's tail (REL-1 SD 12-19).
+        # Durability never DEPENDS on this: the next owner's open settles an
+        # inherited WAL too (Fable r3 F1) — this only makes it prompt.
+        atexit.register(_global_inspector.close)
     return _global_inspector
 
 

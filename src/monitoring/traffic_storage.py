@@ -36,7 +36,12 @@ from .packet_dissectors import (
 )
 
 # Sudo-safe home directory — first-party, always available (MF001)
-from utils.db_helpers import connect_tuned, hold_wal_anchor, release_wal_anchor
+from utils.db_helpers import (
+    PersistentConnection,
+    connect_tuned,
+    hold_wal_anchor,
+    release_wal_anchor,
+)
 from utils.paths import get_real_user_home
 
 logger = logging.getLogger(__name__)
@@ -64,6 +69,12 @@ class TrafficCapture:
 
     DEFAULT_MAX_PACKETS = 10000
     CLEANUP_INTERVAL = 3600  # 1 hour
+    # Owner's power-loss window: an unsynced capture is checkpointed (made
+    # durable) this long after its commit — retried every RECHECK_SECONDS if
+    # a reader blocks it; get_stats' persistent_unsynced_age_s is the witness.
+    # <=3 fdatasync per busy window (WAL restart + WAL + DB) vs ~3 per capture
+    # before (REL-1 SD, 2026-12-19).
+    WRITER_CHECKPOINT_SECONDS = 120.0
     # Time-based retention complements the row-count cap. Without this,
     # a quiet mesh that never hits MAX_PACKETS could still hoard
     # multi-month-old traffic. 24h is enough for "what happened this
@@ -104,13 +115,31 @@ class TrafficCapture:
             "wal_anchor_held": False,
         }
 
+        # Persistent writer (REL-1 SD writes, 2026-12-19): the long-lived
+        # owner writes through ONE connection — a per-use connection costs a
+        # DIRECTORY fsync on its first WAL sync even with the anchor held
+        # (strace 12-19: 50 inserts anchor+per-use 104 fdatasync, persistent
+        # NORMAL 4; moc's top fsync inode was ~/.config/meshforge). NORMAL is
+        # the decision (operator 12-19: no corrupt files, a measurable bound):
+        # WAL+NORMAL cannot corrupt on power loss (checksummed frames, torn
+        # tail discarded); the newest captures may roll back, at most
+        # WRITER_CHECKPOINT_SECONDS after their commit (bounded checkpoint).
+        # quick_check at open makes damage visible. Degrades to per-use.
+        self._writer: Optional[PersistentConnection] = None
+        if hold_anchor:
+            self._writer = PersistentConnection(
+                self._db_path, synchronous="NORMAL", on_open=self._on_open,
+                on_reopen=self._move_anchor,
+                checkpoint_seconds=self.WRITER_CHECKPOINT_SECONDS,
+                integrity_check=True)
         self._init_db()
         # WAL anchor (REL-1 SD writes, 2026-12-17): opt-in for the ONE
         # long-lived owner (get_traffic_inspector). Unheld, every
         # capture_packet's close was the LAST close -> checkpoint + -wal
-        # unlink + recreate (+ dir fsync): measured on moc as the gateway's
-        # biggest fsync source. A failed hold is counted by the seam
-        # (wal_anchor_failures) and logged there; capture keeps working.
+        # unlink + recreate. Kept beside the writer: it keeps the sidecars
+        # alive while the writer is degraded (open failed / backing off);
+        # after a writer reopen it is MOVED to the new file (_move_anchor).
+        # A failed hold is counted by the seam (wal_anchor_failures).
         held = bool(hold_anchor) and hold_wal_anchor(self._db_path)
         with self._lock:
             self._stats["wal_anchor_held"] = held
@@ -120,15 +149,40 @@ class TrafficCapture:
         never releases a hold it does not own)."""
         with self._lock:
             held, self._stats["wal_anchor_held"] = self._stats["wal_anchor_held"], False
+        if self._writer is not None:
+            self._writer.close()
         if held:
             release_wal_anchor(self._db_path)
+
+    def _move_anchor(self) -> None:
+        """After a writer reopen (file replaced): the idle anchor still holds
+        the DEAD inode (review N6) — drop it and hold the new file."""
+        with self._lock:
+            held = self._stats["wal_anchor_held"]
+        if not held:
+            return
+        release_wal_anchor(self._db_path)
+        now = hold_wal_anchor(self._db_path)
+        with self._lock:
+            self._stats["wal_anchor_held"] = now
+
+    def _on_open(self, conn: sqlite3.Connection) -> None:
+        """Per (re)open of the persistent writer: a REPLACED file is empty,
+        so the schema is recreated here, not only at construction."""
+        conn.row_factory = sqlite3.Row
+        self._create_schema(conn)
 
     @contextmanager
     def _get_connection(self):
         """Get database connection with context management.
 
-        Tuned via utils.db_helpers.connect_tuned (WAL + sync=NORMAL +
-        64MB journal cap). Phase 1 of post-2026-04-26 fleet closure."""
+        The owner's persistent writer when it has one (degrades to per-use
+        inside the seam); otherwise per-use, tuned via
+        utils.db_helpers.connect_tuned (WAL + sync=NORMAL + 64MB journal cap)."""
+        if self._writer is not None:
+            with self._writer.session() as conn:
+                yield conn
+            return
         conn = connect_tuned(self._db_path)
         conn.row_factory = sqlite3.Row
         try:
@@ -143,64 +197,69 @@ class TrafficCapture:
     def _init_db(self) -> None:
         """Initialize database schema."""
         with self._get_connection() as conn:
-            conn.execute("""
-                CREATE TABLE IF NOT EXISTS packets (
-                    id TEXT PRIMARY KEY,
-                    timestamp TEXT NOT NULL,
-                    direction TEXT NOT NULL,
-                    protocol TEXT NOT NULL,
-                    source TEXT,
-                    destination TEXT,
-                    channel INTEGER,
-                    hop_limit INTEGER,
-                    hop_start INTEGER,
-                    hops_taken INTEGER,
-                    portnum INTEGER,
-                    port_name TEXT,
-                    snr REAL,
-                    rssi INTEGER,
-                    size INTEGER,
-                    data TEXT
-                )
-            """)
+            self._create_schema(conn)
 
-            conn.execute("""
-                CREATE INDEX IF NOT EXISTS idx_packets_timestamp
-                ON packets(timestamp DESC)
-            """)
+    @staticmethod
+    def _create_schema(conn: sqlite3.Connection) -> None:
+        """CREATE IF NOT EXISTS — idempotent, safe on every (re)open."""
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS packets (
+                id TEXT PRIMARY KEY,
+                timestamp TEXT NOT NULL,
+                direction TEXT NOT NULL,
+                protocol TEXT NOT NULL,
+                source TEXT,
+                destination TEXT,
+                channel INTEGER,
+                hop_limit INTEGER,
+                hop_start INTEGER,
+                hops_taken INTEGER,
+                portnum INTEGER,
+                port_name TEXT,
+                snr REAL,
+                rssi INTEGER,
+                size INTEGER,
+                data TEXT
+            )
+        """)
 
-            conn.execute("""
-                CREATE INDEX IF NOT EXISTS idx_packets_source
-                ON packets(source)
-            """)
+        conn.execute("""
+            CREATE INDEX IF NOT EXISTS idx_packets_timestamp
+            ON packets(timestamp DESC)
+        """)
 
-            conn.execute("""
-                CREATE INDEX IF NOT EXISTS idx_packets_protocol
-                ON packets(protocol)
-            """)
+        conn.execute("""
+            CREATE INDEX IF NOT EXISTS idx_packets_source
+            ON packets(source)
+        """)
 
-            # Path traces table
-            conn.execute("""
-                CREATE TABLE IF NOT EXISTS path_traces (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    packet_id TEXT NOT NULL,
-                    hop_number INTEGER NOT NULL,
-                    node_id TEXT NOT NULL,
-                    node_name TEXT,
-                    state TEXT,
-                    timestamp TEXT,
-                    snr REAL,
-                    rssi INTEGER,
-                    latency_ms REAL,
-                    latitude REAL,
-                    longitude REAL
-                )
-            """)
+        conn.execute("""
+            CREATE INDEX IF NOT EXISTS idx_packets_protocol
+            ON packets(protocol)
+        """)
 
-            conn.execute("""
-                CREATE INDEX IF NOT EXISTS idx_traces_packet
-                ON path_traces(packet_id)
-            """)
+        # Path traces table
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS path_traces (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                packet_id TEXT NOT NULL,
+                hop_number INTEGER NOT NULL,
+                node_id TEXT NOT NULL,
+                node_name TEXT,
+                state TEXT,
+                timestamp TEXT,
+                snr REAL,
+                rssi INTEGER,
+                latency_ms REAL,
+                latitude REAL,
+                longitude REAL
+            )
+        """)
+
+        conn.execute("""
+            CREATE INDEX IF NOT EXISTS idx_traces_packet
+            ON path_traces(packet_id)
+        """)
 
     def capture_packet(self, data: bytes, metadata: Dict[str, Any]) -> Optional[MeshPacket]:
         """
@@ -434,6 +493,20 @@ class TrafficCapture:
         """Get capture statistics."""
         with self._lock:
             stats = dict(self._stats)
+        w = self._writer
+        stats["persistent_writer"] = bool(w is not None and w.active)
+        stats["persistent_reopens"] = w.reopens if w is not None else 0
+        stats["persistent_open_failures"] = w.open_failures if w is not None else 0
+        stats["persistent_integrity_failures"] = w.integrity_failures if w is not None else 0
+        stats["persistent_checkpoints"] = w.checkpoints if w is not None else 0
+        stats["persistent_checkpoint_errors"] = w.checkpoint_errors if w is not None else 0
+        stats["persistent_checkpoint_incomplete"] = (
+            w.checkpoint_incomplete if w is not None else 0)
+        stats["persistent_unsynced_age_s"] = (
+            round(w.unsynced_age_s(), 1) if w is not None else 0.0)
+        stats["persistent_max_unsynced_age_s"] = (
+            round(w.max_unsynced_age_s, 1) if w is not None else 0.0)
+        stats["persistent_loss_window_s"] = w.checkpoint_seconds if w is not None else None
 
         stats["packet_count"] = self.get_packet_count()
         stats["meshtastic_count"] = self.get_packet_count(PacketProtocol.MESHTASTIC)
