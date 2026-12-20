@@ -1444,6 +1444,68 @@ case "$dep_state" in
   *)    ok    "dependency findings" "$dep_note" ;;
 esac
 
+# --- db integrity ------------------------------------------------------------
+# PRAGMA integrity_check, read-only, as the operator, over every SQLite file under
+# each box's meshforge data dirs (2026-12-20). Why: the SQLite WAL-reset race
+# (Debian #1158465, fleet lib unfixed) + two measured multi-writer DBs; nothing
+# checked. ALL logic lives in utils.db_integrity (--summary per box, --judge
+# here) so it is testable; this block only fans out. Boxes run in PARALLEL
+# (one box's slow DB must not serialise the gate). A box with no MeshForge
+# checkout (the MeshAnchor box) is out of scope BY DESIGN, labelled, not blind.
+_dbi_dir="$HS_TMP/dbi"; mkdir -p "$_dbi_dir"; _dbi_note=""; _dbi_pids=""
+# A LOCAL bound per box (Fable r1 #8): the remote `timeout 150` cannot stop an
+# ssh that connected and then stalled, and a bare `wait` also waited on every
+# unrelated child of this script. Same self/ssh dispatch as run_on, plus the
+# bound (run_on is a function; `timeout` can only wrap a command).
+_DBI_BOX_TIMEOUT="${HS_DBI_BOX_TIMEOUT:-180}"
+_dbi_run() {  # $1=box $2=command
+  if [ "$1" = "$SELF" ]; then timeout -k 10 "$_DBI_BOX_TIMEOUT" bash -c "$2" 2>/dev/null
+  else timeout -k 10 "$_DBI_BOX_TIMEOUT" $SSH "$1" "$2" 2>/dev/null; fi
+}
+for b in $BOXES; do
+  if fleet_posture_is_silent "$b" 2>/dev/null; then _dbi_note="$_dbi_note $b:dormant"; continue; fi
+  # Straight to the file, never `$(…)`: a descendant that keeps stdout open
+  # after the bounded command exits held a command substitution past every
+  # timeout (Fable r5 #7); a file write does not wait for it.
+  ( _dbi_run "$b" "if [ -d $REPO/src/utils ]; then cd $REPO && PYTHONPATH=src timeout -k 10 150 nice -n 19 ionice -c3 python3 -m utils.db_integrity --summary --timeout 30 --budget 120; echo \"DBIRC=\$?\"; else echo NOREPO; fi" > "$_dbi_dir/$b.out" ) &
+  _dbi_pids="$_dbi_pids $!"
+done
+for _dbi_p in $_dbi_pids; do wait "$_dbi_p"; done
+: > "$_dbi_dir/lines"
+for b in $BOXES; do
+  fleet_posture_is_silent "$b" 2>/dev/null && continue
+  # Out of scope ONLY when the box said exactly and only NOREPO — a NOREPO line
+  # beside a summary is not a by-design exclusion (Fable r1 nit).
+  if [ "$(cat "$_dbi_dir/$b.out" 2>/dev/null)" = "NOREPO" ]; then _dbi_note="$_dbi_note $b:no-mf-repo(by-design)"; continue; fi
+  # A missing .out is that box's blindness, never a skip: the judge sees it.
+  _dbi_rc=$(sed -n 's/^DBIRC=\([0-9]*\)$/\1/p' "$_dbi_dir/$b.out" 2>/dev/null | tail -1)
+  # EVERY output line goes to the judge as its own line for this box — never
+  # `tail -1` (Fable r3 #4: a damaged summary followed by stray stdout was
+  # discarded). The judge's duplicate rule makes >1 line blind, and its ONE
+  # named-damage point still FAILs on damage in ANY of them.
+  _dbi_any=0
+  while IFS= read -r _dbi_l; do
+    case "$_dbi_l" in DBIRC=*|"") continue ;; esac
+    printf '%s\t%s\t%s\n' "$b" "${_dbi_rc:-255}" "$_dbi_l" >> "$_dbi_dir/lines"; _dbi_any=1
+  done 2>/dev/null < "$_dbi_dir/$b.out"
+  [ "$_dbi_any" = 1 ] || printf '%s\t%s\t\n' "$b" "${_dbi_rc:-255}" >> "$_dbi_dir/lines"
+done
+_dbi_j=$(PYTHONPATH="$REPO/src" timeout 30 python3 -m utils.db_integrity --judge < "$_dbi_dir/lines" 2>/dev/null)
+_dbi_v="${_dbi_j%%	*}"; _dbi_d="${_dbi_j#*	}"
+[ -n "$_dbi_j" ] || _dbi_d="judge did not answer — nothing classified"
+_dbi_d="${_dbi_d}${_dbi_note:+ ·$_dbi_note}"
+# Without a fleet list only FAIL keeps its own printer: WARN exits 0, so a
+# blind DB on the one box we can see would read GREENER than that box clean
+# (UNKNOWN) — the "adding a fault made the gate greener" class (Fable r2 #1).
+case "$_dbi_v" in
+  FAIL) bad "db integrity" "$_dbi_d" ;;
+  WARN|PASS)
+    if [ "$FLEET_SSOT" = 0 ]; then unk "db integrity" "THIS box only — no fleet_hosts SSOT, fleet not observed: $_dbi_d"
+    elif [ "$_dbi_v" = WARN ]; then warnf "db integrity" "$_dbi_d"
+    else ok "db integrity" "$_dbi_d"; fi ;;
+  *) unk "db integrity" "$_dbi_d" ;;
+esac
+
 echo
 total_checks=$((pass+fail+unknown+warns))
 SUM="$pass/$total_checks PASS"

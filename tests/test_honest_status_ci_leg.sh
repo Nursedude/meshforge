@@ -53,6 +53,19 @@ esac
 EOF
 chmod +x "$SB/gh"
 
+# ssh to the dummy box fails AT ONCE (2026-12-20). This harness judges the CI
+# line only; it reached the real ssh, whose lookup of the unresolvable
+# `hs-dummy` costs ~3.8 s per call on the dev Pi's resolver (~0 on CI). With
+# ~18 full honest_status runs that was 278 s of a 300 s budget BEFORE the
+# db-integrity leg added one more lookup per run (346 s -> killed). Exit 255
+# is exactly what an unreachable box returns, so every leg reads it the same.
+cat > "$SB/ssh" <<'EOF'
+#!/usr/bin/env bash
+echo "ssh: Could not resolve hostname (stub): Name or service not known" >&2
+exit 255
+EOF
+chmod +x "$SB/ssh"
+
 run() {  # env-driven; prints just the CI line
   PATH="$SB:$PATH" HOME="$FAKE_HOME" XDG_STATE_HOME="" HONEST_BOXES="hs-dummy" \
     MESHFORGE_REPO="$FAKE_REPO" \
