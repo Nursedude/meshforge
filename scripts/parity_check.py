@@ -108,6 +108,11 @@ BYTE_IDENTICAL = (
     # The ONE finite-stamp rule for remote JSON (spool-stamp seam 11-26):
     # read_spool, fleet_truth and the collectors judge a peer's stamps by it.
     "src/utils/finite_stamp.py",
+    # The ONE serve-side JSON rule (serving seam, MF 187cb752 / MA 788ffd73,
+    # 2026-12-19): every map response and WebSocket frame serializes through
+    # it — non-finite floats become null, never the non-JSON NaN/Infinity
+    # tokens that make a browser reject the whole payload. Stdlib-only.
+    "src/utils/strict_json.py",
     # The ONE total-deadline body reader for external map fetches (MA-BREAD,
     # 2026-12-08). MF's 06-26 fix (`3da5b40b`) never reached MeshAnchor, so
     # its meshcore_public fetch read unbounded on a trickling upstream for
