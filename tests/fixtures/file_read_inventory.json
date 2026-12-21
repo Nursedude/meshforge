@@ -1144,6 +1144,11 @@
   "class": "other",
   "count": 1
  },
+ "src/mini_dudeai/calibration_ledger.py::read_verdict_history::open": {
+  "audited": "2026-12-21 line-audited: reads honest_status's per-SHA verdict history (~/.local/state/meshforge/honest_verdicts.jsonl, verdict_history_path) \u2014 never the RNS config",
+  "class": "other",
+  "count": 1
+ },
  "src/mini_dudeai/daemon.py::_acquire_instance_lock::open": {
   "audited": "r12 2026-11-22 module never names the RNS config (marker scan) \u2014 not line-audited",
   "class": "other",
