@@ -643,3 +643,12 @@ def test_record_verifies_needs_the_exact_full_sha():
     assert not cl.record_verifies(rec, "c" * 8)        # a prefix is not the sha
     assert not cl.record_verifies(rec, "d" * 40)
     assert not cl.record_verifies({"head_full": "c" * 40, "exit_code": "0"}, "c" * 40)
+
+
+@pytest.mark.parametrize("drop", ["ran_full_suite", "scope_narrowed", "dirty_tree"])
+def test_record_verifies_refuses_a_record_missing_a_flag(drop):
+    """review (code-review, 12-21): marker_refusal tolerates flag-less LEGACY
+    markers; the history has no legacy writer, so a short line is a forgery."""
+    rec = _hs_marker("c" * 40)
+    del rec[drop]
+    assert not cl.record_verifies(rec, "c" * 40)

@@ -734,3 +734,23 @@ def test_fix2_main_reads_the_history_named_on_the_command_line(tmp_path, monkeyp
     monkeypatch.setattr(src, "_tagged", lambda repo, v: False)
     src.main(["--repo", str(tmp_path), "--verdict-history", str(h)])
     assert seen["records"] and seen["records"][0]["head_full"] == FULL["dddddddd"]
+
+
+def test_fix2_review_an_unimportable_ledger_is_unknown_not_fail(tmp_path, monkeypatch, capsys):
+    """review (12-21): the ledger import sat at module level, outside main's
+    crash→UNKNOWN net — a blind reader read as 'write the rows' (rc 1)."""
+    import sys
+    plans = tmp_path / ".claude" / "plans"
+    plans.mkdir(parents=True)
+    (plans / "rel1_v0.8.0_soak.md").write_text(SOAK, encoding="utf-8")
+    import mini_dudeai
+    monkeypatch.setitem(sys.modules, "mini_dudeai.calibration_ledger", None)
+    # `from pkg import x` reads the package ATTRIBUTE first — drop it too
+    monkeypatch.delattr(mini_dudeai, "calibration_ledger", raising=False)
+    # a FRESH load: the module already imported above holds the real ledger
+    spec = importlib.util.spec_from_file_location("soak_rows_check_fresh", _SPEC.origin)
+    fresh = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(fresh)          # must not raise at import time
+    monkeypatch.setattr(fresh, "fetch_reflogs", lambda hosts: [])
+    assert fresh.main(["--repo", str(tmp_path)]) == 2
+    assert "UNKNOWN" in capsys.readouterr().out

@@ -136,9 +136,14 @@ def read_verdict_history(path: str) -> list[dict] | None:
 
 def record_verifies(rec, sha: str) -> bool:
     """True only for an honest_status record that exited 0 on exactly this
-    FULL sha and passes marker_refusal (full suite, fleet scope, clean tree).
-    A prefix never matches: the record names what it checked in full."""
+    FULL sha with all three scope flags PRESENT and clean (full suite, fleet
+    scope, clean tree). Unlike marker_refusal it never excuses a missing flag:
+    the history has no legacy writer, so a short line is a forgery (review
+    12-21). A prefix never matches: the record names what it checked in full."""
     return (isinstance(rec, dict)
+            and rec.get("ran_full_suite") is True
+            and rec.get("scope_narrowed") is False
+            and rec.get("dirty_tree") is False
             and rec.get("instrument") == "honest_status"
             and type(rec.get("exit_code")) is int and rec["exit_code"] == 0
             and isinstance(sha, str) and len(sha) == 40

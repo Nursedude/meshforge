@@ -28,8 +28,17 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Sequence, Set, Tuple
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
-from mini_dudeai import calibration_ledger as _cl  # noqa: E402
+_SRC = str(Path(__file__).resolve().parent.parent / "src")
+
+
+def _ledger():
+    """calibration_ledger, imported at CALL time (review 12-21): a module-level
+    import failure escaped main's crash→UNKNOWN net and read as rc 1, 'write
+    the rows' — a blind reader reported as a gap."""
+    if _SRC not in sys.path:
+        sys.path.insert(0, _SRC)
+    from mini_dudeai import calibration_ledger
+    return calibration_ledger
 
 #: zones the ledger may stamp t0 in — anything else is UNKNOWN, never guessed
 _ZONES = {"HST": timezone(timedelta(hours=-10))}
@@ -331,7 +340,8 @@ def verdict(text: str, logs: List[str], tagged: bool,
         # covers only the CODE deploy it names (self-review 12-21)
         ok = (bool(_match(sha, ruled))
               or any(row_has_exit0(c) for c in cells))
-        if not ok and any(_cl.record_verifies(r, m) for m in members for r in recs):
+        if not ok and recs and any(_ledger().record_verifies(r, m)
+                                   for m in members for r in recs):
             by_record.append(sha[:8])
             ok = True
         if ok:
@@ -432,7 +442,8 @@ def _run(a) -> int:
         print("no REL-1 soak ledger in .claude/plans — nothing to check")
         return 0
     logs = fetch_reflogs(a.hosts)
-    records = _cl.read_verdict_history(a.verdict_history or _cl.verdict_history_path())
+    cl = _ledger()
+    records = cl.read_verdict_history(a.verdict_history or cl.verdict_history_path())
     worst, notes = "pass", []
     rank = {"pass": 0, "unknown": 1, "fail": 2}
     for f in ledgers:
