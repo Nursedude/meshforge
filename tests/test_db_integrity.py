@@ -15,6 +15,14 @@ import pytest
 from utils import db_integrity as dbi
 
 
+@pytest.fixture(autouse=True)
+def _no_real_declaration(monkeypatch):
+    """In-process --summary runs must not read this machine's deployment.json
+    or load provision_role (Fable r5 #3). Declaration behaviour is pinned in
+    tests/test_db_integrity_scope.py."""
+    monkeypatch.setattr(dbi, "db_writer_declaration", lambda *a, **k: (None, None))
+
+
 def _make_wal_db(path, rows=2000):
     c = sqlite3.connect(str(path))
     c.execute("PRAGMA journal_mode=WAL")
@@ -182,7 +190,7 @@ def test_cli_summary_no_dbs_at_all_is_not_ok(tmp_path, capsys):
 # ── seam 3: judge — the fleet verdict honest_status prints ───────────────────
 
 def _line(box, rc=0, checked=3, ok=3, damaged=(), unobs=()):
-    s = {"v": 2, "checked": checked, "ok": ok,
+    s = {"v": 3, "checked": checked, "ok": ok,
          "damaged": [{"path": p, "detail": "malformed"} for p in damaged],
          "unobservable": [{"path": p, "detail": "SQLITE_BUSY: locked"} for p in unobs],
          "elapsed_s": 0.4}
@@ -368,7 +376,7 @@ def test_judge_counts_verified_dbs_not_checked():
     {"damaged": ["x"]},               # entries must be {path: str}
 ])
 def test_judge_inconsistent_summary_is_blind_never_pass(bad):
-    s = {"v": 2, "checked": 3, "ok": 3, "damaged": [], "unobservable": []}
+    s = {"v": 3, "checked": 3, "ok": 3, "damaged": [], "unobservable": []}
     s.update(bad)
     v, _ = dbi.judge([f"moc\t0\t{json.dumps(s)}"])
     assert v != "PASS"
@@ -522,7 +530,7 @@ def test_symlinked_root_spelled_with_dot_is_still_not_followed(tmp_path):
 
 
 @pytest.mark.parametrize("summary", [
-    {"v": 2, "checked": 2, "ok": 2, "damaged": [{"path": "~/p.db"}], "unobservable": []},  # inconsistent
+    {"v": 3, "checked": 2, "ok": 2, "damaged": [{"path": "~/p.db"}], "unobservable": []},  # inconsistent
     {"v": 1, "checked": 2, "ok": 1, "damaged": [{"path": "~/p.db"}], "unobservable": []},  # old version
 ])
 def test_damage_named_in_a_rejected_summary_still_fails(summary):
@@ -562,9 +570,9 @@ def test_a_dir_named_like_a_copy_is_not_walked(tmp_path):
 def test_a_control_byte_cannot_split_damage_off_a_summary(sep):
     # Fable r4 #2: splitlines()[-1] split on \f\v\x1c\u2028 (read -r does not)
     # and kept only the CLEAN tail -> PASS over named damage.
-    dmg = json.dumps({"v": 2, "checked": 4, "ok": 3, "unobservable": [],
+    dmg = json.dumps({"v": 3, "checked": 4, "ok": 3, "unobservable": [],
                       "damaged": [{"path": "~/m.db", "detail": "malformed"}]})
-    cln = json.dumps({"v": 2, "checked": 4, "ok": 4, "damaged": [], "unobservable": []})
+    cln = json.dumps({"v": 3, "checked": 4, "ok": 4, "damaged": [], "unobservable": []})
     # The box that found damage exits 10 -> FAIL however its stdout is torn.
     v, detail = dbi.judge([_line("moc3"), f"moc\t10\t{dmg}{sep}{cln}"])
     assert v == "FAIL" and "moc:" in detail
@@ -573,10 +581,10 @@ def test_a_control_byte_cannot_split_damage_off_a_summary(sep):
     assert v0 in ("WARN", "UNKNOWN")
 
 
-@pytest.mark.parametrize("summary", ["", '{"v":2,"checked":4,"ok":3,"damag',
-                                     json.dumps({"v": 2, "checked": 4, "ok": 4,
+@pytest.mark.parametrize("summary", ["", '{"v":3,"checked":4,"ok":3,"damag',
+                                     json.dumps({"v": 3, "checked": 4, "ok": 4,
                                                  "damaged": [], "unobservable": []}),
-                                     json.dumps({"v": 2, "checked": 4, "ok": 3, "damaged": [],
+                                     json.dumps({"v": 3, "checked": 4, "ok": 3, "damaged": [],
                                                  "unobservable": [{"path": "~/u.db"}]})])
 def test_the_boxs_own_damage_exit_code_fails_even_when_its_summary_is_lost(summary):
     # Fable r4 #3: rc=10 (chosen to be unambiguous) with no/torn/contradicting
@@ -586,7 +594,7 @@ def test_the_boxs_own_damage_exit_code_fails_even_when_its_summary_is_lost(summa
 
 
 def test_one_malformed_damage_entry_does_not_drop_the_well_formed_one():
-    s = {"v": 2, "checked": 4, "ok": 2, "unobservable": [],
+    s = {"v": 3, "checked": 4, "ok": 2, "unobservable": [],
          "damaged": [{"path": "~/m.db", "detail": "malformed"}, {"path": None}]}
     v, detail = dbi.judge([_line("moc3"), f"moc\t10\t{json.dumps(s)}"])
     assert v == "FAIL" and "moc:~/m.db" in detail
@@ -634,7 +642,7 @@ def test_a_copy_named_dir_is_blind_not_a_quiet_copy(tmp_path):
 @pytest.mark.parametrize("damaged", [["~/m.db"], [{"path": None}], {"path": "~/m.db"}])
 def test_a_nonempty_damaged_field_of_any_shape_fails(damaged):
     # Fable r5 #6: with rc lost (0/255), a skewed-schema damaged list read WARN.
-    s = {"v": 2, "checked": 4, "ok": 3, "damaged": damaged, "unobservable": []}
+    s = {"v": 3, "checked": 4, "ok": 3, "damaged": damaged, "unobservable": []}
     v, detail = dbi.judge([_line("moc3"), f"moc\t0\t{json.dumps(s)}"])
     assert v == "FAIL" and "moc:" in detail
 

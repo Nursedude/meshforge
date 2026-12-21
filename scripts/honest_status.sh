@@ -1446,12 +1446,14 @@ esac
 
 # --- db integrity ------------------------------------------------------------
 # PRAGMA integrity_check, read-only, as the operator, over every SQLite file under
-# each box's meshforge data dirs (2026-12-20). Why: the SQLite WAL-reset race
+# each box's MeshForge AND MeshAnchor data dirs (fleet_roles.yaml foundation.data_roots; 2026-12-20). Why: the SQLite WAL-reset race
 # (Debian #1158465, fleet lib unfixed) + two measured multi-writer DBs; nothing
 # checked. ALL logic lives in utils.db_integrity (--summary per box, --judge
 # here) so it is testable; this block only fans out. Boxes run in PARALLEL
 # (one box's slow DB must not serialise the gate). A box with no MeshForge
-# checkout (the MeshAnchor box) is out of scope BY DESIGN, labelled, not blind.
+# checkout cannot run the checker: its NOREPO line goes to the judge = WARN (a
+# tooling boundary with DBs in scope, never by design — Fable r2 #1; no box
+# has that shape as of 12-20, meshanchor-server carries a checkout).
 _dbi_dir="$HS_TMP/dbi"; mkdir -p "$_dbi_dir"; _dbi_note=""; _dbi_pids=""
 # A LOCAL bound per box (Fable r1 #8): the remote `timeout 150` cannot stop an
 # ssh that connected and then stalled, and a bare `wait` also waited on every
@@ -1474,9 +1476,6 @@ for _dbi_p in $_dbi_pids; do wait "$_dbi_p"; done
 : > "$_dbi_dir/lines"
 for b in $BOXES; do
   fleet_posture_is_silent "$b" 2>/dev/null && continue
-  # Out of scope ONLY when the box said exactly and only NOREPO — a NOREPO line
-  # beside a summary is not a by-design exclusion (Fable r1 nit).
-  if [ "$(cat "$_dbi_dir/$b.out" 2>/dev/null)" = "NOREPO" ]; then _dbi_note="$_dbi_note $b:no-mf-repo(by-design)"; continue; fi
   # A missing .out is that box's blindness, never a skip: the judge sees it.
   _dbi_rc=$(sed -n 's/^DBIRC=\([0-9]*\)$/\1/p' "$_dbi_dir/$b.out" 2>/dev/null | tail -1)
   # EVERY output line goes to the judge as its own line for this box — never

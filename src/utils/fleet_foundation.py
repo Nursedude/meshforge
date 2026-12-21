@@ -89,6 +89,23 @@ def meshforge_data_roots(home: Optional[Path] = None) -> Tuple[Path, ...]:
     )
 
 
+def meshanchor_data_roots(home: Optional[Path] = None) -> Tuple[Path, ...]:
+    """The SISTER app's data dirs, as fleet_roles.yaml declares them.
+
+    MeshForge never converges these (MeshAnchor ships its own foundation);
+    it READS them — the fleet db-integrity leg checks every DB of record on a
+    box, and meshanchor-server's 13 DBs live here (measured 2026-12-20).
+    Pinned to the yaml by tests/test_db_integrity_scope.py.
+    """
+    home = home or get_real_user_home()
+    return (
+        home / ".config" / "meshanchor",
+        home / ".local" / "share" / "meshanchor",
+        home / ".cache" / "meshanchor",
+        Path("/opt/meshanchor"),
+    )
+
+
 def canonical_foundation(
     operator_user: Optional[str] = None,
     home: Optional[Path] = None,

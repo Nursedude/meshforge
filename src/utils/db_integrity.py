@@ -78,7 +78,7 @@ _SQLITE_CORRUPT = 11
 _SQLITE_NOTADB = 26
 _SQLITE_INTERRUPT = 9
 _SQLITE_HEADER_BYTES = 100
-SUMMARY_VERSION = 2
+SUMMARY_VERSION = 3   # 3 (12-20): MeshAnchor dirs in scope + role — a v2 box saw MF dirs only
 DEFAULT_TIMEOUT_S = 60.0
 _PROGRESS_EVERY = 1000      # VM instructions between deadline checks
 
@@ -205,14 +205,80 @@ DEFAULT_BUDGET_S = 240.0
 
 
 def default_roots() -> List[Path]:
+    """Every data dir fleet_roles.yaml declares for BOTH apps (incl.
+    ~/.nomadnetwork and /opt/meshanchor; one
+    declaration, hfm #5). The sister app's dirs are in scope (2026-12-20):
+    meshanchor-server's "0 DBs verified" was 13 unchecked MeshAnchor DBs, all
+    WAL (header bytes 18/19 = 2), so a reader never blocks their writers. A
+    root that does not exist is silent (discover)."""
+    from utils.fleet_foundation import meshanchor_data_roots, meshforge_data_roots
     from utils.paths import get_real_user_home
     h = get_real_user_home()
-    roots = [h / ".config" / "meshforge", h / ".local" / "share" / "meshforge",
-             h / ".cache" / "meshforge"]
+    roots = list(meshforge_data_roots(h)) + list(meshanchor_data_roots(h))
     mq = os.environ.get("MESHFORGE_MESSAGE_QUEUE_DB")
-    if mq:
+    if mq and Path(mq) not in roots:
         roots.append(Path(mq))
     return roots
+
+
+# An ALLOWLIST, not a list of writers (Fable r6 #2: a writer list named only
+# MeshForge's units while MeshAnchor dirs are in scope — `meshanchor-daemon`
+# enabled by override was excused). Zero DBs is by design ONLY on a box whose
+# EFFECTIVE declaration (role + honored service_overrides, provision_role's own
+# effective_unit_state — ONE rule, hfm #5) runs nothing but these units —
+# measured on lehua (field-node) 2026-12-20: these enabled, 0 DBs in any root.
+# Any other unit not `absent`, any user timer, or anything unresolvable
+# excuses nothing; a NEW unit defaults to "may write" (never to excused).
+NON_DB_WRITER_UNITS = frozenset({"meshtasticd", "meshforge-backup.timer",
+                                 "meshforge-wifi-guard.timer"})
+
+
+def db_writer_declaration(read_status=None) -> Tuple[Optional[str], Optional[bool]]:
+    """-> (role, no_db_writer). ``no_db_writer`` is True only when every unit
+    the box effectively runs is in NON_DB_WRITER_UNITS; False when any other
+    unit resolves to a non-absent state; None when undeclared/unreadable/
+    unresolvable. Never raises: a label read must never cost the scan its
+    verdict (Fable r3 #1). Under sudo it reads the SUDO_USER's home — the same
+    home the scan walks, so it stays self-consistent (Fable r6 #1, accepted)."""
+    try:
+        if read_status is None:
+            from utils.paths import get_real_user_home, get_real_username
+            from utils.watchdog_probe_core import (_read_deployment_declaration_status,
+                                                   deployment_declaration_path)
+            user = get_real_username()
+            # The declaration must be the one IN the home the scan walks — two
+            # derivations (username vs HOME) disagreed under the house isolation
+            # recipe and excused a box from another home's file (Fable r5 #2).
+            want = os.path.realpath(Path(get_real_user_home()) / ".config" / "meshforge"
+                                    / "deployment.json")
+            got = deployment_declaration_path(user)
+            if not got or os.path.realpath(got) != want:
+                return None, None
+            status, role, overrides = _read_deployment_declaration_status(user)
+        else:
+            status, role, overrides = read_status()
+        if status != "declared":
+            return None, None
+        from utils.role_declaration import _MESHFORGE_ROOT, _load_provision_role
+        mod = _load_provision_role(_MESHFORGE_ROOT)
+        rdef = mod.resolve_role(mod.load_roles(mod.DEFAULT_ROLES_FILE), role)
+        services = rdef["services"]
+        if rdef.get("repo") != "meshforge" or not services:
+            return role, None           # vacuous / another app's role: no evidence
+        if any(st != "absent" for st in (rdef.get("user_timers") or {}).values()):
+            return role, False          # a user timer may write a DB — not excused
+        verdict = True
+        for unit in sorted(set(services) | set(overrides or {})):
+            st = mod.effective_unit_state(services, overrides, unit)
+            if st not in mod.VALID_UNIT_STATES:
+                return role, None       # unresolvable anywhere -> excuses nothing
+            if st != "absent" and unit not in NON_DB_WRITER_UNITS:
+                verdict = False
+        return role, verdict
+    except (Exception, SystemExit):  # noqa: BLE001 — unresolvable, never a
+        # declaration. SystemExit too: provision_role sys.exit(2)s at import
+        # without PyYAML, which killed the scan and its FAIL (Fable r5 #1).
+        return None, None
 
 
 def _name_kind(name: str) -> str:
@@ -276,6 +342,44 @@ def discover(roots: Iterable[Union[str, Path]]
     blind: List[DBResult] = []
     copies: List[str] = []
     seen = set()
+    norm: List[str] = []
+    for root in roots:
+        # `link/.` and `link/` must be the SAME root as `link` (r3 #2) — but
+        # only trailing "/" and "/." are stripped: a lexical normpath resolved
+        # `link/..` against the link, not the kernel's target (r4 nit).
+        r = str(root)
+        while len(r) > 1 and (r.endswith(os.sep) or r.endswith(os.sep + ".")):
+            r = r[:-1] if r.endswith(os.sep) else r[:-2]
+        norm.append(r)
+    # Real dir roots the walk WILL descend — a link whose target lies inside
+    # one is an alias, not a hiding place (2026-12-20: the lab venv's
+    # `lib64 -> lib`). Only these; a symlinked root is never walked.
+    walked = [os.path.realpath(r) for r in norm if r and _lstat_kind(r)[0] == "dir"]
+    # Every alias is a PROMISE that the walk reaches its target; it is
+    # re-checked after the walk (Fable r1 #3: a root renamed mid-scan left an
+    # aliased link AND its target silent).
+    pending: List[Tuple[str, str, str]] = []
+    visited = set()
+
+    def alias(fp: str, want: str) -> bool:
+        """True only when the walk reaches the target anyway AS what the link
+        claims: a dir, or a regular file the name rule calls a DB. A target
+        under a pruned (copy-named) dir is NOT reached -> stays blind."""
+        real = os.path.realpath(fp)
+        if want == "dir" and not os.path.isdir(real):
+            return False
+        if want == "db" and not (os.path.isfile(real)
+                                 and _name_kind(os.path.basename(real)) == "db"):
+            return False
+        for w in walked:
+            if real == w or real.startswith(w.rstrip(os.sep) + os.sep):
+                rel = os.path.relpath(real, w)
+                parts = [] if rel == "." else rel.split(os.sep)
+                dirs = parts if want == "dir" else parts[:-1]
+                if not any(_name_kind(p) == "copy" for p in dirs):
+                    pending.append((fp, want, real))
+                    return True
+        return False
 
     def add_db(fp: str) -> None:
         real = os.path.realpath(fp)
@@ -297,30 +401,29 @@ def discover(roots: Iterable[Union[str, Path]]
         kind, why = _lstat_kind(fp)
         if kind == "reg":
             add_db(fp)
+        elif kind == "link" and alias(fp, "db"):
+            return                      # the target is walked and checked itself
         elif kind != "missing":         # raced away mid-walk = gone, not hidden
             blind.append(DBResult(fp, "unobservable", why))
 
-    for root in roots:
-        # `link/.` and `link/` must be the SAME root as `link` (r3 #2) — but
-        # only trailing "/" and "/." are stripped: a lexical normpath resolved
-        # `link/..` against the link, not the kernel's target (r4 nit).
-        r = str(root)
+    for r in norm:
         if not r:
             blind.append(DBResult("''", "unobservable", "empty root — refused (would scan the cwd)"))
             continue
-        while len(r) > 1 and (r.endswith(os.sep) or r.endswith(os.sep + ".")):
-            r = r[:-1] if r.endswith(os.sep) else r[:-2]
         kind, why = _lstat_kind(r)
         if kind == "missing":
             continue
         if kind == "reg":
             add_db(r)                   # asked for explicitly: any suffix
             continue
+        if kind == "link" and (alias(r, "dir") or alias(r, "db")):
+            continue                    # a root inside another walked root (dir or DB)
         if kind != "dir":
             blind.append(DBResult(r, "unobservable",
                                   "symlinked root — not followed" if kind == "link" else why))
             continue
         for dirpath, dirnames, filenames in os.walk(r, onerror=onerror, followlinks=False):
+            visited.add(os.path.realpath(dirpath))
             for dn in list(dirnames):
                 if _name_kind(dn) == "copy":
                     # Not walked (a quarantined dir must not FAIL the gate
@@ -333,12 +436,19 @@ def discover(roots: Iterable[Union[str, Path]]
                 dk, dwhy = _lstat_kind(os.path.join(dirpath, dn))
                 if dk != "dir":
                     dirnames.remove(dn)
+                    if dk == "link" and alias(os.path.join(dirpath, dn), "dir"):
+                        continue        # target dir is walked anyway
                     if dk != "missing":
                         blind.append(DBResult(os.path.join(dirpath, dn), "unobservable",
                                               "symlinked dir — not followed" if dk == "link" else dwhy))
             dirnames.sort()
             for fn in sorted(filenames):
                 consider(os.path.join(dirpath, fn))
+    for fp, want, real in pending:
+        if (real in visited) if want == "dir" else (real in seen):
+            continue
+        blind.append(DBResult(fp, "unobservable",
+                              "symlink target was not reached by the walk — not followed"))
     return dbs, blind, copies
 
 
@@ -366,7 +476,8 @@ def scan(roots: Iterable[Union[str, Path]], *, timeout_s: float = DEFAULT_TIMEOU
 
 
 def summarize(results: List[DBResult], elapsed_s: float,
-              copies: Optional[List[str]] = None) -> Dict[str, Any]:
+              copies: Optional[List[str]] = None, role: Optional[str] = None,
+              no_db_writer: Optional[bool] = None) -> Dict[str, Any]:
     try:
         from utils.paths import get_real_user_home
         home = str(get_real_user_home())
@@ -386,6 +497,8 @@ def summarize(results: List[DBResult], elapsed_s: float,
                          for r in results if r.state == "unobservable"],
         "copies_not_checked": [short(c) for c in (copies or [])],
         "elapsed_s": round(elapsed_s, 2),
+        "role": role,                   # the box's declaration; None excuses nothing
+        "no_db_writer": no_db_writer,   # True ONLY when every DB writer is effectively absent
     }
 
 
@@ -436,6 +549,10 @@ def _parse_box_line(line: str):
     # construction (RC_DAMAGED), unlike 1.
     said = [{"path": f"(DB not named — box exited {RC_DAMAGED})", "detail": "rc"}] \
         if rc == RC_DAMAGED else []
+    if len(parts) > 2 and parts[2].strip() == "NOREPO":
+        # No MeshForge checkout: the checker cannot run there. With BOTH apps' dirs
+        # in scope that is unchecked DBs, never a by-design exclusion (Fable r2 #1).
+        return box, rc, None, "no MeshForge checkout — its DBs NOT checked", said
     if len(parts) < 3 or not parts[2].strip():
         return box, rc, None, "no summary", said
     try:
@@ -476,11 +593,13 @@ def judge(lines: Iterable[str]) -> "tuple[str, str]":
     WARN    some DB or box could not be checked (unobservable, unreachable,
             unparseable/inconsistent, zero DBs, duplicate box, or an rc that
             disagrees with a clean summary).
-    PASS    every box verified >=1 DB and all read ok.
+    PASS    every box verified >=1 DB and all read ok, or found NONE while
+            declaring no DB writer (no_db_writer is True; labelled, never counted).
     Counts are VERIFIED DBs (the summary's ``ok``), never ``checked``.
     """
     damaged: List[str] = []
     blind: List[str] = []
+    by_role: List[str] = []
     copies = 0
     boxes_ok, dbs = 0, 0
     seen = set()
@@ -505,7 +624,17 @@ def judge(lines: Iterable[str]) -> "tuple[str, str]":
         copies += len(cl) if isinstance(cl, list) else 0
         if s["damaged"]:
             continue
-        if s["ok"] == 0:
+        if (s["ok"] == 0 and s["checked"] == 0 and rc == RC_BLIND
+                and s.get("copies_not_checked") == []
+                and s.get("no_db_writer") is True):
+            # Nothing found AND the box declares a role with no DB writer:
+            # by design, LABELLED, never counted as verified. A backup COPY
+            # is evidence a DB existed -> not excused (Fable r1 #1).
+            # Residual, stated: the role is the box's OWN declaration — no
+            # fleet-side record exists to cross-check it (roles are authored
+            # only in each box's deployment.json; see fleet_roles.yaml).
+            by_role.append(f"{box}:{s.get('role') if isinstance(s.get('role'), str) else '?'}")
+        elif s["ok"] == 0:
             blind.append(f"{box}(0 DBs verified)")
         elif rc != 0 and not s["unobservable"]:
             blind.append(f"{box}(rc={rc} disagrees with a clean summary)")
@@ -513,6 +642,8 @@ def judge(lines: Iterable[str]) -> "tuple[str, str]":
             boxes_ok += 1
             dbs += s["ok"]
     cnote = f" · {copies} backup/quarantine cop(ies) listed, not checked" if copies else ""
+    if by_role:
+        cnote += f" · no DB by role: {' '.join(by_role)}"
     if damaged:
         return "FAIL", "DAMAGED " + " ".join(damaged) + (
             f" · also blind: {' '.join(blind)}" if blind else "") + cnote
@@ -545,7 +676,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--summary", action="store_true",
                     help="one JSON line (the honest_status contract)")
     ap.add_argument("--root", action="append",
-                    help="scan this dir/file instead of the meshforge data dirs")
+                    help="scan this dir/file instead of every declared MeshForge + MeshAnchor data dir")
     ap.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT_S)
     ap.add_argument("--budget", type=float, default=DEFAULT_BUDGET_S)
     a = ap.parse_args(argv)
@@ -554,9 +685,10 @@ def main(argv: Optional[List[str]] = None) -> int:
         verdict, detail = judge(sys.stdin)
         print(f"{verdict}\t{detail}")
         return {"PASS": 0, "FAIL": 1, "WARN": 3}.get(verdict, 2)
+    role, no_db_writer = db_writer_declaration()   # BEFORE the scan: nothing after a found FAIL may raise (Fable r3 #1)
     t0 = time.monotonic()
     results, copies = scan(a.root or default_roots(), timeout_s=a.timeout, budget_s=a.budget)
-    s = summarize(results, time.monotonic() - t0, copies)
+    s = summarize(results, time.monotonic() - t0, copies, role=role, no_db_writer=no_db_writer)
     if a.summary:
         print(json.dumps(s, sort_keys=True))
     else:

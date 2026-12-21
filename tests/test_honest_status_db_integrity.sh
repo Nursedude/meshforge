@@ -4,7 +4,7 @@
 # Drives the REAL leg block extracted from the script (NOT the whole script:
 # sourcing it runs a fleet-wide probe) with run_on stubbed per box, through the
 # REAL `utils.db_integrity --judge`. Asserts which printer the leg called:
-# damage must FAIL, blindness must never PASS, a no-checkout box is by design.
+# damage must FAIL, blindness must never PASS, a no-checkout box is NOT checked (WARN).
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
 # Overridable so this pin can itself be DRILLED against a planted-violation copy.
@@ -20,8 +20,8 @@ if ! grep -q 'utils.db_integrity --judge' "$BLOCK" || ! grep -q '^esac$' "$BLOCK
     echo "SOME FAILED (1 assertion(s))"; exit 1
 fi
 
-CLEAN='{"v":2,"checked":4,"ok":4,"damaged":[],"unobservable":[],"elapsed_s":0.5}'
-DAMAGED='{"v":2,"checked":4,"ok":3,"damaged":[{"path":"~/.config/meshforge/messages.db","detail":"malformed"}],"unobservable":[],"elapsed_s":0.5}'
+CLEAN='{"v":3,"checked":4,"ok":4,"damaged":[],"unobservable":[],"elapsed_s":0.5}'
+DAMAGED='{"v":3,"checked":4,"ok":3,"damaged":[{"path":"~/.config/meshforge/messages.db","detail":"malformed"}],"unobservable":[],"elapsed_s":0.5}'
 
 # Fixture per box: $FIX/<box> holds what the box prints (incl. DBIRC=) — absent
 # = unreachable; $FIX/<box>.hang = the box prints, then stalls (never exits).
@@ -71,7 +71,7 @@ expect "unreachable box"          WARN "kiai(no summary"
 
 newfix; BOXES="moc meshanchor-server"
 printf '%s\nDBIRC=0\n' "$CLEAN" > "$FIX/moc"; echo NOREPO > "$FIX/meshanchor-server"
-expect "no-checkout box by design" PASS "meshanchor-server:no-mf-repo(by-design)"
+expect "no-checkout box is unchecked" WARN "meshanchor-server(no MeshForge checkout"
 
 newfix; BOXES="moc moc4"; DORMANT_BOX=moc4
 printf '%s\nDBIRC=0\n' "$CLEAN" > "$FIX/moc"
@@ -100,15 +100,15 @@ printf '%s\nDBIRC=0\n' "$CLEAN" > "$FIX/moc"; printf 'NOREPO\n%s\nDBIRC=10\n' "$
 expect "NOREPO beside a damaged summary is NOT by-design" FAIL "moc3:~/.config/meshforge/messages.db"
 
 newfix; BOXES="moc"
-printf '%s\nDBIRC=2\n' '{"v":2,"checked":2,"ok":0,"damaged":[],"unobservable":[{"path":"~/a.db","detail":"owner"},{"path":"~/b.db","detail":"owner"}]}' > "$FIX/moc"
+printf '%s\nDBIRC=2\n' '{"v":3,"checked":2,"ok":0,"damaged":[],"unobservable":[{"path":"~/a.db","detail":"owner"},{"path":"~/b.db","detail":"owner"}]}' > "$FIX/moc"
 expect "all DBs unobservable is never PASS/WARN-ok" UNKNOWN "nothing verified"
 
 newfix; BOXES="moc kiai"
-printf '%s\nDBIRC=10\n' "$DAMAGED" > "$FIX/moc"; printf '%s\nDBIRC=0\n' '{"v":2,"checked":1,"ok":0,"damaged":["x"],"unobservable":[]}' > "$FIX/kiai"
+printf '%s\nDBIRC=10\n' "$DAMAGED" > "$FIX/moc"; printf '%s\nDBIRC=0\n' '{"v":3,"checked":1,"ok":0,"damaged":["x"],"unobservable":[]}' > "$FIX/kiai"
 expect "a malformed box cannot mask real damage" FAIL "moc:~/.config/meshforge/messages.db"
 
 newfix; BOXES="moc"; FLEET_SSOT=0
-printf '%s\nDBIRC=2\n' '{"v":2,"checked":3,"ok":2,"damaged":[],"unobservable":[{"path":"~/x.db","detail":"SQLITE_BUSY"}]}' > "$FIX/moc"
+printf '%s\nDBIRC=2\n' '{"v":3,"checked":3,"ok":2,"damaged":[],"unobservable":[{"path":"~/x.db","detail":"SQLITE_BUSY"}]}' > "$FIX/moc"
 expect "no SSOT + a blind DB is never greener than no SSOT clean" UNKNOWN "no fleet_hosts SSOT"
 FLEET_SSOT=1
 
