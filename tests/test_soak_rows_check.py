@@ -702,10 +702,47 @@ def test_fix2_a_record_that_is_not_a_full_clean_exit0_covers_nothing(bad):
     assert _vr(SOAK, log, records=[_rec("dddddddd", rc, **bad)])[0] == "fail"
 
 
-def test_fix2_an_unreadable_history_is_said_and_adds_no_pass():
+def test_fix2_an_unreadable_history_makes_an_uncovered_deploy_unknown():
+    """Fable r3 F-C: blind is never a gap — with the history unreadable, a
+    deploy with no row MIGHT have a record: UNKNOWN (rc 2), never FAIL."""
     log = _reflog(("dddddddd", T0 + 1000, PULL), *BASE)
     state, note = _vr(SOAK, log, records=None)
-    assert state == "fail" and "verdict history UNREADABLE" in note
+    assert state == "unknown" and "verdict history UNREADABLE" in note
+    assert "dddddddd" in note
+
+
+def test_fable_r3_garbled_lines_make_an_uncovered_deploy_unknown_and_are_said():
+    log = _reflog(("dddddddd", T0 + 1000, PULL), *BASE)
+    state, note = src.verdict(SOAK, [log], tagged=False, now=NOW,
+                              records=[_rec("5cc604e2")], garbled=2)
+    assert state == "unknown" and "2 unreadable line(s)" in note
+
+
+def test_fable_r3_a_blind_history_never_unpasses_a_fully_covered_soak():
+    log = _reflog(*BASE)                                 # both deploys have exit-0 rows
+    for kw in (dict(records=None), dict(records=[], garbled=3)):
+        state, note = src.verdict(SOAK, [log], tagged=False, now=NOW, **kw)
+        assert state == "pass", (kw, note)
+
+
+@pytest.mark.parametrize("shape", ["nul_filled", "unopenable_dir"])
+def test_fable_r3_g2_main_hands_a_blind_history_to_the_verdict(tmp_path, monkeypatch, shape):
+    """Fable r3 G2: `read_verdict_history(...) or []` at the consumer survived
+    every test — pin the WIRING: a garbled OR unopenable history + an
+    uncovered deploy exits 2 through main()."""
+    h = tmp_path / "h.jsonl"
+    if shape == "nul_filled":
+        h.write_bytes(b"\0" * 4096)
+    else:
+        h.mkdir()
+    plans = tmp_path / ".claude" / "plans"
+    plans.mkdir(parents=True)
+    (plans / "rel1_v0.8.0_soak.md").write_text(SOAK, encoding="utf-8")
+    monkeypatch.setattr(src, "fetch_reflogs",
+                        lambda hosts: [_reflog(("dddddddd", T0 + 1000, PULL), *BASE)])
+    monkeypatch.setattr(src, "_tagged", lambda repo, v: False)
+    monkeypatch.setattr(src.time, "time", lambda: NOW)
+    assert src.main(["--repo", str(tmp_path), "--verdict-history", str(h)]) == 2
 
 
 def test_fix2_a_record_on_a_folded_member_covers_its_group():

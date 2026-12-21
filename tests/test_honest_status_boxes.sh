@@ -13,7 +13,7 @@ set -u
 # Pin ambient state (2026-09-07): a caller that exported an override — a full
 # honest_status run under HONEST_BOXES drives this very suite — made the
 # SSOT cases here fail, and an exported marker path was overwritten mid-suite.
-unset HONEST_BOXES MESHFORGE_FLEET_HOSTS HONEST_VERDICT_PATH HONEST_VERDICT_HISTORY HONEST_WD_PATH HONEST_WD_STALE_S
+unset HONEST_BOXES MESHFORGE_FLEET_HOSTS FLEET_HOSTS HONEST_VERDICT_PATH HONEST_VERDICT_HISTORY HONEST_WD_PATH HONEST_WD_STALE_S
 HERE="$(cd "$(dirname "$0")" && pwd)"
 SCRIPT="$HERE/../scripts/honest_status.sh"
 REAL_PYTHON3="$(command -v python3)"; export REAL_PYTHON3
@@ -634,12 +634,16 @@ rm -f "$HIST"; printf 'box-good\n' > "$TMP/one_box_hosts"
 out="$(MESHFORGE_FLEET_HOSTS="$TMP/one_box_hosts" run)"
 check "a hosts-file override marks the record scope_narrowed (r2 F8)" \
   "$(test "$(mflag scope_narrowed)" = True && echo ok)"
+out="$(FLEET_HOSTS="$TMP/one_box_hosts" run)"
+check "the legacy FLEET_HOSTS alias is narrowed too (r3 F-B)" \
+  "$(test "$(mflag scope_narrowed)" = True && echo ok)"
 # Fable r2 F5: a marker failure no longer skips the history, and each is SAID.
 rm -f "$HIST" "$MARKER"; mkdir -p "$MARKER"
 out="$(HONEST_BOXES="box-good" run)"
 check "marker write failure is SAID and the history is STILL appended (r2 F5)" \
   "$(echo "$out" | grep -q 'could not write verdict marker' && test -s "$HIST" \
-     && ! echo "$out" | grep -q 'history append failed' && echo ok)"
+     && ! echo "$out" | grep -q 'history append failed' \
+     && ! echo "$out" | grep -q 'verdict writer failed' && echo ok)"
 rmdir "$MARKER"; rm -f "$HIST"; mkdir -p "$HIST" "$MARKER"
 out="$(HONEST_BOXES="box-good" run)"
 check "both writes failing says BOTH (r2 F5)" \

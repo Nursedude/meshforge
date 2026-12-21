@@ -606,10 +606,11 @@ def test_verdict_history_path_is_beside_state_and_overridable(monkeypatch, tmp_p
 
 def test_verdict_history_appends_and_reads_back_in_order(tmp_path):
     p = str(tmp_path / "d" / "h.jsonl")
-    assert cl.read_verdict_history(p) == []            # absent = no records
+    assert cl.read_verdict_history(p) == ([], 0)       # absent = no records
     assert cl.append_verdict_history(p, _hs_marker("a" * 40)) is None
     assert cl.append_verdict_history(p, _hs_marker("b" * 40, rc=1)) is None
-    recs = cl.read_verdict_history(p)
+    recs, garbled = cl.read_verdict_history(p)
+    assert garbled == 0
     assert [(r["head_full"][0], r["exit_code"]) for r in recs] == [("a", 0), ("b", 1)]
 
 
@@ -618,7 +619,8 @@ def test_verdict_history_skips_a_torn_line_but_unreadable_is_none(tmp_path):
     cl.append_verdict_history(str(p), _hs_marker())
     with open(p, "a") as f:
         f.write('{"head_full": "torn')
-    assert len(cl.read_verdict_history(str(p))) == 1
+    recs, garbled = cl.read_verdict_history(str(p))
+    assert len(recs) == 1 and garbled == 1
     d = tmp_path / "adir.jsonl"
     d.mkdir()                                          # a dir: unreadable
     assert cl.read_verdict_history(str(d)) is None
@@ -665,19 +667,31 @@ def test_record_verifies_refuses_a_record_missing_a_flag(drop):
     b"\0" * 4096 + b"\n",
     b'{"head_full": "a"}{"fused": 1}\n{"ok": 1}\n',  # a garbled NON-final line
     b"[" * 200000 + b"\n",                         # RecursionError in json.loads
-], ids=["nul", "nul_nl", "garbled_mid", "deep_nest"])
-def test_fable_r2_f4_a_corrupt_history_is_unreadable_not_empty(tmp_path, body):
-    """Fable r2 F4 (hfm #9): corruption read as `[]` = "no record" → the gate
-    said "write the rows" — blind reported as a gap. Only a torn FINAL line
-    (an interrupted append; the next append repairs it) is skipped."""
+    b'1\n"str"\n[]\n',                           # valid JSON, not a record (r3 R6)
+], ids=["nul", "nul_nl", "garbled_mid", "deep_nest", "non_dict"])
+def test_fable_r2_f4_a_corrupt_history_is_counted_never_silent(tmp_path, body):
+    """Fable r2 F4 (hfm #9): corruption read as "no record" told the gate
+    "write the rows" — blind reported as a gap. Every unparseable line is
+    COUNTED (the gate says it and turns an uncovered deploy UNKNOWN)."""
     p = tmp_path / "h.jsonl"
     p.write_bytes(body)
-    assert cl.read_verdict_history(str(p)) is None
+    recs, garbled = cl.read_verdict_history(str(p))
+    assert garbled >= 1
 
 
-def test_fable_r2_f4_a_torn_final_line_is_still_skipped(tmp_path):
+def test_fable_r3_fa_a_repaired_torn_tail_never_blinds_the_valid_records(tmp_path):
+    """Fable r3 F-A: the next append's _repair_torn_tail newline-terminates a
+    torn fragment — r2's 'None for any non-final garbage' then blinded the
+    WHOLE history until rotation. Valid records survive; the fragment counts."""
     p = tmp_path / "h.jsonl"
-    cl.append_verdict_history(str(p), _hs_marker())
+    cl.append_verdict_history(str(p), _hs_marker("a" * 40))
     with open(p, "a") as f:
         f.write('{"head_full": "torn')
-    assert len(cl.read_verdict_history(str(p))) == 1
+    assert cl.append_verdict_history(str(p), _hs_marker("b" * 40)) is None
+    recs, garbled = cl.read_verdict_history(str(p))
+    assert [r["head_full"][0] for r in recs] == ["a", "b"] and garbled == 1
+
+
+def test_fable_r3_a_truthy_non_bool_flag_verifies_nothing():
+    """Fable r3 Mc: `ran_full_suite is True`, never truthy."""
+    assert not cl.record_verifies(_hs_marker("c" * 40) | {"ran_full_suite": 1}, "c" * 40)

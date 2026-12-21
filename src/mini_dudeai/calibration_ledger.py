@@ -112,34 +112,35 @@ def append_verdict_history(path: str, marker: dict) -> str | None:
     return append_jsonl(path, [marker], VERDICT_HISTORY_MAX_BYTES)
 
 
-def read_verdict_history(path: str) -> list[dict] | None:
-    """Records oldest first. ``[]`` = no file (no record — never a pass);
-    ``None`` = unreadable OR corrupt (UNKNOWN, said by the reader). Only a
-    torn FINAL line is skipped — an interrupted append, repaired by the next
-    one. Any other unparseable line (NULs after power loss, fused records) is
-    corruption: reading it as "no record" told the soak gate "write the rows"
-    — blind reported as a gap (Fable r2 F4, hfm #9)."""
+def read_verdict_history(path: str) -> tuple[list[dict], int] | None:
+    """``(records oldest first, garbled)`` — or ``None`` when the file exists
+    but cannot be opened. No file = ``([], 0)``: no record, never a pass.
+
+    ``garbled`` counts every line that is not a JSON object (a torn append —
+    which the next append newline-terminates, so it stays mid-file — NULs
+    after power loss, fused records, deep nesting). Each is a record that MAY
+    have existed: the reader NEVER drops the valid records around it (Fable
+    r3 F-A: "any garbage → None" blinded the whole file after one torn
+    append), and the consumer says the count and turns an otherwise
+    uncovered deploy UNKNOWN, never a gap (r2 F4 / r3 F-C, hfm #9)."""
     try:
         with open(path, encoding="utf-8", errors="replace") as f:
             lines = f.readlines()
     except FileNotFoundError:
-        return []
+        return [], 0
     except OSError:
         return None
-    out = []
-    for i, line in enumerate(lines):
+    out, garbled = [], 0
+    for line in lines:
         try:
             rec = json.loads(line)
         except (ValueError, RecursionError):
             rec = None
         if isinstance(rec, dict):
             out.append(rec)
-        elif (i == len(lines) - 1 and not line.endswith("\n")
-              and "\0" not in line):
-            continue                      # torn tail of an interrupted append
         else:
-            return None
-    return out
+            garbled += 1
+    return out, garbled
 
 
 def record_verifies(rec, sha: str) -> bool:

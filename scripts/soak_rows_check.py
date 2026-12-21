@@ -232,7 +232,8 @@ def verdict(text: str, logs: List[str], tagged: bool,
             diff_names: Optional[DiffNames] = None,
             before_deploy: Optional[str] = None,
             is_ancestor: Optional[IsAncestor] = None,
-            records: Optional[Sequence[dict]] = ()) -> Tuple[str, str]:
+            records: Optional[Sequence[dict]] = (),
+            garbled: int = 0) -> Tuple[str, str]:
     """(pass|fail|unknown, note) for one ledger.
 
     12-21 (operator: "gaps are one thing being blind another"): a deploy
@@ -311,9 +312,15 @@ def verdict(text: str, logs: List[str], tagged: bool,
             root[m] = rk
     folded = [f"{m[:8]}\u2192{r[:8]}" for r, ms in groups.items() for m in ms[1:]]
     # Fix 2 (12-21): honest_status's OWN per-SHA record is evidence beside the
-    # hand-written rows. Unreadable history adds no pass and is SAID.
+    # hand-written rows. A history this reader cannot fully see adds no pass,
+    # is SAID, and turns an otherwise uncovered deploy UNKNOWN — a record for
+    # it may sit in what was unreadable (Fable r3 F-C: blind is never a gap).
+    blind = ""
     if records is None:
-        said += "; honest_status verdict history UNREADABLE — ledger rows only"
+        blind = "honest_status verdict history UNREADABLE"
+    elif garbled:
+        blind = f"honest_status verdict history has {garbled} unreadable line(s)"
+    said += f"; {blind} — its records may be missing" if blind else ""
     recs = records or ()
     by_record = []
     said += ("; %d ledger-only deploy(s) folded into their code deploy: %s"
@@ -375,6 +382,10 @@ def verdict(text: str, logs: List[str], tagged: bool,
              f"exit-0 run or ruling (run the FULL honest_status on it first)"]
             if blocked else [])
         n = len(no_row) + len(no_exit0) + len(unreadable) + len(blocked)
+        if blind:
+            return "unknown", (f"{ver}: {n} of {len(order)} deploy(s) since t0 lack a row "
+                               f"or ruling and the verdict history is blind — "
+                               f"{'; '.join(parts)}{owed}{said}")
         return "fail", f"{ver}: {n} of {len(order)} deploy(s) since t0 — {'; '.join(parts)}{owed}{said}"
     done = len(order) - (1 if owed else 0)
     return "pass", f"{ver}: {done}/{done} deploys since t0 have an exit-0 row or a ruling{owed}{said}"
@@ -443,7 +454,8 @@ def _run(a) -> int:
         return 0
     logs = fetch_reflogs(a.hosts)
     cl = _ledger()
-    records = cl.read_verdict_history(a.verdict_history or cl.verdict_history_path())
+    hist = cl.read_verdict_history(a.verdict_history or cl.verdict_history_path())
+    records, garbled = (None, 0) if hist is None else hist
     worst, notes = "pass", []
     rank = {"pass": 0, "unknown": 1, "fail": 2}
     for f in ledgers:
@@ -452,7 +464,8 @@ def _run(a) -> int:
         st, note = verdict(text, logs, bool(ver) and _tagged(repo, ver),
                            diff_names=git_diff_names(repo),
                            is_ancestor=git_is_ancestor(repo),
-                           before_deploy=a.before_deploy, records=records)
+                           before_deploy=a.before_deploy, records=records,
+                           garbled=garbled)
         notes.append(note)
         worst = st if rank[st] > rank[worst] else worst
     answered = sum(1 for l in logs if l.strip())
