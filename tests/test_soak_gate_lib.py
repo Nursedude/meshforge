@@ -4,6 +4,8 @@ The lib is exercised against a stub reader so each verdict code is planted,
 and fleet_sync's wiring is pinned: the gate runs before any code moves, is
 skipped only by --memory-only (no code deploy), and an override is SAID.
 """
+import os
+import re
 import subprocess
 from pathlib import Path
 
@@ -158,13 +160,46 @@ def test_r2_f3_fleet_pull_runs_the_gate_before_any_box_moves():
 MARK = "REACHED_DEPLOY"
 
 
+# r4 N1 (Fable, 12-21 — "suite wrote live state" class): the cut prefix runs
+# for real. If a mover ever moved its gate BELOW a side effect (fleet_sync's
+# commit_memory_repo at the bottom commits+pushes the memory repos), the cut
+# would carry that call into the test. Refuse any such call in the prefix.
+_SIDE_EFFECT = re.compile(
+    r"^(?!\s*#).*?(\b(?:ssh|scp|rsync|systemctl|sudo"
+    r"|git\s+(?:-C\s+\S+\s+)?(?:push|pull|commit|fetch|reset|checkout|merge))\b"
+    r"|\bcommit_memory_repo\s+\S)",
+    re.MULTILINE)
+
+
+def _assert_no_side_effect(body, mover):
+    hits = [m.group(0).strip() for m in _SIDE_EFFECT.finditer(body)]
+    assert not hits, f"{mover}: side effect above the soak gate: {hits}"
+
+
+def test_r4_n1_the_prefix_guard_can_fail():
+    planted = 'echo x\ncommit_memory_repo "$HOME/.claude/memory" "g"\n'
+    with pytest.raises(AssertionError, match="side effect"):
+        _assert_no_side_effect(planted, "planted")
+    with pytest.raises(AssertionError, match="side effect"):
+        _assert_no_side_effect('ssh "$h" true\n', "planted")
+    _assert_no_side_effect('# ssh in a comment\ncommit_memory_repo() {\n', "ok")
+
+
 def _truncated_mover(tmp_path, mover, repo):
     """A copy of the mover cut after its gate block + a marker; lib/ is
     symlinked to the real libs (fleet_hosts.sh resolves through readlink -f)."""
     text = (REPO / "scripts" / mover).read_text(encoding="utf-8")
     gate = text.index("soak_gate_check \"")
     end = text.index("\nfi\n", gate) + len("\nfi\n")
+    # r4 N1: the gate must judge the STUB repo. fleet_sync hardcodes the live
+    # path (replaced here — a no-op replace would judge /opt/meshforge);
+    # fleet_pull takes it from argv as $REPO_DIR (the test passes {repo}).
+    live = {"fleet_sync.sh": 'soak_gate_check "/opt/meshforge"',
+            "fleet_pull.sh": 'soak_gate_check "$REPO_DIR"'}[mover]
+    assert text[:end].count(live) == 1, f"{mover}: gate call shape moved"
     body = text[:end].replace('soak_gate_check "/opt/meshforge"', f'soak_gate_check "{repo}"')
+    assert "/opt/meshforge\"" not in body[body.index("soak_gate_check \""):]
+    _assert_no_side_effect(body, mover)
     d = tmp_path / "movers" / "scripts"
     (d / "lib").mkdir(parents=True)
     for lib in (REPO / "scripts" / "lib").iterdir():
@@ -180,9 +215,14 @@ def _run_mover(tmp_path, mover, rc, *args):
     hosts.write_text("boxa\nboxb\n", encoding="utf-8")
     path = _truncated_mover(tmp_path, mover, repo)
     argv = [str(repo) if a == "{repo}" else a for a in args]
+    # r4 N1: a scratch HOME, and no SUDO_USER/LOGNAME (both resolve the REAL
+    # home — HOME alone has written live config 3×)
+    home = tmp_path / "home"
+    home.mkdir()
+    env = {k: v for k, v in os.environ.items() if k not in ("SUDO_USER", "LOGNAME")}
+    env.update(HOME=str(home), MESHFORGE_FLEET_HOSTS=str(hosts))
     return subprocess.run(["bash", str(path), *argv], capture_output=True, text=True,
-                          timeout=120, env={**__import__("os").environ,
-                                            "MESHFORGE_FLEET_HOSTS": str(hosts)})
+                          timeout=120, env=env)
 
 
 @pytest.mark.parametrize("mover,args", [("fleet_sync.sh", ()), ("fleet_pull.sh", ("{repo}",))])
@@ -218,3 +258,12 @@ def test_r3_n4_a_reader_that_could_not_start_is_not_called_unknown(tmp_path):
 def test_r3_n3_the_unknown_argument_usage_names_the_override():
     r = subprocess.run(["bash", str(SYNC), "--bogus"], capture_output=True, text=True, timeout=30)
     assert r.returncode == 2 and "--allow-soak-gap" in r.stderr
+
+
+@pytest.mark.parametrize("mover,args", [("fleet_sync.sh", ()), ("fleet_pull.sh", ("{repo}",))])
+def test_r4_n2_each_mover_hands_its_resolved_hosts_to_the_reader(tmp_path, mover, args):
+    """r4 N2: nothing pinned the movers passing "${HOSTS[@]}" — a dropped list
+    fails closed (UNKNOWN → refuse) but would block every deploy unexplained."""
+    r = _run_mover(tmp_path, mover, 0, *args)
+    assert r.returncode == 0, (r.stdout, r.stderr)
+    assert (tmp_path / "argv.txt").read_text().endswith("--hosts boxa boxb")
