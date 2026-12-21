@@ -17,6 +17,69 @@ get_aredn_node, AREDNClient, AREDNScanner, _HAS_AREDN = safe_import(
     'utils.aredn', 'get_aredn_node', 'AREDNClient', 'AREDNScanner'
 )
 
+#: Tried after the configured nodes: the names an AREDN node answers to on
+#: its own LAN (DHCP from the node).
+_DEFAULT_AREDN_HOSTS = ('localnode.local.mesh', '10.0.0.1', 'localnode')
+
+
+def _map_settings_path():
+    from utils.common import CONFIG_DIR
+    return CONFIG_DIR / "map_settings.json"
+
+
+def _configured_aredn_targets_state():
+    """``(targets, problem)`` — ``aredn_node_ips`` from map_settings.json,
+    translated by the map's OWN reader (``configured_aredn_targets``).
+
+    READ-ONLY: a plain json read, never SettingsManager — its load moves a
+    corrupt file aside, which a TUI read must not do (Fable review r2
+    2026-12-20: the watchdog then read the map config as ABSENT).
+    ``problem`` is None when the file is absent (nothing configured) or
+    well-formed; otherwise a sentence the screen SHOWS — an unreadable or
+    mistyped config is not "not configured" (honest_failure_modes #1).
+    Deferred tui-aredn-node-ip-ignores-config 12-01: the TUI ignored this
+    list, so a LAN-IP hAP the map collected read "No AREDN node found".
+    """
+    import json
+    path = _map_settings_path()
+    try:
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return [], None
+    except OSError as e:
+        return [], f"{path} unreadable: {e}"
+    try:
+        data = json.loads(text) if text.strip() else {}
+    except ValueError as e:
+        return [], f"{path} unreadable (not valid JSON): {e}"
+    if not isinstance(data, dict):
+        return [], f"{path} unreadable: top level is not a JSON object"
+    raw = data.get("aredn_node_ips", [])
+    if raw is not None and not isinstance(raw, (str, list)):
+        return [], (f"aredn_node_ips in {path} must be a list of IPs/names, "
+                    f"not {type(raw).__name__}")
+    from utils._map_collector_aredn import configured_aredn_targets
+    return configured_aredn_targets(data), None
+
+
+def _configured_aredn_targets():
+    return _configured_aredn_targets_state()[0]
+
+
+def _aredn_candidates():
+    configured = _configured_aredn_targets()
+    return configured + [h for h in _DEFAULT_AREDN_HOSTS if h not in configured]
+
+
+def _not_found_lines():
+    tried = ", ".join(_aredn_candidates())
+    _targets, problem = _configured_aredn_targets_state()
+    return ([f"⚠ {problem}"] if problem else []) + [
+        f"Tried: {tried}",
+        "Set your node in ~/.config/meshforge/map_settings.json:",
+        '  "aredn_node_ips": ["<node ip or name>"]  (the map reads the same list)',
+    ]
+
 
 class AREDNHandler(BaseHandler):
     """TUI handler for AREDN mesh network tools."""
@@ -70,7 +133,7 @@ class AREDNHandler(BaseHandler):
 
     def _aredn_get_node_ip(self) -> str:
         from utils.service_check import check_port
-        for host in ['localnode.local.mesh', '10.0.0.1', 'localnode']:
+        for host in _aredn_candidates():
             if check_port(8080, host=host, timeout=2):
                 return host
         return ""
@@ -88,8 +151,8 @@ class AREDNHandler(BaseHandler):
         try:
             node_ip = self._aredn_get_node_ip()
             if not node_ip:
-                print("No AREDN node found on local network.")
-                print("\nTried: localnode.local.mesh, 10.0.0.1")
+                print("No AREDN node found on local network.\n")
+                print("\n".join(_not_found_lines()))
                 print("\nIs your AREDN node connected?")
                 self.ctx.wait_for_enter()
                 return
@@ -131,7 +194,8 @@ class AREDNHandler(BaseHandler):
         try:
             node_ip = self._aredn_get_node_ip()
             if not node_ip:
-                print("No AREDN node found. Is it connected?")
+                print("No AREDN node found. Is it connected?\n")
+                print("\n".join(_not_found_lines()))
                 self.ctx.wait_for_enter()
                 return
 
@@ -177,7 +241,8 @@ class AREDNHandler(BaseHandler):
         try:
             node_ip = self._aredn_get_node_ip()
             if not node_ip:
-                print("No AREDN node found.")
+                print("No AREDN node found.\n")
+                print("\n".join(_not_found_lines()))
                 self.ctx.wait_for_enter()
                 return
 
@@ -218,7 +283,7 @@ class AREDNHandler(BaseHandler):
         else:
             msg = (
                 "No AREDN node found on local network.\n\n"
-                "Tried: localnode.local.mesh, 10.0.0.1\n\n"
+                + "\n".join(_not_found_lines()) + "\n\n"
                 "Make sure your AREDN node is connected\n"
                 "and accessible from this machine."
             )
@@ -260,7 +325,7 @@ class AREDNHandler(BaseHandler):
         if not node_ip:
             print("No AREDN node found on local network.\n")
             print("The map requires an AREDN node to be connected.")
-            print("Tried: localnode.local.mesh, 10.0.0.1")
+            print("\n".join(_not_found_lines()))
             self.ctx.wait_for_enter()
             return
 

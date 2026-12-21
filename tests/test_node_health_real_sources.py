@@ -38,7 +38,8 @@ def test_latency_never_says_healthy(capsys):
     h = _h()
     with patch.object(nh, "_HAS_LATENCY", True), \
          patch.object(nh, "DEFAULT_SERVICES", [("svc", "127.0.0.1", 1)], create=True), \
-         patch.object(nh, "probe_tcp", lambda *a, **k: (True, 1.0), create=True):
+         patch.object(nh, "probe_tcp", lambda *a, **k: (True, 1.0), create=True), \
+         patch("utils.latency_monitor.listener_state", lambda *a, **k: True):
         h._service_latency_probe()
     out = capsys.readouterr().out
     assert "HEALTHY" not in out and "OPEN" in out

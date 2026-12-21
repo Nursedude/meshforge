@@ -6,9 +6,9 @@ and flags degradation. Used by diagnostics and AI assistant for
 real-time network health assessment.
 
 Services monitored:
-- meshtasticd TCP (4403) - mesh radio daemon
+- meshtasticd PhoneAPI (4403) - LISTEN table only, never connected (#17)
 - meshtasticd HTTPS (9443) - web client
-- rnsd (37428) - Reticulum shared instance
+- rnsd - NOT probed (unix socket; see NOT_TCP_PROBED)
 - MQTT (1883) - message broker
 """
 
@@ -117,12 +117,25 @@ class ServiceHealth:
 # (the #69 race trigger) as the cure. rnsd is judged by systemd + its @rns
 # owner (service_check / the watchdog), never by a TCP connect.
 from utils.ports import MESHTASTICD_PORT, MESHTASTICD_WEB_PORT  # noqa: E402
+from utils._port_detection import tcp_listen_state  # noqa: E402
 
+# meshtasticd's PhoneAPI (MESHTASTICD_PORT) is NOT here (2026-12-20, deferred
+# tui-latency-probe-connects-phoneapi-4403): it is a SINGLE-consumer stream
+# (#17/#75) — a connect IS a PhoneAPI client, and meshtasticd force-closes
+# whoever held the stream (on a gateway box: the gateway). It is observed from
+# the kernel LISTEN table instead — see LISTEN_OBSERVED / listener_state().
 DEFAULT_SERVICES = [
-    ('meshtasticd_tcp', 'localhost', MESHTASTICD_PORT),
     ('meshtasticd_http', 'localhost', MESHTASTICD_WEB_PORT),
     ('mqtt', 'localhost', 1883),
 ]
+
+#: Ports observed WITHOUT a connect: (name, port, why). No RTT exists for
+#: these — a listen-table read measures presence of a listener, not latency.
+LISTEN_OBSERVED = (
+    ('meshtasticd_tcp', MESHTASTICD_PORT,
+     "PhoneAPI is single-consumer — a connect would force-close the "
+     "gateway's stream; read from the kernel LISTEN table, no RTT"),
+)
 
 #: What the TCP probe deliberately does NOT cover, and where its truth lives.
 NOT_TCP_PROBED = (
@@ -130,12 +143,49 @@ NOT_TCP_PROBED = (
              "see System › Service Status"),
 )
 
+_PROC_TCP = ('/proc/net/tcp', '/proc/net/tcp6')
+
 
 class ProbeUnobservable(OSError):
     """The probe could not be MADE (no socket could be opened). Distinct from
     a refused/timed-out connect: that is an observation that nothing
     answered; this is no observation at all, and must never read as
     CLOSED/DOWN (honest_failure_modes #1; TUI truth sweep 2026-09-22)."""
+
+
+class PhoneAPIProbeRefused(ValueError):
+    """A TCP connect to meshtasticd's PhoneAPI port was requested. Refused
+    before any socket opens: the connect itself is the harm (#17)."""
+
+
+def listener_state(port: int, proc_paths: tuple = _PROC_TCP) -> Optional[bool]:
+    """Tri-state LISTEN read for a localhost-reachable listener on ``port``.
+
+    True = listening, False = the table was read and nothing listens,
+    None = no socket table could be READ (UNKNOWN — never "not listening").
+    """
+    return tcp_listen_state(port, proc_paths=proc_paths, loopback_reachable=True)
+
+
+#: Display word per listen state — shared by every consumer so they agree.
+LISTEN_WORDS = {True: "LISTENING", False: "NOT LISTENING", None: "UNKNOWN"}
+
+
+def listen_observed_states() -> List[Dict]:
+    """The LISTEN_OBSERVED rows with their state NOW — the ONE reader every
+    consumer of the monitor uses (status, probe-now, degraded panes, node
+    health, the AI context). Moving :4403 out of DEFAULT_SERVICES hid it from
+    get_degraded(); each consumer listing it by hand missed two (review
+    2026-12-20), so they read this instead.
+
+    Each row: name, port, why, state (True/False/None), word.
+    """
+    rows = []
+    for name, port, why in LISTEN_OBSERVED:
+        state = listener_state(port)
+        rows.append({"name": name, "port": port, "why": why,
+                     "state": state, "word": LISTEN_WORDS[state]})
+    return rows
 
 
 def probe_tcp(host: str, port: int, timeout: float = 2.0) -> Tuple[bool, float]:
@@ -147,7 +197,13 @@ def probe_tcp(host: str, port: int, timeout: float = 2.0) -> Tuple[bool, float]:
 
     Raises:
         ProbeUnobservable: a socket could not be created at all.
+        PhoneAPIProbeRefused: ``port`` is the meshtasticd PhoneAPI port (any
+            host — a remote :4403 is that box's single-consumer stream).
     """
+    if port == MESHTASTICD_PORT:
+        raise PhoneAPIProbeRefused(
+            f"refusing a TCP connect to {host}:{port} (meshtasticd PhoneAPI, "
+            f"single-consumer) — use listener_state()")
     try:
         sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     except OSError as e:
@@ -200,6 +256,12 @@ class LatencyMonitor:
         self.unobservable_probes = 0  # witness: probes that could not be made
 
         for name, host, port in (services or DEFAULT_SERVICES):
+            if port == MESHTASTICD_PORT:
+                # Fail at the authoring boundary, not on the first probe
+                # cycle (honest_failure_modes #3).
+                raise ValueError(
+                    f"latency service {name!r} targets the PhoneAPI port "
+                    f"{port}; it is listen-observed only (LISTEN_OBSERVED)")
             self._services[name] = ServiceHealth(name=name, host=host, port=port)
 
     def probe_once(self) -> Dict[str, ServiceHealth]:

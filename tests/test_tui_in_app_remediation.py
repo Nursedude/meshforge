@@ -47,8 +47,11 @@ def test_latency_probe_offers_fix_for_down_services(monkeypatch):
     h = NodeHealthHandler()
     h.ctx = MagicMock()
     monkeypatch.setattr(nh, "_HAS_LATENCY", True)
+    # The PhoneAPI row is listen-observed, never connected (#17); pin the
+    # kernel-table read so the verdict never depends on this machine.
+    monkeypatch.setattr("utils.latency_monitor.listener_state", lambda *a, **k: False)
     monkeypatch.setattr(nh, "DEFAULT_SERVICES",
-                        [("meshtasticd_tcp", "localhost", 4403)])
+                        [("meshtasticd_http", "localhost", 9443)])
     monkeypatch.setattr(nh, "probe_tcp",
                         lambda host, port, timeout=2.0: (False, 0.0))
     seen = {}
@@ -71,8 +74,9 @@ def test_latency_probe_no_chooser_when_all_up(monkeypatch):
     h = NodeHealthHandler()
     h.ctx = MagicMock()
     monkeypatch.setattr(nh, "_HAS_LATENCY", True)
+    monkeypatch.setattr("utils.latency_monitor.listener_state", lambda *a, **k: True)
     monkeypatch.setattr(nh, "DEFAULT_SERVICES",
-                        [("meshtasticd_tcp", "localhost", 4403)])
+                        [("meshtasticd_http", "localhost", 9443)])
     monkeypatch.setattr(nh, "probe_tcp",
                         lambda host, port, timeout=2.0: (True, 5.0))
     called = {"chooser": False}

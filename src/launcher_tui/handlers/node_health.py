@@ -36,7 +36,7 @@ class NodeHealthHandler(BaseHandler):
         """Node health analysis submenu."""
         while True:
             choices = [
-                ("latency", "Service Latency     TCP probe all services"),
+                ("latency", "Service Latency     Probe services (PhoneAPI: listen only)"),
                 ("battery", "Predictive Alerts   Falling battery / SNR (= Analytics)"),
                 ("signal", "Link Trends         SNR first 6 h vs last 6 h (= Analytics)"),
                 ("back", "Back"),
@@ -101,9 +101,35 @@ class NodeHealthHandler(BaseHandler):
             else:
                 print(f"  \033[0;31m{'CLOSED':8s}\033[0m {name:<22} {'---':>7}    ({host}:{port})")
 
-        up_count = sum(1 for r in results if r[3])
-        down_count = len(results) - up_count
-        unknown_count = len(DEFAULT_SERVICES) - len(results)
+        # PhoneAPI ports: observed from the kernel LISTEN table, NEVER a
+        # connect — a connect to :4403 is a PhoneAPI client and force-closes
+        # the gateway's stream (#17; deferred tui-latency-probe 2026-12-01).
+        listen_up = listen_down = listen_unknown = 0
+        try:
+            from utils import latency_monitor as _lm
+            listen_rows = _lm.listen_observed_states()
+        except (ImportError, AttributeError) as e:
+            # never drop the row silently: no observation = UNKNOWN
+            listen_rows = [{"name": "meshtasticd_tcp", "port": 4403, "state": None}]
+            logger.warning("listen-observed read unavailable: %s", e)
+        for row in listen_rows:
+            name, port, state = row["name"], row["port"], row["state"]
+            if state is True:
+                listen_up += 1
+                print(f"  \033[0;32m{'LISTEN':8s}\033[0m {name:<22} {'(no RTT)':>7}  "
+                      f"(localhost:{port}) — LISTENING; kernel table, not connected")
+            elif state is False:
+                listen_down += 1
+                print(f"  \033[0;31m{'CLOSED':8s}\033[0m {name:<22} {'---':>7}    "
+                      f"(localhost:{port}) — NOT LISTENING (kernel table)")
+            else:
+                listen_unknown += 1
+                print(f"  \033[2m{'UNKNOWN':8s}\033[0m {name:<22} {'---':>7}    "
+                      f"(localhost:{port}) — socket table unreadable")
+
+        up_count = sum(1 for r in results if r[3]) + listen_up
+        down_count = len(results) - sum(1 for r in results if r[3]) + listen_down
+        unknown_count = len(DEFAULT_SERVICES) - len(results) + listen_unknown
         up_results = [r for r in results if r[3]]
         avg_rtt = sum(r[4] for r in up_results) / len(up_results) if up_results else 0.0
 
@@ -115,7 +141,7 @@ class NodeHealthHandler(BaseHandler):
             print(f"  {'--':8s} {name:<22} {'':>7}    not TCP-probed: {why}")
 
         print(f"\n{'='*50}")
-        print(f"  Ports: {up_count} accepting, {down_count} not accepting"
+        print(f"  Ports: {up_count} up (accepting or listening), {down_count} down"
               + (f", {unknown_count} UNKNOWN (probe could not be made)" if unknown_count else ""))
         print("  A port that accepts proves something is LISTENING there, not that")
         print("  the service works. A closed port may be off by design on this box.")
@@ -123,7 +149,7 @@ class NodeHealthHandler(BaseHandler):
             print(f"  Avg RTT:  {avg_rtt:.1f}ms")
 
         if down_count > 0:
-            print("\n  Some probed ports are not accepting connections.")
+            print("\n  Some ports are not accepting / not listening.")
             # In-Domain Principle: offer to fix the down LOCAL services this box
             # runs, right here — no shell-escape. collect_degraded_services
             # re-checks via systemd (the SSOT, authoritative over a raw TCP

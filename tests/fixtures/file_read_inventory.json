@@ -714,6 +714,11 @@
   "class": "other",
   "count": 1
  },
+ "src/launcher_tui/handlers/aredn.py::_configured_aredn_targets_state::read_text": {
+  "audited": "2026-12-20 line-audited: ~/.config/meshforge/map_settings.json (aredn_node_ips), read-only json — not the RNS config",
+  "class": "other",
+  "count": 1
+ },
  "src/launcher_tui/handlers/automation.py::AutomationHandler._view_traceroute_logs::open": {
   "audited": "r12 2026-11-22 module never names the RNS config (marker scan) \u2014 not line-audited",
   "class": "other",
@@ -1524,8 +1529,8 @@
   "class": "other",
   "count": 1
  },
- "src/utils/_port_detection.py::tcp_port_listening::open": {
-  "audited": "r12 2026-11-22 line-audited: not the RNS config",
+ "src/utils/_port_detection.py::tcp_listen_state::open": {
+  "audited": "2026-12-20 same read moved from tcp_port_listening (now a wrapper): /proc/net/tcp{,6} LISTEN table — not the RNS config",
   "class": "other",
   "count": 1
  },

@@ -64,6 +64,46 @@ def _looks_like_timeout(exc: BaseException) -> bool:
     return "timed out" in str(exc).lower()
 
 
+def configured_aredn_targets(settings) -> List[str]:
+    """The configured AREDN nodes, names-first translated — ONE reader.
+
+    Consumers: the map collector (``_collect_aredn``) and the TUI AREDN menu
+    (``handlers/aredn.py``). They read ONE setting, so they share this
+    function (honest_failure_modes #5): the TUI used to probe only the
+    default ``localnode`` names and read "No AREDN node found" for a LAN-IP
+    hAP the map collected (deferred tui-aredn-node-ip-ignores-config, 12-01).
+
+    ``settings`` is anything with ``.get`` (SettingsManager or a dict) or
+    None. Names-first (Arc 2): entries may be fleet aliases (AREDNClient
+    accepts hostnames). A resolvable name passes through so the OS
+    re-resolves per request; only a registry ip_fallback substitutes a
+    different target. IP literals and a missing/broken naming registry keep
+    the legacy behavior.
+    """
+    if not settings:
+        return []
+    raw = settings.get("aredn_node_ips", [])
+    raw = [raw] if isinstance(raw, str) else (raw if isinstance(raw, list) else [])
+    # Strings only, stripped, blanks and duplicates dropped (a blank entry
+    # would be probed as host ''; review 2026-12-20).
+    targets: List[str] = []
+    for e in raw:
+        if isinstance(e, str) and e.strip() and e.strip() not in targets:
+            targets.append(e.strip())
+    if targets:
+        try:
+            from utils.fleet_naming import (connect_target,
+                                            load_registry_quiet)
+            naming_registry = load_registry_quiet()
+            targets = [connect_target(str(e), naming_registry)[0]
+                       for e in targets]
+        except Exception as e:
+            # naming layer is optional here (audit owns loudness) but the
+            # skip leaves a witness (honest_failure_modes #9)
+            logger.debug(f"AREDN naming resolution skipped: {e}")
+    return targets
+
+
 class ARENDataCollectorMixin:
     """Mixin providing AREDN sysinfo + worldmap collection.
 
@@ -76,28 +116,7 @@ class ARENDataCollectorMixin:
     def _collect_aredn(self) -> List[Dict]:
         """Collect nodes from local AREDN mesh network."""
         features: List[Dict] = []
-        configured_ips = []
-        if self._settings:
-            raw = self._settings.get("aredn_node_ips", [])
-            configured_ips = [raw] if isinstance(raw, str) else list(raw or [])
-        # Names-first (Arc 2): aredn_node_ips entries may be fleet aliases
-        # (AREDNClient already accepts hostnames). A resolvable name passes
-        # through so the OS re-resolves per request; only a registry
-        # ip_fallback substitutes a different target. IP literals and a
-        # missing/broken naming registry keep the legacy behavior.
-        if configured_ips:
-            try:
-                from utils.fleet_naming import (connect_target,
-                                                load_registry_quiet)
-                naming_registry = load_registry_quiet()
-                configured_ips = [
-                    connect_target(str(e), naming_registry)[0]
-                    for e in configured_ips
-                ]
-            except Exception as e:
-                # naming layer is optional here (audit owns loudness) but
-                # the skip leaves a witness (honest_failure_modes #9)
-                logger.debug(f"AREDN naming resolution skipped: {e}")
+        configured_ips = configured_aredn_targets(self._settings)
 
         # Pass the TRANSLATED targets — the gate must probe what the client
         # will connect to. Its legacy raw-settings read left a bare alias

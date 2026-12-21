@@ -145,7 +145,27 @@ def tcp_port_listening(
     Returns:
         True if something is LISTENing on ``port`` locally, else False.
     """
+    return tcp_listen_state(port, proc_paths=proc_paths,
+                            loopback_reachable=loopback_reachable) is True
+
+
+def tcp_listen_state(
+    port: int, *, proc_paths: tuple = ('/proc/net/tcp', '/proc/net/tcp6'),
+    loopback_reachable: bool = False,
+) -> Optional[bool]:
+    """Tri-state form of :func:`tcp_port_listening` — the ONE table reader.
+
+    True = a LISTEN socket on ``port``; False = at least one socket table was
+    READ and none listens (a MISSING table — IPv6 off — is empty when
+    another table was read); None = some existing table could not be read (open/parse
+    failed — a sandbox denial at open time included) and no listener was
+    found in the others. An unreadable
+    table is no observation, never "not listening" (honest_failure_modes #1;
+    non-author review 2026-12-20).
+    """
     hex_suffix = f':{port:04X}'
+    read_any = False
+    blind = False  # a table that EXISTS but could not be read
     for proc_path in proc_paths:
         try:
             with open(proc_path, 'r') as f:
@@ -160,10 +180,18 @@ def tcp_port_listening(
                                 not in _LOOPBACK_REACHABLE):
                             continue
                         return True
-        except (OSError, ValueError) as e:
-            logger.debug(f"tcp_port_listening: {proc_path}: {e}")
+            read_any = True
+        except FileNotFoundError:
+            # no table for that family (IPv6 off) = no listener there —
+            # but only once ANOTHER table was really read (no procfs at
+            # all is blindness, not an empty table)
             continue
-    return False
+        except (OSError, ValueError) as e:
+            logger.debug(f"tcp_listen_state: {proc_path}: {e}")
+            blind = True
+    # Not found is only an observation if EVERY existing table was read: a
+    # v6-only bind behind an unreadable tcp6 must not read NOT LISTENING.
+    return False if (read_any and not blind) else None
 
 
 def check_udp_port(port: int, host: str = '127.0.0.1', timeout: float = 2.0) -> bool:

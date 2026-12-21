@@ -45,7 +45,7 @@ from enum import Enum
 from utils.safe_import import safe_import
 
 _anthropic_mod, _HAS_ANTHROPIC = safe_import('anthropic')
-from utils.latency_monitor import get_latency_monitor
+from utils.latency_monitor import get_latency_monitor, listen_observed_states
 from utils.diagnostic_engine import get_diagnostic_engine
 
 # Import standalone components
@@ -535,10 +535,16 @@ Always prioritize safety - never suggest actions that could damage hardware
                             f"{svc.name}:{svc.status}"
                             f"({svc.avg_rtt_ms:.0f}ms)"
                         )
+                # PhoneAPI is listen-observed, not a monitor service (#17:
+                # never connected) — it must still reach the context.
+                listen_rows = listen_observed_states()
+                for row in listen_rows:
+                    svc_parts.append(f"{row['name']}:{row['word']}")
                 if svc_parts:
                     parts.append(f"services=[{', '.join(svc_parts)}]")
 
-                degraded = monitor.get_degraded()
+                degraded = monitor.get_degraded() + [
+                    r["name"] for r in listen_rows if r["state"] is False]
                 if degraded:
                     parts.append(f"DEGRADED: {', '.join(degraded)}")
         except Exception as e:

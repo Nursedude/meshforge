@@ -9,9 +9,21 @@ import time
 
 from backend import clear_screen
 from handler_protocol import BaseHandler
+from utils import latency_monitor as _lm
 from utils.latency_monitor import get_latency_monitor
 
 logger = logging.getLogger(__name__)
+
+
+def _print_listen_observed():
+    """PhoneAPI rows: kernel LISTEN table only — never a connect (#17: a
+    connect to :4403 force-closes the gateway's PhoneAPI stream). No RTT
+    exists for these rows; UNKNOWN when the socket table is unreadable."""
+    for row in _lm.listen_observed_states():
+        color = {True: "\033[0;32m", False: "\033[0;31m"}.get(row["state"], "\033[2m")
+        extra = " — socket table unreadable" if row["state"] is None else ""
+        print(f"  {row['name']:<22} {color}{row['word']}{extra}\033[0m  "
+              f"(localhost:{row['port']}; {row['why']})")
 
 
 class LatencyHandler(BaseHandler):
@@ -107,6 +119,8 @@ class LatencyHandler(BaseHandler):
             print(f"  {name:<22} {color}{status:<10}{reset} {rtt:>8} {jitter:>8} {loss:>6}")
 
         print()
+        _print_listen_observed()
+        print()
         self.ctx.wait_for_enter()
 
     def _latency_probe_now(self):
@@ -147,6 +161,8 @@ class LatencyHandler(BaseHandler):
                 print(f"    Service not responding on {svc.host}:{svc.port}")
             print()
 
+        _print_listen_observed()
+        print()
         self.ctx.wait_for_enter()
 
     def _show_degraded_services(self):
@@ -163,8 +179,24 @@ class LatencyHandler(BaseHandler):
         # "No probe data yet" / "All services healthy" under EMFILE).
         unobservable = [s for s in summary if s.get('unobservable_since') is not None]
         has_data = any(s.get('status') != 'UNKNOWN' for s in summary)
+
+        # Listen-observed ports (PhoneAPI) are not monitor services, so
+        # get_degraded() never names them, and they need no probe — read and
+        # print them FIRST, before any early return (reviews r1+r2 12-20:
+        # this pane said "All services healthy" / only "No probe data yet"
+        # with meshtasticd down).
+        listen_bad = [r for r in _lm.listen_observed_states() if r["state"] is not True]
+        for r in listen_bad:
+            if r["state"] is False:
+                print(f"  \033[0;31m● DOWN\033[0m  {r['name']}")
+                print(f"           NOT LISTENING on localhost:{r['port']} (kernel table)\n")
+            else:
+                print(f"  \033[2m○ UNKNOWN\033[0m  {r['name']}")
+                print(f"           localhost:{r['port']} — socket table unreadable. "
+                      f"Not proven healthy; not proven down.\n")
+
         if not has_data and not unobservable:
-            print("  No probe data yet. Use 'Probe Now' first.")
+            print("  No probe data yet for the TCP-probed services. Use 'Probe Now' first.")
             self.ctx.wait_for_enter()
             return
 
@@ -176,6 +208,11 @@ class LatencyHandler(BaseHandler):
                   f"could not open a socket (since {time.strftime('%H:%M:%S', time.localtime(s['unobservable_since']))}).")
             print(f"           Not proven healthy; not proven down.\n")
 
+        if not degraded and listen_bad:
+            print(f"  {len(listen_bad)} listen-observed port(s) above are not "
+                  f"proven listening; no TCP-probed service is degraded.")
+            self.ctx.wait_for_enter()
+            return
         if not degraded:
             if unobservable:
                 print(f"  {len(unobservable)} service(s) UNOBSERVABLE; none of the observed ones is degraded.")
@@ -184,7 +221,8 @@ class LatencyHandler(BaseHandler):
             self.ctx.wait_for_enter()
             return
 
-        print(f"  {len(degraded)} service(s) need attention:\n")
+        print(f"  {len(degraded) + len(listen_bad)} service(s) need attention "
+              f"({len(listen_bad)} listed above):\n")
 
         health = monitor.get_health()
         for name in degraded:
