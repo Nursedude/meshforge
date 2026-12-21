@@ -159,18 +159,18 @@ its security slice, its delivery truth. Product share ≥ 50 % (`harness_share.p
 
 
 - **REL-1** [MF] S — a release every month: tag + a changelog a ham can read; each runs the gate-5 virtual drill (brief 42fbS7, 10-27)
-  v0.8.0-beta = first GitHub Release (rule 3). 12-01: known-issues release, no cherry-picks (`compatibility.md`); 12-02: X = `3fb0ddb0`, soak to 12-08 23:35, cut ≥12-09 — one row per deploy in `plans/rel1_v080_soak.md`.
-  12-08 cloud adversarial review: cut recipe fixes (release commit gets no CI as planned; MF024 pins; cite X's SECURITY.md; `MESHFORGE_REF`) + 4 operator calls: soak plan § 12-08.
-  SD budget (gate 8, op 12-16): re-run `resource_baseline.py` (stalled 11-01); ≤ baseline before tag.
+  v0.8.0-beta = first GitHub Release (rule 3). 12-01: known-issues release, no cherry-picks (`compatibility.md`); X retired 12-08; one row per deploy in `plans/rel1_v080_soak.md`.
+  12-08 review: cut-recipe fixes + 4 operator calls: soak plan § 12-08.
+  SD (op 12-20): v0.8.0-beta ships with the MEASURED SD write rate in known issues; 1-2 GB/day/box gates v0.8.1. Provenance 12-20.
   NEXT (op 12-17, after 3075baef re-trace): moc3 card-swap drill — clone→HE card, same-box check + runbook.
 - **SEC-3** [MF][MA] S+F twin→MA — security slice gating REL-1's v0.8.0 tag (= gate 10): every high finding fixed or named in known issues
   Op 12-03 "go with your take in order"; absorbs SEC-2 + MQTT-SEC. Findings, order A→B→C: provenance 12-03.
-  12-08 review: bot-installer chain (root pip from an operator tree, 11-20) never entered — name it or rule it not high; MA half missing (map 0.0.0.0 as root; SECURITY.md says loopback): gate needs MA, or [MF] + twin row? Provenance 12-08.
+  12-20 MEASURED: bot chain = HIGH (lehua `mesh_bot` runs as the operator account, passwordless sudo) → own unprivileged user + root-owned install copy. MA map `0.0.0.0:5000` as the operator account, not root; SECURITY.md says loopback → fix or name. Provenance 12-20.
 - **BIC-2** [MF][MA] S+F twin→MA — per-leg delivery truth, shown per message, UNKNOWN first-class (= 1.0 gate 3)
   Left: DM view phone acceptance (`plans/bic2_dm_delivery_design_2026_11_25.md`; ack window re-measure), rc1 30-day soak, MA twin, bridged legs. Done + 11-10 scope: provenance § BIC-2.
   Observe before alarming: counters first, then a soak baseline (pass rule: gate 3).
-  Counters live MF+MA + the MF-first twin-fix list: provenance § BIC-2 (moved verbatim 2026-11-14, MF012).
-  INBOX-2 FOLDED IN (operator 11-14): steps 1-3 (`f97e053f`) wired (heard-by live 11-15). Queue detail: provenance 11-16. Accept on the operator's phone, never on tests alone.
+  Counters, twin-fix list, INBOX-2 (folded 11-14, heard-by live 11-15), queue: provenance § BIC-2 / 11-16. Accept on the operator's phone, never on tests alone.
+  12-20 folds: source label per field (Reported/Observed/Inferred/Unknown; heard by 0 = Unknown) + per-leg exporter counters (PROM-LEG). Provenance 12-20.
   public: For every message, MeshForge will say which network legs it crossed and whether each one delivered, failed, or cannot be seen.
   status: planned
 
@@ -181,6 +181,7 @@ MOVED from NOW 12-16 (operator; back only by operator word):
 - **COMPUTE-1** [MF] S+F — distribute compute: VolcanoAI coordinates, radio-less workers compute, radios stay production; a result counts only for its tree + env (op 12-06)
   Phases 0-4, failover drill = END, evidence: provenance 12-06 COMPUTE-1.
 - **MAP-H** [MF] S+F — map never draws healthy when blind; done slices: provenance; next CoreScope. `plans/maps_audit_2026_11_06.md`
+  + RPT-WATCH (12-20): no repeater/node-down claim while our own listener is deaf.
 - **EVAL-PF** [MF][MA] F — planted-fault benchmark per model, END-graded: the evidence for the harness's second purpose (README "How it's built")
   CAPPED at slice 1 (op 11-14). ACCEPT + grilling: provenance 12-16 EVAL-PF (moved verbatim, MF012).
 - **DOC-SHOW** [MF][MA] S twin→MA — README shows the product `plans/doc_show_grilling_2026_12_08.md`
@@ -196,12 +197,13 @@ PARKED 11-04, revisit 12-04:
 - **FW28-0** [MF] S — 2 m / fw 2.8 / sensors Phase 0, no new edge (artifact S3q4BVaULGGQbRFYvsaWAV): MQTT JSON decoder reads nested `device_metrics`, firmware sends flat (0 MQTT rows); amateur band view hides 2 m; slot formula lacks ham padding. Each red-first. ⚠️ Never roll 2.8.2 without upstream #12337 (DMShell ON). +Per-release upstream diff into the topic doc §11 (operator footwork; model BIC-4; MeshCore MA-first). HW-SYNC after BIC-2 slices: presets from upstream + drift test (femtofox.yaml = Pi pins).
 - **MIG-1** [MF][MA] S+F — node identity on the PUBLIC KEY, not the node number (fw 2.8): census of stores keyed on node num. Op order 3, 12-03
 - **CATCHUP-1** [MF][MA] S+F — store-and-forward per box, set in the TUI: Meshtastic S&F (meshtasticd builds it, fw 2.8.3), MeshCore room server, LXMF propagation; digest for a returning node. OPEN operator call vs shelved propagation; BR-T2 #3 first. Provenance 12-08
+- **CFG-VERIFY** [MF] S — config saves: send, read back, resend only what did not take; never "Success" unread (`049f7aaf` class; MeshMonitor). Provenance 12-20
 - **AUTO-1** [MF] S — set Meshtastic `is_automation` on every bot, alert and Pilina send (MeshMonitor ignores flagged senders on new rules). Provenance 12-08
 - **MC-119** [MA] S+F — MeshCore fw 1.19.0 vs MA's pinned `meshcore==2.3.7` (PyPI 2.3.24): read companion-protocol changes, parity vs a stock 1.19 companion. Provenance 12-08
 - **R2** [MF][MA] F — moc3 antenna baseline → swap (it stays SMALL) → repeat R2 with n≥5 per size, interference logged on every run
   R2 = RNode pair moc3↔VolcanoAI measured SMCI-style (MA `lab/lxmf_tracer`, RNode-only path: LXMF bps, RTT p50/p90, success rate); operator present, TCP legs held down; baseline first (`rnstatus` SF7/250), a control that can fail; log the v3 interference-avoidance state. Reminder `rnode-pair-measure-r2`. Feeds R8.
 - **BIC-4** [MF][fork] S+F — interop vs CURRENT stock RNS, both directions, real hardware → merge-forward or stay-pinned record
-  12-08: upstream 1.6.2 enforces stamps by default, no off switch (source read, not drilled): a 1.3.9-based node is refused. Drill before/after the tag; control = our base.
+  12-20: 1.6.2 enforces stamps (1.6.0 notes: non-1.6.x transports can't talk to it). Decide when a supported client (Sideband/MeshChatX/NomadNet) ships ≥1.6.2: drill it ↔ our rnsd, both ways. Not a release gate.
   public: Prove MeshForge's pinned Reticulum talks to stock Reticulum in both directions on real radios.
   status: planned
 - **BIC-6** [MF] S+F — best-available-route: the router uses measured leg health so a flaky RF leg cannot own paths (1.1, not a 1.0 gate)
@@ -297,14 +299,14 @@ PRUNED from NEXT 11-14 (operator: no ID-named commit ≥30 d; revisit 12-04):
 - **CAP-1** [MF][MA] S+F twin→MA — capture / topology truth residuals (09-26): TUI Export refuses on every box (never runs the tracker) — redirect to the map service's data or retire; `5c61ba30` redelivery dedupe disproven — keep or remove; flaky wall-clock test `test_spawner_returns_fast`; MA twin gaps (`graph_observable`, shared-DB header, coverage `source_origin`, tile-cache wording)
   Provenance § QUEUED 2026-09-26 ×4.
 - **MAPV-1** [MF][MA] S+F — operator call (09-26): meshanchor-server `/api/nodes/directory` serves ~50k world MeshCore features and the dev box federates them into a 29.8 MB `/api/nodes/geojson` (46 in Hawaii) — region-filter at the source or at federation
-- **REV-0925** [MF][MA][maps] S+F maps:both — finish the non-author read of the 09-25 messaging/RNS/map range (`c98dd56b..151eaa00`, MA twins, maps `5477d56`+`f8e8d2a`); partly read 10-08, `151eaa00` read 09-28, CSP + rnsd key read 10-15. Provenance § QUEUED 2026-09-25.
+- **REV-0925** [MF][MA][maps] S+F maps:both — finish the non-author read of the 09-25 messaging/RNS/map range; ranges + what is read: provenance § QUEUED 2026-09-25 / 12-20.
 - **M2R-MA** [MA] S+F — MA port of M→R accounting (no attempted/delivered/dropped triplet in MA) + the monotonic dedup (mesh_bridge :358/:772/:1077, mqtt_bridge_handler :1024; heartbeat/EAS twins unchecked); MF leads
-- **AUDIT-1018** [MF][MA][maps] S+F maps:both — domain-audit residuals (10-18): OPERATOR decisions — Substack link (two live), moc5 + kiai declared `collector` but the maps unit is NOT INSTALLED (install, or fix the role), #151 F4 (MA bridge auto-enable only with a LOCAL meshtasticd — changes WHICH services run); design tasks — a serial-pinned, group-scoped MeshCore udev rule (today generic + 0666), a human surface for maps `/api/core-health`
+- **AUDIT-1018** [MF][MA][maps] S+F maps:both — domain-audit residuals (10-18): 3 OPERATOR decisions (Substack link, moc5+kiai maps unit, #151 F4) + 2 design tasks (MeshCore udev rule, maps `/api/core-health` surface): provenance 12-20.
 
 - **BIC-13** [MF] S+F — HOLD per-box CA + `wss://` (13b/c)
   A CA install per phone, an unexplained wss handshake stall, a large surface. Revisit only when outside users (BIC-14) ask for an installed app.
 - **M1** [MF] S — mesh-issue rules for the *user's* mesh (MeshMonitor M1), with one thresholds file and a test that forbids harmful advice
-  LATER: thresholds must be MEASURED first (BIC-2 soak, 25% knee).
+  LATER: thresholds must be MEASURED first (BIC-2 soak, 25% knee). Candidates 12-20: LOC-TRUST, FOREIGN-LORA, TRH-1; provenance 12-20.
   public: Plain-language advice about problems on your own mesh, from one reviewed set of rules.
   status: planned
 - **M5** [MF] S — the no-radio `monitor` profile on a plain VM / Debian host (= 1.0 gate 7; a VM install, NOT a container — D2, 2026-10-18); an OpenAPI spec over the map service
