@@ -64,11 +64,34 @@ PROPS = {"InvocationID": "inv-1", "ExecMainStartTimestampMonotonic": str(START),
 
 
 @pytest.fixture(autouse=True)
-def _fresh():
+def _fresh(tmp_path, monkeypatch):
+    # The persisted head (12-20) is ambient state: pin it to a scratch file so
+    # no test reads or writes the box's live /var/lib/meshforge copy.
+    monkeypatch.setattr(wc, "HEAD_CACHE_PATH", str(tmp_path / "clock_unrated_head.json"))
+    monkeypatch.setattr(wc, "HEAD_PERSIST_FAILURES", 0)
     wc._HEAD_CACHE.clear()
     wc._CONSEQUENCE_CACHE.clear()
     reset_dispositions()
     yield
+    wc._HEAD_CACHE.clear()
+    wc._CONSEQUENCE_CACHE.clear()
+
+
+def forget():
+    """A FRESH probe for the same invocation: both in-memory caches AND the
+    persisted head (12-20) — clearing memory alone is now a watchdog restart."""
+    wc._HEAD_CACHE.clear()
+    wc._CONSEQUENCE_CACHE.clear()
+    # never the live file, even if the autouse fixture is ever bypassed
+    assert wc.HEAD_CACHE_PATH != wc.DEFAULT_HEAD_CACHE_PATH
+    try:
+        os.remove(wc.HEAD_CACHE_PATH)
+    except FileNotFoundError:
+        pass
+
+
+def restart_watchdog():
+    """The 12-20 case: the process dies (memory gone), the file survives."""
     wc._HEAD_CACHE.clear()
     wc._CONSEQUENCE_CACHE.clear()
 
@@ -108,6 +131,9 @@ MTD = "meshtasticd"
 HEAD_WITNESS = [(START - 2 * S, WITNESS, GATE), (START + S, RTC, MTD)]
 HEAD_GATE_CLEAN = [(START - 18 * S, SYNCED_AFTER, GATE), (START + S, RTC, MTD)]
 HEAD_GATE_SILENT = [(START + S, RTC, MTD)]     # no gate line at all
+#: moc4 12-20: the journal's oldest line for this start is far past it — the
+#: head (and the gate line before the main start) rotated out.
+HEAD_ROTATED = [(START + 3600 * S, RTC, MTD)]
 #: The gate's line WITHOUT journald's _COMM: the gate exited before journald
 #: read /proc/<pid>/comm (Fable 5.2 review r2 11-09: 8/30 and 19/30 kept it on
 #: the 0 s fast path, 30/30 with a 0.3 s linger).
@@ -203,7 +229,7 @@ class TestAcceptance:
         recovered = [(ago(3000), tele(0)), (ago(2900), rx()), (ago(2000), tele(0)),
                      (ago(900), tele(4))]
         assert not frozen(run(HEAD_WITNESS, recovered))
-        wc._HEAD_CACHE.clear(); wc._CONSEQUENCE_CACHE.clear()
+        forget()
         relapsed = [(ago(3000), tele(9)), (ago(2000), tele(0)), (ago(1900), rx()),
                     (ago(1800), rx("text", "0x2")), (ago(900), tele(0))]
         assert frozen(run(HEAD_WITNESS, relapsed))
@@ -298,7 +324,7 @@ class TestReviewR1:
         for head in (HEAD_WITNESS, HEAD_GATE_SILENT, HEAD_GATE_UNAUTH,
                      HEAD_WITNESS_UNAUTH):
             for window in (FROZEN, LEHUA, []):
-                wc._HEAD_CACHE.clear(); wc._CONSEQUENCE_CACHE.clear()
+                forget()
                 res = run(head, window)
                 assert res[1]["disp"] == want_disp(head), (head, window)
                 assert res[1]["disp"] != "clean", (head, window)
@@ -311,7 +337,7 @@ class TestReviewR1:
         SAYS (a TIMEOUT gets the re-rate cure), not the _COMM race."""
         for head, says in ((HEAD_GATE_UNAUTH, "synchronized"),
                            (HEAD_WITNESS_UNAUTH, "TIMEOUT")):
-            wc._HEAD_CACHE.clear(); wc._CONSEQUENCE_CACHE.clear()
+            forget()
             res = run(head, LEHUA)
             reason = res[1]["reason"]
             assert res[1]["disp"] == "indeterminate" and shape(res) == "online"
@@ -326,7 +352,7 @@ class TestReviewR1:
         # (mutant: `c[1]` without `c[0] == "gate"` survived 93/93)
         noisy = HEAD_GATE_UNAUTH + [(START + 2 * S, tele(5), None),
                                     (START + 3 * S, rx(), None)]
-        wc._HEAD_CACHE.clear(); wc._CONSEQUENCE_CACHE.clear()
+        forget()
         res = run(noisy, LEHUA)
         assert "it reads synchronized" in res[1]["reason"]
 
@@ -903,6 +929,9 @@ HEAD_TABLE = [
     ("unauth_sync", HEAD_GATE_UNAUTH, "unauthenticated (it reads synchronized", False),
     ("unauth_sync_forged", HEAD_UNAUTH_SYNC_FORGED, "unauthenticated (it reads synchronized", False),
     ("silent", HEAD_GATE_SILENT, "no NTP-gate line is readable", False),
+    # 12-20 (moc4): the oldest retained line is an hour past the start — the
+    # head ROTATED out; the gap is measured and said, never "did not run".
+    ("rotated", HEAD_ROTATED, "its oldest retained line was 3600 s after the start", False),
 ]
 SHAPE_TABLE = [("online", LEHUA), ("frozen", FROZEN), ("blind", [])]
 
@@ -943,7 +972,9 @@ CONSEQUENCE_CASES = [
      + [(ago(1800), tele(0)), (ago(900), tele(0))],
      "blind", "0 nodes online but only 0 distinct sender(s) heard between the readings"),
 ]
-PATHS = ("fresh", "head_cached", "both_cached")
+#: "restarted" (12-20): the watchdog process died — memory gone, the
+#: persisted head survives; a rotated head was never persisted (re-measured).
+PATHS = ("fresh", "head_cached", "both_cached", "restarted")
 
 
 def spec(timed_out, head_name, shape_name, case_name=""):
@@ -962,8 +993,9 @@ def spec(timed_out, head_name, shape_name, case_name=""):
             must.append("LIKELY started before NTP sync")
         else:
             never.append("LIKELY")
-            must.append("possibly started before NTP sync" if head_name == "silent"
-                        else "cause UNKNOWN (the gate says synchronized)")
+            must.append({"silent": "possibly started before NTP sync (no gate line to say)",
+                         "rotated": "possibly started before NTP sync (no gate line in the retained journal)"}
+                        .get(head_name, "cause UNKNOWN (the gate says synchronized)"))
     else:
         never.append(nxt)
         if timed_out:
@@ -982,18 +1014,20 @@ def spec(timed_out, head_name, shape_name, case_name=""):
 class TestReasonSpec:
     """Review r4 (Fable 5.2, 11-09): the input space ENUMERATED, including the
     path production runs on ~29 of 30 ticks (head AND consequence cached —
-    r4 F1). 3 paths x 5 heads x 6 consequence cases = 90 cells, each checked
+    r4 F1; 12-20: + the watchdog-restarted path, + the rotated head), each checked
     against spec(), and every path must say the same thing."""
 
     @pytest.mark.parametrize("case", CONSEQUENCE_CASES, ids=[c[0] for c in CONSEQUENCE_CASES])
     @pytest.mark.parametrize("name,head,why,timed_out", HEAD_TABLE, ids=[h[0] for h in HEAD_TABLE])
     def test_cell(self, name, head, why, timed_out, case):
         _, window, shape_name, cause = case
-        wc._HEAD_CACHE.clear(); wc._CONSEQUENCE_CACHE.clear()
+        forget()
         reasons = {}
         for path in PATHS:
             if path == "head_cached":
                 wc._CONSEQUENCE_CACHE.clear()
+            elif path == "restarted":
+                restart_watchdog()
             res = run(head, window)
             disp, calls = res[1], res[2]
             where = (name, case[0], path)
@@ -1003,11 +1037,15 @@ class TestReasonSpec:
                 assert calls["head"] == 0 and calls["window"] == 0, where
             elif path == "head_cached":
                 assert calls["head"] == 0 and calls["window"] == 1, where
+            elif path == "restarted":
+                assert calls["head"] == (1 if name == "rotated" else 0), where
+                assert calls["window"] == 1, where
             reason = disp["reason"]
             assert why in reason and cause in reason, (where, reason)
             for other_why in {w for _, _, w, _ in HEAD_TABLE} - {why}:
                 assert other_why not in reason, (where, other_why)
-            must, never = spec(timed_out, name if name == "silent" else "x", shape_name, case[0])
+            must, never = spec(timed_out, name if name in ("silent", "rotated") else "x",
+                               shape_name, case[0])
             for frag in must:
                 assert frag in reason, (where, frag, reason)
             for frag in never:
@@ -1025,6 +1063,104 @@ class TestReasonSpec:
         assert out.startswith("probe bug:")
         for mark in (wc.FROZEN_MARK, wc.ONLINE_MARK, wc.BLIND_MARK, "no NTP-gate line"):
             assert mark not in out
+
+
+class TestPersistedHead:
+    """12-20 (moc + moc4): the head verdict lived only in process memory. A
+    deploy restarted the watchdog; the start's head had rotated out of a
+    volatile journal; the re-read found no gate line and read BLIND for the
+    rest of the start. The verdict is persisted per InvocationID."""
+
+    def test_a_watchdog_restart_keeps_the_verdict_without_rereading(self):
+        assert frozen(run(HEAD_WITNESS, FROZEN))
+        restart_watchdog()
+        # the journal no longer holds the head: only the persisted file can say
+        res = run(HEAD_ROTATED, FROZEN)
+        assert res[2]["head"] == 0
+        assert res[1]["disp"] == "finding" and frozen(res)
+
+    def test_a_clean_verdict_survives_a_restart(self):
+        assert run(HEAD_GATE_CLEAN, FROZEN)[1]["disp"] == "clean"
+        restart_watchdog()
+        sig, disp, calls = run(HEAD_ROTATED, FROZEN)
+        assert disp["disp"] == "clean" and calls["head"] == 0 and calls["window"] == 0
+
+    def test_another_invocations_file_is_a_miss_never_a_verdict(self):
+        run(HEAD_GATE_CLEAN, FROZEN)
+        restart_watchdog()
+        sig, disp, calls = run(HEAD_WITNESS, FROZEN, props=dict(PROPS, InvocationID="inv-2"))
+        assert calls["head"] == 1 and disp["disp"] == "finding"
+
+    @pytest.mark.parametrize("body", [
+        "not json", "[]", '{"invocation": "inv-1", "head": "gate_forged"}',
+        '{"invocation": "inv-1", "head": "head_rotated"}',
+        '{"invocation": "inv-1", "head": "gate_unauthenticated", "said": null}',
+        '{"invocation": "inv-1", "head": "gate_clean", "said": "TIMEOUT"}',
+        '{"invocation": "inv-1", "head": "gate_clean", "arm": 7}',
+        # Fable r1 N5: arm outside arm_of's vocabulary, or arm/line mismatched
+        '{"invocation": "inv-1", "head": "gate_clean", "arm": "bogus", "arm_line": "x"}',
+        '{"invocation": "inv-1", "head": "gate_clean", "arm": "armed", "arm_line": null}',
+        '{"invocation": "inv-1", "head": "gate_clean", "arm": null, "arm_line": "x"}',
+        # Fable r1 N4: a deeply nested file must be a miss, never a raise
+        "[" * 200000])
+    def test_a_corrupt_or_foreign_shape_file_is_reread_never_trusted(self, body):
+        with open(wc.HEAD_CACHE_PATH, "w", encoding="utf-8") as f:
+            f.write(body)
+        sig, disp, calls = run(HEAD_WITNESS, FROZEN)
+        assert calls["head"] == 1 and disp["disp"] == "finding"
+
+    def test_a_rotated_head_is_never_persisted(self):
+        res = run(HEAD_ROTATED, FROZEN)
+        assert "3600 s after the start" in res[1]["reason"]
+        assert not os.path.exists(wc.HEAD_CACHE_PATH)
+
+    def test_judge_head_rotated_only_past_the_head_window(self):
+        edge = START + wc.HEAD_READ_PAST_START_US
+        assert wc.judge_head([(edge, RTC, MTD)], START) == "gate_silent"
+        assert wc.judge_head([(edge + 1, RTC, MTD)], START) == "head_rotated"
+        # a gate line is never demoted by the rotation rule
+        assert wc.judge_head([(START - S, SYNCED_AFTER, GATE)] + HEAD_ROTATED,
+                             START) == "gate_clean"
+
+    @pytest.mark.parametrize("gap", [None, True, 3.5, "60"])
+    def test_rotated_without_an_int_gap_is_a_probe_bug(self, gap):
+        out = wc.compose_reason("head_rotated", None, "online", {"online_last_two": [1, 2]},
+                                head_gap_s=gap)
+        assert out.startswith("probe bug:")
+
+    def test_a_persist_failure_is_counted_and_said(self, tmp_path, monkeypatch):
+        (tmp_path / "a-file").write_text("x")      # parent is a FILE: write must fail
+        monkeypatch.setattr(wc, "HEAD_CACHE_PATH", str(tmp_path / "a-file" / "h.json"))
+        res = run(HEAD_GATE_SILENT, FROZEN)
+        assert wc.HEAD_PERSIST_FAILURES == 1
+        assert "head verdict is NOT persisted" in res[1]["reason"]
+        assert "(1 write failure(s) this process)" in res[1]["reason"]
+        # said on EVERY later tick of this start, not only the failing one
+        res = run(HEAD_GATE_SILENT, FROZEN)
+        assert "head verdict is NOT persisted" in res[1]["reason"]
+        # N2: and on the journalctl-unavailable exits too
+        res = run(HEAD_GATE_SILENT, None)
+        assert "head verdict is NOT persisted" in res[1]["reason"]
+
+    def test_a_clean_unpersisted_start_says_so(self, tmp_path, monkeypatch):
+        (tmp_path / "a-file").write_text("x")
+        monkeypatch.setattr(wc, "HEAD_CACHE_PATH", str(tmp_path / "a-file" / "h.json"))
+        disp = run(HEAD_GATE_CLEAN, FROZEN)[1]
+        assert disp["disp"] == "clean" and "NOT persisted" in disp["reason"]
+
+    def test_a_later_start_that_persists_is_not_called_unpersisted(self, tmp_path, monkeypatch):
+        """Fable r1 B1: the failure is THIS start's, never the process's."""
+        good = wc.HEAD_CACHE_PATH
+        (tmp_path / "a-file").write_text("x")
+        monkeypatch.setattr(wc, "HEAD_CACHE_PATH", str(tmp_path / "a-file" / "h.json"))
+        run(HEAD_GATE_SILENT, FROZEN)
+        assert wc.HEAD_PERSIST_FAILURES == 1
+        monkeypatch.setattr(wc, "HEAD_CACHE_PATH", good)
+        sig, disp, _ = run(HEAD_GATE_CLEAN, FROZEN, props=dict(PROPS, InvocationID="inv-b"))
+        assert disp["disp"] == "clean" and not disp.get("reason")
+        assert os.path.exists(good)
+        sig, disp, _ = run(HEAD_GATE_SILENT, FROZEN, props=dict(PROPS, InvocationID="inv-c"))
+        assert "NOT persisted" not in disp["reason"]
 
 
 class TestAutoCureLines:
@@ -1177,7 +1313,7 @@ class TestFindingAndCure:
         assert "x" * (wc.CURE_QUOTE_MAX + 1) not in reason
 
     def test_the_cure_is_read_with_the_consequence_cache(self):
-        wc._HEAD_CACHE.clear(); wc._CONSEQUENCE_CACHE.clear()
+        forget()
         first = run(HEAD_ARMED, FROZEN, cure=("active", None))
         second = run(HEAD_ARMED, FROZEN, cure=("inactive", GAVE_UP))
         assert first[2]["cure"] == 1 and second[2]["cure"] == 0

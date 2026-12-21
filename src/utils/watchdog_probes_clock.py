@@ -31,6 +31,10 @@ read clean on that absence — nor on journal telemetry, which is mesh-writable
 (below): every consequence shape is indeterminate, named by its mark (frozen
 shape said loudly; nodes online named unverified, with the one-time cure — a
 restart lets the always-speaking gate record the start; nothing to judge).
+Since 12-20 the head verdict is PERSISTED per InvocationID
+(``HEAD_CACHE_PATH``) so a watchdog restart never re-reads a head the journal
+has since dropped, and a head whose oldest retained line is past the read
+window is named ``head_rotated`` with the measured gap (moc + moc4 12-20).
 Only the authenticated gate line reads clean (Fable 5.2 review 11-09 F2). systemd's own ExecStartPre record cannot answer "did the gate
 run" — it read ``status=0/0 start_time=[n/a]`` on moc4 and lehua (11-09).
 
@@ -68,7 +72,10 @@ import re
 import subprocess
 import threading
 import time
+from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
+
+from utils.paths import atomic_write_text
 
 from utils.watchdog_probe_core import (
     Signal,  # noqa: F401 — the return type; observe-only never builds one (r5)
@@ -116,6 +123,17 @@ CURE_WAITING = ("the auto-cure is waiting for the clock to sync — it restarts 
 #: How far past the main start the head read goes before it stops (the gate
 #: finishes BEFORE the main start; this only bounds the read).
 HEAD_READ_PAST_START_US = 30 * 1_000_000
+#: The head verdict, persisted per InvocationID (12-20). The in-memory
+#: _HEAD_CACHE died with every watchdog restart (each deploy), and on a box
+#: whose journal rotates the start's head out (moc4: volatile journal, /run
+#: at its 10% cap, oldest line 7 days after a 12-11 start) the re-read found
+#: no gate line and read BLIND for the rest of that start — moc + moc4 on
+#: 12-20. The verdict was authenticated when read; an InvocationID is unique
+#: per start, so a restart of meshtasticd can never inherit it.
+DEFAULT_HEAD_CACHE_PATH = "/var/lib/meshforge/clock_unrated_head.json"
+HEAD_CACHE_PATH = DEFAULT_HEAD_CACHE_PATH
+#: Witness for a swallowed persist failure (hfm #9): named in the reason.
+HEAD_PERSIST_FAILURES = 0
 HEAD_READ_MAX_ENTRIES = 400
 HEAD_READ_DEADLINE_S = 15.0
 #: The newest telemetry line must be at most this old (monotonic) to judge.
@@ -175,8 +193,62 @@ JOURNALCTL_NEWEST_MATCHING_MIN = 255
 RAW_TAIL_LINES = 3000
 
 #: InvocationID -> (head verdict, what an UNAUTHENTICATED gate line said:
-#: "TIMEOUT" | "synchronized" | None, arm_of(head)) — see judge_head.
+#: "TIMEOUT" | "synchronized" | None, arm_of(head), the late-first-line gap
+#: in s (head_rotated only, else None), unpersisted: True when THIS start's
+#: verdict failed to persist) — see judge_head / _save_head.
 _HEAD_CACHE: Dict[str, tuple] = {}
+#: Heads that are an OBSERVATION of the gate's line (persisted); a rotated
+#: head is the absence of one — re-measured, never stored as a verdict.
+_PERSISTED_HEADS = ("witness", "gate_clean", "gate_unauthenticated", "gate_silent")
+#: arm_of's closed vocabulary (hfm #7) — a persisted arm outside it is a miss.
+_ARMS = (None, "armed", "not_armed")
+
+
+def _load_head(invocation: str, path: Optional[str] = None) -> Optional[tuple]:
+    """The persisted head verdict for THIS invocation, or None. A file for
+    another invocation, unreadable, or outside the closed vocabulary is a
+    miss (the journal is re-read), never a verdict (hfm #3).
+
+    TRUST: once the head rotates out, this file stands in for journald's
+    ``_COMM`` authentication. It rests on /var/lib/meshforge being root-only
+    (the watchdog's StateDirectory); a root-written file is believed."""
+    try:
+        with open(path or HEAD_CACHE_PATH, encoding="utf-8") as f:
+            d = json.load(f)
+    except (OSError, ValueError, RecursionError):
+        return None
+    if not isinstance(d, dict) or d.get("invocation") != invocation:
+        return None
+    head, said = d.get("head"), d.get("said")
+    arm, arm_line = d.get("arm"), d.get("arm_line")
+    if head not in _PERSISTED_HEADS:
+        return None
+    if said not in (None, "TIMEOUT", "synchronized") or (
+            (head == "gate_unauthenticated") != (said is not None)):
+        return None
+    if arm not in _ARMS or not (arm_line is None or isinstance(arm_line, str)) or (
+            (arm is None) != (arm_line is None)):
+        return None
+    return (head, said, (arm, arm_line), None, False)
+
+
+def _save_head(invocation: str, cached: tuple, path: Optional[str] = None) -> bool:
+    """Persist an observed head verdict (atomic, unique tmp — hfm #8). A
+    failure is counted in HEAD_PERSIST_FAILURES (hfm #9); the caller marks
+    THIS start's verdict unpersisted and says so in every reason for it.
+    The in-memory cache still holds this process."""
+    global HEAD_PERSIST_FAILURES
+    head, said, (arm, arm_line) = cached[0], cached[1], cached[2]
+    if head not in _PERSISTED_HEADS:
+        return True
+    try:
+        atomic_write_text(Path(path or HEAD_CACHE_PATH), json.dumps({
+            "invocation": invocation, "head": head, "said": said,
+            "arm": arm, "arm_line": arm_line}))
+        return True
+    except (OSError, TypeError, ValueError):
+        HEAD_PERSIST_FAILURES += 1
+        return False
 #: InvocationID -> (monotonic ts, verdict tuple, cure state) for the
 #: consequence leg; the cure is read with it (a waiter's end shows within
 #: CONSEQUENCE_CACHE_S).
@@ -433,8 +505,8 @@ def _default_window(invocation: str, journalctl_path: str):
 
 
 def judge_head(entries, main_start_mono: int) -> Optional[str]:
-    """"witness" | "gate_clean" | "gate_unauthenticated" | "gate_silent", or
-    None for an empty head
+    """"witness" | "gate_clean" | "gate_unauthenticated" | "gate_silent" |
+    "head_rotated", or None for an empty head
     (not yet in the journal — never cached). A gate line counts ONLY when
     journald's trusted ``_COMM`` is the gate's (review r5) — a payload logs
     under meshtasticd's comm and cannot forge it. No stamp rule: it adds no
@@ -464,7 +536,15 @@ def judge_head(entries, main_start_mono: int) -> Optional[str]:
         return "witness"
     if gate:
         return "gate_clean"
-    return "gate_unauthenticated" if unauth else "gate_silent"
+    if unauth:
+        return "gate_unauthenticated"
+    # 12-20: the journal no longer holds this start's head — its OLDEST
+    # retained line is past the head window, so the gate's line (which
+    # precedes the main start) is gone, not silent. Measured, not inferred:
+    # it never demotes a gate line, only names why none is present.
+    if entries[0][0] > main_start_mono + HEAD_READ_PAST_START_US:
+        return "head_rotated"
+    return "gate_silent"
 
 
 def judge_consequence(entries: List[Tuple[int, str]],
@@ -523,7 +603,7 @@ CURE_NEXT_START = ("sudo systemctl restart meshtasticd when convenient — the n
 #: (the journal is mesh-writable; review r4 F2 pins it in every cell).
 CHECK_NODE_LIST = ("check the radio's own node list (TUI / map) — if every node "
                    "reads offline: ")
-HEADS = ("witness", "gate_unauthenticated", "gate_silent")
+HEADS = ("witness", "gate_unauthenticated", "gate_silent", "head_rotated")
 #: judge_consequence's verdicts — "fire" is the frozen SHAPE (observe-only).
 VERDICTS = ("online", "fire", "blind")
 
@@ -551,7 +631,8 @@ def _blind_cause(facts: dict) -> str:
             f"(a quiet segment or a deaf radio)")
 
 
-def compose_reason(head: str, said: Optional[str], verdict: str, facts: dict) -> str:
+def compose_reason(head: str, said: Optional[str], verdict: str, facts: dict,
+                   head_gap_s: Optional[int] = None) -> str:
     """The ONE reason writer for the consequence branches, checked against an
     independent spec over every reachable input x cache path (review r4).
     The caller notes these ``indeterminate`` — or, for an authenticated
@@ -564,7 +645,9 @@ def compose_reason(head: str, said: Optional[str], verdict: str, facts: dict) ->
     otherwise "restart when convenient". An input outside the closed enums is
     a PROBE BUG and says so (hfm #7, r4 F5) — never the gate-silent text."""
     if head not in HEADS or verdict not in VERDICTS or (
-            head == "gate_unauthenticated" and said not in ("TIMEOUT", "synchronized")):
+            head == "gate_unauthenticated" and said not in ("TIMEOUT", "synchronized")) or (
+            head == "head_rotated" and (
+                not isinstance(head_gap_s, int) or isinstance(head_gap_s, bool))):
         return (f"probe bug: unknown head/said/verdict {head!r}/{said!r}/{verdict!r} "
                 "— this class cannot say what it saw")
     timed_out = head == "witness" or said == "TIMEOUT"
@@ -574,6 +657,13 @@ def compose_reason(head: str, said: Optional[str], verdict: str, facts: dict) ->
         why = ("this start's NTP-gate line is present but unauthenticated (it reads "
                f"{said}; journald recorded no _COMM — the gate exited before "
                "journald read it)")
+    elif head == "head_rotated":
+        # Fable r1 N1: the MEASUREMENT is "the first line is late"; rotation
+        # is the likely cause (moc4 12-20), not the only one — say both.
+        why = (f"this start's head is not in the journal (its oldest retained "
+               f"line was {head_gap_s} s after the start when read — rotated out, "
+               "or the start logged nothing that long — and no gate verdict was "
+               "persisted for it)")
     else:
         why = ("no NTP-gate line is readable for this start (gate did not run, its "
                "lines rotated out, or the start predates the always-speaking gate)")
@@ -605,6 +695,8 @@ def compose_reason(head: str, said: Optional[str], verdict: str, facts: dict) ->
         cause = "LIKELY started before NTP sync"
     elif head == "gate_silent":
         cause = "possibly started before NTP sync (no gate line to say)"
+    elif head == "head_rotated":
+        cause = "possibly started before NTP sync (no gate line in the retained journal)"
     else:
         cause = "cause UNKNOWN (the gate says synchronized)"
     return (f"{FROZEN_MARK}: {why}; journal-derived telemetry (UNVERIFIED — "
@@ -662,7 +754,14 @@ def probe_meshtasticd_clock_unrated(
         return None
 
     cached_head = _HEAD_CACHE.get(invocation)
-    head, said, (arm, arm_line) = cached_head if cached_head else (None, None, (None, None))
+    if cached_head is None:
+        # 12-20: survive a watchdog restart — the head may have rotated out.
+        cached_head = _load_head(invocation)
+        if cached_head is not None:
+            _HEAD_CACHE.clear()
+            _HEAD_CACHE[invocation] = cached_head
+    head, said, (arm, arm_line), gap_s, unpersisted = (
+        cached_head if cached_head else (None, None, (None, None), None, False))
     if head is None:
         entries = (head_fn or (lambda inv, stop: _read_head(
             inv, stop, journalctl_path=journalctl_path)))(
@@ -685,11 +784,21 @@ def probe_meshtasticd_clock_unrated(
                 for _, msg, comm in entries if comm is None
                 for c in [classify_line(msg)] if c) else "synchronized")
         arm, arm_line = arm_of(entries)
+        gap_s = (max(0, (entries[0][0] - main_start) // 1_000_000)
+                 if head == "head_rotated" else None)
+        unpersisted = not _save_head(invocation, (head, said, (arm, arm_line)))
         _HEAD_CACHE.clear()                 # one live invocation per box
-        _HEAD_CACHE[invocation] = (head, said, (arm, arm_line))
+        _HEAD_CACHE[invocation] = (head, said, (arm, arm_line), gap_s, unpersisted)
+    # hfm #9: THIS start's unpersisted verdict is SAID on every exit (a
+    # watchdog restart would re-read a head that may have rotated out by
+    # then); the process-lifetime counter is the separate witness.
+    persist_note = (f" [this start's head verdict is NOT persisted to {HEAD_CACHE_PATH} "
+                    f"({HEAD_PERSIST_FAILURES} write failure(s) this process)]"
+                    if unpersisted else "")
 
     if head == "gate_clean":
-        note_disposition("meshtasticd_clock_unrated", "clean")
+        note_disposition("meshtasticd_clock_unrated", "clean",
+                         reason=persist_note.strip() or None)
         return None
 
     witnessed = head == "witness"
@@ -713,17 +822,19 @@ def probe_meshtasticd_clock_unrated(
                     reason=(f"{FINDING_MARK}: "
                             f"{compose_cure(arm, arm_line, read_cure(main_start))}; "
                             "the NTP gate timed out at this start; consequence unread "
-                            f"(journalctl unavailable); {CHECK_NODE_LIST}{CURE_RERATE}"))
+                            f"(journalctl unavailable); {CHECK_NODE_LIST}{CURE_RERATE}"
+                            f"{persist_note}"))
                 return None
             note_disposition("meshtasticd_clock_unrated", "indeterminate",
-                             reason="journalctl unavailable; telemetry/RX lines unread")
+                             reason="journalctl unavailable; telemetry/RX lines unread"
+                             + persist_note)
             return None
         verdict, facts = judge_consequence(window, int(now * 1_000_000))
         cure = read_cure(main_start) if witnessed else None
         _CONSEQUENCE_CACHE.clear()
         _CONSEQUENCE_CACHE[invocation] = (now, (verdict, facts), cure)
 
-    reason = compose_reason(head, said, verdict, facts)
+    reason = compose_reason(head, said, verdict, facts, head_gap_s=gap_s) + persist_note
     if witnessed:
         note_disposition("meshtasticd_clock_unrated", "finding",
                          # the cure state FIRST: renderers cap at ~120 chars (r1)

@@ -165,7 +165,7 @@
   "count": 1
  },
  "src/commands/messages_rx_dedup.py::_migrate::open": {
-  "audited": "2026-12-15 os.open O_CREAT|O_EXCL 0600 creates the EMPTY pre-merge copy target (messages.db.pre-rx-dedup-*) that VACUUM INTO then fills; reads nothing — never the RNS config",
+  "audited": "2026-12-15 os.open O_CREAT|O_EXCL 0600 creates the EMPTY pre-merge copy target (messages.db.pre-rx-dedup-*) that VACUUM INTO then fills; reads nothing \u2014 never the RNS config",
   "class": "other",
   "count": 1
  },
@@ -715,7 +715,7 @@
   "count": 1
  },
  "src/launcher_tui/handlers/aredn.py::_configured_aredn_targets_state::read_text": {
-  "audited": "2026-12-20 line-audited: ~/.config/meshforge/map_settings.json (aredn_node_ips), read-only json — not the RNS config",
+  "audited": "2026-12-20 line-audited: ~/.config/meshforge/map_settings.json (aredn_node_ips), read-only json \u2014 not the RNS config",
   "class": "other",
   "count": 1
  },
@@ -1530,7 +1530,7 @@
   "count": 1
  },
  "src/utils/_port_detection.py::tcp_listen_state::open": {
-  "audited": "2026-12-20 same read moved from tcp_port_listening (now a wrapper): /proc/net/tcp{,6} LISTEN table — not the RNS config",
+  "audited": "2026-12-20 same read moved from tcp_port_listening (now a wrapper): /proc/net/tcp{,6} LISTEN table \u2014 not the RNS config",
   "class": "other",
   "count": 1
  },
@@ -1820,7 +1820,7 @@
   "count": 1
  },
  "src/utils/fleet_platform.py::read_reboot_required_pkgs::open": {
-  "audited": "2026-12-10 moved from watchdog_probes_env (shared with the TUI) — reads /var/run/reboot-required.pkgs (Debian flag's package list, text, tri-state listed/empty/absent/unreadable) — never the RNS config",
+  "audited": "2026-12-10 moved from watchdog_probes_env (shared with the TUI) \u2014 reads /var/run/reboot-required.pkgs (Debian flag's package list, text, tri-state listed/empty/absent/unreadable) \u2014 never the RNS config",
   "class": "other",
   "count": 1
  },
@@ -2471,6 +2471,11 @@
  },
  "src/utils/watchdog_probes_claw_uplink.py::probe_claw_uplink_node_moved::open": {
   "audited": "r12 2026-11-22 module never names the RNS config (marker scan) \u2014 not line-audited",
+  "class": "other",
+  "count": 1
+ },
+ "src/utils/watchdog_probes_clock.py::_load_head::open": {
+  "audited": "2026-12-20 line-audited: HEAD_CACHE_PATH (/var/lib/meshforge/clock_unrated_head.json), the probe's own persisted head verdict, read-only json \u2014 not the RNS config",
   "class": "other",
   "count": 1
  },
