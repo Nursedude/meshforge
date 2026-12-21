@@ -642,7 +642,13 @@ def test_record_verifies_needs_the_exact_full_sha():
     rec = _hs_marker("c" * 40)
     assert not cl.record_verifies(rec, "c" * 8)        # a prefix is not the sha
     assert not cl.record_verifies(rec, "d" * 40)
-    assert not cl.record_verifies({"head_full": "c" * 40, "exit_code": "0"}, "c" * 40)
+    # Fable r2 F3: each of these differs from a verifying record in ONE field
+    # (the old flag-less dict was refused for its missing flags alone)
+    assert not cl.record_verifies(_hs_marker("c" * 40) | {"exit_code": "0"}, "c" * 40)
+    assert not cl.record_verifies(_hs_marker("c" * 40) | {"exit_code": False}, "c" * 40)
+    assert not cl.record_verifies(_hs_marker("c" * 40) | {"exit_code": 0.0}, "c" * 40)
+    assert not cl.record_verifies(_hs_marker("c" * 8), "c" * 40)    # short head in record
+    assert cl.record_verifies(_hs_marker("c" * 40), "c" * 40)       # the control
 
 
 @pytest.mark.parametrize("drop", ["ran_full_suite", "scope_narrowed", "dirty_tree"])
@@ -652,3 +658,26 @@ def test_record_verifies_refuses_a_record_missing_a_flag(drop):
     rec = _hs_marker("c" * 40)
     del rec[drop]
     assert not cl.record_verifies(rec, "c" * 40)
+
+
+@pytest.mark.parametrize("body", [
+    b"\0" * 4096,                                  # SD power-loss shape, no newline
+    b"\0" * 4096 + b"\n",
+    b'{"head_full": "a"}{"fused": 1}\n{"ok": 1}\n',  # a garbled NON-final line
+    b"[" * 200000 + b"\n",                         # RecursionError in json.loads
+], ids=["nul", "nul_nl", "garbled_mid", "deep_nest"])
+def test_fable_r2_f4_a_corrupt_history_is_unreadable_not_empty(tmp_path, body):
+    """Fable r2 F4 (hfm #9): corruption read as `[]` = "no record" → the gate
+    said "write the rows" — blind reported as a gap. Only a torn FINAL line
+    (an interrupted append; the next append repairs it) is skipped."""
+    p = tmp_path / "h.jsonl"
+    p.write_bytes(body)
+    assert cl.read_verdict_history(str(p)) is None
+
+
+def test_fable_r2_f4_a_torn_final_line_is_still_skipped(tmp_path):
+    p = tmp_path / "h.jsonl"
+    cl.append_verdict_history(str(p), _hs_marker())
+    with open(p, "a") as f:
+        f.write('{"head_full": "torn')
+    assert len(cl.read_verdict_history(str(p))) == 1

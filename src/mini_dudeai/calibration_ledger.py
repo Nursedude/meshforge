@@ -114,8 +114,11 @@ def append_verdict_history(path: str, marker: dict) -> str | None:
 
 def read_verdict_history(path: str) -> list[dict] | None:
     """Records oldest first. ``[]`` = no file (no record — never a pass);
-    ``None`` = the file exists but could not be read (UNKNOWN, said by the
-    reader). A torn/garbled line is skipped: it carries no verdict."""
+    ``None`` = unreadable OR corrupt (UNKNOWN, said by the reader). Only a
+    torn FINAL line is skipped — an interrupted append, repaired by the next
+    one. Any other unparseable line (NULs after power loss, fused records) is
+    corruption: reading it as "no record" told the soak gate "write the rows"
+    — blind reported as a gap (Fable r2 F4, hfm #9)."""
     try:
         with open(path, encoding="utf-8", errors="replace") as f:
             lines = f.readlines()
@@ -124,13 +127,18 @@ def read_verdict_history(path: str) -> list[dict] | None:
     except OSError:
         return None
     out = []
-    for line in lines:
+    for i, line in enumerate(lines):
         try:
             rec = json.loads(line)
-        except ValueError:
-            continue
+        except (ValueError, RecursionError):
+            rec = None
         if isinstance(rec, dict):
             out.append(rec)
+        elif (i == len(lines) - 1 and not line.endswith("\n")
+              and "\0" not in line):
+            continue                      # torn tail of an interrupted append
+        else:
+            return None
     return out
 
 

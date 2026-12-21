@@ -612,6 +612,40 @@ out="$(HONEST_BOXES="box-good" run)"
 check "a failed history append is SAID (marker still written)" \
   "$(echo "$out" | grep -q 'per-SHA history append failed' && test "$(mflag instrument)" = honest_status && echo ok)"
 rmdir "$HIST"
+# Fable r2 F2: the history line IS the marker — verdict fields included. The
+# harness run is narrowed (HONEST_BOXES) and not green: the record must say so
+# (mutants appending exit_code=0 / cleared flags passed the count-only check).
+rm -f "$HIST"
+out="$(HONEST_BOXES="box-good" run)"
+hsame() { "$REAL_PYTHON3" - "$HIST" "$MARKER" <<'PYEOF'
+import json, sys
+try:
+    h = [json.loads(l) for l in open(sys.argv[1])]
+    m = json.load(open(sys.argv[2]))
+    print(len(h) == 1 and h[0] == m and h[0]["exit_code"] != 0
+          and h[0]["scope_narrowed"] is True and h[0]["dirty_tree"] is False)
+except Exception as e: print("ERR", e)
+PYEOF
+}
+check "history record == marker, and says narrowed + not exit 0 (r2 F2)" \
+  "$(test "$(hsame)" = True && echo ok)"
+# Fable r2 F8: a MESHFORGE_FLEET_HOSTS override is narrowed scope too.
+rm -f "$HIST"; printf 'box-good\n' > "$TMP/one_box_hosts"
+out="$(MESHFORGE_FLEET_HOSTS="$TMP/one_box_hosts" run)"
+check "a hosts-file override marks the record scope_narrowed (r2 F8)" \
+  "$(test "$(mflag scope_narrowed)" = True && echo ok)"
+# Fable r2 F5: a marker failure no longer skips the history, and each is SAID.
+rm -f "$HIST" "$MARKER"; mkdir -p "$MARKER"
+out="$(HONEST_BOXES="box-good" run)"
+check "marker write failure is SAID and the history is STILL appended (r2 F5)" \
+  "$(echo "$out" | grep -q 'could not write verdict marker' && test -s "$HIST" \
+     && ! echo "$out" | grep -q 'history append failed' && echo ok)"
+rmdir "$MARKER"; rm -f "$HIST"; mkdir -p "$HIST" "$MARKER"
+out="$(HONEST_BOXES="box-good" run)"
+check "both writes failing says BOTH (r2 F5)" \
+  "$(echo "$out" | grep -q 'could not write verdict marker' \
+     && echo "$out" | grep -q 'per-SHA history append failed' && echo ok)"
+rmdir "$HIST" "$MARKER"
 
 echo "---"
 # ── 12. declared posture (2026-09-01 DORMANT arc): a box switched OFF on

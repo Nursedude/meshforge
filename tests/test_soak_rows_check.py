@@ -754,3 +754,11 @@ def test_fix2_review_an_unimportable_ledger_is_unknown_not_fail(tmp_path, monkey
     monkeypatch.setattr(fresh, "fetch_reflogs", lambda hosts: [])
     assert fresh.main(["--repo", str(tmp_path)]) == 2
     assert "UNKNOWN" in capsys.readouterr().out
+
+
+def test_fable_r2_f1_a_record_covers_only_its_own_sha():
+    """Fable r2 F1: mutant record_verifies(r, r["head_full"]) let ONE valid
+    record cover every deploy and the suite stayed green."""
+    log = _reflog(("dddddddd", T0 + 1000, PULL), *BASE)
+    state, note = _vr(SOAK, log, records=[_rec("5cc604e2")])
+    assert state == "fail" and "dddddddd" in note

@@ -1547,7 +1547,11 @@ echo "--> $verdict_msg"
 # claim_gate refuses a marker carrying scope_narrowed or dirty_tree; the tree
 # flag is computed by the shared predicate (untracked counts; git failure =
 # dirty, the refusing direction).
-HV_NARROW=0; { [ -n "${HONEST_BOXES:-}" ] || [ "$FLEET_SSOT" = 0 ]; } && HV_NARROW=1
+# Fable r2 F8 (12-21): a MESHFORGE_FLEET_HOSTS override is a narrowed scope
+# too — a one-box hosts file read as fleet-wide, and a FULL exit 0 under it
+# would have counted as soak evidence. Normal runs never set it.
+HV_NARROW=0; { [ -n "${HONEST_BOXES:-}" ] || [ -n "${MESHFORGE_FLEET_HOSTS:-}" ] \
+  || [ "$FLEET_SSOT" = 0 ]; } && HV_NARROW=1
 HS_SRC="$(cd "$HS_HERE/../src" 2>/dev/null && pwd)"
 VERDICT_PATH="$(PYTHONPATH="$HS_SRC" python3 - <<'PY' 2>/dev/null
 from mini_dudeai.calibration_ledger import verdict_marker_path
@@ -1556,11 +1560,13 @@ PY
 )"
 if [ -z "$VERDICT_PATH" ]; then
   echo "honest_status: WARN — could not resolve the verdict marker path (mini_dudeai" \
-       "unimportable from $HS_SRC); no marker written, claim-gate will treat this HEAD as unverified" >&2
+       "unimportable from $HS_SRC); no marker and no per-SHA history record written —" \
+       "claim-gate and the soak gate will treat this HEAD as unverified" >&2
 else
   # Fix 2 (12-21): the SAME marker is also appended to the per-SHA history
   # (calibration_ledger.verdict_history_path) — the soak gate's own-record
-  # evidence. Marker and history are one writer: rc 3 = marker ok, history not.
+  # evidence. ONE builder, two INDEPENDENT writes (Fable r2 F5: a marker
+  # failure used to skip the history silently): rc 10 + (1 marker | 2 history).
   HV_PY_RC=0
   HV_RC="$verdict_rc" HV_MSG="$verdict_msg" HV_HEAD="$HEADFULL" \
      HV_FULL="$RUN_TESTS" HV_STRICT="$STRICT" HV_PATH="$VERDICT_PATH" \
@@ -1577,16 +1583,25 @@ m = cl.build_marker(
     scope_narrowed=env.get("HV_NARROW") == "1",
     dirty_tree=cl.tree_is_dirty(env["HV_REPO"]),
     strict=env.get("HV_STRICT") == "1", boxes=env.get("HV_BOXES", ""))
-cl.write_marker(env["HV_PATH"], m)
+bad = 0
+try:
+    cl.write_marker(env["HV_PATH"], m)
+except OSError:
+    bad |= 1
 if cl.append_verdict_history(cl.verdict_history_path(), m) is not None:
-    sys.exit(3)
+    bad |= 2
+sys.exit(10 + bad if bad else 0)
 PY
   case "$HV_PY_RC" in
     0) ;;
-    3) echo "honest_status: WARN — verdict marker written, but the per-SHA history" \
-            "append failed (the soak gate will not see this run's own record)" >&2 ;;
-    *) echo "honest_status: WARN — could not write verdict marker $VERDICT_PATH" \
-            "(claim-gate will treat this HEAD as unverified)" >&2 ;;
+    11|13) echo "honest_status: WARN — could not write verdict marker $VERDICT_PATH" \
+                "(claim-gate will treat this HEAD as unverified)" >&2 ;;&
+    12|13) echo "honest_status: WARN — the per-SHA history append failed" \
+                "(the soak gate will not see this run's own record)" >&2 ;;
+    11) ;;
+    *) echo "honest_status: WARN — the verdict writer failed (rc $HV_PY_RC): no marker" \
+            "and no per-SHA history record — claim-gate and the soak gate will treat" \
+            "this HEAD as unverified" >&2 ;;
   esac
 fi
 

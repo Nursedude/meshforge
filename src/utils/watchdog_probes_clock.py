@@ -234,7 +234,8 @@ def _load_head(invocation: str, path: Optional[str] = None) -> Optional[tuple]:
     return (head, said, (arm, arm_line), None, False, "persisted")
 
 
-def _save_head(invocation: str, cached: tuple, path: Optional[str] = None) -> bool:
+def _save_head(invocation: str, cached: tuple, path: Optional[str] = None,
+               count: bool = True) -> bool:
     """Persist an observed head verdict (atomic, unique tmp — hfm #8). A
     failure is counted in HEAD_PERSIST_FAILURES (hfm #9); the caller marks
     THIS start's verdict unpersisted and says so in every reason for it.
@@ -249,7 +250,8 @@ def _save_head(invocation: str, cached: tuple, path: Optional[str] = None) -> bo
             "arm": arm, "arm_line": arm_line}))
         return True
     except (OSError, TypeError, ValueError):
-        HEAD_PERSIST_FAILURES += 1
+        if count:                   # a retry of an already-counted start: not again
+            HEAD_PERSIST_FAILURES += 1
         return False
 #: InvocationID -> (monotonic ts, verdict tuple, cure state) for the
 #: consequence leg; the cure is read with it (a waiter's end shows within
@@ -795,13 +797,15 @@ def probe_meshtasticd_clock_unrated(
     elif unpersisted:
         # N7 (Fable r2, 12-20): retry while unpersisted — a failed write was
         # never retried, so a watchdog restart after the head rotated re-blinded
-        # this start. Each retry that fails is counted (a real failure).
-        if _save_head(invocation, (head, said, (arm, arm_line))):
+        # this start. A failing retry is NOT re-counted (Fable r2 F7: the
+        # count changed the reason every tick); the note says it each tick.
+        if _save_head(invocation, (head, said, (arm, arm_line)), count=False):
             unpersisted = False
             _HEAD_CACHE[invocation] = (head, said, (arm, arm_line), gap_s, False, source)
     # hfm #9: THIS start's unpersisted verdict is SAID on every exit (a
     # watchdog restart would re-read a head that may have rotated out by
-    # then); the process-lifetime counter is the separate witness.
+    # then). The counter (starts whose persist failed, this process) is
+    # rendered ONLY in this note — no probe reads it (N3, still open).
     persist_note = (f" [this start's head verdict is NOT persisted to {HEAD_CACHE_PATH} "
                     f"({HEAD_PERSIST_FAILURES} write failure(s) this process)]"
                     if unpersisted else "")

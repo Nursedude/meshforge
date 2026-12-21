@@ -1163,6 +1163,25 @@ class TestPersistedHead:
         assert "NOT persisted" not in disp["reason"]
         assert wc._load_head(PROPS["InvocationID"])[0] == "gate_silent"
         assert wc.HEAD_PERSIST_FAILURES == 1                    # one real failure
+        # Fable r2 F7 (M24/M24b): a recovered start is not re-saved every tick
+        # and keeps its source witness
+        saves = []
+        real = wc._save_head
+        monkeypatch.setattr(wc, "_save_head", lambda *a, **k: saves.append(a) or real(*a, **k))
+        for _ in range(3):
+            sig, disp, _ = run(HEAD_GATE_SILENT, FROZEN)
+            assert disp["reason"].endswith("[head_source: journal]")
+        assert saves == []
+
+    def test_fable_r2_f7_failing_retries_keep_one_stable_reason(self, tmp_path, monkeypatch):
+        """Fable r2 F7: each failed retry bumped the counter, so the reason
+        changed EVERY tick ((1)…(30) write failures) — churn for every reader.
+        A start's failure counts once; the note itself is the per-tick witness."""
+        (tmp_path / "a-file").write_text("x")
+        monkeypatch.setattr(wc, "HEAD_CACHE_PATH", str(tmp_path / "a-file" / "h.json"))
+        reasons = {run(HEAD_GATE_SILENT, FROZEN)[1]["reason"] for _ in range(5)}
+        assert len(reasons) == 1 and "(1 write failure(s) this process)" in reasons.pop()
+        assert wc.HEAD_PERSIST_FAILURES == 1
 
     def test_a_clean_unpersisted_start_says_so(self, tmp_path, monkeypatch):
         (tmp_path / "a-file").write_text("x")
