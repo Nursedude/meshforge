@@ -792,6 +792,13 @@ def probe_meshtasticd_clock_unrated(
         _HEAD_CACHE.clear()                 # one live invocation per box
         source = "journal"
         _HEAD_CACHE[invocation] = (head, said, (arm, arm_line), gap_s, unpersisted, source)
+    elif unpersisted:
+        # N7 (Fable r2, 12-20): retry while unpersisted — a failed write was
+        # never retried, so a watchdog restart after the head rotated re-blinded
+        # this start. Each retry that fails is counted (a real failure).
+        if _save_head(invocation, (head, said, (arm, arm_line))):
+            unpersisted = False
+            _HEAD_CACHE[invocation] = (head, said, (arm, arm_line), gap_s, False, source)
     # hfm #9: THIS start's unpersisted verdict is SAID on every exit (a
     # watchdog restart would re-read a head that may have rotated out by
     # then); the process-lifetime counter is the separate witness.

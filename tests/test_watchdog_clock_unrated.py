@@ -1149,6 +1149,21 @@ class TestPersistedHead:
         res = run(HEAD_GATE_SILENT, None)
         assert "head verdict is NOT persisted" in res[1]["reason"]
 
+    def test_n7_a_failed_persist_is_retried_on_cached_ticks(self, tmp_path, monkeypatch):
+        """N7 (Fable r2, 12-20): a persist failure was never retried in-process
+        — a later watchdog restart after the head rotated re-blinded this start.
+        A cached tick retries; success clears THIS start's unpersisted mark."""
+        good = wc.HEAD_CACHE_PATH
+        (tmp_path / "a-file").write_text("x")
+        monkeypatch.setattr(wc, "HEAD_CACHE_PATH", str(tmp_path / "a-file" / "h.json"))
+        assert "NOT persisted" in run(HEAD_GATE_SILENT, FROZEN)[1]["reason"]
+        monkeypatch.setattr(wc, "HEAD_CACHE_PATH", good)        # the disk recovers
+        sig, disp, calls = run(HEAD_GATE_SILENT, FROZEN)
+        assert calls["head"] == 0                               # cached: no re-read
+        assert "NOT persisted" not in disp["reason"]
+        assert wc._load_head(PROPS["InvocationID"])[0] == "gate_silent"
+        assert wc.HEAD_PERSIST_FAILURES == 1                    # one real failure
+
     def test_a_clean_unpersisted_start_says_so(self, tmp_path, monkeypatch):
         (tmp_path / "a-file").write_text("x")
         monkeypatch.setattr(wc, "HEAD_CACHE_PATH", str(tmp_path / "a-file" / "h.json"))
