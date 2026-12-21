@@ -188,6 +188,14 @@ INVENTORY: List[StateSpec] = [
        pruner="utils.db_inventory retention"),
     _s("meshanchor_data", "~/.local/share/meshanchor", "history",
        reason="MeshAnchor history; regrows"),
+    _s("meshforge_archive", "~/.local/share/meshforge-archive", "history",
+       reason="operator-ordered archive (GO 2026-12-20) of dormant "
+              "node_history DBs moved out of the db_integrity scan roots; "
+              "each subdir's README says origin + restore. In NO backup "
+              "layer by decision: the data stopped growing in May/July and "
+              "is not reproducible, so keep-or-delete is the OPERATOR's "
+              "ruling — never a pruner, never a hand rm",
+       notes="1.9 GB on the manager box, 0.9 GB on one gateway (12-20)"),
     _s("virtual_fleet", "~/.local/state/meshforge/virtual_fleet", "fixture",
        reason="lab.virtual_fleet sandbox (since 2026-08-27): its RNS identities "
               "are disposable — a rebuilt sandbox mints new ones"),

@@ -203,6 +203,18 @@ class TestAudit:
         assert ("unlisted", "~/.config/brand-new-mesh-app") in r.findings
         assert r.exit_code == 1
 
+    def test_operator_archive_is_a_written_decision_not_unlisted(self, tree):
+        # 12-20: dormant node_history DBs moved here under operator GO
+        # (the manager box + a gateway); state_audit FAIL(1) paged until it was listed.
+        home, etc = tree
+        _plant(home, ".local/share/meshforge-archive/"
+                     "maps_node_history-20261220/maps_node_history.db")
+        r = audit(home=home, etc=etc)
+        assert r.findings == [] and r.exit_code == 0
+        spec = next(s for s in si.INVENTORY
+                    if s.path == "~/.local/share/meshforge-archive")
+        assert spec.layers == () and "operator" in spec.reason
+
     def test_planted_identity_in_unlisted_dir_fails_twice(self, tree):
         home, etc = tree
         _plant(home, ".config/brand-new-mesh-app/storage/identity")
