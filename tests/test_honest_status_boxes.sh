@@ -13,7 +13,7 @@ set -u
 # Pin ambient state (2026-09-07): a caller that exported an override — a full
 # honest_status run under HONEST_BOXES drives this very suite — made the
 # SSOT cases here fail, and an exported marker path was overwritten mid-suite.
-unset HONEST_BOXES MESHFORGE_FLEET_HOSTS HONEST_VERDICT_PATH HONEST_WD_PATH HONEST_WD_STALE_S
+unset HONEST_BOXES MESHFORGE_FLEET_HOSTS HONEST_VERDICT_PATH HONEST_VERDICT_HISTORY HONEST_WD_PATH HONEST_WD_STALE_S
 HERE="$(cd "$(dirname "$0")" && pwd)"
 SCRIPT="$HERE/../scripts/honest_status.sh"
 REAL_PYTHON3="$(command -v python3)"; export REAL_PYTHON3
@@ -588,6 +588,30 @@ out="$(HONEST_BOXES="box-good" run)"
 check "an untracked file → dirty_tree True (the shared predicate counts untracked)" \
   "$(test "$(mflag dirty_tree)" = True && echo ok)"
 rm -f "$FAKE_REPO/untracked_new_test.py"
+
+# ── Fix 2 (12-21): every run ALSO appends its marker to the per-SHA history
+# (beside state, not the marker's cache) — the soak gate's own-record source.
+HIST="$FAKE_HOME/.local/state/meshforge/honest_verdicts.jsonl"
+rm -f "$HIST"
+out="$(HONEST_BOXES="box-good" run)"; out="$(HONEST_BOXES="box-good" run)"
+hrows() { "$REAL_PYTHON3" - "$HIST" "$FAKE_HEAD" <<'PYEOF'
+import json, sys
+try:
+    rs = [json.loads(l) for l in open(sys.argv[1])]
+    print(len(rs), all(r.get("instrument") == "honest_status" and r.get("head_full") == sys.argv[2]
+                       and r.get("ran_full_suite") is False for r in rs))
+except Exception as e: print("ERR", e)
+PYEOF
+}
+check "two runs → two history records on HEAD (quick: ran_full_suite False)" \
+  "$(test "$(hrows)" = "2 True" && echo ok)"
+check "a successful append says nothing" \
+  "$(echo "$out" | grep -q 'history append failed' && echo '' || echo ok)"
+rm -f "$HIST"; mkdir -p "$HIST"                 # a dir where the file goes: append fails
+out="$(HONEST_BOXES="box-good" run)"
+check "a failed history append is SAID (marker still written)" \
+  "$(echo "$out" | grep -q 'per-SHA history append failed' && test "$(mflag instrument)" = honest_status && echo ok)"
+rmdir "$HIST"
 
 echo "---"
 # ── 12. declared posture (2026-09-01 DORMANT arc): a box switched OFF on

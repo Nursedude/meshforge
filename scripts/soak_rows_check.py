@@ -26,7 +26,10 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Callable, Dict, List, Optional, Set, Tuple
+from typing import Callable, Dict, List, Optional, Sequence, Set, Tuple
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+from mini_dudeai import calibration_ledger as _cl  # noqa: E402
 
 #: zones the ledger may stamp t0 in — anything else is UNKNOWN, never guessed
 _ZONES = {"HST": timezone(timedelta(hours=-10))}
@@ -219,7 +222,8 @@ def verdict(text: str, logs: List[str], tagged: bool,
             now: Optional[float] = None, *,
             diff_names: Optional[DiffNames] = None,
             before_deploy: Optional[str] = None,
-            is_ancestor: Optional[IsAncestor] = None) -> Tuple[str, str]:
+            is_ancestor: Optional[IsAncestor] = None,
+            records: Optional[Sequence[dict]] = ()) -> Tuple[str, str]:
     """(pass|fail|unknown, note) for one ledger.
 
     12-21 (operator: "gaps are one thing being blind another"): a deploy
@@ -297,6 +301,12 @@ def verdict(text: str, logs: List[str], tagged: bool,
         for m in members:
             root[m] = rk
     folded = [f"{m[:8]}\u2192{r[:8]}" for r, ms in groups.items() for m in ms[1:]]
+    # Fix 2 (12-21): honest_status's OWN per-SHA record is evidence beside the
+    # hand-written rows. Unreadable history adds no pass and is SAID.
+    if records is None:
+        said += "; honest_status verdict history UNREADABLE — ledger rows only"
+    recs = records or ()
+    by_record = []
     said += ("; %d ledger-only deploy(s) folded into their code deploy: %s"
              % (len(folded), ", ".join(folded)) if folded else "")
     said += ("; diff unreadable (not folded): %s" % ", ".join(undiffable)
@@ -321,6 +331,9 @@ def verdict(text: str, logs: List[str], tagged: bool,
         # covers only the CODE deploy it names (self-review 12-21)
         ok = (bool(_match(sha, ruled))
               or any(row_has_exit0(c) for c in cells))
+        if not ok and any(_cl.record_verifies(r, m) for m in members for r in recs):
+            by_record.append(sha[:8])
+            ok = True
         if ok:
             continue
         # review r1 F2: a ruling on a folded ledger commit is SAID, never
@@ -341,6 +354,8 @@ def verdict(text: str, logs: List[str], tagged: bool,
             unreadable.append(label(sha))
         else:
             no_row.append(label(sha))
+    said += ("; %d deploy(s) verified by honest_status's own record (no exit-0 row): %s"
+             % (len(by_record), ", ".join(by_record)) if by_record else "")
     if no_row or no_exit0 or unreadable or blocked:
         parts = ([f"NO row: {', '.join(no_row)}"] if no_row else []) + (
             [f"row MALFORMED (wrong column count — not read): {', '.join(unreadable)}"]
@@ -417,6 +432,7 @@ def _run(a) -> int:
         print("no REL-1 soak ledger in .claude/plans — nothing to check")
         return 0
     logs = fetch_reflogs(a.hosts)
+    records = _cl.read_verdict_history(a.verdict_history or _cl.verdict_history_path())
     worst, notes = "pass", []
     rank = {"pass": 0, "unknown": 1, "fail": 2}
     for f in ledgers:
@@ -425,7 +441,7 @@ def _run(a) -> int:
         st, note = verdict(text, logs, bool(ver) and _tagged(repo, ver),
                            diff_names=git_diff_names(repo),
                            is_ancestor=git_is_ancestor(repo),
-                           before_deploy=a.before_deploy)
+                           before_deploy=a.before_deploy, records=records)
         notes.append(note)
         worst = st if rank[st] > rank[worst] else worst
     answered = sum(1 for l in logs if l.strip())
@@ -440,6 +456,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--before-deploy", default=None, metavar="SHA",
                     help="fleet_sync gate: fail if deploying SHA would supersede the "
                          "newest deploy before it has an exit-0 run or a ruling")
+    ap.add_argument("--verdict-history", default=None, metavar="PATH",
+                    help="honest_status per-SHA records (default: "
+                         "calibration_ledger.verdict_history_path())")
     a = ap.parse_args(argv)
     try:
         return _run(a)

@@ -15,6 +15,8 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from mini_dudeai import calibration_ledger as cl
 
 
@@ -580,3 +582,64 @@ def test_old_rows_carrying_the_removed_end_field_still_fold(tmp_path):
     st = cl.fold(cl.load_events(p))
     assert st["n_total"] == 1 and st["n_open"] == 1
     assert "ends" not in st and "harness_share" not in st
+
+
+# ── Fix 2 (operator-approved arc, 12-21): honest_status writes its OWN
+# per-SHA verdict record; the REL-1 soak gate reads it ("the act writes its
+# own record") instead of trusting only hand-written ledger rows.
+
+def _hs_marker(head="a" * 40, rc=0, **kw):
+    base = dict(instrument="honest_status", summary="10/11 PASS",
+                ran_full_suite=True, scope_narrowed=False, dirty_tree=False)
+    base.update(kw)
+    return cl.build_marker(head, rc, ts=1796204110.0, **base)
+
+
+def test_verdict_history_path_is_beside_state_and_overridable(monkeypatch, tmp_path):
+    monkeypatch.delenv("HONEST_VERDICT_HISTORY", raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    assert cl.verdict_history_path() == str(
+        tmp_path / ".local" / "state" / "meshforge" / "honest_verdicts.jsonl")
+    monkeypatch.setenv("HONEST_VERDICT_HISTORY", str(tmp_path / "x.jsonl"))
+    assert cl.verdict_history_path() == str(tmp_path / "x.jsonl")
+
+
+def test_verdict_history_appends_and_reads_back_in_order(tmp_path):
+    p = str(tmp_path / "d" / "h.jsonl")
+    assert cl.read_verdict_history(p) == []            # absent = no records
+    assert cl.append_verdict_history(p, _hs_marker("a" * 40)) is None
+    assert cl.append_verdict_history(p, _hs_marker("b" * 40, rc=1)) is None
+    recs = cl.read_verdict_history(p)
+    assert [(r["head_full"][0], r["exit_code"]) for r in recs] == [("a", 0), ("b", 1)]
+
+
+def test_verdict_history_skips_a_torn_line_but_unreadable_is_none(tmp_path):
+    p = tmp_path / "h.jsonl"
+    cl.append_verdict_history(str(p), _hs_marker())
+    with open(p, "a") as f:
+        f.write('{"head_full": "torn')
+    assert len(cl.read_verdict_history(str(p))) == 1
+    d = tmp_path / "adir.jsonl"
+    d.mkdir()                                          # a dir: unreadable
+    assert cl.read_verdict_history(str(d)) is None
+
+
+@pytest.mark.parametrize("kw,ok", [
+    ({}, True),
+    ({"rc": 1}, False),
+    ({"rc": 2}, False),
+    ({"ran_full_suite": False}, False),               # --quick
+    ({"scope_narrowed": True}, False),
+    ({"dirty_tree": True}, False),
+    ({"instrument": "calibration_reverify"}, False),
+])
+def test_record_verifies_only_a_full_clean_honest_status_exit0(kw, ok):
+    rc = kw.pop("rc", 0)
+    assert cl.record_verifies(_hs_marker("c" * 40, rc, **kw), "c" * 40) is ok
+
+
+def test_record_verifies_needs_the_exact_full_sha():
+    rec = _hs_marker("c" * 40)
+    assert not cl.record_verifies(rec, "c" * 8)        # a prefix is not the sha
+    assert not cl.record_verifies(rec, "d" * 40)
+    assert not cl.record_verifies({"head_full": "c" * 40, "exit_code": "0"}, "c" * 40)

@@ -209,6 +209,13 @@ INVENTORY: List[StateSpec] = [
               "not this box's secrets; candidate for the stale-data pruner"),
     _s("meshforge_state", "~/.local/state/meshforge", "state",
        reason="cron verdicts, spools, logs — regenerate within a cycle"),
+    _s("honest_verdict_history", "~/.local/state/meshforge/honest_verdicts.jsonl",
+       "history",
+       reason="per-SHA honest_status verdict records (Fix 2, 12-21) — the REL-1 "
+              "soak gate's evidence beside the ledger rows; NOT regenerable, but "
+              "a lost file only makes the gate fall back to rows and FAIL loud, "
+              "never pass falsely",
+       pruner="history.append_jsonl rotation (VERDICT_HISTORY_MAX_BYTES)"),
     _s("meshanchor_state", "~/.local/state/meshanchor", "state",
        reason="MeshAnchor runtime state — regenerates"),
     _s("mqtt_edit_lease", "~/.config/.meshforge.mqtt-edit.lease", "state",

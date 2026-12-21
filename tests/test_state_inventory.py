@@ -1780,3 +1780,12 @@ class TestKeyChangeNoticeR2:
         res = si.AuditResult()
         si._read_key_changes(res, home)
         assert res.unreadable and res.exit_code == 2
+
+
+def test_fix2_honest_verdict_history_is_a_listed_bounded_record():
+    """Fix 2 (12-21): the per-SHA honest_status record is soak EVIDENCE, not
+    regenerable state — its own spec, a named pruner, never `meshforge_state`'s
+    'regenerates' reason."""
+    spec = next(s for s in si.INVENTORY
+                if s.path == "~/.local/state/meshforge/honest_verdicts.jsonl")
+    assert spec.kind == "history" and spec.pruner and "soak" in spec.reason

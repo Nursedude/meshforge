@@ -17,6 +17,13 @@ _SPEC = importlib.util.spec_from_file_location(
 src = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(src)
 
+@pytest.fixture(autouse=True)
+def _no_live_verdict_history(tmp_path, monkeypatch):
+    """Fix 2: main() reads honest_status's history from the real HOME by
+    default — pin it so no test's verdict depends on this box's runs."""
+    monkeypatch.setenv("HONEST_VERDICT_HISTORY", str(tmp_path / "no-history.jsonl"))
+
+
 T0 = 1796204110        # 2026-12-01 23:35:10 HST (date -d … +%s)
 NOW = T0 + 86400       # a day later: well past the newest-deploy grace
 
@@ -665,3 +672,65 @@ def test_r3_n2_no_unique_ancestry_root_is_said():
                               diff_names=_diffs({("aaaaaaaa", "ffffffff"): [LEDGER]}),
                               is_ancestor=lambda a, b: False)
     assert state == "pass" and "root by pull order" in note
+
+
+# ── Fix 2 (12-21): honest_status's OWN per-SHA record is evidence too ──
+def _rec(short, rc=0, **kw):
+    r = {"head_full": FULL[short], "exit_code": rc, "instrument": "honest_status",
+         "ran_full_suite": True, "scope_narrowed": False, "dirty_tree": False}
+    r.update(kw)
+    return r
+
+
+def _vr(text, *logs, records=(), now=NOW):
+    return src.verdict(text, list(logs), tagged=False, now=now, records=records)
+
+
+def test_fix2_a_record_alone_covers_a_deploy_with_no_row_and_is_said():
+    log = _reflog(("dddddddd", T0 + 1000, PULL), *BASE)
+    assert _vr(SOAK, log)[0] == "fail"                  # NONE FOUND row
+    state, note = _vr(SOAK, log, records=[_rec("dddddddd")])
+    assert state == "pass", note
+    assert "own record" in note and "dddddddd" in note
+
+
+@pytest.mark.parametrize("bad", [dict(rc=1), dict(ran_full_suite=False),
+                                 dict(dirty_tree=True), dict(scope_narrowed=True)])
+def test_fix2_a_record_that_is_not_a_full_clean_exit0_covers_nothing(bad):
+    log = _reflog(("dddddddd", T0 + 1000, PULL), *BASE)
+    rc = bad.pop("rc", 0)
+    assert _vr(SOAK, log, records=[_rec("dddddddd", rc, **bad)])[0] == "fail"
+
+
+def test_fix2_an_unreadable_history_is_said_and_adds_no_pass():
+    log = _reflog(("dddddddd", T0 + 1000, PULL), *BASE)
+    state, note = _vr(SOAK, log, records=None)
+    assert state == "fail" and "verdict history UNREADABLE" in note
+
+
+def test_fix2_a_record_on_a_folded_member_covers_its_group():
+    log = _reflog(("ffffffff", T0 + 1000, PULL), ("aaaaaaaa", T0 + 900, PULL), *BASE)
+    state, note = src.verdict(SOAK, [log], tagged=False, now=NOW, records=[_rec("ffffffff")],
+                              diff_names=_diffs({("aaaaaaaa", "ffffffff"): [LEDGER]}),
+                              is_ancestor=lambda a, b: a == FULL["aaaaaaaa"])
+    assert state == "pass", note
+
+
+def test_fix2_main_reads_the_history_named_on_the_command_line(tmp_path, monkeypatch):
+    import json
+    h = tmp_path / "h.jsonl"
+    h.write_text(json.dumps(_rec("dddddddd")) + "\n", encoding="utf-8")
+    seen = {}
+    real = src.verdict
+
+    def spy(*a, **kw):
+        seen["records"] = kw.get("records")
+        return real(*a, **kw)
+    monkeypatch.setattr(src, "verdict", spy)
+    monkeypatch.setattr(src, "fetch_reflogs", lambda hosts: [])
+    plans = tmp_path / ".claude" / "plans"
+    plans.mkdir(parents=True)
+    (plans / "rel1_v0.8.0_soak.md").write_text(SOAK, encoding="utf-8")
+    monkeypatch.setattr(src, "_tagged", lambda repo, v: False)
+    src.main(["--repo", str(tmp_path), "--verdict-history", str(h)])
+    assert seen["records"] and seen["records"][0]["head_full"] == FULL["dddddddd"]

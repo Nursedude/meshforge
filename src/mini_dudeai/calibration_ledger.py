@@ -32,6 +32,7 @@ thin I/O uses the shared mini helpers.
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import subprocess
 import time
@@ -77,6 +78,72 @@ def verdict_marker_path() -> str:
         return env
     home = os.environ.get("HOME") or os.path.expanduser("~")
     return os.path.join(home, APP_VERDICT_SUBDIR, VERDICT_MARKER_BASENAME)
+
+
+#: Fix 2 (12-21, "the act writes its own record"): every honest_status run
+#: also APPENDS its marker here, one JSON line per run, so a per-SHA verdict
+#: survives the next run overwriting the single marker. Reader: the REL-1
+#: soak gate (scripts/soak_rows_check.py). Under ~/.local/state, not the
+#: marker's ~/.cache — it is evidence, not a cache. Bounded by append_jsonl's
+#: line-oriented rotation (~600 B/run → >1,500 runs kept after a rotation).
+VERDICT_HISTORY_BASENAME = "honest_verdicts.jsonl"
+VERDICT_HISTORY_SUBDIR = os.path.join(".local", "state", "meshforge")
+VERDICT_HISTORY_MAX_BYTES = 2_000_000
+
+
+def verdict_history_path() -> str:
+    """$HONEST_VERDICT_HISTORY, else <home>/.local/state/meshforge/…jsonl with
+    home resolved exactly as verdict_marker_path() does (writer and reader
+    under one HOME — a test's fake HOME fences both)."""
+    env = os.environ.get("HONEST_VERDICT_HISTORY")
+    if env:
+        return env
+    home = os.environ.get("HOME") or os.path.expanduser("~")
+    return os.path.join(home, VERDICT_HISTORY_SUBDIR, VERDICT_HISTORY_BASENAME)
+
+
+def append_verdict_history(path: str, marker: dict) -> str | None:
+    """Append one marker (flocked, rotated, torn-tail repaired — the shared
+    append_jsonl posture). None on success, else the error string."""
+    try:
+        os.makedirs(os.path.dirname(os.path.abspath(path)) or ".", exist_ok=True)
+    except OSError as e:
+        return f"{type(e).__name__}: {e}"
+    return append_jsonl(path, [marker], VERDICT_HISTORY_MAX_BYTES)
+
+
+def read_verdict_history(path: str) -> list[dict] | None:
+    """Records oldest first. ``[]`` = no file (no record — never a pass);
+    ``None`` = the file exists but could not be read (UNKNOWN, said by the
+    reader). A torn/garbled line is skipped: it carries no verdict."""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            lines = f.readlines()
+    except FileNotFoundError:
+        return []
+    except OSError:
+        return None
+    out = []
+    for line in lines:
+        try:
+            rec = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(rec, dict):
+            out.append(rec)
+    return out
+
+
+def record_verifies(rec, sha: str) -> bool:
+    """True only for an honest_status record that exited 0 on exactly this
+    FULL sha and passes marker_refusal (full suite, fleet scope, clean tree).
+    A prefix never matches: the record names what it checked in full."""
+    return (isinstance(rec, dict)
+            and rec.get("instrument") == "honest_status"
+            and type(rec.get("exit_code")) is int and rec["exit_code"] == 0
+            and isinstance(sha, str) and len(sha) == 40
+            and rec.get("head_full") == sha
+            and marker_refusal(rec) is None)
 
 
 def repo_head(repo: str) -> str | None:
