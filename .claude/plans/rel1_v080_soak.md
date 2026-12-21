@@ -23,6 +23,12 @@ duty — the reader cannot enforce it** (known holes, Fable r2 12-14): bold ONLY
 pass. A ruling below names its sha(s) with `ACCEPTED` right after (`` `abcd1234` ACCEPTED ``,
 or a list `` `a`, `b` and `c` ACCEPTED ``); any other sha a ruling mentions is context, not
 ruled, and a gap so named is flagged `[named in Rulings, not ACCEPTED]`.
+**Ledger-only deploys FOLD** (12-21, operator "gaps are one thing being blind another"): a deploy whose
+diff from the previous deploy touches only `.claude/plans/rel1_*_soak.md` is the SAME code deploy —
+it needs no row of its own; a FULL exit 0 on any member covers the group, a ruling covers only the
+code deploy it names, grace runs from the code deploy, and every fold is NAMED in the gate line.
+`fleet_sync` runs the gate first (`--before-deploy HEAD`) and refuses to supersede an unverified
+newest deploy; `--allow-soak-gap` overrides, out loud.
 
 | Deploy (fleet_pull time, HST) | Fleet HEAD | Carries X? | honest_status (FULL) run · rc | Note |
 |---|---|---|---|---|

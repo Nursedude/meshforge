@@ -386,3 +386,282 @@ def test_a_non_table_line_with_pipes_and_a_sha_is_not_a_row():
     line = "x | y | `aaaaaaaa` | z | w | v"
     assert src.parse_malformed(SOAK + "\n" + line + "\n") == []
     assert "aaaaaaaa" not in src.parse_rows(SOAK + "\n" + line + "\n")
+
+
+# ── 12-21: ledger-only deploys FOLD into their parent; fleet_sync's gate ──
+# Operator 12-21 ("gaps are one thing being blind another. knowledge is
+# power"): 11 rulings in 20 days, nearly all a docs-only/ledger commit
+# superseding a deploy or the soak leg judging its own rows. A commit that
+# touches ONLY the soak ledger changes no running code: it is the SAME deploy
+# as its parent, and every fold is NAMED in the verdict, never skipped.
+
+LEDGER = ".claude/plans/rel1_v080_soak.md"
+FULL.update({s: s + c * 32 for s, c in [("eeeeeeee", "5"), ("ffffffff", "6"),
+                                         ("99999999", "7")]})
+FOLD = SOAK.replace(
+    "\n## Rulings on gaps",
+    "| 12-02 14:00 | `eeeeeeee` | ledger | 14:01→14:40 · **exit 0**, 9/9 PASS | |\n"
+    "\n## Rulings on gaps")
+
+
+def _diffs(table):
+    """diff_names(older, newer) over FULL shas: table keyed by short pairs."""
+    def fn(a, b):
+        return table.get((a[:8], b[:8]))
+    return fn
+
+
+def _vd(text, *logs, diffs=None, now=NOW, before=None):
+    return src.verdict(text, list(logs), tagged=False, now=now,
+                       diff_names=_diffs(diffs or {}), before_deploy=before)
+
+
+def test_a_ledger_only_deploy_needs_no_row_and_is_named():
+    log = _reflog(("ffffffff", T0 + 900, PULL), *BASE)
+    state, note = _vd(SOAK, log, diffs={("5cc604e2", "ffffffff"): [LEDGER]})
+    assert state == "pass", note
+    assert "ledger-only" in note and "ffffffff" in note and "5cc604e2" in note
+
+
+def test_a_ledger_only_child_exit0_covers_its_code_parent():
+    """The self-reference cure: dddddddd's own run could not be exit 0 (its row
+    was owed); the ledger commit's FULL run judges the same code."""
+    log = _reflog(("eeeeeeee", T0 + 1000, PULL), ("dddddddd", T0 + 900, PULL), *BASE)
+    state, note = _vd(FOLD, log, diffs={("dddddddd", "eeeeeeee"): [LEDGER]})
+    assert state == "pass", note
+
+
+def test_a_code_deploy_is_never_folded():
+    log = _reflog(("ffffffff", T0 + 900, PULL), *BASE)
+    state, note = _vd(SOAK, log, diffs={("5cc604e2", "ffffffff"): [LEDGER, "src/x.py"]})
+    assert state == "fail" and "ffffffff" in note
+
+
+def test_another_ledgers_path_or_a_lookalike_is_not_ledger_only():
+    for path in (".claude/plans/rel1_v080_soak.md.bak", "docs/rel1_v080_soak.md",
+                 ".claude/plans/sub/rel1_x_soak.md", ".claude/plans/ROADMAP.md"):
+        log = _reflog(("ffffffff", T0 + 900, PULL), *BASE)
+        state, _ = _vd(SOAK, log, diffs={("5cc604e2", "ffffffff"): [path]})
+        assert state == "fail", path
+
+
+@pytest.mark.parametrize("names", [None, []])
+def test_an_unreadable_or_empty_diff_is_not_folded_and_is_said(names):
+    """hfm #1/#2: a diff that could not be read (None) or shows nothing ([])
+    is never evidence of 'ledger only' — not folded, and SAID."""
+    log = _reflog(("ffffffff", T0 + 900, PULL), *BASE)
+    state, note = _vd(SOAK, log, diffs={("5cc604e2", "ffffffff"): names})
+    assert state == "fail" and "ffffffff" in note
+    if names is None:
+        assert "diff unreadable" in note
+
+
+def test_folds_chain_to_the_code_deploy():
+    log = _reflog(("99999999", T0 + 1100, PULL), ("ffffffff", T0 + 1000, PULL), *BASE)
+    state, note = _vd(SOAK, log, diffs={("5cc604e2", "ffffffff"): [LEDGER],
+                                        ("ffffffff", "99999999"): [LEDGER]})
+    assert state == "pass", note
+    assert "99999999" in note and "ffffffff" in note
+
+
+def test_grace_runs_from_the_code_deploy_not_the_ledger_commit():
+    """A stream of ledger commits must not extend a code deploy's grace."""
+    log = _reflog(("ffffffff", NOW - 60, PULL),
+                  ("aaaaaaaa", NOW - src.NEWEST_GRACE_S - 1, PULL), *BASE)
+    state, note = _vd(SOAK, log, diffs={("aaaaaaaa", "ffffffff"): [LEDGER]})
+    assert state == "fail" and "aaaaaaaa" in note
+
+
+def test_a_folded_newest_group_inside_grace_is_owed_by_its_code_sha():
+    log = _reflog(("ffffffff", NOW - 60, PULL), ("aaaaaaaa", NOW - 600, PULL), *BASE)
+    state, note = _vd(SOAK, log, diffs={("aaaaaaaa", "ffffffff"): [LEDGER]})
+    assert state == "pass" and "owed" in note and "aaaaaaaa" in note
+
+
+def test_without_a_diff_reader_nothing_folds():
+    """The pre-12-21 contract holds for callers that pass no reader."""
+    log = _reflog(("ffffffff", T0 + 900, PULL), *BASE)
+    assert _v(SOAK, log)[0] == "fail"
+
+
+# ── before_deploy: fleet_sync asks "would THIS deploy open a gap?" ──
+
+def test_before_deploy_refuses_to_supersede_an_unverified_newest():
+    """12-21: 87581601 was newest, in grace, row written, FULL run not yet —
+    and 13ff1210 was deployed over it. In grace is not verified."""
+    log = _reflog(("aaaaaaaa", NOW - 600, PULL), *BASE)
+    state, note = _vd(SOAK, log, before="bbbbbbbb" + "2" * 32,
+                      diffs={("aaaaaaaa", "bbbbbbbb"): ["src/x.py"]})
+    assert state == "fail"
+    assert "aaaaaaaa" in note and "would supersede" in note
+
+
+def test_before_deploy_allows_a_ledger_only_head():
+    log = _reflog(("aaaaaaaa", NOW - 600, PULL), *BASE)
+    state, note = _vd(SOAK, log, before="bbbbbbbb" + "2" * 32,
+                      diffs={("aaaaaaaa", "bbbbbbbb"): [LEDGER]})
+    assert state == "pass", note
+
+
+def test_before_deploy_allows_superseding_a_verified_newest():
+    log = _reflog(("5cc604e2", NOW - 600, PULL), ("3fb0ddb0", T0, PULL))
+    state, note = _vd(SOAK, log, before="bbbbbbbb" + "2" * 32,
+                      diffs={("5cc604e2", "bbbbbbbb"): ["src/x.py"]})
+    assert state == "pass", note
+
+
+def test_before_deploy_of_the_running_sha_is_not_a_supersede():
+    log = _reflog(("aaaaaaaa", NOW - 600, PULL), *BASE)
+    state, _ = _vd(SOAK, log, before=FULL["aaaaaaaa"])
+    assert state == "pass"
+
+
+def test_before_deploy_with_an_unreadable_diff_refuses():
+    log = _reflog(("aaaaaaaa", NOW - 600, PULL), *BASE)
+    state, note = _vd(SOAK, log, before="bbbbbbbb" + "2" * 32,
+                      diffs={("aaaaaaaa", "bbbbbbbb"): None})
+    assert state == "fail" and "would supersede" in note
+
+
+def test_cli_before_deploy_flag_reaches_the_verdict(monkeypatch, tmp_path, capsys):
+    seen = {}
+    monkeypatch.setattr(src, "fetch_reflogs", lambda hosts: [])
+    real = src.verdict
+
+    def spy(*a, **k):
+        seen.update(k)
+        return real(*a, **k)
+    monkeypatch.setattr(src, "verdict", spy)
+    plans = tmp_path / ".claude" / "plans"
+    plans.mkdir(parents=True)
+    (plans / "rel1_v0_soak.md").write_text(SOAK, encoding="utf-8")
+    monkeypatch.setattr(src, "_tagged", lambda repo, v: False)
+    src.main(["--repo", str(tmp_path), "--before-deploy", "abc1234"])
+    assert seen.get("before_deploy") == "abc1234" and callable(seen.get("diff_names"))
+
+
+def test_a_ruling_on_a_ledger_child_never_covers_its_code_parent():
+    """Self-review 12-21: an exit-0 FULL run on a ledger child judges the same
+    code, but a RULING names one sha's gap — a ruling written about a docs
+    commit must not silently accept code that never had an exit-0 run."""
+    text = SOAK.replace("`cccccccc` ACCEPTED", "`cccccccc` and `ffffffff` ACCEPTED")
+    log = _reflog(("ffffffff", T0 + 1000, PULL), ("dddddddd", T0 + 900, PULL), *BASE)
+    state, note = _vd(text, log, diffs={("dddddddd", "ffffffff"): [LEDGER]})
+    assert state == "fail" and "dddddddd" in note
+
+
+# ── review r1 (code-review medium, 12-21): five findings, each pinned ──
+
+def test_r1_f1_a_new_soaks_first_deploy_is_not_refused():
+    """No pull since t0 on boxes that ANSWERED = nothing to supersede."""
+    log = _reflog(("bbbbbbbb", T0 - 60, PULL))
+    state, note = _vd(SOAK, log, before="aaaaaaaa" + "1" * 32)
+    assert state == "pass" and "nothing to supersede" in note
+
+
+def test_r1_f1_no_box_answered_is_still_unknown_before_a_deploy():
+    state, _ = _vd(SOAK, "", before="aaaaaaaa" + "1" * 32)
+    assert state == "unknown"
+
+
+def test_r1_f2_a_ruling_on_a_folded_member_is_said_not_dropped():
+    text = SOAK.replace("`cccccccc` ACCEPTED", "`cccccccc` and `ffffffff` ACCEPTED")
+    log = _reflog(("ffffffff", T0 + 1000, PULL), ("dddddddd", T0 + 900, PULL), *BASE)
+    state, note = _vd(text, log, diffs={("dddddddd", "ffffffff"): [LEDGER]})
+    assert state == "fail"
+    assert "ruling on folded ledger-only ffffffff does not cover code deploy dddddddd" in note
+
+
+def test_r1_f5_a_re_pull_of_the_code_sha_does_not_unfold_its_ledger_child():
+    """A lagging box / rollback re-pulls A after B: fold pairs follow FIRST
+    pull order (deploy history), not the newest pull."""
+    host1 = _reflog(("ffffffff", T0 + 1000, PULL), ("aaaaaaaa", T0 + 900, PULL), *BASE)
+    host2 = _reflog(("aaaaaaaa", T0 + 1100, PULL), *BASE)
+    text = SOAK.replace("\n## Rulings on gaps",
+                        "| 12-02 14:00 | `aaaaaaaa` | X + | **exit 0**, 9/9 PASS | |\n"
+                        "\n## Rulings on gaps")
+    diffs = {("aaaaaaaa", "ffffffff"): [LEDGER]}
+    state, note = _vd(text, host1, host2, diffs=diffs)
+    assert state == "pass", note
+    assert "ffffffff\u2192aaaaaaaa" in note
+
+
+# ── review r2 (Fable, by running, 12-21) ──
+
+def _git(repo, *args):
+    return subprocess.run(["git", "-C", str(repo), "-c", "user.email=t@t", "-c", "user.name=t",
+                           *args], capture_output=True, text=True, timeout=30, check=True
+                          ).stdout.strip()
+
+
+def test_r2_f1_a_rename_onto_the_ledger_path_is_not_ledger_only(tmp_path):
+    """git diff --name-only detects renames and prints only the destination:
+    `git mv src/x.py <ledger>` read as ledger-only and folded a code removal."""
+    repo = tmp_path / "r"
+    (repo / "src").mkdir(parents=True)
+    subprocess.run(["git", "init", "-q", str(repo)], check=True, timeout=30)
+    (repo / "src" / "x.py").write_text("print('running code')\n" * 20)
+    _git(repo, "add", "-A"); _git(repo, "commit", "-q", "-m", "a")
+    a = _git(repo, "rev-parse", "HEAD")
+    (repo / ".claude" / "plans").mkdir(parents=True)
+    _git(repo, "mv", "src/x.py", LEDGER); _git(repo, "commit", "-q", "-m", "b")
+    b = _git(repo, "rev-parse", "HEAD")
+    names = src.git_diff_names(repo)(a, b)
+    assert "src/x.py" in names and src.ledger_only(names) is False
+
+
+def test_r2_git_diff_names_reads_a_real_ledger_only_commit(tmp_path):
+    repo = tmp_path / "r"
+    (repo / ".claude" / "plans").mkdir(parents=True)
+    subprocess.run(["git", "init", "-q", str(repo)], check=True, timeout=30)
+    (repo / LEDGER).write_text("row 1\n")
+    _git(repo, "add", "-A"); _git(repo, "commit", "-q", "-m", "a")
+    a = _git(repo, "rev-parse", "HEAD")
+    (repo / LEDGER).write_text("row 1\nrow 2\n")
+    _git(repo, "commit", "-q", "-am", "b")
+    b = _git(repo, "rev-parse", "HEAD")
+    assert src.ledger_only(src.git_diff_names(repo)(a, b)) is True
+    assert src.git_diff_names(repo)(a, "0" * 40) is None
+
+
+def test_r2_f4_a_skewed_box_clock_cannot_make_the_ledger_commit_the_root():
+    """One slow-clock box records ledger child L before code deploy A: the
+    root (whose ruling counts) comes from ANCESTRY, never pull time."""
+    text = SOAK.replace("`cccccccc` ACCEPTED", "`cccccccc` and `aaaaaaaa` ACCEPTED")
+    skew = _reflog(("ffffffff", T0 + 700, PULL), *BASE)          # slow clock
+    good = _reflog(("ffffffff", T0 + 1000, PULL), ("aaaaaaaa", T0 + 900, PULL), *BASE)
+    diffs = {("ffffffff", "aaaaaaaa"): [LEDGER], ("aaaaaaaa", "ffffffff"): [LEDGER],
+             ("5cc604e2", "ffffffff"): ["src/x.py"], ("5cc604e2", "aaaaaaaa"): ["src/x.py"]}
+
+    def anc(older, newer):           # aaaaaaaa is the parent of ffffffff
+        return {("aaaaaaaa", "ffffffff"): True, ("ffffffff", "aaaaaaaa"): False}.get(
+            (older[:8], newer[:8]))
+    state, note = src.verdict(text, [skew, good], tagged=False, now=NOW,
+                              diff_names=_diffs(diffs), is_ancestor=anc)
+    assert state == "pass", note                       # the ruling on code sha A counts
+    assert "ffffffff\u2192aaaaaaaa" in note
+    ledger_ruled = SOAK.replace("`cccccccc` ACCEPTED", "`cccccccc` and `ffffffff` ACCEPTED")
+    state, note = src.verdict(ledger_ruled, [skew, good], tagged=False, now=NOW,
+                              diff_names=_diffs(diffs), is_ancestor=anc)
+    assert state == "fail" and "aaaaaaaa" in note       # a ledger ruling never covers A
+
+
+def test_r2_f4_unreadable_ancestry_falls_back_to_pull_order_and_says_so():
+    log = _reflog(("ffffffff", T0 + 1000, PULL), ("aaaaaaaa", T0 + 900, PULL), *BASE)
+    text = SOAK.replace("\n## Rulings on gaps",
+                        "| x | `aaaaaaaa` | X + | **exit 0**, 9/9 PASS | |\n\n## Rulings on gaps")
+    state, note = src.verdict(text, [log], tagged=False, now=NOW,
+                              diff_names=_diffs({("aaaaaaaa", "ffffffff"): [LEDGER]}),
+                              is_ancestor=lambda a, b: None)
+    assert state == "pass" and "root by pull order" in note
+
+
+def test_r3_n2_no_unique_ancestry_root_is_said():
+    """Diverged members (every is_ancestor False): pull-order root, SAID."""
+    log = _reflog(("ffffffff", T0 + 1000, PULL), ("aaaaaaaa", T0 + 900, PULL), *BASE)
+    text = SOAK.replace("\n## Rulings on gaps",
+                        "| x | `aaaaaaaa` | X + | **exit 0**, 9/9 PASS | |\n\n## Rulings on gaps")
+    state, note = src.verdict(text, [log], tagged=False, now=NOW,
+                              diff_names=_diffs({("aaaaaaaa", "ffffffff"): [LEDGER]}),
+                              is_ancestor=lambda a, b: False)
+    assert state == "pass" and "root by pull order" in note

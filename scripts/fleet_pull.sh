@@ -16,6 +16,7 @@
 # Usage:
 #   scripts/fleet_pull.sh                 # ff-only pull every box to /opt/meshforge HEAD
 #   scripts/fleet_pull.sh /opt/meshforge-maps   # …of the sister repo instead
+#   scripts/fleet_pull.sh --allow-soak-gap   # deliberately past the REL-1 soak gate (opens a gap; say why)
 #   REPO_DIR=/path scripts/fleet_pull.sh  # same, via env
 #
 # Host list source (first found). A PER-REPO list wins over the generic one
@@ -39,7 +40,15 @@
 
 set -uo pipefail
 
-REPO_DIR="${1:-${REPO_DIR:-/opt/meshforge}}"
+ALLOW_SOAK_GAP=0
+_fp_args=()
+for _a in "$@"; do
+    case "$_a" in
+        --allow-soak-gap) ALLOW_SOAK_GAP=1 ;;   # REL-1 soak gate override (12-21)
+        *) _fp_args+=("$_a") ;;
+    esac
+done
+REPO_DIR="${_fp_args[0]:-${REPO_DIR:-/opt/meshforge}}"
 
 # --- resolve the target sha from the local repo -------------------------------
 # Full SHAs for comparison — `--short` auto-length varies per clone (lehua's
@@ -90,6 +99,20 @@ if [ "${#HOSTS[@]}" -eq 0 ]; then
     exit 2
 fi
 echo "fleet_pull: $REPO_DIR @ ${BRANCH}=${TARGET_SHORT} → ${#HOSTS[@]} host(s) from $(basename "$HOSTS_FILE") (no restarts)"
+
+# REL-1 soak gate (12-21, review r2 F3): this is the SECOND fleet mover — its
+# pulls are reflog deploys too. Same gate as fleet_sync, before any box moves;
+# only for a repo that carries the soak reader (a sister repo's pull is not a
+# MeshForge soak deploy). After fleet_sync the boxes already hold HEAD, so the
+# usual sync → pull order passes as "same sha".
+if [ -f "$REPO_DIR/scripts/soak_rows_check.py" ]; then
+    . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/soak_gate.sh"
+    if [ "$ALLOW_SOAK_GAP" = 1 ]; then
+        echo "soak gate: OVERRIDDEN by --allow-soak-gap — this deploy may open a soak gap" >&2
+    elif ! soak_gate_check "$REPO_DIR" "${HOSTS[@]}"; then
+        exit 2
+    fi
+fi
 
 # The remote command: cd into the repo (bake it in — the whole point), ff-only
 # pull, then print a status token + the resulting short sha. Always prints a

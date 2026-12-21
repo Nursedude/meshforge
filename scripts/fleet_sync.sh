@@ -63,12 +63,14 @@ SELF="$(basename "$0")"
 # ---------------------------------------------------------------------------
 NO_RESTART=0
 MEMORY_ONLY=0
+ALLOW_SOAK_GAP=0
 for arg in "$@"; do
     case "$arg" in
         --no-restart) NO_RESTART=1 ;;
         --memory-only) MEMORY_ONLY=1 ;;
+        --allow-soak-gap) ALLOW_SOAK_GAP=1 ;;
         -h|--help)
-            echo "Usage: $SELF [--no-restart] [--memory-only]"
+            echo "Usage: $SELF [--no-restart] [--memory-only] [--allow-soak-gap]"
             echo "  --no-restart   Sync memory + deploy/restart the remote fleet as"
             echo "                 usual, but do NOT self-restart this box's local"
             echo "                 daemons (gateway/map/maps)."
@@ -76,11 +78,14 @@ for arg in "$@"; do
             echo "                 fleet box, then EXIT — NO code pull, NO service"
             echo "                 restarts anywhere. Safe to cron: no gateway churn"
             echo "                 (the reason the full sync can't be scheduled)."
+            echo "  --allow-soak-gap  Deploy even though the REL-1 soak gate refuses"
+            echo "                 (the fleet's newest deploy has no FULL exit-0 run or"
+            echo "                 ruling yet). Deliberate: it opens a gap — say why."
             exit 0
             ;;
         *)
             echo "$SELF: unknown argument: $arg" >&2
-            echo "Usage: $SELF [--no-restart] [--memory-only]" >&2
+            echo "Usage: $SELF [--no-restart] [--memory-only] [--allow-soak-gap]" >&2
             exit 2
             ;;
     esac
@@ -101,6 +106,19 @@ fleet_hosts_resolve "/opt/meshforge" && FLEET_FILE="$FLEET_HOSTS_FILE"
 
 if [[ -z "$FLEET_FILE" ]]; then
     fleet_hosts_absent_say "$SELF"
+    exit 2
+fi
+
+# REL-1 soak gate (12-21): refuse a deploy that would supersede the fleet's
+# newest deploy before its FULL honest_status exit 0 or a ruling. Runs before
+# anything moves. --memory-only deploys no code, so it is skipped (and said).
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/soak_gate.sh"
+if [ "$MEMORY_ONLY" = 1 ]; then
+    echo "soak gate: skipped (--memory-only deploys no code)"
+elif [ "$ALLOW_SOAK_GAP" = 1 ]; then
+    echo "soak gate: OVERRIDDEN by --allow-soak-gap — this deploy may open a soak gap" >&2
+# shellcheck disable=SC2086  # the resolver's list: one word per host
+elif ! soak_gate_check "/opt/meshforge" $FLEET_HOSTS_LIST; then
     exit 2
 fi
 
