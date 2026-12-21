@@ -195,7 +195,9 @@ RAW_TAIL_LINES = 3000
 #: InvocationID -> (head verdict, what an UNAUTHENTICATED gate line said:
 #: "TIMEOUT" | "synchronized" | None, arm_of(head), the late-first-line gap
 #: in s (head_rotated only, else None), unpersisted: True when THIS start's
-#: verdict failed to persist) — see judge_head / _save_head.
+#: verdict failed to persist, source: where THIS process got the verdict —
+#: "journal" | "persisted" (the head_source witness, 12-21)) — see
+#: judge_head / _save_head / _load_head.
 _HEAD_CACHE: Dict[str, tuple] = {}
 #: Heads that are an OBSERVATION of the gate's line (persisted); a rotated
 #: head is the absence of one — re-measured, never stored as a verdict.
@@ -229,7 +231,7 @@ def _load_head(invocation: str, path: Optional[str] = None) -> Optional[tuple]:
     if arm not in _ARMS or not (arm_line is None or isinstance(arm_line, str)) or (
             (arm is None) != (arm_line is None)):
         return None
-    return (head, said, (arm, arm_line), None, False)
+    return (head, said, (arm, arm_line), None, False, "persisted")
 
 
 def _save_head(invocation: str, cached: tuple, path: Optional[str] = None) -> bool:
@@ -760,8 +762,8 @@ def probe_meshtasticd_clock_unrated(
         if cached_head is not None:
             _HEAD_CACHE.clear()
             _HEAD_CACHE[invocation] = cached_head
-    head, said, (arm, arm_line), gap_s, unpersisted = (
-        cached_head if cached_head else (None, None, (None, None), None, False))
+    head, said, (arm, arm_line), gap_s, unpersisted, source = (
+        cached_head if cached_head else (None, None, (None, None), None, False, None))
     if head is None:
         entries = (head_fn or (lambda inv, stop: _read_head(
             inv, stop, journalctl_path=journalctl_path)))(
@@ -788,13 +790,18 @@ def probe_meshtasticd_clock_unrated(
                  if head == "head_rotated" else None)
         unpersisted = not _save_head(invocation, (head, said, (arm, arm_line)))
         _HEAD_CACHE.clear()                 # one live invocation per box
-        _HEAD_CACHE[invocation] = (head, said, (arm, arm_line), gap_s, unpersisted)
+        source = "journal"
+        _HEAD_CACHE[invocation] = (head, said, (arm, arm_line), gap_s, unpersisted, source)
     # hfm #9: THIS start's unpersisted verdict is SAID on every exit (a
     # watchdog restart would re-read a head that may have rotated out by
     # then); the process-lifetime counter is the separate witness.
     persist_note = (f" [this start's head verdict is NOT persisted to {HEAD_CACHE_PATH} "
                     f"({HEAD_PERSIST_FAILURES} write failure(s) this process)]"
                     if unpersisted else "")
+    # head_source witness (12-21): a reload and a re-read both read `clean`
+    # on a box whose head is still in the journal — only this tells them
+    # apart live (watchdog.json carries the reason). Last, past the render cap.
+    persist_note += f" [head_source: {source}]"
 
     if head == "gate_clean":
         note_disposition("meshtasticd_clock_unrated", "clean",

@@ -1050,7 +1050,14 @@ class TestReasonSpec:
                 assert frag in reason, (where, frag, reason)
             for frag in never:
                 assert frag not in reason, (where, frag, reason)
-            reasons[path] = reason
+            # 12-21 head_source witness: the ONE intended difference — a
+            # restart reloads the persisted verdict (a rotated head is never
+            # persisted, so it re-reads the journal). Everything else equal.
+            source = ("persisted" if path == "restarted" and name != "rotated"
+                      else "journal")
+            tag = f" [head_source: {source}]"
+            assert reason.endswith(tag), (where, reason)
+            reasons[path] = reason[:-len(tag)]
         assert len(set(reasons.values())) == 1, reasons
 
     @pytest.mark.parametrize("args", [
@@ -1157,10 +1164,54 @@ class TestPersistedHead:
         assert wc.HEAD_PERSIST_FAILURES == 1
         monkeypatch.setattr(wc, "HEAD_CACHE_PATH", good)
         sig, disp, _ = run(HEAD_GATE_CLEAN, FROZEN, props=dict(PROPS, InvocationID="inv-b"))
-        assert disp["disp"] == "clean" and not disp.get("reason")
+        # 12-21: the only words a persisted clean start carries are its source
+        assert disp["disp"] == "clean" and disp["reason"] == "[head_source: journal]"
         assert os.path.exists(good)
         sig, disp, _ = run(HEAD_GATE_SILENT, FROZEN, props=dict(PROPS, InvocationID="inv-c"))
         assert "NOT persisted" not in disp["reason"]
+
+
+class TestHeadSourceWitness:
+    """12-21 (operator 12-20 23:4x: "a fix unchecked is an unknown state"):
+    a watchdog restart on a box whose head is still in the journal reads
+    ``clean`` by EITHER path — the reload was unobservable live. Every reason
+    now names where THIS process got the head verdict, so a live restart can
+    tell a reload (``persisted``) from a re-read (``journal``)."""
+
+    JOURNAL = "[head_source: journal]"
+    PERSISTED = "[head_source: persisted]"
+
+    @pytest.mark.parametrize("head", [HEAD_GATE_CLEAN, HEAD_WITNESS])
+    def test_a_first_read_names_the_journal(self, head):
+        disp = run(head, FROZEN)[1]
+        assert disp["reason"].endswith(self.JOURNAL), disp
+
+    def test_a_rotated_head_names_the_journal(self):
+        disp = run(HEAD_ROTATED, FROZEN)[1]
+        assert disp["reason"].endswith(self.JOURNAL), disp
+
+    @pytest.mark.parametrize("head", [HEAD_GATE_CLEAN, HEAD_WITNESS])
+    def test_a_restart_reload_names_the_file_and_stays_named(self, head):
+        run(head, FROZEN)
+        restart_watchdog()
+        # the journal STILL holds the head (moc2's case): only the witness
+        # tells the reload from a re-read
+        sig, disp, calls = run(head, FROZEN)
+        assert calls["head"] == 0 and disp["reason"].endswith(self.PERSISTED), disp
+        # a later in-memory tick keeps the ORIGIN, not "memory"
+        sig, disp, calls = run(head, FROZEN)
+        assert calls["head"] == 0 and disp["reason"].endswith(self.PERSISTED), disp
+
+    def test_no_file_after_restart_names_the_journal(self):
+        run(HEAD_GATE_CLEAN, FROZEN)
+        forget()
+        sig, disp, calls = run(HEAD_GATE_CLEAN, FROZEN)
+        assert calls["head"] == 1 and disp["reason"].endswith(self.JOURNAL), disp
+
+    def test_unobservable_head_names_no_source(self):
+        """No head verdict this tick → no head_source claim (hfm #2)."""
+        disp = run(None, FROZEN)[1]
+        assert "head_source" not in (disp.get("reason") or "")
 
 
 class TestAutoCureLines:
