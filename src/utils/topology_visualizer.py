@@ -43,7 +43,7 @@ class TopoNode:
     network: str = "unknown"  # rns, meshtastic, both
     is_online: bool = True
     services: List[str] = field(default_factory=list)
-    hops: int = 0
+    hops: Optional[int] = 0        # None = not known
     last_seen: Optional[datetime] = None
     metadata: Dict[str, Any] = field(default_factory=dict)
     # Geographic position for mapping
@@ -77,7 +77,7 @@ class TopoEdge:
     """Edge for topology visualization."""
     source: str
     target: str
-    hops: int = 1
+    hops: Optional[int] = 1        # None = not known
     snr: Optional[float] = None
     rssi: Optional[int] = None
     is_active: bool = True
@@ -218,7 +218,7 @@ class TopologyVisualizer:
             bidirectional=bidirectional,
             announce_count=announce_count,
             interface=interface,
-            weight=weight or float(hops + 1),
+            weight=weight or float((1 if hops is None else hops) + 1),
         )
         self._edges.append(edge)
         return edge
@@ -278,7 +278,7 @@ class TopologyVisualizer:
                 viz.add_edge(
                     source=edge_data.get("source_id", ""),
                     target=edge_data.get("dest_id", ""),
-                    hops=edge_data.get("hops", 1),
+                    hops=edge_data.get("hops"),
                     snr=edge_data.get("snr"),
                     rssi=edge_data.get("rssi"),
                     is_active=edge_data.get("is_active", True),
@@ -306,8 +306,8 @@ class TopologyVisualizer:
         online_nodes = [n for n in self._nodes.values() if n.is_online]
 
         # Calculate average hops
-        total_hops = sum(e.hops for e in active_edges)
-        avg_hops = total_hops / len(active_edges) if active_edges else 0
+        known = [e.hops for e in active_edges if e.hops is not None]
+        avg_hops = sum(known) / len(known) if known else 0
 
         # Count by network type
         rns_count = sum(1 for n in self._nodes.values() if n.network == "rns")
@@ -324,7 +324,7 @@ class TopologyVisualizer:
             "total_edges": len(self._edges),
             "active_edges": len(active_edges),
             "avg_hops": round(avg_hops, 2),
-            "max_hops": max((e.hops for e in self._edges), default=0),
+            "max_hops": max((e.hops for e in self._edges if e.hops is not None), default=0),
             "rns_nodes": rns_count,
             "meshtastic_nodes": mesh_count,
             "type_counts": type_counts,
@@ -794,7 +794,7 @@ class TopologyVisualizer:
 
             let html = `<div class="tooltip-title">Link</div>`;
             html += `<div class="tooltip-row"><span class="tooltip-label">Quality:</span><span class="tooltip-value">${{d.quality}}</span></div>`;
-            html += `<div class="tooltip-row"><span class="tooltip-label">Hops:</span><span class="tooltip-value">${{d.hops}}</span></div>`;
+            html += `<div class="tooltip-row"><span class="tooltip-label">Hops:</span><span class="tooltip-value">${{d.hops === null ? 'unknown' : d.hops}}</span></div>`;
             if (d.snr !== null) {{
                 html += `<div class="tooltip-row"><span class="tooltip-label">SNR:</span><span class="tooltip-value">${{d.snr.toFixed(1)}} dB</span></div>`;
             }}
@@ -929,7 +929,7 @@ class TopologyVisualizer:
             quality = edge.get_quality_label()[:8]
             snr = f"{edge.snr:.1f}dB" if edge.snr else "N/A"
             status = "↔" if edge.bidirectional else "→"
-            lines.append(f"  {src} {status} {dst} | {quality:<8} | SNR: {snr:<7} | {edge.hops}hop")
+            lines.append(f"  {src} {status} {dst} | {quality:<8} | SNR: {snr:<7} | {'?' if edge.hops is None else edge.hops}hop")
 
         lines.append("")
         lines.append("=" * max_width)
@@ -1187,7 +1187,8 @@ class TopologyVisualizer:
             src = xml_escape(edge.source)
             dst = xml_escape(edge.target)
             lines.append(f'    <edge id="e{i}" source="{src}" target="{dst}">')
-            lines.append(f'      <data key="hops">{edge.hops}</data>')
+            if edge.hops is not None:
+                lines.append(f'      <data key="hops">{edge.hops}</data>')
             if edge.snr is not None:
                 lines.append(f'      <data key="snr">{edge.snr}</data>')
             if edge.rssi is not None:
@@ -1227,7 +1228,7 @@ class TopologyVisualizer:
             for node_id, node in self._nodes.items():
                 services_str = ";".join(node.services)
                 f.write(f'{node.id},"{node.name}",{node.node_type},{node.network},'
-                        f'{node.is_online},{node.hops},{node.latitude or ""},'
+                        f'{node.is_online},{"" if node.hops is None else node.hops},{node.latitude or ""},'
                         f'{node.longitude or ""},{node.altitude or ""},"{services_str}"\n')
 
         # Export edges
@@ -1235,7 +1236,7 @@ class TopologyVisualizer:
         with open(edges_path, 'w') as f:
             f.write("source,target,hops,snr,rssi,active,bidirectional,weight,quality\n")
             for edge in self._edges:
-                f.write(f'{edge.source},{edge.target},{edge.hops},'
+                f.write(f'{edge.source},{edge.target},{"" if edge.hops is None else edge.hops},'
                         f'{edge.snr or ""},{edge.rssi or ""},{edge.is_active},'
                         f'{edge.bidirectional},{edge.weight},{edge.get_quality_label()}\n')
 

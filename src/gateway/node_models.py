@@ -12,6 +12,7 @@ from datetime import datetime
 from enum import Enum
 from typing import List, Optional, Any, Tuple, TYPE_CHECKING
 
+from utils.battery_level import battery_text
 from utils.finite_stamp import finite
 from utils.safe_import import safe_import
 
@@ -352,7 +353,7 @@ class Telemetry:
     Reference: https://meshtastic.org/docs/configuration/module/telemetry/
     """
     # Device Metrics
-    battery_level: Optional[int] = None   # 0-100%
+    battery_level: Optional[int] = None   # 0-100 %, 101 = powered (utils.battery_level)
     voltage: Optional[float] = None       # Battery voltage
     channel_utilization: Optional[float] = None  # 0-100% (how busy the channel is)
     air_util_tx: Optional[float] = None   # TX airtime utilization %
@@ -440,7 +441,7 @@ class Telemetry:
         """Get a summary of available sensor data"""
         parts = []
         if self.battery_level is not None:
-            parts.append(f"🔋{self.battery_level}%")
+            parts.append(f"🔋{battery_text(self.battery_level)}")
         if self.temperature is not None:
             parts.append(f"🌡️{self.temperature:.1f}°C")
         if self.humidity is not None:

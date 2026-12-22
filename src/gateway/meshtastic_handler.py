@@ -38,6 +38,7 @@ from utils.meshtastic_connection import (
     clear_stale_connections, get_connection_manager, wait_for_cooldown
 )
 from utils.boundary_timing import timed_boundary
+from utils.hop_header import packet_hops
 from utils.tx_guard import (
     DEFAULT_MESH_TCP_PORT, assert_iface_tx_allowed, assert_tx_allowed,
 )
@@ -638,7 +639,7 @@ class MeshtasticHandler(BaseMessageHandler):
                 node = UnifiedNode.from_meshtastic({
                     'num': int(from_id[1:], 16),   # always '!' + 8 hex here
                     'snr': packet.get('rxSnr'),
-                    'hopsAway': packet.get('hopStart', 0) - packet.get('hopLimit', 0),
+                    'hopsAway': packet_hops(packet),   # None = the header cannot say
                 })
                 node.mark_heard()
                 self.node_tracker.add_node(node)

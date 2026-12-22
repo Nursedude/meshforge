@@ -22,6 +22,7 @@ from typing import Optional, Dict, Any
 from handler_protocol import BaseHandler
 from ._mqtt_config_form import MQTTConfigFormMixin
 from utils.lxmface import avatar_glyph, seed_string_for_node
+from utils.battery_level import battery_text
 from utils.safe_import import safe_import
 from utils.paths import get_real_user_home
 from utils.meshtastic_info import parse_primary_channel_name
@@ -649,7 +650,7 @@ class MQTTHandler(MQTTConfigFormMixin, BaseHandler):
                 lines.append("DEVICE TELEMETRY:")
                 lines.append("-" * 50)
                 if node.battery_level:
-                    lines.append(f"  Battery:    {node.battery_level}%")
+                    lines.append(f"  Battery:    {battery_text(node.battery_level)}")
                 if node.voltage:
                     lines.append(f"  Voltage:    {node.voltage:.2f}V")
                 if node.channel_utilization:

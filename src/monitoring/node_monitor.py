@@ -50,7 +50,7 @@ class ConnectionState(Enum):
 @dataclass
 class NodeMetrics:
     """Node telemetry metrics"""
-    battery_level: Optional[int] = None          # 0-100%
+    battery_level: Optional[int] = None          # 0-100%, 101 = powered
     voltage: Optional[float] = None              # Volts
     channel_utilization: Optional[float] = None  # 0-100%
     air_util_tx: Optional[float] = None          # 0-100%
@@ -113,7 +113,7 @@ class NodeMonitor:
 
         # Get all nodes
         for node in monitor.get_nodes():
-            print(f"{node.short_name}: Battery {node.metrics.battery_level}%")
+            print(f"{node.short_name}: Battery {battery_text(node.metrics.battery_level)}")
 
         monitor.disconnect()
     """

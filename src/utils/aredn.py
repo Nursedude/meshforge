@@ -39,6 +39,7 @@ class LinkType(Enum):
     RF = "RF"           # Radio frequency link
     DTD = "DTD"         # Device-to-device (Ethernet)
     TUN = "TUN"         # Tunnel (internet/VPN)
+    XLINK = "XLINK"     # Cross-link (non-AREDN backhaul)
     UNKNOWN = "Unknown"
 
 
@@ -455,6 +456,8 @@ class AREDNClient:
                 node.links_unparsed += 1
                 continue
             link_type_str = link_data.get('linkType', 'Unknown')
+            if link_type_str == 'WIREGUARD':   # what 4.26 calls a tunnel
+                link_type_str = 'TUN'
             try:
                 link_type = LinkType(link_type_str)
             except ValueError:
@@ -476,7 +479,7 @@ class AREDNClient:
                 signal=signal,
                 noise=noise,
                 tx_rate=_num(link_data.get('tx_rate')),
-                interface=link_data.get('olsrInterface', '')
+                interface=link_data.get('interface') or link_data.get('olsrInterface', '')
             )
             node.links.append(link)
 

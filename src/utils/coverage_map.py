@@ -38,6 +38,7 @@ from typing import Dict, List, Optional, Tuple, Any
 from utils.safe_import import safe_import
 
 # Import centralized path utility for sudo compatibility
+from utils.battery_level import battery_text
 from utils.paths import get_real_user_home
 from utils.lxmface import avatar_svg, seed_string_for_node
 
@@ -1019,7 +1020,7 @@ class CoverageMapGenerator:
         if node.rssi is not None:
             html += f'<tr><td><b>RSSI:</b></td><td>{node.rssi} dBm</td></tr>'
         if node.battery is not None:
-            html += f'<tr><td><b>Battery:</b></td><td>{node.battery}%</td></tr>'
+            html += f'<tr><td><b>Battery:</b></td><td>{battery_text(node.battery)}</td></tr>'
         if node.altitude is not None:
             html += f'<tr><td><b>Altitude:</b></td><td>{node.altitude:.0f}m</td></tr>'
         if node.last_seen:

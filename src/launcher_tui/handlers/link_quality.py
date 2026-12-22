@@ -7,6 +7,7 @@ Converted from link_quality_mixin.py as part of the mixin-to-registry migration.
 import logging
 
 from handler_protocol import BaseHandler
+from utils.hop_header import hops_text
 from utils.link_quality import LinkQuality, LinkQualityScorer, score_topology_edges
 from utils.rf import grade_snr
 from gateway.network_topology import get_network_topology
@@ -143,7 +144,7 @@ class LinkQualityHandler(BaseHandler):
             parts = link_id.split("_", 1)
             src = parts[0][:12] if len(parts) > 0 else "?"
             dst = parts[1][:12] if len(parts) > 1 else "?"
-            lines.extend([f"[{score.score:5.1f}] {score.quality.value.upper():<10}", f"   {src} → {dst}", f"   SNR: {_snr_text(score)} | Hops: {score.inputs.get('hops', '?')}", ""])
+            lines.extend([f"[{score.score:5.1f}] {score.quality.value.upper():<10}", f"   {src} → {dst}", f"   SNR: {_snr_text(score)} | Hops: {hops_text(score.inputs.get('hops'))}", ""])
         lines += _unknown_line(n_unknown)
         self.ctx.dialog.msgbox("Best Links", "\n".join(lines))
 
@@ -160,7 +161,7 @@ class LinkQualityHandler(BaseHandler):
             dst = parts[1][:12] if len(parts) > 1 else "?"
             lines.append(f"[{score.score:5.1f}] {score.quality.value.upper():<10}")
             lines.append(f"   {src} → {dst}")
-            lines.append(f"   SNR: {_snr_text(score)} | Hops: {score.inputs.get('hops', '?')}")
+            lines.append(f"   SNR: {_snr_text(score)} | Hops: {hops_text(score.inputs.get('hops'))}")
             if score.recommendations:
                 rec = score.recommendations[0][:50]
                 lines.append(f"   ! {rec}...")
@@ -190,7 +191,7 @@ class LinkQualityHandler(BaseHandler):
             severity = "CRITICAL" if score.quality.value == "bad" else "WARNING"
             lines.append(f"[{severity}] {src} → {dst}")
             lines.append(f"   Score: {score.score:.1f}/100 ({score.quality.value})")
-            lines.append(f"   Components: SNR={_num(score.snr_score)} RSSI={_num(score.rssi_score)} Hops={score.hops_score:.0f}")
+            lines.append(f"   Components: SNR={_num(score.snr_score)} RSSI={_num(score.rssi_score)} Hops={_num(score.hops_score)}")
             for rec in score.recommendations[:2]:
                 lines.append(f"   → {rec[:55]}")
             lines.append("")
@@ -234,7 +235,7 @@ class LinkQualityHandler(BaseHandler):
             "Component Scores:", "-" * 30,
             f"  SNR:        {_num(score.snr_score, '{:.1f}')}/100  {_snr_text(score)}",
             f"  RSSI:       {_num(score.rssi_score, '{:.1f}')}/100",
-            f"  Hops:       {score.hops_score:.1f}/100", f"  Age:        {_num(score.age_score, '{:.1f}')}/100",
+            f"  Hops:       {_num(score.hops_score, '{:.1f}')}/100", f"  Age:        {_num(score.age_score, '{:.1f}')}/100",
             f"  Stability:  {_num(score.stability_score, '{:.1f}')}/100", "",
         ]
         if score.recommendations:

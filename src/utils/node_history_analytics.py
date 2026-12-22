@@ -42,6 +42,7 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from utils.battery_level import BATTERY_MAX_REAL  # 101 is a flag, not a percent
 from utils.db_helpers import connect_tuned
 from utils.paths import get_real_user_home, path_present
 
@@ -52,7 +53,6 @@ PREDICT_MIN_SAMPLES = 6        # per node, for a slope
 BATTERY_SLOPE_ALERT = -1.0     # %/h — flag a node losing a percent an hour or faster
 BATTERY_FLOOR = 20.0           # % — ETA is to this level
 SNR_SLOPE_ALERT = -0.5         # dB/h
-BATTERY_MAX_REAL = 100         # Meshtastic reports 101 for "on external power"
 
 
 def default_db_path() -> Path:

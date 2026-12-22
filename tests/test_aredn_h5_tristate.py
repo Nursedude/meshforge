@@ -53,6 +53,15 @@ class TestLinkFieldsTriState:
         assert link.snr is None
         assert link.tx_rate is None
 
+    def test_link_types_and_interface_current_firmware_sends(self):
+        """sysinfo.ut 4.26.10.0: linkType = uc(tracker.type), `interface`."""
+        payload = {"node": "N1", "link_info": {
+            "10.1.1.1": {"hostname": "a", "linkType": "WIREGUARD", "interface": "wgc1"},
+            "10.1.1.2": {"hostname": "b", "linkType": "XLINK"}}}
+        with _client_with_payload(payload):
+            node = AREDNClient("10.0.0.1").get_node_info()
+        assert [(li.link_type.value, li.interface) for li in node.links] == [("TUN", "wgc1"), ("XLINK", "")]
+
     def test_non_numeric_field_is_unknown(self):
         payload = {"node": "N1", "link_info": {"10.1.1.1": {
             "hostname": "n2", "linkType": "RF", "linkQuality": "n/a", "signal": None}}}

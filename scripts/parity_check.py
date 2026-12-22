@@ -343,6 +343,11 @@ BYTE_IDENTICAL = (
     # had drifted into first-"name"-line guessing; locking the shared reader
     # keeps the cure from forking. Stdlib only, nothing per-repo.
     "src/utils/meshtastic_info.py",
+    # MAP-H (2026-12-22): what a battery level and a packet's hop header SAY.
+    # Pure functions; MA still read a missing hopStart as "0 hops" 3 weeks
+    # after MF stopped, because the fix lived inside an untracked twin.
+    "src/utils/battery_level.py",
+    "src/utils/hop_header.py",
 )
 
 # The fork-pin block is compared as a normalized sub-block: the lines that

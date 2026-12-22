@@ -33,6 +33,7 @@ from datetime import datetime
 logger = logging.getLogger(__name__)
 
 # --- Optional dependencies (safe_import) ---
+from utils.hop_header import hop_field, packet_hops
 from utils.safe_import import safe_import
 
 create_local_subscriber, _HAS_MQTT_SUBSCRIBER = safe_import(
@@ -57,34 +58,10 @@ ERROR = "error"
 MODE_TCP = "tcp"
 MODE_MQTT = "mqtt"
 
-# Meshtastic's hop ceiling — hopStart/hopLimit are 3-bit header fields
-MAX_HOPS = 7
-
 #: r12 hand-off fold memory cap (entries). At the fold window (600 s) this
 #: holds ~1.7 texts/s of distinct packets -- far above a LoRa channel's
 #: text rate; an evicted key can only cost a visible double, never a text.
 HANDOFF_SEEN_MAX = 1024
-
-
-def _hop_field(value):
-    """A header hop field as an int in 0..MAX_HOPS, else None (bool is not a count)."""
-    if isinstance(value, bool) or not isinstance(value, int):
-        return None
-    return value if 0 <= value <= MAX_HOPS else None
-
-
-def hops_from_header(hop_start, hop_limit):
-    """Hops a packet took = hopStart − hopLimit, or None when UNKNOWN.
-
-    None — not 0 — whenever the header cannot say: hopStart missing or 0
-    (pre-2.3 firmware / stripped header), either field out of range or the
-    wrong type, or hopLimit above hopStart. 0 is a MEASUREMENT ("heard
-    direct") and downstream draws a direct line from it (MAP-H H16).
-    """
-    start, limit = _hop_field(hop_start), _hop_field(hop_limit)
-    if not start or limit is None or limit > start:
-        return None
-    return start - limit
 
 
 @dataclass
@@ -551,12 +528,9 @@ class MessageListener:
         rssi = packet.get('rxRssi')
 
         # Hop info — None = UNKNOWN, never 0 (0 means "heard direct"; MAP-H H16).
-        # hopLimit is a proto3 implicit-presence scalar and the library's
-        # MessageToDict omits zeros, so an ABSENT hopLimit is the wire value 0
-        # (last hop spent). An absent hopStart stays unknown in hops_from_header.
-        hop_start = _hop_field(packet.get('hopStart'))
-        hop_limit = _hop_field(packet.get('hopLimit', 0))
-        hops_away = hops_from_header(hop_start, hop_limit)
+        hop_start = hop_field(packet.get('hopStart'))
+        hop_limit = hop_field(packet.get('hopLimit', 0))   # absent = wire 0
+        hops_away = packet_hops(packet)
 
         # Relay tracking (Meshtastic 2.6+)
         relay_node = packet.get('relayNode')  # Last byte of relay node ID

@@ -64,7 +64,7 @@ class LinkScore:
     # from the composite, never scored as a neutral 50 (2026-10-04).
     snr_score: Optional[float] = None
     rssi_score: Optional[float] = None
-    hops_score: float = 0.0
+    hops_score: Optional[float] = 0.0      # None = hop count not known
     age_score: Optional[float] = None
     stability_score: Optional[float] = None
 
@@ -89,7 +89,7 @@ class LinkScore:
                 # None = not knowable (see snr_score/rssi_score above)
                 "snr": None if self.snr_score is None else round(self.snr_score, 1),
                 "rssi": None if self.rssi_score is None else round(self.rssi_score, 1),
-                "hops": round(self.hops_score, 1),
+                "hops": rnd(self.hops_score),
                 "age": rnd(self.age_score),
                 "stability": rnd(self.stability_score),
             },
@@ -306,9 +306,11 @@ class LinkQualityScorer:
         # Below poor threshold
         return 40.0 * (rssi - self.RSSI_MIN) / (self.RSSI_POOR - self.RSSI_MIN)
 
-    def _score_hops(self, hops: int = 1) -> float:
-        """Score hop count on 0-100 scale (fewer is better)."""
-        if hops is None or hops < 1:
+    def _score_hops(self, hops: Optional[int] = 1) -> Optional[float]:
+        """Score hop count on 0-100 scale (fewer is better); None = not known."""
+        if hops is None:
+            return None
+        if hops < 1:
             hops = 1
 
         if hops == 1:
@@ -403,7 +405,7 @@ class LinkQualityScorer:
         self,
         snr_score: float,
         rssi_score: float,
-        hops_score: float,
+        hops_score: Optional[float],
         age_score: float,
         stability_score: float,
         snr: float = None,
@@ -433,7 +435,7 @@ class LinkQualityScorer:
             )
 
         # Hop count issues
-        if hops_score < 50 and hops is not None and hops > 4:
+        if hops_score is not None and hops_score < 50 and hops is not None and hops > 4:
             recommendations.append(
                 f"High hop count ({hops}). Path may have reliability issues. "
                 "Consider adding relay node for better direct path."
@@ -517,7 +519,7 @@ def score_topology_edges(topology) -> Dict[str, LinkScore]:
             score = scorer.score(
                 snr=edge.get("snr"),
                 rssi=edge.get("rssi"),
-                hops=edge.get("hops", 1),
+                hops=edge.get("hops"),
                 announce_count=edge.get("announce_count"),
             )
 

@@ -87,7 +87,7 @@ class NetworkEdge:
     dest_hash: Optional[bytes] = None
 
     # Path metrics
-    hops: int = 0           # Hop count from path table
+    hops: Optional[int] = 0  # Hop count; None = not known
     interface: str = ""     # RNS interface name (if available)
 
     # Timing
@@ -125,7 +125,8 @@ class NetworkEdge:
         - SNR/RSSI if available (secondary)
         - Freshness of the path (tertiary)
         """
-        weight = float(self.hops + 1)  # Base weight from hops
+        # An unknown count ranks as one relay: never better than a direct link.
+        weight = float((1 if self.hops is None else self.hops) + 1)
 
         # Adjust for signal quality (if available)
         if self.snr is not None:
@@ -477,10 +478,11 @@ class NetworkTopology:
             ))
 
     def add_edge(self, source_id: str, dest_id: str,
-                 dest_hash: bytes = None, hops: int = 0,
+                 dest_hash: bytes = None, hops: Optional[int] = 0,
                  snr: float = None, rssi: int = None,
                  interface: str = "") -> NetworkEdge:
-        """Add or update an edge between nodes"""
+        """Add or update an edge between nodes. ``hops`` None = not known: a
+        new edge says so, a held edge keeps the count it had."""
         with self._lock:
             key = (source_id, dest_id)
 
@@ -489,7 +491,7 @@ class NetworkTopology:
                 old_hops = edge.hops
                 edge.update(hops=hops, snr=snr, rssi=rssi)
 
-                if hops != old_hops:
+                if hops is not None and hops != old_hops:
                     self._emit_event(TopologyEvent(
                         event_type=TopologyEventType.EDGE_UPDATED,
                         node_id=dest_id,
@@ -625,14 +627,14 @@ class NetworkTopology:
         """Get topology statistics"""
         with self._lock:
             active_edges = sum(1 for e in self._edges.values() if e.is_active)
-            total_hops = sum(e.hops for e in self._edges.values() if e.is_active)
+            known = [e.hops for e in self._edges.values() if e.is_active and e.hops is not None]
 
             return {
                 "node_count": len(self._nodes),
                 "edge_count": len(self._edges),
                 "active_edges": active_edges,
-                "avg_hops": total_hops / active_edges if active_edges > 0 else 0,
-                "max_hops": max((e.hops for e in self._edges.values()), default=0),
+                "avg_hops": sum(known) / len(known) if known else 0,
+                "max_hops": max((e.hops for e in self._edges.values() if e.hops is not None), default=0),
             }
 
     def to_dict(self) -> Dict[str, Any]:

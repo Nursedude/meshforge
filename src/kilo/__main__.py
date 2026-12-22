@@ -24,6 +24,7 @@ from typing import List, Optional
 from kilo.edges import DEFAULT_WINDOW_S
 from kilo.registry import KiloNode, load_registry, observable_anchor_map, \
     observable_anchor_values, registry_path
+from utils.battery_level import battery_text
 from kilo.store import UNITS, db_path, latest_by_key, open_db, prune, \
     prune_edges, seen_keys
 
@@ -141,7 +142,9 @@ def _cmd_status(args) -> int:
                   f"[{r['role']}] {r['location']}")
             for m, d in sorted(r["metrics"].items()):
                 mark = "" if d["ok"] else "  ← STALE"
-                print(f"        {m}={d['value']}{d['unit']} "
+                shown = (battery_text(d["value"]) if m == "battery_level"
+                         else f"{d['value']}{d['unit']}")
+                print(f"        {m}={shown} "
                       f"({d['age_s']:.0f}s ago){mark}")
             if r["missing"]:
                 print(f"        never seen: {', '.join(r['missing'])}")

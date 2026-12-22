@@ -41,6 +41,7 @@ from pathlib import Path
 from typing import Optional
 
 # Module-level imports
+from utils.battery_level import battery_text
 from utils.paths import get_real_user_home
 from monitoring import NodeMonitor
 from __version__ import __version__
@@ -163,18 +164,18 @@ def print_node_table(nodes: list, my_node_id: Optional[str] = None):
         return
 
     # Header
-    print(f"  {'ID':<12} {'Name':<16} {'Short':<6} {'Hardware':<18} {'Battery':<8} {'Last Heard':<12}")
-    print(f"  {'-'*12} {'-'*16} {'-'*6} {'-'*18} {'-'*8} {'-'*12}")
+    print(f"  {'ID':<12} {'Name':<16} {'Short':<6} {'Hardware':<18} {'Battery':<16} {'Last Heard':<12}")
+    print(f"  {'-'*12} {'-'*16} {'-'*6} {'-'*18} {'-'*16} {'-'*12}")
 
     for node in sorted(nodes, key=lambda n: n.last_heard or datetime.min, reverse=True):
         node_id = node.node_id[-8:] if len(node.node_id) > 8 else node.node_id
         is_me = " *" if node.node_id == my_node_id else ""
 
-        battery = f"{node.metrics.battery_level}%" if node.metrics and node.metrics.battery_level else "--"
+        battery = battery_text(node.metrics.battery_level) if node.metrics and node.metrics.battery_level else "--"
         last_heard = format_time_ago(node.last_heard)
 
         print(f"  {node_id:<12} {node.long_name[:16]:<16} {node.short_name[:6]:<6} "
-              f"{node.hardware_model[:18]:<18} {battery:<8} {last_heard}{is_me}")
+              f"{node.hardware_model[:18]:<18} {battery:<16} {last_heard}{is_me}")
 
 
 def run_monitor(host: str, port: int, json_output: bool, watch: bool, interval: int):
