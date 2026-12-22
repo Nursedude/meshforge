@@ -409,3 +409,22 @@ would break that host. MEASURED on the lab manager 12-01: `/json/nodes` + `/json
 gateway bridge", which misled me into understating H9's residual ("the map's TCP fallback, only when
 HTTP fails" — it is the normal path). Both texts corrected with the measured size. MAP-H MF scope:
 H3/H4/H5/H9 + #76 closed.
+
+## Live audit of the 12-21 cloud pass (2026-12-21 15:46 HST, manager box, Opus 5.6)
+
+The doc was refreshed 12-21 15:25 by a cloud session with no live box. Re-checked here, read-only:
+- **Held:** all 17 named MF commits are in `03a30bf2`; MA H1, H3, H5, H8, H12, 15-min window; maps H7, 15-min window.
+- **H6 is THREE defects, not one.** (1) `lqm` dict vs list; (2) the parser reads `name`, AREDN trackers send
+  `hostname`; (3) it reads `blocked`, AREDN sends `user_blocks`, so a user-blocked link would be drawn. RAN:
+  `_parse_lqm_neighbor` on 4.26.10.0 key names (`lqm.uc`) returns None; reading `lqm.info.trackers` alone still
+  gives 0 links. No live harm today: every hAP address asked reports 0 trackers, so a "real capture" gives the envelope
+  only; the tracker entries must come from `lqm.uc` or a hAP that has a neighbour.
+- **H17 holds on the fleet's firmware** (`sysinfo.ut` at tag 4.26.10.0, l.211-213, 321-331). Today's `{}` is a
+  true zero: `lqm.info` present, 0 trackers (hap.mf.internal, moc1's, moc5's).
+- **Fixed-position firmware bug: not seen here.** VolcanoAI meshtasticd restarted 12-20 02:30; since then moc1, moc4,
+  moc5, kiai logged 148 position packets each from it and moc 125, none 0,0 (control: the same log line caught one
+  0,0 from another node on moc1). Source v2.7.26 `PositionModule.cpp:187-196` reloads the saved position before a
+  send and refuses 0,0. `own_radio_position` cannot test this: it reads the saved row, not what is sent.
+- **MA H16, topology half is dead code:** `animateMessageFlow(from, 'local')` needs a marker keyed `local`; no
+  writer of that id found (grep), so it returns early. The `hops_away` = 0 default stands.
+- **New:** moc1, moc4 and kiai read `own_radio_position: no_position` (operator's standard: every node has one).
