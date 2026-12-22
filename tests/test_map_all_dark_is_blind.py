@@ -239,7 +239,9 @@ def test_page_shows_the_banner_from_the_blind_header():
     block = HTML[i:i + 600]
     assert "showMapBlind(" in block
     # the blind check runs BEFORE the age check can clear the banner
-    assert i < HTML.index("response.headers.get('X-Snapshot-Age')")
+    # (the BRANCHES: the age header itself is also read earlier, to date batteries)
+    assert HTML.count("if (mapBlind) {") == HTML.count("else if (snapAge > staleAfter) {") == 1
+    assert i < HTML.index("if (mapBlind) {") < HTML.index("else if (snapAge > staleAfter) {") < HTML.index("clearMapBlind();", i)
 
 
 def test_the_real_collect_stamps_blind_before_it_publishes():
