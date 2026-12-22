@@ -374,6 +374,17 @@ if [[ -f "$MTD_LF_TMPL" ]] && [[ -f /etc/systemd/system/meshtasticd.service \
     fi
 fi
 
+# Refresh the GPS bridge (gpsd -> meshtasticd) ONLY where it was opted in with
+# scripts/gps_bridge_setup.sh install (or the TUI). Never installs or starts it:
+# an update must not change which services a box runs.
+if [[ -f /etc/systemd/system/meshforge-gps-bridge.service ]]; then
+    if GPSB_OUT="$(bash "$INSTALL_DIR/scripts/gps_bridge_setup.sh" refresh 2>&1)"; then
+        echo -e "  ${GREEN}✓ GPS bridge: ${GPSB_OUT}${NC}"
+    else
+        echo -e "  ${YELLOW}! GPS bridge refresh failed: ${GPSB_OUT}${NC}"
+    fi
+fi
+
 # Deploy the journald size cap drop-in. Every box was found at a hand-placed
 # 200M (2026-10-13): 2.5-4.7 days of history, so a weekly timer could never be
 # judged. 95- sorts after both hand-placed files (40-rpi-volatile-storage,

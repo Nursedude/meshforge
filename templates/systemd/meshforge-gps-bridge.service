@@ -1,0 +1,22 @@
+# Opt-in: installed by scripts/gps_bridge_setup.sh, never by update.sh alone.
+[Unit]
+Description=MeshForge GPS bridge (gpsd NMEA to meshtasticd, one way)
+After=gpsd.service gpsd.socket
+Before=meshtasticd.service
+
+[Service]
+Type=notify
+User=meshtasticd
+RuntimeDirectory=meshforge-gps
+ExecStart=/usr/bin/python3 -u /opt/meshforge/scripts/gps_bridge.py
+Restart=always
+RestartSec=5
+# The PTY outlives a restart of this process; see gps_bridge.py.
+FileDescriptorStoreMax=2
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+MemoryMax=64M
+
+[Install]
+WantedBy=multi-user.target

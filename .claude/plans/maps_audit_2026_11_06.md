@@ -428,3 +428,19 @@ The doc was refreshed 12-21 15:25 by a cloud session with no live box. Re-checke
 - **MA H16, topology half is dead code:** `animateMessageFlow(from, 'local')` needs a marker keyed `local`; no
   writer of that id found (grep), so it returns early. The `hops_away` = 0 default stands.
 - **New:** moc1, moc4 and kiai read `own_radio_position: no_position` (operator's standard: every node has one).
+
+## 12-21 slice (operator: "yes bring map work back into NOW, 2 hour window for all")
+
+Order: MA H1 (demo nodes drawn when the feed fails) → the 2 h window → MA H8,
+H16 hop default, H5, H12. Each port gets a check that fails when the maps disagree.
+
+- **2 h applies to Meshtastic sources only**, on all three maps. RNS 30 min,
+  AREDN 60 min, MeshCore 60 min stay: those announce on their own schedules.
+- MA: migrate the persisted `online_status_threshold_minutes` 15.
+- maps: ONE table for `base.py` ONLINE_THRESHOLDS, `health_scoring.py`
+  FRESHNESS_THRESHOLDS, `mqtt_subscriber.py` NODE_STALE_THRESHOLD; then the
+  `_load_cache` 900 s rule.
+- Out: H6, H17, CoreScope, new features. Next after it: RPT-WATCH (12-20): no
+  repeater/node-down claim while our own listener is deaf.
+- **Exit:** stop each source on the MeshAnchor box in turn; the map says blind
+  each time.

@@ -17,9 +17,9 @@ logger = logging.getLogger(__name__)
 from utils.service_check import (
     check_systemd_service, check_process_running, check_port,
     check_rns_shared_instance, check_service, ServiceState,
-    apply_config_and_restart, get_rns_shared_instance_info,
+    apply_config_and_restart, get_rns_shared_instance_info, restart_service,
 )
-from utils.paths import ReticulumPaths
+from utils.paths import ReticulumPaths, path_present
 
 # First-party modules for quick actions
 from utils.report_generator import generate_report
@@ -383,6 +383,7 @@ class QuickActionsHandler(BaseHandler):
                 if not gps.has_position:
                     # "Tools > GPS" does not exist (TUI audit finding 6).
                     print("  No position source: start gpsd with a GPS attached.")
+            self._gps_bridge_section(gps.gpsd_available)
 
         except Exception as e:
             logger.debug(f"GPS quick action failed: {e}")
@@ -390,6 +391,50 @@ class QuickActionsHandler(BaseHandler):
 
         print()
         self.ctx.wait_for_enter("Press Enter to continue...")
+
+    def _gps_bridge_section(self, gpsd_up: bool):
+        """Say whether the radio gets this GPS too, and offer to set it up."""
+        from utils import gps_bridge
+
+        if not path_present(gps_bridge.UNIT_FILE) and not (gpsd_up and gps_bridge.can_install()):
+            return      # nothing to share, or nothing to share it with
+        state, detail = gps_bridge.status()
+        print(f"  GPS for the radio: {detail}")
+        if state not in (gps_bridge.ABSENT, gps_bridge.PARTIAL) or not gpsd_up:
+            return
+        declined = gps_bridge.declined_marker()
+        try:
+            answered = path_present(declined)
+        except OSError as e:
+            logger.debug("GPS bridge answer unreadable: %s", e)
+            answered = True     # never nag on a file we cannot check
+        if state == gps_bridge.ABSENT and answered:
+            print("  To set it up: sudo scripts/gps_bridge_setup.sh install")
+            return
+        if not self.ctx.dialog.yesno(
+            "Share GPS with the radio?",
+            "meshtasticd is not using this GPS.\n\n"
+            "Set up the GPS bridge? The radio will then broadcast this box's\n"
+            "live GPS position on the mesh, blurred to your channel's\n"
+            "position-precision setting. The clock keeps using the GPS.\n\n"
+            "Undo: sudo scripts/gps_bridge_setup.sh remove",
+        ):
+            try:
+                declined.parent.mkdir(parents=True, exist_ok=True)
+                declined.touch()
+            except OSError as e:
+                logger.debug("could not remember the GPS bridge answer: %s", e)
+            return
+        ok, msg = gps_bridge.install()
+        if not ok:
+            self.ctx.dialog.msgbox("GPS bridge not installed", msg)
+            return
+        if self.ctx.dialog.yesno(
+            "Restart the radio?",
+            msg + "\n\nRestart meshtasticd now? The radio is off the mesh for a few seconds.",
+        ):
+            ok, msg = restart_service('meshtasticd')
+            self.ctx.dialog.msgbox("Radio restart", msg if ok else f"FAILED: {msg}")
 
     def _qa_run_diagnostics(self):
         """Quick: run diagnostic engine health check."""

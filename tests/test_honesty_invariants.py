@@ -764,6 +764,8 @@ TEMPLATE_PROVENANCE: dict = {
     # and enables @<box> on --start. Never on a fleet box (not -user-suffixed).
     "meshforge-journal-pull@.service":    ("installer", "journal_pull_key_install.py"),
     "meshtasticd-mudp-guard.service":      ("installer", "update.sh"),
+    # opt-in per box; update.sh only refreshes it where already installed
+    "meshforge-gps-bridge.service":        ("installer", "gps_bridge_setup.sh"),
     "meshtasticd-mudp-guard.timer":        ("installer", "update.sh"),
     # ── update.sh `*-user.service` glob (verified: filename ends -user.service) ──
     "meshforge-synth-soak-user.service":   ("glob", "update.sh *-user.service loop → synth-soak.service"),

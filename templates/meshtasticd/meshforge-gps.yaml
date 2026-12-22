@@ -1,0 +1,4 @@
+# MeshForge: GPS shared with gpsd (the clock) through meshforge-gps-bridge.
+# Undo: scripts/gps_bridge_setup.sh remove
+GPS:
+  SerialPath: /run/meshforge-gps/nmea

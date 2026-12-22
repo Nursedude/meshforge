@@ -153,10 +153,8 @@ the RNS/LXMF forks. Offering: S standalone · F fleet.
 
 ### NOW
 
-Operator's order. **Cut to 3 on 12-16 until the v0.8.0 tag**: ship the release,
-its security slice, its delivery truth. Product share ≥ 50 % (`harness_share.py
+Operator's order. **Cut 12-16 until the v0.8.0 tag** (MAP-H back 12-21). Product share ≥ 50 % (`harness_share.py
 --days 7`, logged in each handoff; a measure, not a gate; operator 11-14).
-
 
 - **REL-1** [MF] S — a release every month: tag + a changelog a ham can read; each runs the gate-5 virtual drill (brief 42fbS7, 10-27)
   v0.8.0-beta = first GitHub Release (rule 3). 12-01: known-issues release, no cherry-picks (`compatibility.md`); X retired 12-08; one row per deploy in `plans/rel1_v080_soak.md`.
@@ -173,6 +171,8 @@ its security slice, its delivery truth. Product share ≥ 50 % (`harness_share.p
   12-20 folds: source label per field (Reported/Observed/Inferred/Unknown; heard by 0 = Unknown) + per-leg exporter counters (PROM-LEG). Provenance 12-20.
   public: For every message, MeshForge will say which network legs it crossed and whether each one delivered, failed, or cannot be seen.
   status: planned
+- **MAP-H** [MF][MA] S+F twin→MA — map never draws healthy when blind; MA + maps catch up to MF
+  Op 12-21 "yes bring map work back into NOW, 2 hour window for all". Order + exit: `plans/maps_audit_2026_11_06.md` § 12-21 slice.
 
 ### NEXT
 
@@ -180,8 +180,6 @@ MOVED from NOW 12-16 (operator; back only by operator word):
 
 - **COMPUTE-1** [MF] S+F — distribute compute: VolcanoAI coordinates, radio-less workers compute, radios stay production; a result counts only for its tree + env (op 12-06)
   Phases 0-4, failover drill = END, evidence: provenance 12-06 COMPUTE-1.
-- **MAP-H** [MF] S+F — map never draws healthy when blind; done slices: provenance; next CoreScope. `plans/maps_audit_2026_11_06.md`
-  + RPT-WATCH (12-20): no repeater/node-down claim while our own listener is deaf.
 - **EVAL-PF** [MF][MA] F — planted-fault benchmark per model, END-graded: the evidence for the harness's second purpose (README "How it's built")
   CAPPED at slice 1 (op 11-14). ACCEPT + grilling: provenance 12-16 EVAL-PF (moved verbatim, MF012).
 - **DOC-SHOW** [MF][MA] S twin→MA — README shows the product `plans/doc_show_grilling_2026_12_08.md`
