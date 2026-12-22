@@ -40,6 +40,12 @@ def test_forwards_only_good_sentences(rig):
     g.send('{"class":"VERSION"}', GGA + "junk", GGA, nmea("GPGSV,1,1,00"), GGA[:-2] + "ZZ", GGA.replace("13", "12"), RMC)
     assert rd(fd).decode() == f"{GGA}\r\n{RMC}\r\n"; os.close(fd)
 
+def test_it_says_which_version_is_running(rig, tmp_path):
+    import hashlib
+    v = next(tmp_path.rglob("version"))
+    assert v.read_text().strip() == hashlib.sha256(SCRIPT.read_bytes()).hexdigest()
+
+
 def test_firmware_commands_never_reach_gpsd_and_never_echo(rig):
     g, link, _ = rig; fd = os.open(link, os.O_RDWR)
     os.set_blocking(fd, False); cmd = b"$PCAS03,0,0,0,0,0,0,0,0,0,0,,,0,0*02\r\n"; sent = 0; end = time.time() + 8

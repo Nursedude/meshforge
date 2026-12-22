@@ -5,7 +5,8 @@
 #   gps_bridge_setup.sh status    what is installed, and is it feeding
 #   gps_bridge_setup.sh check     could install work here? says why not
 #   gps_bridge_setup.sh install   opt in on this box (root)
-#   gps_bridge_setup.sh refresh   update files ONLY where already installed (root)
+#   gps_bridge_setup.sh refresh   update files, and a running bridge that keeps the
+#                                 radio's port, ONLY where installed (root)
 #   gps_bridge_setup.sh remove    undo (root)
 #
 # It never restarts the radio: it says when that is owed.
@@ -42,7 +43,51 @@ unput() {  # fails if anything is left
     systemctl daemon-reload
     [ "$(count)" = 0 ]
 }
-last_feed() { journalctl -u "$UNIT" -n 200 -o cat --no-pager 2>/dev/null | grep '^GPS feed' | tail -1; }
+last_feed() {  # the CURRENT process only: a line from before a restart proves nothing
+    local id; id="$(systemctl show -p InvocationID --value "$UNIT" 2>/dev/null)"
+    if [ -n "$id" ]; then set -- "_SYSTEMD_INVOCATION_ID=$id"; else set -- -u "$UNIT"; fi
+    journalctl "$@" -n 200 -o cat --no-pager 2>/dev/null | grep '^GPS feed' | tail -1
+}
+flowing() {  # wait up to WAIT_S: a bridge just restarted has not spoken yet
+    local i
+    for ((i = 0; i <= WAIT_S; i++)); do
+        case "$(last_feed)" in "GPS feed UP"*|"GPS feed UNREAD"*|"GPS feed WAITING"*) return 0 ;; esac
+        [ "$i" = "$WAIT_S" ] || sleep 1
+    done
+    return 1
+}
+version() {  # what the RUNNING bridge is: off, same, other, unstated, unknown
+    [ "$(systemctl is-active "$UNIT" 2>/dev/null)" = active ] || { echo off; return; }
+    local ours theirs
+    ours="$(sha256sum "$HERE/scripts/gps_bridge.py" 2>/dev/null | cut -d' ' -f1)"
+    theirs="$(cat "$(dirname "$LINK")/version" 2>/dev/null)"
+    if [ -z "$ours" ]; then echo unknown
+    elif [ -z "$theirs" ]; then echo unstated
+    elif [ "$ours" = "$theirs" ]; then echo same
+    else echo other; fi
+}
+name_it() {  # say so, with commands to paste; nothing to say when same or off
+    case "$1" in
+        unknown) echo "UNKNOWN which version of the bridge is running" ;;
+        other|unstated)
+            echo "bridge is running a DIFFERENT VERSION; to load this one:"
+            echo "  sudo systemctl restart ${UNIT%.service}"
+            # Too old to state its version: it may drop the radio's port.
+            [ "$1" = other ] || echo "  sudo systemctl restart meshtasticd" ;;
+    esac
+}
+renew() {  # what put_units wrote: restart a bridge known to keep the radio's port
+    local v; v="$(version)"
+    case "$v:$1" in
+        other:*|same:*"$UNIT_DST"*)
+            systemctl try-restart "$UNIT" || die "$UNIT did not restart"
+            case "$(version)" in
+                same) echo "bridge restarted on this version" ;;
+                *) die "$UNIT restarted, but it is still not this version" ;;
+            esac ;;
+        *) name_it "$v" ;;
+    esac
+}
 sentences() {  # whole NMEA sentences read from the PTY in up to WAIT_S seconds
     timeout "$WAIT_S" head -n 3 "$LINK" 2>/dev/null | grep -c '^[$]G.*[*]'
 }
@@ -75,6 +120,7 @@ status)
     state="$(systemctl is-active "$UNIT" 2>/dev/null)"
     last="$(last_feed)"
     echo "${state:-unknown}: ${last:-no feed state in the journal, UNKNOWN}"
+    name_it "$(version)"
     ;;
 check)
     precheck; echo "ok"
@@ -84,7 +130,8 @@ install)
     precheck
     fresh=1; [ "$(count)" = 3 ] && fresh=0
     trap 'undo; echo "gps_bridge: interrupted" >&2; exit 1' INT TERM HUP
-    put_units || { undo; die "could not write the unit files"; }
+    out="$(put_units)" || { undo; die "could not write the unit files"; }
+    [ -z "$out" ] || echo "$out"
     systemctl daemon-reload
     systemctl enable --now "$UNIT" >/dev/null 2>&1 || { undo; die "$UNIT did not start: journalctl -u $UNIT"; }
     if [ "$fresh" = 1 ]; then
@@ -93,8 +140,10 @@ install)
         fi
         # The bridge took OUR read for the radio's; a restart forgets it.
         systemctl restart "$UNIT" || { undo; die "$UNIT did not restart"; }
-    else  # the radio is reading the port: do not steal its data, ask the journal
-        case "$(last_feed)" in "GPS feed UP"*|"GPS feed UNREAD"*|"GPS feed WAITING"*) ;; *) die "installed, but no GPS data is flowing" ;; esac
+    else
+        renew "$out"
+        # the radio is reading the port: do not steal its data, ask the journal
+        flowing || die "installed, but the bridge has not reported GPS data within ${WAIT_S}s"
     fi
     put "$HERE/templates/meshtasticd/meshforge-gps.yaml" "$YAML_DST" || { undo; die "could not write $YAML_DST"; }
     trap - INT TERM HUP
@@ -104,9 +153,13 @@ refresh)
     need_root
     [ -f "$UNIT_DST" ] || { echo "not installed on this box"; exit 0; }
     out="$(put_units)" || { systemctl daemon-reload; die "refresh failed"; }
-    [ -n "$out" ] || { echo "already current"; exit 0; }
-    echo "$out"; systemctl daemon-reload || die "daemon-reload failed"
-    echo "unit files updated; running bridge unchanged until its next restart"
+    if [ -n "$out" ]; then
+        echo "$out"; systemctl daemon-reload || die "daemon-reload failed"
+        echo "unit files updated"
+    else
+        echo "files already current"
+    fi
+    renew "$out"
     ;;
 remove)
     need_root
@@ -114,5 +167,5 @@ remove)
     unput || die "NOT fully removed; still present: $(ls "$UNIT_DST" "$DROP_DST" "$YAML_DST" 2>/dev/null | tr '\n' ' ')"
     echo "GPS bridge removed; $OWED"
     ;;
-*) sed -n '2,13p' "$0" >&2; exit 2 ;;
+*) sed -n '2,14p' "$0" >&2; exit 2 ;;
 esac

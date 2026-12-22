@@ -375,11 +375,14 @@ if [[ -f "$MTD_LF_TMPL" ]] && [[ -f /etc/systemd/system/meshtasticd.service \
 fi
 
 # Refresh the GPS bridge (gpsd -> meshtasticd) ONLY where it was opted in with
-# scripts/gps_bridge_setup.sh install (or the TUI). Never installs or starts it:
-# an update must not change which services a box runs.
+# scripts/gps_bridge_setup.sh install (or the TUI). Never installs it or
+# starts a stopped one: an update must not change which services a box runs.
 if [[ -f /etc/systemd/system/meshforge-gps-bridge.service ]]; then
     if GPSB_OUT="$(bash "$INSTALL_DIR/scripts/gps_bridge_setup.sh" refresh 2>&1)"; then
-        echo -e "  ${GREEN}✓ GPS bridge: ${GPSB_OUT}${NC}"
+        case "$GPSB_OUT" in
+            *"DIFFERENT VERSION"*|*UNKNOWN*) echo -e "  ${YELLOW}! GPS bridge: ${GPSB_OUT}${NC}" ;;
+            *) echo -e "  ${GREEN}✓ GPS bridge: ${GPSB_OUT}${NC}" ;;
+        esac
     else
         echo -e "  ${YELLOW}! GPS bridge refresh failed: ${GPSB_OUT}${NC}"
     fi

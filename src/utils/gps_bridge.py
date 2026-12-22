@@ -27,6 +27,14 @@ def _run(verb: str, timeout: int, root: bool = False) -> Tuple[int, str]:
 def status() -> Tuple[str, str]:
     """(state, line for the operator). A check that could not run is UNKNOWN."""
     rc, out = _run("status", 15)
+    if rc == 0 and "\n" in out:        # line 2+: the running bridge is another version
+        out, _, note = out.partition("\n")
+        state, line = _read(rc, out)
+        return state, line + "\n  " + note.replace("\n", "\n  ")
+    return _read(rc, out)
+
+
+def _read(rc: int, out: str) -> Tuple[str, str]:
     if rc != 0:
         return UNKNOWN, f"UNKNOWN, could not check ({out or f'exit {rc}'})"
     if out == "absent":

@@ -1,4 +1,5 @@
 """The opt-in installer, run for real against a sandboxed /etc."""
+import hashlib
 import os
 import subprocess
 from pathlib import Path
@@ -7,6 +8,7 @@ import pytest
 
 REPO = Path(__file__).resolve().parents[1]
 SETUP = REPO / "scripts" / "gps_bridge_setup.sh"
+SHA = hashlib.sha256((REPO / "scripts/gps_bridge.py").read_bytes()).hexdigest()
 UNIT = "etc/systemd/system/meshforge-gps-bridge.service"
 DROP = "etc/systemd/system/meshtasticd.service.d/60-gps-bridge.conf"
 YAML = "etc/meshtasticd/config.d/meshforge-gps.yaml"
@@ -18,14 +20,15 @@ def box(tmp_path):
     (root / "etc/meshtasticd/config.yaml").write_text(
         "GPS:\n#  SerialPath: /dev/ttyS0\nGeneral:\n  ConfigDirectory: /etc/meshtasticd/config.d/\n")
     b = tmp_path / "bin"; b.mkdir()
-    for name, body in {"systemctl": 'echo "$*" >> "$SC_LOG"; case "$*" in "is-active --quiet gpsd"*) exit ${GPSD_RC:-0};; is-active*) echo "${UNIT_STATE-active}";; enable*) exit ${EN_RC:-0};; restart*) exit ${RS_RC:-0};; esac',
-                       "id": "exit ${ID_RC:-0}", "journalctl": 'echo "GPS feed ${FEED:-UP}: x"'}.items():
+    for name, body in {"systemctl": 'echo "$*" >> "$SC_LOG"; case "$*" in "is-active --quiet gpsd"*) exit ${GPSD_RC:-0};; is-active*) echo "${UNIT_STATE-active}";; enable*) exit ${EN_RC:-0};; restart*) exit ${RS_RC:-0};; try-restart*) [ -n "${TR_NOOP:-}${TR_RC:-}" ] || echo "$SHA" > "$VERSION"; echo new > "$VERSION.inv"; exit ${TR_RC:-0};; show*InvocationID*) cat "$VERSION.inv" 2>/dev/null || echo old;; esac',
+                       "id": "exit ${ID_RC:-0}", "journalctl": 'f="${FEED:-UP}"; case "$*" in *INVOCATION_ID=new*) f="${NEW-$f}";; esac; [ -z "$f" ] || echo "GPS feed $f: x"'}.items():
         (b / name).write_text(f"#!/bin/bash\n{body}\n"); (b / name).chmod(0o755)
     nmea = tmp_path / "nmea"; nmea.write_text("$GPGGA,1*00\n" * 3)
 
     def full(env):
         return {"PATH": f"{b}:/usr/bin:/bin", "MF_GPS_ROOT": str(root), "MF_GPS_LINK": str(nmea),
-                "MF_GPS_WAIT_S": "1", "SC_LOG": str(tmp_path / "sc"), **env}
+                "MF_GPS_WAIT_S": "1", "SC_LOG": str(tmp_path / "sc"),
+                "VERSION": str(tmp_path / "version"), "SHA": SHA, **env}
 
     def run(verb, **env):
         return subprocess.run(["bash", str(SETUP), verb], capture_output=True, text=True, timeout=20, env=full(env))
@@ -126,6 +129,87 @@ def test_status_verb(box):
     (box.root / UNIT).unlink(); assert box("status").stdout.startswith("partial:")
 
 
+def running(box, what):
+    """What the running bridge said about itself when it started."""
+    v = box.nmea.parent / "version"
+    v.unlink(missing_ok=True)
+    if what is not None:
+        v.write_text({"current": SHA, "other": "0" * 64}[what] + "\n")
+    box.log.write_text("")
+
+
+def restarts(box):
+    log = box.log.read_text()
+    assert "restart meshtasticd" not in log                       # never the radio
+    return log.count("try-restart meshforge-gps-bridge.service")
+
+
+@pytest.mark.parametrize("verb", ["install", "refresh"])
+@pytest.mark.parametrize("what,n", [("current", 0), ("other", 1), (None, 0)])
+def test_a_running_bridge_of_another_version_is_renewed_or_named(box, verb, what, n):
+    """kiai 2026-12-21: install said OK while the old program ran on. One too
+    old to state its version may drop the radio's port, so it is only named."""
+    box("install"); running(box, what)
+    p = box(verb); assert p.returncode == 0 and restarts(box) == n
+    assert ("DIFFERENT VERSION" in p.stdout) is (what is None)
+    assert ("  sudo systemctl restart meshforge-gps-bridge\n  sudo systemctl restart meshtasticd\n" in p.stdout) is (what is None)
+
+
+@pytest.mark.parametrize("what,said", [("current", False), ("other", True), (None, True)])
+def test_status_names_it_and_changes_nothing(box, what, said):
+    box("install"); running(box, what); out = box("status").stdout
+    assert ("DIFFERENT VERSION" in out) is said and restarts(box) == 0
+    assert ("restart meshtasticd" in out) is (what is None)
+
+
+@pytest.mark.parametrize("verb", ["install", "refresh"])
+def test_a_changed_unit_file_alone_also_renews(box, verb):        # Fable r1 F1
+    box("install"); running(box, "current"); (box.root / UNIT).write_text("old\n")
+    assert box(verb).returncode == 0 and restarts(box) == 1
+    running(box, "current"); (box.root / DROP).write_text("old\n")   # the radio's file, not the bridge's
+    assert box(verb).returncode == 0 and restarts(box) == 0
+
+
+def test_install_names_it_even_when_no_data_flows(box):            # Fable r1 F2
+    box("install"); running(box, None); p = box("install", FEED="SILENT")
+    assert p.returncode == 1 and "DIFFERENT VERSION" in p.stdout
+
+
+@pytest.mark.parametrize("old,new,rc", [("SILENT", "WAITING", 0), ("UP", "DOWN", 1), ("UP", "", 1)])
+def test_after_a_restart_only_the_new_process_is_believed(box, old, new, rc):   # Fable r2 N1
+    box("install"); running(box, "other")
+    p = box("install", FEED=old, NEW=new)
+    assert restarts(box) == 1 and p.returncode == rc and ("installed and feeding" in p.stdout) is (rc == 0)
+
+
+def test_a_stopped_bridge_is_neither_named_nor_restarted(box):
+    box("install"); running(box, None)
+    assert "DIFFERENT" not in box("status", UNIT_STATE="failed", FEED="DOWN").stdout
+    running(box, "other"); box("refresh", UNIT_STATE="inactive"); assert restarts(box) == 0
+
+
+@pytest.mark.parametrize("env,said", [({"TR_RC": "1"}, "did not restart"), ({"TR_NOOP": "1"}, "still not this version")])
+def test_a_restart_that_did_not_help_is_a_failure(box, env, said):
+    box("install"); running(box, "other")
+    p = box("refresh", **env); assert p.returncode == 1 and said in p.stderr
+
+
+def test_a_version_that_cannot_be_checked_is_unknown(box):
+    b = box.nmea.parent / "bin" / "sha256sum"; b.write_text("#!/bin/bash\nexit 1\n"); b.chmod(0o755)
+    box("install"); running(box, None)
+    assert "UNKNOWN" in box("status").stdout and box("refresh").returncode == 0 and restarts(box) == 0
+
+
+def test_update_sh_does_not_call_it_a_success(tmp_path):
+    src = (REPO / "scripts/update.sh").read_text(); a = src.index("    if GPSB_OUT="); b = src.index("\nfi\n", a)
+    (tmp_path / "scripts").mkdir()
+    for out, colour in (("already current", "GREEN"), ("already current\nbridge is running a DIFFERENT VERSION", "YELLOW"), ("x UNKNOWN y", "YELLOW")):
+        (tmp_path / "scripts/gps_bridge_setup.sh").write_text(f"cat <<'E'\n{out}\nE\n")
+        (tmp_path / "t.sh").write_text(f"set -e; GREEN=GREEN YELLOW=YELLOW NC= INSTALL_DIR={tmp_path}\n" + src[a:b] + "\n")
+        p = subprocess.run(["bash", str(tmp_path / "t.sh")], capture_output=True, text=True, timeout=10)
+        assert p.returncode == 0 and p.stdout.strip().startswith(colour) and out in p.stdout
+
+
 def test_check_has_no_side_effects(box):
     assert box("check").returncode == 0 and left(box) == [] and "enable" not in box.log.read_text()
     assert box("check", GPSD_RC="3").returncode == 1
@@ -133,7 +217,8 @@ def test_check_has_no_side_effects(box):
 
 def test_refresh_only_rewrites_and_remove_disables(box):
     box("install"); box.log.write_text(""); (box.root / UNIT).write_text("old\n"); box("refresh")
-    assert box.log.read_text().split() == ["daemon-reload"]
+    acts = [ln for ln in box.log.read_text().splitlines() if not ln.startswith("is-active")]   # reads change nothing
+    assert acts == ["daemon-reload"]
     box("remove"); assert "disable --now" in box.log.read_text()
 
 
@@ -155,6 +240,13 @@ def test_status_reading(monkeypatch, rc, out, want):
     from utils import gps_bridge
     monkeypatch.setattr(gps_bridge, "_run", lambda *a, **k: (rc, out))
     assert gps_bridge.status()[0] == want
+
+
+def test_the_tui_line_carries_the_older_version_notice(monkeypatch):
+    from utils import gps_bridge
+    monkeypatch.setattr(gps_bridge, "_run", lambda *a, **k: (0, "active: GPS feed UP: x\nDIFFERENT VERSION\n  sudo z"))
+    line = gps_bridge.status()[1]
+    assert line.startswith("live") and line.endswith("\n  DIFFERENT VERSION\n    sudo z")
 
 
 def test_a_check_that_cannot_run_is_unknown_and_root_goes_through_sudo(monkeypatch):

@@ -23,6 +23,7 @@ stream into a PTY that meshtasticd opens as its GPS (GPS: SerialPath).
 import argparse
 import errno
 import fcntl
+import hashlib
 import os
 import select
 import signal
@@ -34,6 +35,11 @@ import time
 import tty
 from collections import deque
 
+try:                                # at load: a later pull may replace the file
+    with open(__file__, "rb") as _f:
+        VERSION = hashlib.sha256(_f.read()).hexdigest()
+except OSError:
+    VERSION = ""                    # unstated; never a reason not to feed the radio
 TYPES = ("GGA", "RMC", "GSA")       # all the firmware parses
 QUIET_S = 15.0                      # gpsd sends every second; past this = no data
 RETRY_S = 5.0
@@ -192,11 +198,23 @@ WHY = {
 }
 
 
+def say_version(link: str) -> None:
+    """Which code is RUNNING, for gps_bridge_setup.sh: a start time cannot say
+    it on a box with no clock. A bridge without this file predates it."""
+    path = os.path.join(os.path.dirname(link), "version")
+    try:
+        with open(path, "w", encoding="ascii") as f:
+            f.write(VERSION + "\n")
+    except OSError as e:
+        log(f"cannot record the running version: {e}")
+
+
 def run(link: str, host: str, port: int, stop, quiet_s: float = QUIET_S,
         unread_s: float = UNREAD_S) -> None:
     pty = Pty(link)
     log(f"PTY ready at {link} ("
         + ("kept from the previous run" if pty.kept else "new: a running meshtasticd must be restarted") + ")")
+    say_version(link)
     sd_notify("READY=1")
     sock, buf, last, state, retry_at = None, b"", time.monotonic(), None, 0.0
     fed = False                         # data since the last DOWN/SILENT
