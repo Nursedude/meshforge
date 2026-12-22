@@ -468,3 +468,43 @@ def test_installer_refuses_a_disk_journal_box_before_any_key(monkeypatch, capsys
     assert "ON DISK" in capsys.readouterr().err
     assert not any("ssh-keygen" in r for _, r in calls)
     assert any("systemd-analyze cat-config" in r for _, r in calls)
+
+
+@pytest.mark.parametrize("rc,out,want", [(0, "added: x", (True, "added: x")),
+                                         (1, "error: crontab unreadable", (False, "error: crontab unreadable")),
+                                         (124, "", (False, "no output"))])
+def test_starting_a_pull_schedules_its_check(monkeypatch, rc, out, want):
+    seen = []
+    monkeypatch.setattr(ki, "run", lambda argv, **k: seen.append(argv) or SimpleNamespace(
+        returncode=rc, stdout=out, stderr=""))
+    assert ki.schedule_check() == want
+    assert Path(seen[0][1]).is_file() and seen[0][2:] == ["--ensure-cron", "--apply"]
+
+
+@pytest.mark.parametrize("sched,rc", [((True, "added: x"), 0), ((False, "error: no"), 1)])
+def test_apply_start_ends_with_the_check_scheduled_or_says_so(monkeypatch, tmp_path, capsys, sched, rc):
+    from utils import box_truth as bt
+    fp = bt.parse_noc_pubkey(PUB, kind=bt.KIND_JOURNAL).fingerprint
+    _script(monkeypatch, [
+        ("meshforge-pro", "cat ~/.ssh", PUB + "\nmeshforge-pro\n", 0),
+        ("meshforge-pro", "test -f", "ok\n", 0),
+        ("meshforge-pro", "test -x", "ok\n", 0),
+        ("meshforge-pro", "Linger", "yes\n", 0),
+        ("meshforge-lab", "test -f", "ok\n", 0),
+        ("meshforge-lab", "id -u", "1000\nwh6gxz adm\n", 0),
+        ("meshforge-lab", "journalctl --header", "CFG Storage=volatile\n"
+         "File path: /run/log/journal/m/system.journal\nState: ONLINE\n", 0),
+        ("meshforge-lab", "box_truth_grant.py list",
+         f"{fp}  journal journal:meshforge-pro  reads audited in x  [authorized_keys:1]\n", 0),
+        ("meshforge-pro", "daemon-reload", "ok\n", 0),
+        ("meshforge-pro", "id >/dev/null", "rc=126\n", 0),
+        ("meshforge-pro", "after-cursor", "x", 0),
+        ("meshforge-pro", "enable --now", "active\n", 0),
+    ])
+    monkeypatch.setattr(ki, "put", lambda *a, **k: True)
+    monkeypatch.setattr(ki, "resume_check_verdict", lambda out: (3, None))
+    monkeypatch.setattr(ki, "get_real_user_home", lambda: tmp_path)
+    monkeypatch.setattr(ki, "schedule_check", lambda: sched)
+    assert ki.main(["--box", "meshforge-lab", "--apply", "--start"]) == rc
+    out = capsys.readouterr()
+    assert sched[1] in (out.out if rc == 0 else out.err)

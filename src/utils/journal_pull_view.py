@@ -15,6 +15,7 @@ import pwd
 import re
 import subprocess
 import sys
+import time
 import unicodedata
 from pathlib import Path
 from typing import Callable, Optional, Tuple
@@ -25,6 +26,11 @@ REPO = Path(__file__).resolve().parents[2]
 STATUS = [sys.executable, "-I", str(REPO / "scripts" / "journal_pull.py"), "status"]
 REMOTE_STATUS = "python3 -I /opt/meshforge/scripts/journal_pull.py status"
 TIMEOUT_S = 30
+#: the hourly check's cron name; its output file is <name>.out. The writer
+#: (scripts/journal_pull_check.py) imports this.
+CHECK_NAME = "journal_pull_check"
+#: hourly cron; two missed runs plus slack
+CHECK_STALE_S = 2.5 * 3600
 _ALIAS = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 
 NOT_SET_UP = ("No journal pull is set up from this box.\n\n"
@@ -85,6 +91,33 @@ def as_operator(cmd: list, euid: Optional[int] = None,
                   "your user — launch via scripts/meshforge-launcher.sh as your user")
 
 
+def last_check(home: str, now: Callable[[], float] = time.time) -> str:
+    """What the hourly scripts/journal_pull_check.py last said (its LAST line),
+    with its age. Not run, empty or old is said: an old "OK" is not an OK."""
+    path = os.path.join(home, ".local", "state", "meshforge", "cron_out",
+                        CHECK_NAME + ".out")
+    try:
+        with open(path, "rb") as fh:
+            lines = [ln for ln in _printable(fh.read(65536)).splitlines() if ln.strip()]
+        age = now() - os.stat(path).st_mtime
+    except FileNotFoundError:
+        if not os.path.exists(center_file(home)):
+            return "Hourly check: runs on the manager, not on this box"
+        return ("Hourly check: has not run here. Schedule it:\n"
+                "  scripts/journal_pull_check.py --ensure-cron --apply")
+    except OSError as e:
+        return f"Hourly check: UNKNOWN - {path} unreadable: {e}"
+    if age < -60:
+        when = "at a time in the future (clock moved)"
+    else:
+        when = f"{max(age, 0) / 60:.0f} min ago"
+    if not lines:
+        return f"Hourly check: UNKNOWN - no result, started {when}"
+    if age > CHECK_STALE_S or age < -60:
+        return f"Hourly check: STALE, last ran {when}. It said:\n  {lines[-1]}"
+    return f"Hourly check, {when}:\n  {lines[-1]}"
+
+
 def status_text(home: Optional[str] = None, run: Callable = subprocess.run,
                 euid: Optional[int] = None, sudo_user: Optional[str] = None) -> str:
     home = home or str(get_real_user_home())
@@ -93,6 +126,11 @@ def status_text(home: Optional[str] = None, run: Callable = subprocess.run,
         return f"UNKNOWN - {problem}"
     if at is None:
         return NOT_SET_UP
+    return _center_text(at, run, euid, sudo_user) + "\n\n" + last_check(home)
+
+
+def _center_text(at: str, run: Callable, euid: Optional[int],
+                 sudo_user: Optional[str]) -> str:
     if at == "local":
         base, label = STATUS, "this box"
     else:

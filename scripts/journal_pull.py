@@ -1002,8 +1002,41 @@ def _unit_active(box: str) -> Optional[str]:
         from utils.service_check import is_user_unit_active
     except ImportError:
         return None
+    # cron has no XDG_RUNTIME_DIR, and without it every unit reads UNKNOWN
+    os.environ.setdefault("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
     a = is_user_unit_active(UNIT.format(box))
     return None if a is None else ("active" if a else "not active")
+
+
+def status_json(home: str) -> int:
+    """The same state for a program (scripts/journal_pull_check.py): what was
+    read, unjudged. `active` null = unit state UNKNOWN. `granted` = the box's
+    pull config is here: --revoke removes it and keeps the data, so a kept
+    directory alone is not a pull. A box granted but never started is listed
+    too. What cannot be listed is exit 1 with no document, never an empty list."""
+    root = os.path.join(home, ".local", "share", "meshforge", "journal_pull")
+    conf = os.path.join(home, ".config", "meshforge", "journal_pull", "hosts")
+    listed = {}
+    for d in (root, conf):
+        try:
+            listed[d] = os.listdir(d)
+        except FileNotFoundError:
+            listed[d] = []
+        except OSError as e:
+            print(f"cannot list {d}: {e}", file=sys.stderr)
+            return 1
+    granted = {n[:-len(".conf")] for n in listed[conf] if n.endswith(".conf")}
+    boxes = granted | {n for n in listed[root] if os.path.isdir(os.path.join(root, n))}
+    rows = []
+    for box in sorted(b for b in boxes if BOX_RE.match(b)):
+        st, problem = load_state(os.path.join(root, box, "state.json"))
+        rt = (st or {}).get("last_realtime")
+        unit = _unit_active(box)
+        rows.append({"box": box, "granted": box in granted, "active": None if unit is None else unit == "active",
+                     "phase": (st or {}).get("phase"), "problem": problem,
+                     "last_realtime": rt if _is_int(rt) else None})
+    print(json.dumps({"boxes": rows}))
+    return 0
 
 
 def status(home: str, now=time.time) -> int:
@@ -1036,6 +1069,8 @@ def main(argv=None) -> int:
         argv = sys.argv[1:]
     if argv == ["status"]:
         return status(str(get_real_user_home()))
+    if argv == ["status", "--json"]:
+        return status_json(str(get_real_user_home()))
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("box", help="the box's alias (Host jp-<box> in the pull ssh config), "
                     "or `status`")

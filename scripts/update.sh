@@ -679,6 +679,23 @@ if [[ -n "$REAL_USER" && -f "$INSTALL_DIR/scripts/ensure_prune_cron.sh" ]]; then
     esac
 fi
 
+# The hourly log-copy check, only on a host that set up a journal pull (the
+# center record is written by scripts/journal_pull_key_install.py).
+if [[ -n "$REAL_USER" && -f "$INSTALL_DIR/scripts/journal_pull_check.py" ]]; then
+    jpc_home="$(getent passwd "$REAL_USER" | cut -d: -f6)"
+    if [[ -n "$jpc_home" && -f "$jpc_home/.config/meshforge/journal_pull/center" ]]; then
+        if [[ "$(id -un)" == "${REAL_USER}" ]]; then
+            jpc_out="$(timeout 30 python3 "$INSTALL_DIR/scripts/journal_pull_check.py" --ensure-cron --apply 2>&1)" || true
+        else
+            jpc_out="$(timeout 30 sudo -u "${REAL_USER}" -H PYTHONPYCACHEPREFIX="$jpc_home/.cache/meshforge/pycache" python3 "$INSTALL_DIR/scripts/journal_pull_check.py" --ensure-cron --apply 2>&1)" || true
+        fi
+        case "$jpc_out" in
+            present*|opted_out*|added*) echo -e "  ${GREEN}✓ log-copy check: ${jpc_out%%:*}${NC}" ;;
+            *) echo -e "  ${YELLOW}⚠ log-copy check: ${jpc_out:-no output (timeout 30s?)}${NC}" ;;
+        esac
+    fi
+fi
+
 # Opt-in login autostart (deployment.json desktop_autostart) on a console box —
 # the same helper fleet_sync.sh runs (2026-10-25). Step 3 above deliberately
 # still runs install-desktop.sh on EVERY box, headless included: besides the

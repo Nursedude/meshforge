@@ -289,6 +289,11 @@ def run(argv, *, input_=None, timeout: float = TIMEOUT_S):
         return subprocess.CompletedProcess(argv, 124, "", f"timed out after {timeout:.0f}s")
 
 
+def schedule_check() -> Tuple[bool, str]:
+    r = run([sys.executable, f"{_HERE}/journal_pull_check.py", "--ensure-cron", "--apply"])
+    return r.returncode == 0, (r.stdout + r.stderr).strip()[-300:] or "no output"
+
+
 def admin_ssh(host: str, remote: str, *, input_=None, timeout: float = TIMEOUT_S):
     return run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "--", host, remote],
                input_=input_, timeout=timeout)
@@ -340,6 +345,8 @@ def main(argv=None) -> int:
                   "streams after C, never C")
             if a.start:
                 print(f"  start   systemctl --user enable --now {unit}")
+                print("  here    this host's crontab: the hourly scripts/journal_pull_check.py, "
+                      "if no line runs it")
         print("Re-run with --apply to do it.")
         return 0
 
@@ -565,6 +572,12 @@ def main(argv=None) -> int:
             return fail(f"{unit} did not start on {a.center}: "
                         f"{(r.stdout + r.stderr).strip()[-200:]}" + live)
         print(f"TOUCH: {stamp} · {a.center} · {unit} enabled + started")
+        # a pull nobody checks is how one box was copied and six were not
+        # (2026-12-22): starting one schedules the hourly check HERE
+        scheduled, said = schedule_check()
+        if not scheduled:
+            return fail(f"the pull runs, but its hourly check is not scheduled: {said}")
+        print(f"hourly check on this host: {said}")
     return 0
 
 

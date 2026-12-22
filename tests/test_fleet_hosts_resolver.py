@@ -780,6 +780,7 @@ class TestOneReader:
         "scripts/gen_fleet_hosts.py": "parses the generated /etc/hosts block",
         "scripts/dep_advisory_check.py": "parses the advisory ACCEPT list (read_accepted)",
         "scripts/lint.py": "parses source comments, not the list",
+        "scripts/journal_pull_check.py": "skips commented CRONTAB lines; the list comes from resolve_fleet_hosts",
     }
 
     def _py_files(self):
