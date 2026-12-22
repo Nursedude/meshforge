@@ -889,9 +889,7 @@ class MapDataCollector(
         tracker_unified_features = self._timed_collect("unified_tracker", self._collect_unified_tracker)
         for f in tracker_unified_features:
             self._normalize_meshtastic_props(f.get("properties"))
-            fid = f["properties"].get("id", "")
-            if fid:
-                features[fid] = f
+            self._place(features, f, replace=True)
 
         # Source 1: meshtasticd TCP
         tcp_features = self._tag_source_origin(
@@ -899,9 +897,7 @@ class MapDataCollector(
             "local_radio",
         )
         for f in tcp_features:
-            fid = f["properties"].get("id", "")
-            if fid:
-                features[fid] = f
+            self._place(features, f, replace=True)
 
         # Source 1.5: Direct USB radio — ONLY when meshtasticd is genuinely
         # ABSENT (usb-direct mode). Gating on `not tcp_features` alone was a
@@ -918,9 +914,7 @@ class MapDataCollector(
                 "local_radio",
             )
             for f in direct_radio_features:
-                fid = f["properties"].get("id", "")
-                if fid:
-                    features[fid] = f
+                self._place(features, f, replace=True)
 
         # Source 2: MQTT subscriber (if running). Local subscriber → mqtt_local
         # tier; the MQTT region/global firehose lives behind the threshold-gated
@@ -945,9 +939,7 @@ class MapDataCollector(
         )
         for f in tracker_features:
             self._normalize_meshtastic_props(f.get("properties"))
-            fid = f["properties"].get("id", "")
-            if fid and fid not in features:
-                features[fid] = f
+            self._place(features, f)
 
         # Source 4: AREDN mesh network (local scan via sysinfo API)
         aredn_features = self._tag_source_origin(
@@ -1423,24 +1415,7 @@ class MapDataCollector(
         new_props = new["properties"]
         ex_props = existing["properties"]
 
-        # Freshness moves as ONE unit: the most recently heard copy supplies
-        # last_heard, is_online AND the last_seen text. Moving only the first
-        # two served "199d ago" beside is_online=True (2026-11-04; twin of the
-        # cross_protocol_collapse fix, honest_failure_modes #5).
-        new_lh = new_props.get("last_heard", 0) or 0
-        ex_lh = ex_props.get("last_heard", 0) or 0
-        fresher = new_lh > ex_lh
-        if fresher:
-            ex_props["last_heard"] = new_lh
-            if "is_online" in new_props:
-                ex_props["is_online"] = new_props["is_online"]
-            # A placeholder ("unknown"/"cached") is not a reading (review r1
-            # F5): the instant stands in, never the old copy's text.
-            new_ls = new_props.get("last_seen")
-            if new_ls in (None, "", "unknown", "cached"):
-                ex_props["last_seen"] = new_lh
-            else:
-                ex_props["last_seen"] = new_ls
+        fresher = self._merge_heard(ex_props, new_props)   # one unit, last_seen included
 
         # Merge other properties (prefer non-null to fill gaps)
         for key, value in new_props.items():

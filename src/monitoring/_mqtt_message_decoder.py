@@ -24,6 +24,7 @@ import time
 from datetime import datetime
 from typing import Any, Dict, Optional
 
+from gateway.wire_ids import node_dest
 from monitoring import _mqtt_own_key_leg as _own_key_leg
 from monitoring._mqtt_types import (
     MQTTMessage,
@@ -163,6 +164,7 @@ class MQTTMessageDecoderMixin:
         origin = data.get("from")
         if origin:
             self._update_node_from_json(origin, data)
+            self._mark_heard(origin)   # here: a type handler below may raise
         if data.get("sender") and data.get("sender") != origin:
             self._ensure_node(data["sender"])  # observed uplinking; no stats
 
@@ -190,6 +192,20 @@ class MQTTMessageDecoderMixin:
             self._handle_telemetry(data)
         elif msg_type == "text":
             self._handle_text_message(data)
+
+    def _mark_heard(self, node_id: Any) -> None:
+        """A message FROM this node was just received. The one writer of
+        ``MQTTNode.last_heard``. ``node_id`` is the key ``_ensure_node`` was
+        given, so a node the handlers draw is the node marked, however ``from``
+        was spelled. An id that names no node (0, broadcast, a relay
+        placeholder) is nobody's hearing; the uplinker (``sender``, a topic id)
+        is never passed here."""
+        if node_dest(node_id) is None:
+            return
+        with self._nodes_lock:
+            node = self._nodes.get(node_id)
+            if node is not None:
+                node.last_heard = time.time()
 
     def _bump_dm_reach_error(self) -> None:
         """Witnessed (Fable r1 #11), never only a debug line; ONE name with
@@ -268,6 +284,7 @@ class MQTTMessageDecoderMixin:
             try:
                 sender_id = node_num_to_id(f["from_node"])
                 self._ensure_node(sender_id)
+                self._mark_heard(sender_id)
                 msg = MQTTMessage(
                     message_id=str(f["packet_id"]),
                     from_id=sender_id,
@@ -314,6 +331,7 @@ class MQTTMessageDecoderMixin:
                 return
 
             self._ensure_node(sender_id)
+            self._mark_heard(sender_id)
 
             # The local (own-radio) subscriber hears the JSON leg on EVERY
             # channel, with the real channel index. This leg's decoded payload

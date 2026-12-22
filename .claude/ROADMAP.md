@@ -176,6 +176,11 @@ Operator's order. **Cut 12-16 until the v0.8.0 tag** (MAP-H back 12-21). Product
 
 ### NEXT
 
+GS Mesh Link audit (operator 12-21 "then yes please"); detail + links: provenance 12-21 GS-AUDIT. Ideas only, no licence.
+
+- **SEND-1** [MF][MA] S+F twin→MA — a send with no destination is refused, never a broadcast
+- **MAP-OFF** [MF][MA][maps] S+F twin→MA maps:both — the live map draws pins with no internet
+
 MOVED from NOW 12-16 (operator; back only by operator word):
 
 - **COMPUTE-1** [MF] S+F — distribute compute: VolcanoAI coordinates, radio-less workers compute, radios stay production; a result counts only for its tree + env (op 12-06)
@@ -188,10 +193,11 @@ PARKED 11-04, revisit 12-04:
 
 - **DOC-1** [MF][MA] S twin→MA — in-app how-tos, risky flows first
   `plans/doc1_in_app_howtos_2026_11_03.md`
+  + provenance 12-21 GS-AUDIT
 - **DOC-HW-SIZE** [MF] S — Pi sizing, measured: `plans/doc_show_2026_11_30.md`
 - **BOT-PLUGIN** [MF] S — bot plugin clones upstream, not our fork
 - **MA-DIAG** [MA] S+F — MA meshcore public collect: failed ≠ empty `plans/ma_bread_2026_12_08.md`
-- **BR-T2** [MF][MA] S+F twin→MA — `mesh_bridge` residuals after BR-T: WIRE-2 readers `bbae6ee8` left (`wire_ids` doc), #3 dedup by (from, packet id) (still `md5(content)`, `mesh_bridge.py:81`), #7 wall-clock queue dedup, #9 reconcile passes ≤5 % bridge loss, #14b MQTT-leg reachability (design), #15 re-attach drops a packet (frequency unmeasured), #17 wording, T-15, C21-W (a serial leg that WEDGES without closing reads as RF loss). `research/landscape_2026_11_09.md` §B.
+- **BR-T2** [MF][MA] S+F twin→MA — `mesh_bridge` residuals after BR-T: provenance 12-21 BR-T2 (moved verbatim, MF012)
 - **FW28-0** [MF] S — 2 m / fw 2.8 / sensors Phase 0, no new edge (artifact S3q4BVaULGGQbRFYvsaWAV): MQTT JSON decoder reads nested `device_metrics`, firmware sends flat (0 MQTT rows); amateur band view hides 2 m; slot formula lacks ham padding. Each red-first. ⚠️ Never roll 2.8.2 without upstream #12337 (DMShell ON). +Per-release upstream diff into the topic doc §11 (operator footwork; model BIC-4; MeshCore MA-first). HW-SYNC after BIC-2 slices: presets from upstream + drift test (femtofox.yaml = Pi pins).
 - **MIG-1** [MF][MA] S+F — node identity on the PUBLIC KEY, not the node number (fw 2.8): census of stores keyed on node num. Op order 3, 12-03
 - **CATCHUP-1** [MF][MA] S+F — store-and-forward per box, set in the TUI: Meshtastic S&F (meshtasticd builds it, fw 2.8.3), MeshCore room server, LXMF propagation; digest for a returning node. OPEN operator call vs shelved propagation; BR-T2 #3 first. Provenance 12-08
@@ -245,6 +251,7 @@ PARKED 11-04, revisit 12-04:
 - **SEC-KRN** [MF] F — kernel CVE-2026-98432 roll 2/9; order: provenance 11-13. Session-added.
 - **PARITY-1** [MF][MA] S+F — copy, then match or beat (operator 11-11): each copied feature ships with a parity test run against the reference on the SAME radios + traffic; where they disagree on one packet, one is wrong. List: per-message delivery (MeshMonitor; = BIC-2) · mesh-problem rules (MeshMonitor; = M1) · named routing faults (mesh-client) · one machine-readable diagnose command (Meshtastic tools) · key/impersonation views · coverage planning (Site Planner) · multi-observer trace (CoreScope). References run in the lab only. Session-added 11-13.
 - **TRUTH-1** [MF][MA][maps][bot] S+F maps:both — claimed / wired / proven per capability, every part (MF TUI, MA, maps, meshing-around, Pilina, cloud): claim = where it is said; wired = a caller from the TUI; proven = a test ending at the END, or a dated drill. Unproven = says so in-app. Grill first. Session-added. First slice = the half-done fence (operator 11-14): ◐ / Beta / never-live-checked rows (82 of 122 actions) get an in-app "unproven" label from `capability_index`; Traffic Inspector stays "feed: NONE" until the feed decision.
+  + provenance 12-21 GS-AUDIT
 - **BT-USER** [MF][MA] F — `box_truth` reads SYSTEM units only (`systemctl show meshforge-*.service`, no `--user`): a user-scope unit (mini, dream, echo) is invisible to every NOC read. Session-added 11-13 (EVAL-PF Q14).
 - **INBOX-T** [MF] S+F — `/inbox` + leg-counter truth, F1–F13 (echo fold hides a stranger's row; one id in two terminal buckets): same doc §C–D. Before BIC-2's view. Session-added.
 - **TRH-1** [MF] S — traceroute history on the web map: the data is in `traceroute_history.db`, TUI-only today (capabilities: Live NOC map)
@@ -293,6 +300,7 @@ PRUNED from NEXT 11-14 (operator: no ID-named commit ≥30 d; revisit 12-04):
 - **CONNECT-1** [MF] S+F — "How to connect" card (TUI + /fleet): our RNS TCP transport endpoint, network name, propagation-node address, allowlist posture — what a new Sideband / MeshChatX / NomadNet user needs (operator 10-21 "queue 1")
   public: A screen that tells a new Reticulum user exactly how to connect to your node.
   status: planned
+  + provenance 12-21 GS-AUDIT
 - **DET-CFD** [MF][MA] S+F twin→MA — `channel_feed_dark` reads "dark" for a channel that was never uplinked — fix test-first (detector finding 10-14)
 - **CAP-1** [MF][MA] S+F twin→MA — capture / topology truth residuals (09-26): TUI Export refuses on every box (never runs the tracker) — redirect to the map service's data or retire; `5c61ba30` redelivery dedupe disproven — keep or remove; flaky wall-clock test `test_spawner_returns_fast`; MA twin gaps (`graph_observable`, shared-DB header, coverage `source_origin`, tile-cache wording)
   Provenance § QUEUED 2026-09-26 ×4.

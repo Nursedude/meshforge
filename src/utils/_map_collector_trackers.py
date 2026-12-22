@@ -18,6 +18,7 @@ import time
 from pathlib import Path
 from typing import Dict, List
 
+from utils._map_collector_config import _ONLINE_FUTURE_SKEW_TOLERANCE_S
 from utils.node_cache_reader import load_node_cache
 from utils.paths import NODE_CACHE_REL
 from utils.stamp_age import FUTURE_SLOP_S, fmt_secs
@@ -103,6 +104,17 @@ def tracker_diagnostic(tracked, served_pos, dropped_pos, listed, dropped_listed,
     return "no_positions", f"{tracked} tracked nodes, 0 have GPS{dn}"
 
 
+def _age_label(heard) -> str:
+    """An epoch as the map's age text; 0 = "unknown"."""
+    if not heard:
+        return "unknown"
+    age = max(0, int(time.time() - heard))
+    for unit, size in (("d", 86400), ("h", 3600), ("m", 60)):
+        if age >= size:
+            return f"{age // size}{unit} ago"
+    return f"{age}s ago"
+
+
 class TrackerDataCollectorMixin:
     """UnifiedNodeTracker, MQTT subscriber, and cache-file sources for MapDataCollector."""
 
@@ -111,13 +123,60 @@ class TrackerDataCollectorMixin:
         the canonical ``!xxxxxxxx`` id (H15) and is_online re-judged from the
         node's own heard time with the map's window (firmware's 2 h). The
         tracker / MQTT subscriber / node cache each judged by their OWN window
-        (15 min). No heard time -> never online: a cache is not evidence."""
+        (15 min). No heard time -> never online: a cache is not evidence.
+        ``last_seen`` is rewritten from the same time: the source's text may
+        age a merge stamp ("0s ago" beside "Not heard in 2 h")."""
         if not isinstance(props, dict) or (props.get("network") or "").lower() != "meshtastic":
             return
         if props.get("id") in (None, ""):
             return  # id-less: the collect drops it; never mint an 'unknown' key (review r3)
         props["id"] = self._canonical_meshtastic_id(props.get("id"), 0)
-        props["is_online"] = self._is_node_online(props.get("last_heard"), source="meshtastic")
+        heard = self._heard_epoch(props.get("last_heard"))
+        props["last_heard"] = heard or 0
+        props["is_online"] = self._is_node_online(heard, source="meshtastic")
+        props["last_seen"] = _age_label(heard)
+
+    def _heard_epoch(self, stamp) -> float:
+        """``stamp`` as an epoch a node can have been heard at, else 0.0 (not a
+        time, or in the future; milliseconds land there too)."""
+        heard = self._coerce_epoch(stamp)
+        ahead = _ONLINE_FUTURE_SKEW_TOLERANCE_S
+        return heard if 0 < heard <= time.time() + ahead else 0.0
+
+    def _merge_heard(self, held: Dict, other: Dict) -> bool:
+        """Freshness moves as ONE unit: the most recently heard copy supplies
+        last_heard, is_online AND the last_seen text; True if ``other`` did.
+        Moving only the first two served "199d ago" beside is_online=True
+        (2026-11-04; twin of the cross_protocol_collapse fix, hfm #5). An
+        impossible time never wins and never blocks a valid one."""
+        heard = self._heard_epoch(other.get("last_heard"))
+        if heard <= self._heard_epoch(held.get("last_heard")):
+            return False
+        held["last_heard"] = heard
+        if "is_online" in other:
+            held["is_online"] = other["is_online"]
+        # A placeholder ("unknown"/"cached") is not a reading (review r1 F5):
+        # the instant stands in, never the old copy's text.
+        text = other.get("last_seen")
+        held["last_seen"] = heard if text in (None, "", "unknown", "cached") else text
+        return True
+
+    def _place(self, features: Dict[str, Dict], f: Dict, replace: bool = False) -> None:
+        """Add a source's feature. The first source wins (``replace``: this one
+        does), except a Meshtastic node's hearing: the freshest wins. The map's
+        tracker is a snapshot, so a later source may have heard it since."""
+        props = f["properties"]
+        fid = props.get("id", "")
+        if not fid:
+            return
+        held = features.get(fid)
+        if held is None:
+            features[fid] = f
+            return
+        winner, other = (f, held) if replace else (held, f)
+        if winner["properties"].get("network") == other["properties"].get("network") == "meshtastic":
+            self._merge_heard(winner["properties"], other["properties"])
+        features[fid] = winner
 
     def _collect_unified_tracker(self) -> List[Dict]:
         """Collect nodes from the UnifiedNodeTracker singleton.
@@ -163,8 +222,13 @@ class TrackerDataCollectorMixin:
                 e = self._coerce_epoch(epoch)
                 return e > 0 and now - e > window_s
 
-            kept = [f for f in features
-                    if not _too_old((f.get("properties") or {}).get("last_heard"))]
+            def _seen(f):
+                # the tracker's own stamp, as before: a Meshtastic feature's
+                # last_heard is its real hearing (2026-12-21), a different age
+                props = f.get("properties") or {}
+                return props.pop("last_seen_epoch", props.get("last_heard"))
+
+            kept = [f for f in features if not _too_old(_seen(f))]
             dropped_pos = len(features) - len(kept)
             dropped_listed = 0
             features = kept

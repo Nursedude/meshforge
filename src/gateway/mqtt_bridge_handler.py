@@ -983,6 +983,8 @@ class MQTTBridgeHandler(BaseMessageHandler):
                 network="meshtastic",
                 meshtastic_id=node_id,
             )
+            if wire_node_num(data.get('from')):   # not the uplinker fallback
+                node.mark_heard()
             self.node_tracker.add_node(node)
         except Exception as e:
             logger.debug(f"Error updating node from MQTT: {e}")
@@ -1076,6 +1078,8 @@ class MQTTBridgeHandler(BaseMessageHandler):
                 name_is_self_reported=self_reported,
                 short_name=short_name if self_reported else "",
             )
+            if wire_node_num(data.get('from')):   # not the uplinker fallback
+                node.mark_heard()
             self.node_tracker.add_node(node)
             logger.debug(f"NodeInfo from {node_id}: {long_name} ({short_name})")
         except Exception as e:

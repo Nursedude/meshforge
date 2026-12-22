@@ -641,6 +641,7 @@ class MessageListener:
                             node.telemetry.temperature = temp
                             node.telemetry.humidity = humidity
                             node.telemetry.barometric_pressure = pressure
+                            node.mark_heard()
                             tracker.add_node(node)
 
             # Air quality metrics (PMSA003I, SCD4X, etc.)
@@ -668,6 +669,7 @@ class MessageListener:
                                 co2=co2,
                                 iaq=iaq,
                             )
+                            node.mark_heard()
                             tracker.add_node(node)
 
             # Device metrics (battery, voltage, channel utilization)
@@ -694,6 +696,7 @@ class MessageListener:
                             node.telemetry.voltage = voltage
                             node.telemetry.channel_utilization = ch_util
                             node.telemetry.air_util_tx = air_util
+                            node.mark_heard()
                             tracker.add_node(node)
 
         except Exception as e:
@@ -720,6 +723,7 @@ class MessageListener:
                             longitude=lon,
                             altitude=alt or 0,
                         )
+                        node.mark_heard()
                         tracker.add_node(node)
 
         except Exception as e:

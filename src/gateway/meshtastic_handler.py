@@ -640,6 +640,7 @@ class MeshtasticHandler(BaseMessageHandler):
                     'snr': packet.get('rxSnr'),
                     'hopsAway': packet.get('hopStart', 0) - packet.get('hopLimit', 0),
                 })
+                node.mark_heard()
                 self.node_tracker.add_node(node)
 
             # Extract relay node (Meshtastic 2.6+)

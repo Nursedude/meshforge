@@ -61,6 +61,9 @@ class MQTTNode:
     snr: Optional[float] = None
     rssi: Optional[int] = None
     last_seen: datetime = field(default_factory=datetime.now)
+    # When a message FROM this node was last received (epoch). Not last_seen,
+    # which a mention or a relay-byte guess also moves. None = never heard.
+    last_heard: Optional[float] = None
     via_mqtt: bool = True
     hop_start: Optional[int] = None
     hops_away: Optional[int] = None

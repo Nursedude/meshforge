@@ -624,14 +624,22 @@ class RNSDataCollectorMixin:
             is_gateway=node.get("is_gateway", False),
             via_mqtt=node.get("via_mqtt", False),
             last_seen=node.get("last_seen", ""),
-            # the cache DOES hold when the node was heard (UnifiedNode.to_dict:
-            # ISO last_seen) — carry it, or the 2 h window judges a node heard
-            # 10 min ago "Not heard in 2 h" (review r3, 2026-11-08)
-            last_heard=self._coerce_epoch(node.get("last_heard") or node.get("last_seen")) or None,
+            # the cache DOES hold when the node was heard — carry it, or the 2 h
+            # window judges a node heard 10 min ago "Not heard in 2 h" (review
+            # r3, 2026-11-08). A Meshtastic entry's last_seen is no substitute:
+            # the gateway stamps it on every merge (2026-12-21).
+            last_heard=self._coerce_epoch(
+                node.get("last_heard") or (
+                    None if node.get("network", "meshtastic") == "meshtastic"
+                    else node.get("last_seen"))) or None,
         )
 
     def _rns_cache_to_feature(self, node: Dict) -> Optional[Dict]:
         """Convert an RNS node cache entry to a GeoJSON feature."""
+        if node.get("network") == "meshtastic":
+            # The file is a hard link of node_cache.json, so it holds these too;
+            # as "rns" each was a second marker, judged by the gateway's stamp.
+            return self._node_cache_to_feature(node)
         lat = node.get("latitude") or node.get("lat")
         lon = node.get("longitude") or node.get("lon")
 

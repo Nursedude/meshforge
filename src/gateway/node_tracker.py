@@ -27,7 +27,7 @@ from .node_models import (
     Position, PKIKeyState, PKIStatus,
     AirQualityMetrics, HealthMetrics, DetectionSensor,
     SignalSample, Telemetry, UnifiedNode,
-    NODE_STATE_AVAILABLE, RNS_SERVICES_AVAILABLE
+    NODE_STATE_AVAILABLE, RNS_SERVICES_AVAILABLE, valid_heard
 )
 
 from utils.node_history_config import (
@@ -568,6 +568,10 @@ class UnifiedNodeTracker(NodeTrackerRNSMixin):
         # if it was first learned from packets the flag arrived only on the
         # throwaway object (07-23 audit). One-way like is_gateway.
         existing.is_local = existing.is_local or new.is_local
+        # The freshest real hearing wins; update_seen() below is a merge stamp.
+        heard = valid_heard(new.last_heard)
+        if heard is not None and heard > (valid_heard(existing.last_heard) or 0):
+            existing.last_heard = heard
         # Only mark as online if the incoming data is fresh (within threshold)
         if new.last_seen:
             age = (datetime.now() - new.last_seen).total_seconds()
@@ -871,6 +875,8 @@ class UnifiedNodeTracker(NodeTrackerRNSMixin):
                     meshcore_pubkey=node_data.get('meshcore_pubkey'),
                     meshcore_role=node_data.get('meshcore_role'),
                     meshcore_hops=node_data.get('meshcore_hops'),
+                    # absent (written before 2026-12-21) = not known to be heard
+                    last_heard=node_data.get('last_heard'),
                 )
                 # Restore first_seen ("known since" must survive a restart);
                 # __post_init__ stamps now() when absent.
@@ -1091,6 +1097,7 @@ class UnifiedNodeTracker(NodeTrackerRNSMixin):
         features = []
 
         for node in self.get_nodes_with_position():
+            seen = node.last_seen.timestamp() if node.last_seen else None
             feature = {
                 "type": "Feature",
                 "geometry": {
@@ -1110,9 +1117,13 @@ class UnifiedNodeTracker(NodeTrackerRNSMixin):
                     "snr": node.snr,
                     "battery": node.telemetry.battery_level,
                     "last_seen": node.get_age_string(),
-                    # epoch of the same instant — consumers judge freshness
-                    # by their own window (map, 2026-11-08), not a string
-                    "last_heard": node.last_seen.timestamp() if node.last_seen else None,
+                    # consumers judge freshness by their own window (map,
+                    # 2026-11-08): a Meshtastic node's real hearing; for every
+                    # other network the epoch of last_seen
+                    "last_heard": (valid_heard(node.last_heard)
+                                   if node.network == "meshtastic" else seen),
+                    # retention's stamp; the map reader takes it out
+                    "last_seen_epoch": seen,
                 }
             }
             features.append(feature)
