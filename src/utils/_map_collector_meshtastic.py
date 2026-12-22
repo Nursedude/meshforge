@@ -335,8 +335,9 @@ class MeshtasticDataCollectorMixin:
     def _drain_interface_nodes(self, interface, source, post_feature=None):
         """Read nodes off a connected interface into LOCAL lists.
 
-        Pure with respect to ``self``'s mutable collection state (it only
-        reads self's parse helpers), so it is SAFE to run inside a worker
+        Touches none of ``self``'s collection state (it reads self's parse
+        helpers, and notes each look in ``_battery_age``, where a late look is
+        still a real look), so it is SAFE to run inside a worker
         that the caller may abandon — the caller publishes the results into
         ``self`` only after a clean join. ``post_feature`` (optional) mutates
         each positioned feature in place (e.g. tag source=direct_radio).
@@ -369,6 +370,7 @@ class MeshtasticDataCollectorMixin:
                     if post_feature is not None:
                         post_feature(feature)
                     self._stamp_radio_heard(feature["properties"], self_id)
+                    self._battery_age.stamp(feature["properties"], node_data.get("deviceMetrics"), (source, self_id))
                     features.append(feature)
                 else:
                     no_pos_info = self._extract_node_info_without_position(
@@ -376,6 +378,7 @@ class MeshtasticDataCollectorMixin:
                     )
                     if no_pos_info:
                         self._stamp_radio_heard(no_pos_info, self_id)
+                        self._battery_age.stamp(no_pos_info, node_data.get("deviceMetrics"), (source, self_id))
                         no_position.append(no_pos_info)
             logger.debug(
                 "%s: %d with GPS, %d without GPS (total: %d)",

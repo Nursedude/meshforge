@@ -178,6 +178,8 @@ class MapDataCollector(
         self._config_dir_override = config_dir
         self._cache_file = self._cache_dir / "map_nodes.geojson"
         self._last_known = LastKnownCache(self._cache_file, persist=persist_cache)
+        from utils._map_battery_age import BatteryAge
+        self._battery_age = BatteryAge()
         self._last_collect: Optional[float] = None
         self._cached_geojson: Optional[Dict] = None
 

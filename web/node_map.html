@@ -2034,6 +2034,8 @@
 
     // Track user interaction
     map.on('movestart', () => { state.userHasPanned = true; });
+    map.on('popupopen', () => refreshBatteryText(document, performance.now()));
+    setInterval(() => refreshBatteryText(document, performance.now()), 15000);
 
     // Layer groups (featureGroup for getBounds() support)
     const nodeLayer = L.featureGroup().addTo(map);
@@ -2213,6 +2215,7 @@
                 isGateway: props.is_gateway,
                 snr: props.snr,
                 battery: props.battery,
+                battery_report: props.battery_report,
                 x: width / 2 + (Math.random() - 0.5) * 200,
                 y: height / 2 + (Math.random() - 0.5) * 200
             };
@@ -2329,8 +2332,9 @@
             .text(d => d.name.length > 12 ? d.name.substring(0, 12) + '...' : d.name);
 
         // Tooltip on hover
-        node.append('title')
-            .text(d => `${d.name}\nNetwork: ${d.network}\nStatus: ${d.isOnline ? 'Online' : 'Offline'}${d.snr ? '\nSNR: ' + d.snr + ' dB' : ''}${d.battery ? '\nBattery: ' + d.battery + '%' : ''}`);
+        const topoTip = d => `${d.name}\nNetwork: ${d.network}\nStatus: ${d.isOnline ? 'Online' : 'Offline'}${d.snr ? '\nSNR: ' + d.snr + ' dB' : ''}${d.battery !== null && d.battery !== undefined ? '\nBattery: ' + batteryText(d, performance.now()) : ''}`;
+        node.append('title').text(topoTip);
+        node.on('mouseenter', function(event, d) { d3.select(this).select('title').text(topoTip(d)); });
 
         // Simulation tick
         state.topology.on('tick', () => {
@@ -2819,6 +2823,44 @@
             : age < 86400 ? Math.floor(age / 3600) + ' h' : Math.floor(age / 86400) + ' d';
     }
 
+    // A report's age is true only when the server collected it: turn it into an
+    // instant on this page's own clock, so it keeps ageing while the snapshot or
+    // the page stands still. No snapshot age, no instant, "age unknown".
+    function dateBatteryReports(geojson, snapAge, nowMs) {
+        for (const f of (geojson && geojson.features) || []) {
+            const r = f.properties && f.properties.battery_report;
+            if (r && Number.isFinite(snapAge) && Number.isFinite(r.age_s)) {
+                r.at_ms = nowMs - (Math.max(0, snapAge) + r.age_s) * 1000;
+            }
+        }
+        return geojson;
+    }
+
+    function batteryText(props, nowMs) {
+        const b = props.battery;
+        if (typeof b !== 'number' || !Number.isFinite(b)) return '--';
+        const text = b > 100 ? 'Powered or full' : Math.max(0, b) + '%';   // 101; firmware cannot always tell
+        const r = props.battery_report;
+        // another source's reading has no age here
+        const age = r && r.battery === b && Number.isFinite(r.at_ms) ? Math.floor((nowMs - r.at_ms) / 1000) : null;
+        const ago = age === null ? null : agoText(age);
+        if (ago && r.exact === true) return text + (age < 60 ? ' (under 1 min ago)' : ' (' + ago + ' ago)');
+        return text + (ago && age >= 7200 ? ' (at least ' + ago + ' old)' : ' (age unknown)');
+    }
+
+    // The battery text of a popup, carrying what it was made from: a popup is
+    // built once, so its age has to be told again while it is on screen.
+    function batteryTextHtml(props, nowMs) {
+        const src = JSON.stringify({battery: props.battery, battery_report: props.battery_report});
+        return `<span class="battery-text" data-battery="${escHtml(src)}">${escHtml(batteryText(props, nowMs))}</span>`;
+    }
+
+    function refreshBatteryText(root, nowMs) {
+        root.querySelectorAll('.battery-text').forEach(el => {
+            el.textContent = batteryText(JSON.parse(el.getAttribute('data-battery')), nowMs);
+        });
+    }
+
     // The popup "Last heard here" row (finding 2026-11-21). "Here" = THIS
     // radio. A federated marker's last_seen is the PEER's collector WRITE time
     // (H14's wrong quantity) — never shown; the row says our radio's hearing
@@ -3027,7 +3069,7 @@
                 <div class="info-value">
                     <div class="battery-indicator">
                         <div class="battery-icon"><div class="battery-fill" style="width:${battPct}%;background:${battColor}"></div></div>
-                        <span>${battPct}%</span>
+                        ${batteryTextHtml(props, performance.now())}
                     </div>
                 </div>`;
         }
@@ -3362,7 +3404,7 @@
             const propsChanged = (
                 oldProps.is_online !== props.is_online ||
                 oldProps.snr !== props.snr ||
-                oldProps.battery !== props.battery ||
+                batteryText(oldProps, performance.now()) !== batteryText(props, performance.now()) ||
                 oldProps.last_seen !== props.last_seen ||
                 // MAP-H H4a: the popup says this radio's hearing + whose fix
                 oldProps.heard_here !== props.heard_here ||
@@ -4408,9 +4450,11 @@
             const preset = presetEl ? presetEl.value : 'custom';
             if (preset && preset !== 'custom') params.push('preset=' + encodeURIComponent(preset));
             if (params.length) geoUrl += '?' + params.join('&');
+            const askedMs = performance.now();      // a slow download never makes data look newer
             const response = await fetch(geoUrl);
             if (response.ok) {
-                loadNodes(await response.json());
+                loadNodes(dateBatteryReports(await response.json(),
+                    parseFloat(response.headers.get('X-Snapshot-Age')), askedMs));
                 // MAP-H H12: every source this cycle was dark — a fresh age does
                 // not make it live. Checked FIRST so the age branch cannot clear it.
                 const mapBlind = response.headers.get('X-Map-Blind');
@@ -6194,7 +6238,7 @@
 
         document.getElementById('card-last-seen').textContent = lastHeardHereText(props, Date.now() / 1000);
         document.getElementById('card-snr').textContent = props.snr !== null ? `${props.snr} dB` : '--';
-        document.getElementById('card-battery').textContent = props.battery !== null ? `${props.battery}%` : '--';
+        document.getElementById('card-battery').textContent = batteryText(props, performance.now());
         document.getElementById('card-hardware').textContent = props.hardware || '--';
         document.getElementById('card-role').textContent = props.role || '--';
 

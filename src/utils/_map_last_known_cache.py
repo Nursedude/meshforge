@@ -110,6 +110,8 @@ class LastKnownCache:
 
     @staticmethod
     def _mark(features: List[Dict], age: float) -> List[Dict]:
+        for feature in features:            # an age is true only when written
+            feature["properties"].pop("battery_report", None)
         if age > CACHE_ONLINE_AGE_S:
             for feature in features:
                 feature["properties"]["is_online"] = False
