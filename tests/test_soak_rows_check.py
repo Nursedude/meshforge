@@ -718,6 +718,50 @@ def test_fable_r3_garbled_lines_make_an_uncovered_deploy_unknown_and_are_said():
     assert state == "unknown" and "2 unreadable line(s)" in note
 
 
+def test_fable_r4_n1_a_readable_record_still_covers_beside_garbled_lines():
+    """Fable r4 nit 1 — F-A pinned at the CONSUMER: one torn line must not
+    blind the WHOLE history (r3 F-A). Mutant `recs = () if garbled` survived
+    every test; a readable record for the deploy covers it, blindness SAID."""
+    log = _reflog(("dddddddd", T0 + 1000, PULL), *BASE)
+    state, note = src.verdict(SOAK, [log], tagged=False, now=NOW,
+                              records=[_rec("dddddddd")], garbled=1)
+    assert state == "pass", note
+    assert "1 unreadable line(s)" in note and "own record" in note
+
+
+@pytest.mark.parametrize("kw", [dict(records=None), dict(records=[], garbled=1)])
+def test_fable_r4_n2_a_blind_unknown_names_its_remedy(kw):
+    """Fable r4 nit 2: UNKNOWN must say what clears it — the history PATH,
+    how a garbled line is cleared, and that a row/ruling still clears the
+    deploy. A blind verdict with no remedy is a page with no runbook."""
+    log = _reflog(("dddddddd", T0 + 1000, PULL), *BASE)
+    state, note = src.verdict(SOAK, [log], tagged=False, now=NOW,
+                              history="/x/honest_verdicts.jsonl", **kw)
+    assert state == "unknown", note
+    assert "/x/honest_verdicts.jsonl" in note
+    assert "exit-0 row or an ACCEPTED ruling" in note
+    # Fable r5 nit 1: clearing a line clears the BLINDNESS, not the gate
+    assert "still needs" in note
+    if kw.get("garbled"):
+        assert "not one plain-ASCII JSON object" in note
+    else:   # Fable r5 F3: an unopenable file is not told to edit lines
+        assert "make it readable" in note and "JSON object" not in note
+
+
+def test_fable_r4_n2_main_hands_the_history_path_to_the_verdict(tmp_path, monkeypatch, capsys):
+    h = tmp_path / "h.jsonl"
+    h.write_bytes(b"\0" * 64)
+    plans = tmp_path / ".claude" / "plans"
+    plans.mkdir(parents=True)
+    (plans / "rel1_v0.8.0_soak.md").write_text(SOAK, encoding="utf-8")
+    monkeypatch.setattr(src, "fetch_reflogs",
+                        lambda hosts: [_reflog(("dddddddd", T0 + 1000, PULL), *BASE)])
+    monkeypatch.setattr(src, "_tagged", lambda repo, v: False)
+    monkeypatch.setattr(src.time, "time", lambda: NOW)
+    assert src.main(["--repo", str(tmp_path), "--verdict-history", str(h)]) == 2
+    assert str(h) in capsys.readouterr().out
+
+
 def test_fable_r3_a_blind_history_never_unpasses_a_fully_covered_soak():
     log = _reflog(*BASE)                                 # both deploys have exit-0 rows
     for kw in (dict(records=None), dict(records=[], garbled=3)):

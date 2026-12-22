@@ -695,3 +695,56 @@ def test_fable_r3_fa_a_repaired_torn_tail_never_blinds_the_valid_records(tmp_pat
 def test_fable_r3_a_truthy_non_bool_flag_verifies_nothing():
     """Fable r3 Mc: `ran_full_suite is True`, never truthy."""
     assert not cl.record_verifies(_hs_marker("c" * 40) | {"ran_full_suite": 1}, "c" * 40)
+
+
+def test_fable_r4_n3_a_blank_line_is_not_a_lost_record(tmp_path):
+    """Fable r4 nit 3: the writer never emits a blank line and a torn append
+    is a PREFIX of a non-empty record — so a blank/whitespace line (a hand
+    repair per the gate's own remedy) held no record. Counting it garbled
+    made the history permanently blind. Skipped; a real tear still counts."""
+    p = tmp_path / "h.jsonl"
+    cl.append_verdict_history(str(p), _hs_marker("a" * 40))
+    with open(p, "a") as f:
+        f.write("\n   \n\t\n")
+    cl.append_verdict_history(str(p), _hs_marker("b" * 40))
+    recs, garbled = cl.read_verdict_history(str(p))
+    assert [r["head_full"][0] for r in recs] == ["a", "b"] and garbled == 0
+
+
+def test_fable_r4_n4_invalid_utf8_that_still_parses_is_garbled(tmp_path):
+    """Fable r4 nit 4: invalid UTF-8 inside a string decodes to U+FFFD and
+    the line still PARSES — a corrupt record read as healthy (FAIL, never
+    UNKNOWN). The writer is ensure_ascii, so a raw U+FFFD in the line text
+    is corruption: counted garbled, the record not used."""
+    p = tmp_path / "h.jsonl"
+    cl.append_verdict_history(str(p), _hs_marker("a" * 40))
+    line = json.dumps(_hs_marker("b" * 40)).encode().replace(b"bbbb", b"bb\xff\xfe", 1)
+    with open(p, "ab") as f:
+        f.write(line + b"\n")
+    recs, garbled = cl.read_verdict_history(str(p))
+    assert [r["head_full"][0] for r in recs] == ["a"] and garbled == 1
+    # an ESCAPED \ufffd is what the writer can emit — still a valid record
+    q = tmp_path / "q.jsonl"
+    cl.append_verdict_history(str(q), _hs_marker("c" * 40) | {"note": "\ufffd"})
+    assert cl.read_verdict_history(str(q))[1] == 0
+
+
+@pytest.mark.parametrize("body", [
+    b"\x1c\x1d\x1e\x1f\n", b"\xc2\x85\xc2\xa0\n", b"\x0b\x0c\n", b"\xe2\x80\xa8\n",
+], ids=["ascii_sep", "nel_nbsp", "vt_ff", "u2028"])
+def test_fable_r5_f2_only_writer_whitespace_counts_as_blank(tmp_path, body):
+    """Fable r5 F2: Unicode str.strip() skipped corruption the writer can
+    never emit (\\x1c, NEL, NBSP, U+2028) as 'blank' — blind read as a gap.
+    Only space/tab/CR/LF is a hand-repair blank line."""
+    p = tmp_path / "h.jsonl"
+    p.write_bytes(body)
+    assert cl.read_verdict_history(str(p))[1] == 1
+
+
+def test_fable_r5_f1_any_non_ascii_line_is_garbled(tmp_path):
+    """Fable r5 F1/nit 2: the writer is ensure_ascii — ANY raw non-ASCII byte
+    is corruption, valid UTF-8 or not (`honest_statüs` parsed as healthy)."""
+    p = tmp_path / "h.jsonl"
+    line = json.dumps(_hs_marker("b" * 40)).replace("honest_status", "honest_stat\u00fcs")
+    p.write_text(line + "\n", encoding="utf-8")
+    assert cl.read_verdict_history(str(p)) == ([], 1)

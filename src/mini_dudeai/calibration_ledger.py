@@ -132,8 +132,17 @@ def read_verdict_history(path: str) -> tuple[list[dict], int] | None:
         return None
     out, garbled = [], 0
     for line in lines:
+        # Fable r4 nit 3: a torn append is a PREFIX of a non-empty record, so
+        # a blank line held none (a hand repair) — skipped, never blinding
+        # r5 F2: only the WRITER's whitespace — Unicode strip() absorbed
+        # \x1c/NEL/NBSP corruption as blank
+        if not line.strip(" \t\r\n"):
+            continue
+        # nit 4 + r5 F1: the writer is ensure_ascii — ANY raw non-ASCII
+        # (U+FFFD from invalid UTF-8, or valid UTF-8 it never emits) is
+        # corruption that may still PARSE; garbled, never used
         try:
-            rec = json.loads(line)
+            rec = json.loads(line) if line.isascii() else None
         except (ValueError, RecursionError):
             rec = None
         if isinstance(rec, dict):

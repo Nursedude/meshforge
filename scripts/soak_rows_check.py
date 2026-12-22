@@ -233,7 +233,8 @@ def verdict(text: str, logs: List[str], tagged: bool,
             before_deploy: Optional[str] = None,
             is_ancestor: Optional[IsAncestor] = None,
             records: Optional[Sequence[dict]] = (),
-            garbled: int = 0) -> Tuple[str, str]:
+            garbled: int = 0,
+            history: Optional[str] = None) -> Tuple[str, str]:
     """(pass|fail|unknown, note) for one ledger.
 
     12-21 (operator: "gaps are one thing being blind another"): a deploy
@@ -383,9 +384,20 @@ def verdict(text: str, logs: List[str], tagged: bool,
             if blocked else [])
         n = len(no_row) + len(no_exit0) + len(unreadable) + len(blocked)
         if blind:
+            # Fable r4 nit 2: a blind UNKNOWN names what clears it
+            where = history or "the honest_status verdict history"
+            # r5 F1/F3/nit 1: name the reader's REAL rule; an unopenable
+            # file is not told to edit lines; clearing the blindness is not
+            # clearing the gate
+            fix = (f"; to clear the blindness: {where} — "
+                   + ("remove or repair each line that is not one plain-ASCII "
+                      "JSON object (a torn append, NULs, or any non-ASCII byte)"
+                      if records is not None else "make it readable")
+                   + "; each listed deploy still needs an exit-0 row or an "
+                     "ACCEPTED ruling unless a valid record covers it")
             return "unknown", (f"{ver}: {n} of {len(order)} deploy(s) since t0 lack a row "
                                f"or ruling and the verdict history is blind — "
-                               f"{'; '.join(parts)}{owed}{said}")
+                               f"{'; '.join(parts)}{owed}{said}{fix}")
         return "fail", f"{ver}: {n} of {len(order)} deploy(s) since t0 — {'; '.join(parts)}{owed}{said}"
     done = len(order) - (1 if owed else 0)
     return "pass", f"{ver}: {done}/{done} deploys since t0 have an exit-0 row or a ruling{owed}{said}"
@@ -454,7 +466,8 @@ def _run(a) -> int:
         return 0
     logs = fetch_reflogs(a.hosts)
     cl = _ledger()
-    hist = cl.read_verdict_history(a.verdict_history or cl.verdict_history_path())
+    hist_path = a.verdict_history or cl.verdict_history_path()
+    hist = cl.read_verdict_history(hist_path)
     records, garbled = (None, 0) if hist is None else hist
     worst, notes = "pass", []
     rank = {"pass": 0, "unknown": 1, "fail": 2}
@@ -465,7 +478,7 @@ def _run(a) -> int:
                            diff_names=git_diff_names(repo),
                            is_ancestor=git_is_ancestor(repo),
                            before_deploy=a.before_deploy, records=records,
-                           garbled=garbled)
+                           garbled=garbled, history=hist_path)
         notes.append(note)
         worst = st if rank[st] > rank[worst] else worst
     answered = sum(1 for l in logs if l.strip())
