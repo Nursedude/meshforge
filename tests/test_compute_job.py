@@ -353,6 +353,10 @@ class _FakeSSH:
         for key, (rc, out) in self.script.items():
             if key in remote:
                 return subprocess.CompletedProcess([], rc, out, b"")
+        if remote.endswith(" fingerprint"):     # the env check before a run
+            return subprocess.CompletedProcess([], 0, json.dumps(
+                {"interpreter": INTERP, "env_fingerprint": ENV,
+                 "agent_sha256": agent.self_sha256()}).encode(), b"")
         return subprocess.CompletedProcess([], 0, b"", b"")
 
 
@@ -948,3 +952,65 @@ def test_r6_n4_ssh_never_inherits_the_managers_stdin(monkeypatch, tmp_path):
     monkeypatch.setattr(cli.subprocess, "run", fake_run)
     cli.ssh("meshforge-pro", "true")
     assert seen.get("stdin") is subprocess.DEVNULL and "input" not in seen
+
+
+# --- the env is checked BEFORE the run (2026-12-23: a job ran 27 min, then
+# was refused for a venv that had changed before it started) ----------------
+
+def _fp(**kw):
+    return (0, json.dumps({"interpreter": INTERP, "env_fingerprint": ENV,
+                           **kw}).encode())
+
+
+@pytest.mark.parametrize("answer,word", [
+    (_fp(env_fingerprint="f" * 64), "env"),
+    (_fp(interpreter="cpython 3.12.1 aarch64"), "interpreter"),
+])
+def test_a_changed_env_is_refused_before_anything_runs(
+        monkeypatch, tmp_path, capsys, answer, word):
+    cli = _cli(monkeypatch, tmp_path)
+    fake = _FakeSSH({" fingerprint": answer,
+                     "ActiveState": (0, b"inactive\n")})
+    _started(monkeypatch, cli, fake)
+    monkeypatch.setattr(cli, "POLL_S", 0)
+    sent = []
+    monkeypatch.setattr(cli.cj, "stream_bundle", lambda *a, **k: sent.append(a))
+    assert cli.main(["run", "pro"]) == 2
+    assert not sent and not any("systemd-run" in c for c in fake.calls)
+    rec = json.loads(next(cli.records_dir().glob("*.json")).read_text())
+    why = " ".join(rec["reasons"])
+    assert rec["outcome"] == "refused"
+    assert word in why and "enroll" in why and "nothing was run" in why
+
+
+@pytest.mark.parametrize("answer", [(1, b""), (0, b""), (0, b"[]"), (0, b"{}")])
+def test_an_unreadable_env_is_unknown_and_runs_nothing(monkeypatch, tmp_path,
+                                                       answer):
+    cli = _cli(monkeypatch, tmp_path)
+    fake = _FakeSSH({" fingerprint": answer,
+                     "ActiveState": (0, b"inactive\n")})
+    _started(monkeypatch, cli, fake)
+    monkeypatch.setattr(cli, "POLL_S", 0)
+    assert cli.main(["run", "pro"]) == 2
+    assert not any("systemd-run" in c for c in fake.calls)
+    rec = json.loads(next(cli.records_dir().glob("*.json")).read_text())
+    assert rec["outcome"] == "refused"
+
+
+def test_an_unchanged_env_still_runs(monkeypatch, tmp_path):
+    cli = _cli(monkeypatch, tmp_path)
+    fake = _FakeSSH({"ActiveState": (0, b"inactive\n")})
+    _started(monkeypatch, cli, fake)
+    cli.run_job("pro", "HEAD", [], 60, wait=lambda s: None)
+    order = [next(i for i, c in enumerate(fake.calls) if k in c)
+             for k in (" fingerprint", "systemd-run")]
+    assert order == sorted(order)
+
+
+def test_a_workers_huge_answer_is_clipped_in_the_record(monkeypatch, tmp_path):
+    cli = _cli(monkeypatch, tmp_path)
+    fake = _FakeSSH({" fingerprint": _fp(env_fingerprint="f" * 100_000)})
+    _started(monkeypatch, cli, fake)
+    assert cli.main(["run", "pro"]) == 2
+    rec = next(cli.records_dir().glob("*.json")).read_text()
+    assert len(rec) < 5000

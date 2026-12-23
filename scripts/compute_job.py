@@ -10,6 +10,7 @@ enroll copies the agent to the worker and records the interpreter + env
 fingerprint the worker MEASURES (in pytest's own env). A job is judged
 against that record: a venv that changed since enroll is REFUSED until the
 operator re-enrolls — a result counts only for the env it was asked for.
+run measures the env first: a changed one is refused before the job starts.
 enroll refuses a worker without systemd linger (the job unit would die with
 the ssh session that started it).
 
@@ -196,6 +197,28 @@ def _put(host, rel, data: bytes):
     _check(ssh(host, f"cat > {_h(rel)}", data=data), f"upload {rel}")
 
 
+def _measure_env(host, python, agent_rel) -> dict:
+    """What the worker's env IS now, by the agent copy at ``agent_rel``."""
+    fp = json.loads(_check(ssh(host, f"{_h(python)} -I {_h(agent_rel)}"
+                               " fingerprint", timeout=180), "fingerprint"))
+    if not isinstance(fp, dict):
+        raise ValueError("fingerprint answer is not an object")
+    return fp
+
+
+def _env_changed(job, fp) -> list:
+    """Reasons the measured env is not the enrolled one; [] = the same. Asked
+    BEFORE the run: ``cj.verify`` still judges the env the run itself saw."""
+    why = [f"{label} on {job.worker} is "
+           f"{repr(fp[key])[:80]}, enrolled {want!r}"
+           for key, label, want in (
+               ("interpreter", "interpreter", job.interpreter),
+               ("env_fingerprint", "env", job.env_fingerprint))
+           if fp[key] != want]
+    return why and [*why, "nothing was run; if the change was meant, enroll "
+                    "the worker again"]
+
+
 def enroll(name, host, python, root) -> dict:
     check_host(host)
     for label, v in (("python", python), ("root", root)):
@@ -211,9 +234,7 @@ def enroll(name, host, python, root) -> dict:
                            "(`sudo loginctl enable-linger <user>` on the worker)")
     _check(ssh(host, f"mkdir -p {_h(root)}"), "mkdir root")
     _put(host, f"{root}/{agent.AGENT_NAME}", Path(agent.__file__).read_bytes())
-    out = _check(ssh(host, f"{_h(python)} -I {_h(root + '/' + agent.AGENT_NAME)}"
-                     " fingerprint", timeout=180), "fingerprint")
-    fp = json.loads(out)
+    fp = _measure_env(host, python, f"{root}/{agent.AGENT_NAME}")
     try:
         ver = tuple(int(x) for x in fp["interpreter"].split()[1].split(".")[:2])
     except (KeyError, IndexError, ValueError, AttributeError):
@@ -391,12 +412,18 @@ def run_job(name, commit_rev, tests, timeout_s, *, wait=threading.Event().wait):
     started, outcome = False, None
     try:
         _check(ssh(host, f"mkdir -p {_h(jobrel)}"), "mkdir jobdir")
+        _put(host, f"{jobrel}/{agent.AGENT_NAME}",
+             Path(agent.__file__).read_bytes())
+        changed = _env_changed(job, _measure_env(
+            host, w["python"], f"{jobrel}/{agent.AGENT_NAME}"))
+        if changed:
+            v = cj.Verdict("refused", changed)
+            outcome = (v, "env")
+            return job, v, _record(job, v, "env")
         cj.stream_bundle(
             REPO, commit,
             _ssh_argv(host, f"cat > {_h(jobrel + '/' + agent.BUNDLE_NAME)}"),
             job_tag=job.job_id)
-        _put(host, f"{jobrel}/{agent.AGENT_NAME}",
-             Path(agent.__file__).read_bytes())
         _put(host, f"{jobrel}/{agent.JOB_NAME}",
              json.dumps(job.to_dict()).encode())
         # r2 I4 / r3 I2 (same kind twice → the SEAM): from the moment the
