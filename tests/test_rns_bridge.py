@@ -1367,26 +1367,20 @@ class TestProcessRNSToMesh:
         assert captured["destination"] == "!ebfa1b11"
         assert captured["content"] == "[RNS:abcd] meet at 7"
 
-    def test_unknown_shortname_falls_through_to_broadcast(self, bridge):
-        """Unresolvable @token keeps original content and broadcasts."""
+    def test_unknown_shortname_is_refused_not_broadcast(self, bridge):
+        """Addressed to one node nobody here knows: never the channel
+        (operator 2026-12-23; was a broadcast)."""
         from gateway.rns_bridge import BridgedMessage
         bridge.node_tracker.get_node_by_short_name.return_value = None
         msg = BridgedMessage(
             source_network="rns", source_id="abcdef01",
             destination_id=None, content="@ghostnode anyone home?",
         )
-        captured = {}
-
-        def capture_send(content, destination=None, channel=0, source=None):
-            captured["content"] = content
-            captured["destination"] = destination
-            return True
-
-        with patch.object(bridge, 'send_to_meshtastic', side_effect=capture_send):
+        with patch.object(bridge, 'send_to_meshtastic') as radio, \
+             patch.object(bridge, 'send_to_rns'):
             bridge._process_rns_to_mesh(msg)
-
-        assert captured["destination"] is None
-        assert captured["content"] == "[RNS:abcd] @ghostnode anyone home?"
+        radio.assert_not_called()
+        assert bridge.stats['rns_to_mesh_address_refused'] == 1
 
     def test_no_prefix_is_broadcast(self, bridge):
         """Plain text (no leading '@') broadcasts on the bridge channel."""
@@ -1950,14 +1944,15 @@ class TestRelayOnReceive:
         assert bridge.stats["relay_to_peers_attempted"] == 2
         assert bridge.stats["relay_to_peers_delivered"] == 1
 
-    def test_relay_uses_original_body_with_at_token(self, bridge):
-        """@addr DM at the originating gateway is forwarded with the @addr
-        intact so a peer gateway whose preset hosts the target node can
-        still resolve and DM. The local TX strips the token; the relay
-        does not."""
+    def test_relay_names_the_exact_node(self, bridge):
+        """@name DM at the originating gateway is forwarded under the node's
+        ID, so a peer whose preset hosts the node can still DM it and no peer
+        matches the bare name again (operator 2026-12-23)."""
         from gateway.rns_bridge import BridgedMessage
         self._configure_peers(bridge, [self.PEER_A])
-        bridge.node_tracker.get_node_by_short_name.return_value = None
+        node = MagicMock()
+        node.meshtastic_id = "!ebfa1b11"
+        bridge.node_tracker.get_node_by_short_name.return_value = node
         msg = BridgedMessage(
             source_network="rns", source_id="abcdef01",
             destination_id=None, content="@HAT3 ping",
@@ -1969,7 +1964,7 @@ class TestRelayOnReceive:
 
         assert mock_rns.call_count == 1
         # First positional arg is the body forwarded to the peer.
-        assert mock_rns.call_args.args[0] == "@HAT3 ping"
+        assert mock_rns.call_args.args[0] == "@!ebfa1b11 ping"
 
     def test_no_lxmf_source_skips_relay(self, bridge):
         """RNS not yet initialized — _lxmf_source None — must not crash."""

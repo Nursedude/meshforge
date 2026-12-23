@@ -93,6 +93,12 @@ class MeshCoreBridgeMixin:
                          "out (already bridged): %r", str(msg.content)[:48])
             bridge_trace.mark("not_sent", "meshcore", reason="already bridged once")
             return
+        if getattr(msg, "mesh_private", False) is True:
+            # for one mesh node, or refused: never channel text here
+            self._fanout_count('meshcore_fanout_private')
+            bridge_trace.mark("not_sent", "meshcore",
+                              reason="private, or its receiver was not worked out")
+            return
         # Before the hand-off: a copy lost past here must not just vanish.
         bridge_trace.plan("meshcore", [""])
         # A handler without the attribute predates F5: enqueue as before.

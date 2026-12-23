@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
+from typing import Optional
 
 from gateway import bridge_trace
 
@@ -112,7 +113,7 @@ class PeerRelayMixin:
                 )
         return dests
 
-    def _maybe_relay_to_peers(self, msg, body: str) -> None:
+    def _maybe_relay_to_peers(self, msg, body: Optional[str]) -> None:
         """Relay an originally-NomadNet-sourced LXMF to peer gateways.
 
         Phase 1 of the fluid bridge roadmap. When ``rns.peer_gateway_destinations``
@@ -132,6 +133,9 @@ class PeerRelayMixin:
         R→M code path. The persistent-queue dedup window catches multi-path
         duplicates at receiving gateways.
         """
+        if body is None:   # _private_address.relay_text
+            self._relay_skipped = "private, with no text"
+            return
         self._relay_reached = True
         dests = self._relay_targets(msg)
         if not dests:

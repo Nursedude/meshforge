@@ -39,6 +39,7 @@ from .canonical_message import (
 from gateway import bridge_trace
 from .message_queue import MessagePriority
 from ._peer_relay import PeerRelayMixin
+from ._private_address import PrivateAddressMixin, relay_text
 
 logger = logging.getLogger(__name__)
 
@@ -67,7 +68,7 @@ _REPLY_EXCLUDED_PREFIXES = (
 )
 
 
-class MessageTransformMixin(PeerRelayMixin):
+class MessageTransformMixin(PrivateAddressMixin, PeerRelayMixin):
     """Mixin: bidirectional Mesh↔RNS message processing + queue requeue."""
 
     # --- Theme-A step 1: reply routing helpers ---
@@ -794,9 +795,8 @@ class MessageTransformMixin(PeerRelayMixin):
 
         Accepts ``!abcdef12`` (hex id) directly, or a short_name that
         node_tracker can uniquely resolve. Returns the canonical
-        ``!xxxxxxxx`` form, or None when unresolvable or ambiguous —
-        the caller falls through to broadcast on None rather than
-        silently misdelivering.
+        ``!xxxxxxxx`` form, or None when unresolvable or ambiguous — the
+        caller refuses the message on None (_private_address.py).
         """
         if not addr_token:
             return None
@@ -964,8 +964,8 @@ class MessageTransformMixin(PeerRelayMixin):
         Supports directed downlink via a leading ``@!xxxxxxxx`` or
         ``@shortname`` token — for RNS-AUTHORED originals ONLY (review
         2026-07-01). When resolvable, the token is stripped and the message
-        is sent as a Meshtastic DM to that node; unresolvable or absent =
-        broadcast. MESH-originated relayed content always stays a broadcast:
+        is sent as a Meshtastic DM to that node; unresolvable = refused, its
+        author is told (_private_address.py); absent = broadcast. MESH-originated relayed content always stays a broadcast:
         DM conversion would rewrite its mesh audience and bypass the
         broadcast-gated dedup/true-origin paths (see the guard below).
 
@@ -996,6 +996,9 @@ class MessageTransformMixin(PeerRelayMixin):
         owed = None
         destination = None
         dedup_cid = ""
+        # Private until its receiver is worked out: an error before that must
+        # not leave the MeshCore fan-out to publish it.
+        msg.mesh_private = True
         try:
             raw = msg.content
             if isinstance(raw, bytes):
@@ -1060,21 +1063,24 @@ class MessageTransformMixin(PeerRelayMixin):
             # mesh_bridge's forward of the same packet (review 2026-07-01;
             # the live 0743 shape escaped only because the name was
             # unresolved on that box).
-            if (body.startswith('@')
+            if (body.lstrip().startswith('@')
                     and lxmf_fields.get('meshforge_source_network')
                     != 'meshtastic'):
                 parts = body.split(None, 1)
-                if len(parts) == 2:
-                    addr_token = parts[0][1:]
+                if len(parts) == 2 and parts[0] != "@":
+                    addr_token = self._typed_name(parts[0][1:])
                     resolved = self._resolve_mesh_destination(addr_token)
                     if resolved:
                         destination = resolved
                         body = parts[1]
                     else:
-                        logger.info(
-                            f"RNS→Mesh: @address {addr_token!r} unresolved, "
-                            f"falling through to broadcast"
-                        )
+                        self._refuse_unresolved_address(
+                            msg, addr_token,
+                            tell=not (unverified or relayed_by
+                                      or self._reply_excluded(
+                                          original_body, lxmf_fields,
+                                          msg.source_id or '')))
+                        return
 
             # Theme-A step 1+2 — reply routing (gated, default off). Only
             # for human-authored originals (no bridge markers / synthetics);
@@ -1122,6 +1128,9 @@ class MessageTransformMixin(PeerRelayMixin):
                     with self._stats_lock:
                         skey = f'reply_routed_from_{reply_route}'
                         self.stats[skey] = self.stats.get(skey, 0) + 1
+
+            msg.mesh_private = destination is not None
+            relay_body = relay_text(original_body, body, destination)
 
             # Thread-2: durable r2m observability — record that this RNS
             # peer directed a message at a specific mesh node. NOT read for
@@ -1211,7 +1220,7 @@ class MessageTransformMixin(PeerRelayMixin):
                 # exactly as the [RNS:label] delivery paths do — a true-origin
                 # LOCAL delivery does not change the peer fan-out contract.
                 if not relayed_by:
-                    self._maybe_relay_to_peers(msg, original_body)
+                    self._maybe_relay_to_peers(msg, relay_body)
                 return
 
             # Attribution label for the [RNS:xxxx] tag. When the LXMF
@@ -1336,7 +1345,7 @@ class MessageTransformMixin(PeerRelayMixin):
                     # Still relay whatever DID get queued so peers aren't
                     # starved of the chunks that made it.
                     if enqueued and not relayed_by:
-                        self._maybe_relay_to_peers(msg, original_body)
+                        self._maybe_relay_to_peers(msg, relay_body)
                     return
 
                 # Every chunk was queued or benignly dedup-suppressed.
@@ -1357,7 +1366,7 @@ class MessageTransformMixin(PeerRelayMixin):
                     # queued — a fully-suppressed duplicate was already relayed
                     # on its first pass.
                     if not relayed_by:
-                        self._maybe_relay_to_peers(msg, original_body)
+                        self._maybe_relay_to_peers(msg, relay_body)
                 else:
                     self._relay_skipped = (
                         "duplicate of a message already handled" if suppressed
@@ -1389,7 +1398,7 @@ class MessageTransformMixin(PeerRelayMixin):
                 self._maybe_touch_session_r2m(
                     msg, destination, original_body, lxmf_fields)
                 if not relayed_by:
-                    self._maybe_relay_to_peers(msg, original_body)
+                    self._maybe_relay_to_peers(msg, relay_body)
             else:
                 sent = len(chunks) - len(failed_chunks)
                 logger.warning(

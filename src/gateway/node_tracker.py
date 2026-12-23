@@ -366,23 +366,21 @@ class UnifiedNodeTracker(NodeTrackerRNSMixin):
                     return node
             return None
 
-    def get_node_by_short_name(self, short_name: str) -> Optional[UnifiedNode]:
-        """Case-insensitive Meshtastic short_name lookup.
-
-        Returns the matching UnifiedNode, or None if absent or ambiguous
-        (more than one node shares the same short_name). Ambiguity yields
-        None so the caller can fail safe to broadcast rather than guess.
-        """
-        if not short_name:
-            return None
-        target = short_name.strip().lower()
+    def get_nodes_by_short_name(self, short_name: str) -> List[UnifiedNode]:
+        """Every Meshtastic node with this short_name (case-insensitive).
+        Names are 4 characters and not unique: several is ordinary."""
+        target = (short_name or "").strip().lower()
         if not target:
-            return None
+            return []
         with self._lock:
-            hits = [
-                n for n in self._nodes.values()
-                if n.meshtastic_id and (n.short_name or "").lower() == target
-            ]
+            return [n for n in self._nodes.values()
+                    if n.meshtastic_id
+                    and (n.short_name or "").lower() == target]
+
+    def get_node_by_short_name(self, short_name: str) -> Optional[UnifiedNode]:
+        """The ONE Meshtastic node with this short_name, or None when no node
+        or several have it — the caller refuses rather than guess."""
+        hits = self.get_nodes_by_short_name(short_name)
         return hits[0] if len(hits) == 1 else None
 
     def get_node_by_rns_hash(self, rns_hash: bytes) -> Optional[UnifiedNode]:
