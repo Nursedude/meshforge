@@ -21,6 +21,10 @@ def fresh_logging(tmp_path, monkeypatch):
     """Isolate logging_config globals + the settings dir; restore root after."""
     root = logging.getLogger()
     saved_handlers, saved_level = list(root.handlers), root.level
+    # a component level lands on EVERY logger with that word in its name
+    # ("rns" = the whole gateway bridge) and outlived this file (12-23 CI)
+    saved_loggers = {n: lg.level for n, lg in root.manager.loggerDict.items()
+                     if isinstance(lg, logging.Logger)}
     monkeypatch.setattr(common, "CONFIG_DIR", tmp_path)
     monkeypatch.setattr(lc, "_initialized", False)
     monkeypatch.setattr(lc, "_log_settings", None)
@@ -31,6 +35,9 @@ def fresh_logging(tmp_path, monkeypatch):
     yield tmp_path
     root.handlers[:] = saved_handlers
     root.setLevel(saved_level)
+    for n, lg in list(root.manager.loggerDict.items()):
+        if isinstance(lg, logging.Logger):
+            lg.setLevel(saved_loggers.get(n, logging.NOTSET))
 
 
 def test_no_saved_settings_caller_level_wins(fresh_logging):
@@ -62,10 +69,12 @@ def test_saved_global_level_still_restored(fresh_logging):
 
 
 def test_saved_component_level_still_restored(fresh_logging):
+    logging.getLogger("gateway.rns_probe")
     (fresh_logging / "logging.json").write_text(
         json.dumps({"component_levels": {"rns": "WARNING"}}))
     lc.setup_logging(level=logging.INFO, use_colors=False)
     assert lc._component_levels["rns"] == logging.WARNING
+    assert logging.getLogger("gateway.rns_probe").level == logging.WARNING
     assert lc._console_handler.level == logging.INFO
 
 
@@ -74,3 +83,9 @@ def test_set_log_level_persists_and_round_trips(fresh_logging):
     lc.set_log_level(logging.WARNING)
     saved = json.loads((fresh_logging / "logging.json").read_text())
     assert saved == {"global_level": "WARNING"}
+
+
+def test_this_file_leaves_other_loggers_as_it_found_them():
+    """Runs last here: "rns" at WARNING silenced the gateway bridge's loggers
+    for every later test."""
+    assert logging.getLogger("gateway.rns_probe").level == logging.NOTSET
