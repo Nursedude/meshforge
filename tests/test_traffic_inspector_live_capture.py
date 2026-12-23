@@ -215,3 +215,30 @@ def test_the_live_view_shows_lost_packets():
     from handlers.traffic_inspector import TrafficInspectorHandler
     assert "Not stored (errors): {stats.get('store_errors', 0)}" in inspect.getsource(
         TrafficInspectorHandler._traffic_live_view)
+
+
+def test_the_real_pubsub_keeps_the_listener_until_stop(monkeypatch, tmp_path):
+    """12-22, moc4: 6 packets delivered, 0 stored. pubsub holds listeners weakly
+    and the hook was a closure nothing else held; stop never unsubscribed."""
+    pub = pytest.importorskip("pubsub.pub")
+    import gc
+    inspector = ti.TrafficInspector(db_path=str(tmp_path / "t.db"), enable_logging=False)
+    monkeypatch.setattr(ti, "_pub", pub)
+    monkeypatch.setattr(ti, "_HAS_PUBSUB", True)
+    monkeypatch.setattr(ti, "_capture_subscribed", False)
+    monkeypatch.setattr(ti, "get_traffic_inspector", lambda: inspector)
+
+    def stored():
+        gc.collect()
+        pub.sendMessage("meshtastic.receive", interface=None, packet={
+            "from": 1, "to": 2, "decoded": {"portnum": "TEXT_MESSAGE_APP", "text": "x"}})
+        return len(inspector.get_packets())
+    try:
+        assert ti.start_packet_capture() and ti.is_capture_running()
+        assert stored() == 1
+        assert ti.stop_packet_capture() and not ti.is_capture_running()
+        assert stored() == 1, "still capturing after stop"
+        assert ti.start_packet_capture()
+        assert stored() == 2, "a restart captures each packet once"
+    finally:
+        ti.stop_packet_capture()

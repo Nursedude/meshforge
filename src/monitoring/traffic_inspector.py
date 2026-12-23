@@ -390,6 +390,9 @@ class TrafficInspector:
 
 _global_inspector: Optional[TrafficInspector] = None
 _capture_subscribed: bool = False
+# pubsub holds listeners by weak reference: without this one the hook is
+# collected as soon as start_packet_capture() returns, and nothing is stored.
+_capture_listener = None
 
 
 def get_traffic_inspector() -> TrafficInspector:
@@ -414,7 +417,7 @@ def start_packet_capture() -> bool:
     Subscribes to meshtastic.receive to capture all incoming packets.
     Returns True if capture started, False if already running or failed.
     """
-    global _capture_subscribed
+    global _capture_subscribed, _capture_listener
 
     if _capture_subscribed:
         return False
@@ -479,6 +482,7 @@ def start_packet_capture() -> bool:
                 logger.debug(f"Error capturing meshtastic packet: {e}")
 
         pub.subscribe(on_meshtastic_packet, "meshtastic.receive")
+        _capture_listener = on_meshtastic_packet
         _capture_subscribed = True
         logger.info("Traffic capture started - subscribed to meshtastic.receive")
         return True
@@ -490,20 +494,21 @@ def start_packet_capture() -> bool:
 
 def stop_packet_capture() -> bool:
     """Stop capturing packets."""
-    global _capture_subscribed
+    global _capture_subscribed, _capture_listener
 
     if not _capture_subscribed:
         return False
 
     try:
-        from pubsub import pub
-        # Note: on_meshtastic_packet is defined inside start_packet_capture
-        # This may not work correctly - would need refactoring for proper cleanup
+        if _capture_listener is not None:
+            _pub.unsubscribe(_capture_listener, "meshtastic.receive")
+        _capture_listener = None
         _capture_subscribed = False
         logger.info("Traffic capture stopped")
         return True
     except Exception as e:
-        logger.debug(f"Error stopping capture: {e}")
+        logger.warning(f"Error stopping capture: {e}")
+        _capture_listener = None    # dropping the last reference ends it too
         _capture_subscribed = False
         return False
 
