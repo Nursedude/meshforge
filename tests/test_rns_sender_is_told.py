@@ -174,6 +174,48 @@ def test_a_gateway_s_own_notice_is_never_answered(tmp_path, monkeypatch, m):
     assert b.sent == []
 
 
+class _Rnsd:
+    """What a program sees of rnsd just after ITS restart: ``has_path`` reads
+    this process's own empty table; only the instance asks rnsd (live 12-23
+    13:27: rnsd had the route, the gateway read "no path", he got nothing)."""
+
+    def __init__(self, routes):
+        self.routes, self.asked = routes, []
+        self.Transport = SimpleNamespace(has_path=lambda d: False)
+        inst = SimpleNamespace(get_next_hop=lambda d: (
+            self.asked.append(d) or (b"via" if d in self.routes else None)))
+        self.Reticulum = SimpleNamespace(get_instance=lambda: inst)
+
+
+@pytest.mark.parametrize("known", [True, False])
+def test_the_route_question_goes_to_rnsd(known):
+    me = b"x" * 16
+    rns = _Rnsd([me] if known else [])
+    assert notice_limit.route_known(rns, me) is known
+    assert rns.asked == [me]
+
+
+def test_a_route_we_heard_ourselves_needs_no_question():
+    rns = _Rnsd([])
+    rns.Transport.has_path = lambda d: True
+    assert notice_limit.route_known(rns, b"x" * 16) and rns.asked == []
+
+
+def test_the_gateway_asks_that_question(monkeypatch):
+    import sys
+    from gateway._private_address import PrivateAddressMixin
+    rns = _Rnsd([b"x" * 16])
+    monkeypatch.setitem(sys.modules, "RNS", rns)
+    assert PrivateAddressMixin()._has_rns_path(b"x" * 16) is True
+    assert PrivateAddressMixin()._has_rns_path(b"y" * 16) is False
+
+
+def test_the_installed_rns_has_the_question():
+    RNS = pytest.importorskip("RNS")
+    assert callable(RNS.Reticulum.get_next_hop)
+    assert callable(RNS.Reticulum.get_instance)
+
+
 def test_a_wedged_rnsd_ends_the_process_as_a_send_does(monkeypatch):
     """A route check with no abort parked the RNS loop for good."""
     pytest.importorskip("RNS")

@@ -18,7 +18,7 @@ import logging
 from typing import Optional
 
 from gateway import bridge_trace, notice_limit
-from gateway.notice_limit import NoticeLimit, reverified
+from gateway.notice_limit import NoticeLimit, reverified, route_known
 
 logger = logging.getLogger(__name__)
 
@@ -161,7 +161,7 @@ class PrivateAddressMixin:
         import RNS
         from gateway.bounded_rpc import bounded_call
         return bool(bounded_call(
-            "rnsd.has_path", RNS.Transport.has_path, dest,
+            "rnsd.next_hop", route_known, RNS, dest,
             target=dest.hex()[:8], timeout_s=3.0))
 
     def _tell_unlisted(self, message, fields, body: str) -> None:

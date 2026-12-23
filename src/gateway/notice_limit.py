@@ -50,6 +50,17 @@ class NoticeLimit:
             return True
 
 
+def route_known(RNS, dest: bytes) -> bool:
+    """Is there a route already, without a word on the network? RNS's
+    ``has_path`` reads only what THIS process has heard since it started,
+    which after a restart is nothing; ``get_next_hop`` asks rnsd (2-4 ms).
+    A hung rnsd can hold that question: never ask it bare on a loop."""
+    if RNS.Transport.has_path(dest):
+        return True
+    instance = RNS.Reticulum.get_instance()
+    return instance is not None and instance.get_next_hop(dest) is not None
+
+
 def reverified(packed: bytes) -> Optional[bool]:
     """LXMF's own verdict on the ORIGINAL bytes, asked again: True = signed
     by the sender it names, False = not, None = his key is still unknown (or
