@@ -18,6 +18,8 @@ from datetime import datetime
 from enum import Enum
 from typing import Any, Dict, List, Optional, TYPE_CHECKING, Tuple
 
+from utils.hop_header import hops_from_header
+
 if TYPE_CHECKING:
     pass  # For forward references if needed
 
@@ -102,6 +104,17 @@ MESHTASTIC_PORTS = {
     257: "ATAK_FORWARDER",
 }
 
+#: RNS.Transport.PATHFINDER_M: hops_to() returns it for "unknown".
+RNS_MAX_HOPS = 128
+
+
+def rns_hops(value: Any) -> Optional[int]:
+    """An RNS hop count, or None when it is missing or not a known count."""
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    return value if 0 <= value < RNS_MAX_HOPS else None
+
+
 _PORT_BY_NAME = {name: num for num, name in MESHTASTIC_PORTS.items()}
 
 
@@ -179,7 +192,7 @@ class PacketField:
     def get_display_value(self) -> str:
         """Get human-readable display value."""
         if self.value is None:
-            return "<none>"
+            return "unknown" if self.field_type in (FieldType.INTEGER, FieldType.FLOAT) else "<none>"
         if isinstance(self.value, bytes):
             if len(self.value) <= 8:
                 return self.value.hex()
@@ -195,11 +208,13 @@ class PacketField:
     def matches_filter(self, operator: str, compare_value: Any) -> bool:
         """Check if field matches a filter expression."""
         try:
+            if self.value is None and self.field_type in (FieldType.INTEGER, FieldType.FLOAT):
+                return False    # unknown is no number: it matches nothing, not 0
             if self.field_type == FieldType.INTEGER:
-                val = int(self.value) if self.value is not None else 0
+                val = int(self.value)
                 cmp = int(compare_value)
             elif self.field_type == FieldType.FLOAT:
-                val = float(self.value) if self.value is not None else 0.0
+                val = float(self.value)
                 cmp = float(compare_value)
             elif self.field_type == FieldType.BOOLEAN:
                 val = bool(self.value)
@@ -338,9 +353,9 @@ class MeshPacket:
     channel: int = 0          # Channel number (Meshtastic)
 
     # Routing
-    hop_limit: int = 3        # Maximum hops allowed
-    hop_start: int = 3        # Original hop limit
-    hops_taken: int = 0       # Hops traversed so far
+    hop_limit: Optional[int] = None   # Hops left; None = the header did not say
+    hop_start: Optional[int] = None   # Original hop limit; None = not said
+    hops_taken: Optional[int] = None  # Hops traversed; None = unknown, a Meshtastic 0 = heard direct
     via_mqtt: bool = False    # Received via MQTT
     want_ack: bool = False    # ACK requested
 
@@ -381,7 +396,13 @@ class MeshPacket:
             self.port_name = MESHTASTIC_PORTS.get(self.portnum, f"PORT_{self.portnum}")
         if not self.size and self.raw_bytes:
             self.size = len(self.raw_bytes)
-        self.hops_taken = self.hop_start - self.hop_limit
+        if self.hops_taken is None:
+            self.hops_taken = hops_from_header(self.hop_start, self.hop_limit)
+
+    @property
+    def hops_label(self) -> str:
+        """The hop count for a narrow column: "?" is unknown, "0" is a real zero."""
+        return "?" if self.hops_taken is None else str(self.hops_taken)
 
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for storage/serialization."""
@@ -414,16 +435,20 @@ class MeshPacket:
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> 'MeshPacket':
         """Create packet from dictionary."""
+        protocol = PacketProtocol(data.get("protocol", "unknown"))
         return cls(
             id=data.get("id", ""),
             timestamp=datetime.fromisoformat(data["timestamp"]) if "timestamp" in data else datetime.now(),
             direction=PacketDirection(data.get("direction", "inbound")),
-            protocol=PacketProtocol(data.get("protocol", "unknown")),
+            protocol=protocol,
             source=data.get("source", ""),
             destination=data.get("destination", ""),
             channel=data.get("channel", 0),
-            hop_limit=data.get("hop_limit", 3),
-            hop_start=data.get("hop_start", 3),
+            hop_limit=data.get("hop_limit"),
+            hop_start=data.get("hop_start"),
+            # Meshtastic: from the header again, rows stored before 2026-12-22
+            # can hold a negative count.
+            hops_taken=None if protocol == PacketProtocol.MESHTASTIC else data.get("hops_taken"),
             via_mqtt=data.get("via_mqtt", False),
             want_ack=data.get("want_ack", False),
             portnum=data.get("portnum", 0),
@@ -451,7 +476,7 @@ class MeshPacket:
         else:
             info = "[?]"
 
-        hops = f"h={self.hops_taken}" if self.hops_taken else ""
+        hops = f"h={self.hops_label}"
         metrics = ""
         if self.snr is not None:
             metrics = f" SNR:{self.snr:.1f}"

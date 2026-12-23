@@ -29,6 +29,7 @@ from html import escape as html_escape
 from pathlib import Path
 from typing import Dict, List, Optional, Any, Tuple
 
+from utils.hop_header import hops_text
 from utils.paths import get_real_user_home
 
 logger = logging.getLogger(__name__)
@@ -307,7 +308,7 @@ class TopologyVisualizer:
 
         # Calculate average hops
         known = [e.hops for e in active_edges if e.hops is not None]
-        avg_hops = sum(known) / len(known) if known else 0
+        avg_hops = round(sum(known) / len(known), 2) if known else None    # None = unknown
 
         # Count by network type
         rns_count = sum(1 for n in self._nodes.values() if n.network == "rns")
@@ -323,8 +324,8 @@ class TopologyVisualizer:
             "online_nodes": len(online_nodes),
             "total_edges": len(self._edges),
             "active_edges": len(active_edges),
-            "avg_hops": round(avg_hops, 2),
-            "max_hops": max((e.hops for e in self._edges if e.hops is not None), default=0),
+            "avg_hops": avg_hops,
+            "max_hops": max((e.hops for e in self._edges if e.hops is not None), default=None),
             "rns_nodes": rns_count,
             "meshtastic_nodes": mesh_count,
             "type_counts": type_counts,
@@ -659,8 +660,8 @@ class TopologyVisualizer:
         // Update stats display
         document.getElementById('stat-nodes').textContent = stats.total_nodes;
         document.getElementById('stat-edges').textContent = stats.active_edges;
-        document.getElementById('stat-hops').textContent = stats.avg_hops;
-        document.getElementById('stat-max').textContent = stats.max_hops;
+        document.getElementById('stat-hops').textContent = stats.avg_hops === null ? 'unknown' : stats.avg_hops;
+        document.getElementById('stat-max').textContent = stats.max_hops === null ? 'unknown' : stats.max_hops;
 
         // Build node legend
         const legendDiv = document.getElementById('node-legend');
@@ -900,7 +901,7 @@ class TopologyVisualizer:
         # Stats summary
         lines.append(f"Nodes: {stats['total_nodes']} ({stats['online_nodes']} online)")
         lines.append(f"Links: {stats['active_edges']}/{stats['total_edges']} active")
-        lines.append(f"Avg Hops: {stats['avg_hops']} | Max Hops: {stats['max_hops']}")
+        lines.append(f"Avg Hops: {hops_text(stats['avg_hops'])} | Max Hops: {hops_text(stats['max_hops'])}")
         lines.append("")
 
         # Node list

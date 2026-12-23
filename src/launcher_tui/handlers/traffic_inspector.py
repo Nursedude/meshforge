@@ -412,7 +412,7 @@ class TrafficInspectorHandler(BaseHandler):
                 time_str = pkt.timestamp.strftime("%H:%M:%S")
                 src = pkt.source[:10] if pkt.source else "?"
                 port = pkt.port_name[:12] if pkt.port_name else pkt.protocol.value[:12]
-                hops = f"h{pkt.hops_taken}" if pkt.hops_taken else ""
+                hops = f"h{pkt.hops_label}"
                 label = f"{time_str} {src:<10} {port:<12} {hops}"
                 choices.append((str(i), label))
 
@@ -984,7 +984,9 @@ class TrafficInspectorHandler(BaseHandler):
                     for p in packets:
                         f.write(f"{p.id},{p.timestamp.isoformat()},{p.direction.value},"
                                 f"{p.protocol.value},{p.source},{p.destination},"
-                                f"{p.port_name},{p.hops_taken},{p.snr or ''},{p.rssi or ''},{p.size}\n")
+                                f"{p.port_name},"
+                                + ",".join("" if v is None else str(v) for v in (p.hops_taken, p.snr, p.rssi))
+                                + f",{p.size}\n")
 
             elif choice == "3":
                 # Path HTML export

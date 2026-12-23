@@ -757,8 +757,8 @@ class BridgeRnsEventsMixin:
                         # Get hop count
                         try:
                             if RNS.Transport.has_path(dest_hash):
-                                hops = RNS.Transport.hops_to(dest_hash)
-                                packet_info.hops = hops if hops is not None else 0
+                                from monitoring.traffic_models import rns_hops
+                                packet_info.hops = rns_hops(RNS.Transport.hops_to(dest_hash))
                         except Exception:
                             pass
                         sniffer._store_packet(packet_info)

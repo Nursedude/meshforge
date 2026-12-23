@@ -629,7 +629,8 @@ class PrometheusExporter:
             lines.append(_format_metric_line(defn.name, stats.get("active_links", 0)))
 
             # Path hops for known paths (top 10 most recent)
-            paths = sniffer.get_path_table()
+            # An unknown count has no sample: "None" is not a number to a scraper.
+            paths = [p for p in sniffer.get_path_table() if p.hops is not None]
             if paths:
                 defn = METRICS["meshforge_rns_path_hops"]
                 lines.append(f"# HELP {defn.name} {defn.help_text}")

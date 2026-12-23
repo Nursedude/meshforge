@@ -12,7 +12,11 @@ import re
 from abc import ABC, abstractmethod
 from typing import Any, Dict, List, Optional, Tuple
 
+from utils.hop_header import hop_field, packet_hops
+
 from .traffic_models import (
+    RNS_MAX_HOPS,
+    rns_hops,
     FieldType,
     HopState,
     MeshPacket,
@@ -102,9 +106,11 @@ class MeshtasticDissector(PacketDissector):
         packet.source = _node_id(metadata.get("fromId"), metadata.get("from"), "")
         packet.destination = _node_id(metadata.get("toId"), metadata.get("to"), "broadcast")
         packet.channel = int(metadata.get("channel", 0))
-        packet.hop_limit = int(metadata.get("hopLimit", 3))
-        packet.hop_start = int(metadata.get("hopStart", 3))
-        packet.hops_taken = packet.hop_start - packet.hop_limit  # Recalculate after setting
+        # A header that cannot say stays None, never a default of 3 (MAP-H).
+        packet.hop_start = hop_field(metadata.get("hopStart"))
+        # The library omits a 0 hopLimit: 0 when the start is there, else unknown.
+        packet.hop_limit = hop_field(metadata.get("hopLimit", 0 if packet.hop_start else None))
+        packet.hops_taken = packet_hops(metadata)
         packet.via_mqtt = bool(metadata.get("viaMqtt", False))
         packet.want_ack = bool(metadata.get("wantAck", False))
 
@@ -367,9 +373,9 @@ class RNSDissector(PacketDissector):
         packet.rns_service = metadata.get("service_type", metadata.get("aspect", ""))
 
         # Hop count
-        packet.hops_taken = int(metadata.get("hops", 0))
-        packet.hop_limit = 128 - packet.hops_taken  # RNS has higher hop limit
-        packet.hop_start = 128  # RNS default TTL
+        packet.hops_taken = rns_hops(metadata.get("hops"))
+        packet.hop_start = RNS_MAX_HOPS
+        packet.hop_limit = None if packet.hops_taken is None else RNS_MAX_HOPS - packet.hops_taken
 
         # Direction
         direction = metadata.get("direction", "inbound")

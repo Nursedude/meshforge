@@ -220,7 +220,7 @@ class RNSSnifferHandler(BaseHandler):
         if paths:
             for path in sorted(paths, key=lambda p: p.last_seen, reverse=True)[:25]:
                 dest = path.destination_hash.hex()[:32]
-                hops = str(path.hops)
+                hops = "?" if path.hops is None else str(path.hops)
                 ann = str(path.announce_count)
                 last = path.last_seen.strftime("%H:%M:%S")
                 lines.append(f"{dest:<34} {hops:<6} {ann:<10} {last:<20}")
@@ -264,7 +264,7 @@ class RNSSnifferHandler(BaseHandler):
                 time_str = pkt.timestamp.strftime("%H:%M:%S")
                 dest = pkt.destination_hash.hex()[:32] if pkt.destination_hash else "?"
                 aspect = pkt.announce_aspect[:18] if pkt.announce_aspect else "?"
-                hops = str(pkt.hops)
+                hops = "?" if pkt.hops is None else str(pkt.hops)
                 lines.append(f"{time_str:<10} {dest:<34} {aspect:<20} {hops:<6}")
         else:
             lines.append("No announces captured yet.")

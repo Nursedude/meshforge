@@ -633,8 +633,8 @@ class NetworkTopology:
                 "node_count": len(self._nodes),
                 "edge_count": len(self._edges),
                 "active_edges": active_edges,
-                "avg_hops": sum(known) / len(known) if known else 0,
-                "max_hops": max((e.hops for e in self._edges.values() if e.hops is not None), default=0),
+                "avg_hops": sum(known) / len(known) if known else None,    # None = unknown
+                "max_hops": max((e.hops for e in self._edges.values() if e.hops is not None), default=None),
             }
 
     def to_dict(self) -> Dict[str, Any]:

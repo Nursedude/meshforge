@@ -30,6 +30,7 @@ from monitoring.traffic_inspector import (
     MeshPacket, PacketProtocol, PacketDirection, PacketTree,
     PacketField, FieldType, get_traffic_inspector
 )
+from monitoring.traffic_models import rns_hops
 from utils.boundary_timing import call_boundary
 from utils.safe_import import safe_import
 
@@ -137,7 +138,7 @@ class RNSPacketInfo:
     link_state: RNSTransportState = RNSTransportState.UNKNOWN
 
     # Path info
-    hops: int = 0
+    hops: Optional[int] = None    # None = unknown
     rssi: Optional[int] = None
     snr: Optional[float] = None
 
@@ -187,7 +188,7 @@ class RNSPacketInfo:
         else:
             info = f"[{self.payload_size}B]"
 
-        hops_str = f"h={self.hops}" if self.hops else ""
+        hops_str = f"h={'?' if self.hops is None else self.hops}"
 
         return f"{dest} {dir_str} {ptype} {info} {hops_str}"
 
@@ -200,7 +201,7 @@ class RNSPacketInfo:
 class RNSPathEntry:
     """Entry in the RNS path table."""
     destination_hash: bytes
-    hops: int
+    hops: Optional[int]    # None = unknown
     interface_name: str
     expires: float  # Unix timestamp
     first_seen: datetime = field(default_factory=datetime.now)
@@ -504,8 +505,7 @@ class RNSSniffer:
             # Get hop count from Transport path table
             try:
                 if RNS.Transport.has_path(dest_hash):
-                    hops = RNS.Transport.hops_to(dest_hash)
-                    packet_info.hops = hops if hops is not None else 0
+                    packet_info.hops = rns_hops(RNS.Transport.hops_to(dest_hash))
             except Exception as e:
                 logger.debug("Failed to get hop count for dest: %s", e)
 
@@ -592,7 +592,7 @@ class RNSSniffer:
             except Exception as e:
                 logger.debug(f"Packet callback error: {e}")
 
-    def _update_path_table(self, dest_hash: bytes, hops: int) -> None:
+    def _update_path_table(self, dest_hash: bytes, hops: Optional[int]) -> None:
         """Update internal path table tracking."""
         with self._lock:
             if dest_hash in self._path_table:
