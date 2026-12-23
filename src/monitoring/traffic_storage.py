@@ -110,6 +110,7 @@ class TrafficCapture:
             "packets_meshtastic": 0,
             "packets_rns": 0,
             "bytes_captured": 0,
+            "store_errors": 0,  # packets lost: seen but not stored
             "dissect_errors": 0,  # witnessed per-packet dissector failures
             "cleanup_errors": 0,  # witnessed retention-prune failures
             "wal_anchor_held": False,
@@ -290,16 +291,19 @@ class TrafficCapture:
                              f"failed, falling back to basic packet: {e}")
                 break
 
-        if packet is None:
-            # Create basic packet from metadata
-            packet = MeshPacket(
-                protocol=PacketProtocol.UNKNOWN,
-                raw_bytes=data,
-                size=len(data) if data else 0,
-            )
-
-        # Store packet
-        self._store_packet(packet)
+        try:
+            if packet is None:
+                # Create basic packet from metadata
+                packet = MeshPacket(
+                    protocol=PacketProtocol.UNKNOWN,
+                    raw_bytes=data,
+                    size=len(data) if data else 0,
+                )
+            self._store_packet(packet)
+        except Exception:
+            with self._lock:
+                self._stats["store_errors"] += 1
+            raise
 
         # Update stats
         with self._lock:

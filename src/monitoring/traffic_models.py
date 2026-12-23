@@ -118,6 +118,20 @@ def rns_hops(value: Any) -> Optional[int]:
 _PORT_BY_NAME = {name: num for num, name in MESHTASTIC_PORTS.items()}
 
 
+def json_safe(value: Any) -> Any:
+    """A copy json.dumps accepts. meshtastic-python's decoded dict holds bytes
+    ("payload") and protobuf objects ("raw", dropped: its dict is beside it)."""
+    if isinstance(value, dict):
+        return {str(k): json_safe(v) for k, v in value.items() if k != "raw"}
+    if isinstance(value, (list, tuple)):
+        return [json_safe(v) for v in value]
+    if isinstance(value, (bytes, bytearray)):
+        return bytes(value).hex()
+    if value is None or isinstance(value, (str, int, float)):
+        return value
+    return str(value)
+
+
 def resolve_meshtastic_port(value: Any) -> Tuple[int, str]:
     """(portnum, name) from what a source hands us: an int, a digit string, or
     meshtastic-python's enum NAME ("POSITION_APP"). An unknown name keeps its
@@ -436,6 +450,12 @@ class MeshPacket:
     def from_dict(cls, data: Dict[str, Any]) -> 'MeshPacket':
         """Create packet from dictionary."""
         protocol = PacketProtocol(data.get("protocol", "unknown"))
+        hop_start, hop_limit, hops_taken = (
+            data.get("hop_start"), data.get("hop_limit"), data.get("hops_taken"))
+        # Before 2026-12-22 an undissected packet was stored with the defaults
+        # 3/3/0; nothing had measured them.
+        if protocol == PacketProtocol.UNKNOWN and (hop_start, hop_limit, hops_taken) == (3, 3, 0):
+            hop_start = hop_limit = hops_taken = None
         return cls(
             id=data.get("id", ""),
             timestamp=datetime.fromisoformat(data["timestamp"]) if "timestamp" in data else datetime.now(),
@@ -444,11 +464,11 @@ class MeshPacket:
             source=data.get("source", ""),
             destination=data.get("destination", ""),
             channel=data.get("channel", 0),
-            hop_limit=data.get("hop_limit"),
-            hop_start=data.get("hop_start"),
+            hop_limit=hop_limit,
+            hop_start=hop_start,
             # Meshtastic: from the header again, rows stored before 2026-12-22
             # can hold a negative count.
-            hops_taken=None if protocol == PacketProtocol.MESHTASTIC else data.get("hops_taken"),
+            hops_taken=None if protocol == PacketProtocol.MESHTASTIC else hops_taken,
             via_mqtt=data.get("via_mqtt", False),
             want_ack=data.get("want_ack", False),
             portnum=data.get("portnum", 0),

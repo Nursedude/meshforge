@@ -318,6 +318,7 @@ class TrafficInspectorHandler(BaseHandler):
                        None: "UNKNOWN (connection state unreadable)"}[self._meshtastic_feed()]
                 ]),
                 f"Packets Captured: {stats.get('packets_captured', 0)}",
+                f"Not stored (errors): {stats.get('store_errors', 0)}",
                 f"Meshtastic: {stats.get('packets_meshtastic', 0)}",
                 f"RNS: {stats.get('packets_rns', 0)}",
                 f"Bytes: {stats.get('bytes_captured', 0):,}",

@@ -25,6 +25,7 @@ from .traffic_models import (
     PacketField,
     PacketProtocol,
     PacketTree,
+    json_safe,
     resolve_meshtastic_port,
 )
 
@@ -124,7 +125,7 @@ class MeshtasticDissector(PacketDissector):
         # Decoded payload
         if "decoded" in metadata:
             decoded = metadata["decoded"]
-            packet.decoded_payload = decoded
+            packet.decoded_payload = json_safe(decoded)
             if "payload" in decoded:
                 try:
                     packet.payload = decoded["payload"] if isinstance(decoded["payload"], bytes) else decoded["payload"].encode()

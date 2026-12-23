@@ -16,6 +16,12 @@ from monitoring import traffic_inspector as ti
 from monitoring.traffic_models import MESHTASTIC_PORTS
 
 
+class _Proto:
+    """Top-level "raw" is the MeshPacket protobuf: no len(), not bytes."""
+    def SerializeToString(self):
+        return b"\x0d\x01"
+
+
 class _FakePub:
     def __init__(self):
         self.cbs = {}
@@ -37,15 +43,23 @@ def live(monkeypatch, tmp_path):
     cb = pub.cbs["meshtastic.receive"]
 
     def feed(decoded):
+        # The library's shape: "payload" is bytes, and the decoded protobuf
+        # object sits beside its own dict as "raw" (mesh_interface.py).
+        decoded = {k: {**v, "raw": object()} if isinstance(v, dict) else v
+                   for k, v in decoded.items()}
+        decoded.setdefault("payload", b"\x08\xff")
         pkt = {"from": 0x1234ABCD, "to": 0xFFFFFFFF, "fromId": "!1234abcd",
                "toId": "^all", "id": 42, "channel": 0, "hopLimit": 2,
-               "hopStart": 3, "rxSnr": 5.25, "rxRssi": -97, "decoded": decoded}
+               "hopStart": 3, "rxSnr": 5.25, "rxRssi": -97, "decoded": decoded,
+               "raw": _Proto()}
         seen.clear()
         cb(pkt, interface=None)
         assert len(seen) == 1, "the hook captured no packet"
         return seen[0], inspector._capture.get_stats().get("dissect_errors", 0), inspector
     seen = []
     inspector._capture.register_callback(seen.append)
+    feed.cb, feed.inspector, feed.packets = cb, inspector, {}
+    inspector._capture.register_callback(lambda p: feed.packets.update({p.port_name: p}))
     return feed
 
 
@@ -104,3 +118,100 @@ def test_dissector_port_branches_use_the_shared_port_table():
         assert f'port == "{name}"' in src, name
         assert name in MESHTASTIC_PORTS.values(), name
     assert MESHTASTIC_PORTS[3] == "POSITION" and MESHTASTIC_PORTS[4] == "NODEINFO"
+
+
+def test_a_packet_with_bytes_and_a_protobuf_is_stored(live):
+    """12-22: json.dumps refused both, so the live packet was dropped silently."""
+    _, _, inspector = live({"portnum": "TEXT_MESSAGE_APP", "payload": b"hi", "text": "hi"})
+    row, = inspector.get_packets()
+    assert row.decoded_payload == {"portnum": "TEXT_MESSAGE_APP", "payload": "6869", "text": "hi"}
+    live({"portnum": "POSITION_APP", "position": {"latitude": 19.43}})
+    row, = [r for r in inspector.get_packets() if r.port_name == "POSITION"]
+    assert row.decoded_payload["position"] == {"latitude": 19.43}
+
+
+def test_a_packet_that_cannot_be_stored_is_counted(tmp_path, monkeypatch):
+    from monitoring.traffic_storage import TrafficCapture
+    cap = TrafficCapture(db_path=str(tmp_path / "t.db"))
+
+    def refuse(packet):
+        raise TypeError("not serializable")
+    monkeypatch.setattr(cap, "_store_packet", refuse)
+    with pytest.raises(TypeError):
+        cap.capture_packet(b"", {"protocol": "meshtastic"})
+    with pytest.raises(TypeError):      # lost before the store, still counted
+        cap.capture_packet(object(), {"protocol": "meshtastic"})
+    assert cap.get_stats()["store_errors"] == 2
+    assert cap.get_stats()["packets_captured"] == 0
+
+
+def test_an_old_undissected_row_has_no_hop_count():
+    """Rows the old code could not dissect hold its 3/3/0 defaults."""
+    from monitoring.traffic_models import MeshPacket
+    old = {"protocol": "unknown", "hop_start": 3, "hop_limit": 3, "hops_taken": 0}
+    p = MeshPacket.from_dict(old)
+    assert (p.hop_start, p.hop_limit, p.hops_taken, p.hops_label) == (None, None, None, "?")
+    assert MeshPacket.from_dict({**old, "protocol": "meshtastic"}).hops_taken == 0
+    assert MeshPacket.from_dict({**old, "hops_taken": 2}).hops_taken == 2
+
+
+def test_json_safe_copies_and_never_changes_the_packet():
+    import json
+    from monitoring.traffic_models import json_safe
+    pkt = {"payload": bytearray(b"\x01"), "route": [1, b"\x02", {"raw": object(), "a": 0}],
+           "odd": object(), 7: None}
+    before = {k: (dict(v) if isinstance(v, dict) else v) for k, v in pkt.items()}
+    out = json.loads(json.dumps(json_safe(pkt)))
+    assert out["payload"] == "01" and out["route"] == [1, "02", {"a": 0}] and out["7"] is None
+    assert pkt == before and "raw" in pkt["route"][2]
+
+
+def test_packets_from_the_real_library_are_stored(live, monkeypatch):
+    """The library's own receive function builds the packet; no transport."""
+    pytest.importorskip("meshtastic")
+    from meshtastic import mesh_interface as mi
+    from meshtastic.protobuf import mesh_pb2, portnums_pb2, telemetry_pb2
+    sent = []
+    monkeypatch.setattr(mi, "publishingThread", type("Now", (), {"queueWork": staticmethod(lambda f: f())}))
+    monkeypatch.setattr(mi, "pub", type("Pub", (), {
+        "sendMessage": staticmethod(lambda topic, packet=None, **kw: sent.append(packet))}))
+    iface = mi.MeshInterface(noProto=True)
+    iface.nodes, iface.nodesByNum = {}, {}
+    P = portnums_pb2.PortNum
+    payloads = {
+        "TEXT_MESSAGE": (P.TEXT_MESSAGE_APP, b"aloha"),
+        "POSITION": (P.POSITION_APP, mesh_pb2.Position(
+            latitude_i=194300000, longitude_i=-1552600000).SerializeToString()),
+        "NODEINFO": (P.NODEINFO_APP, mesh_pb2.User(
+            id="!00000001", long_name="Hilo", short_name="hi", macaddr=b"\x01" * 6).SerializeToString()),
+        "TELEMETRY": (P.TELEMETRY_APP, telemetry_pb2.Telemetry(
+            device_metrics=telemetry_pb2.DeviceMetrics(battery_level=88)).SerializeToString()),
+    }
+    for port, body in payloads.values():
+        mp = mesh_pb2.MeshPacket(id=9, hop_start=3, hop_limit=2)
+        setattr(mp, "from", 1)
+        mp.to = 0xFFFFFFFF
+        mp.decoded.portnum, mp.decoded.payload = port, body
+        iface._handlePacketFromRadio(mp)
+    enc = mesh_pb2.MeshPacket(id=10, encrypted=b"\x09\x08")
+    setattr(enc, "from", 1)
+    iface._handlePacketFromRadio(enc)
+    assert len(sent) == 5
+    for packet in sent:
+        live.cb(packet, interface=None)
+    rows = {r.port_name: r for r in live.inspector.get_packets()}
+    assert set(payloads) <= set(rows) and len(live.inspector.get_packets()) == 5
+    stats = live.inspector.get_capture_stats()
+    assert (stats.get("dissect_errors", 0), stats["store_errors"]) == (0, 0)
+    f = {name: p.tree.get_all_fields() for name, p in live.packets.items() if p.tree}
+    assert f["TEXT_MESSAGE"]["mesh.text"].value == "aloha"
+    assert round(f["POSITION"]["mesh.pos.lat"].value, 2) == 19.43
+    assert f["NODEINFO"]["mesh.user.long"].value == "Hilo"
+    assert rows["TEXT_MESSAGE"].hops_taken == 1 and rows["TEXT_MESSAGE"].size > 0
+
+
+def test_the_live_view_shows_lost_packets():
+    import inspect
+    from handlers.traffic_inspector import TrafficInspectorHandler
+    assert "Not stored (errors): {stats.get('store_errors', 0)}" in inspect.getsource(
+        TrafficInspectorHandler._traffic_live_view)

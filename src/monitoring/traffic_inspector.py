@@ -434,6 +434,10 @@ def start_packet_capture() -> bool:
                 raw_data = packet.get('raw', b'') if isinstance(packet, dict) else b''
                 if isinstance(raw_data, str):
                     raw_data = raw_data.encode('utf-8', errors='replace')
+                elif not isinstance(raw_data, bytes):
+                    # The library puts the MeshPacket protobuf here, not bytes.
+                    to_bytes = getattr(raw_data, 'SerializeToString', None)
+                    raw_data = to_bytes() if to_bytes else b''
 
                 metadata = {
                     'protocol': 'meshtastic',
