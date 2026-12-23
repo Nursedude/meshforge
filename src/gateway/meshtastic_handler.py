@@ -530,6 +530,9 @@ class MeshtasticHandler(BaseMessageHandler):
         Returns:
             True if sent successfully, False otherwise.
         """
+        if 'destination' not in payload:   # not recorded is not "everyone"
+            logger.error("Queued radio row has no receiver recorded: not sent")
+            return False
         destination = payload.get('destination')
         message = self._truncate_if_needed(payload.get('message', ''),
                                            destination=destination)

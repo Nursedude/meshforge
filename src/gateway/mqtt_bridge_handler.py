@@ -1113,6 +1113,11 @@ class MQTTBridgeHandler(BaseMessageHandler):
         """
         message = self._truncate_if_needed(message, destination=destination)
 
+        # An id that cannot be read must not become "everyone".
+        if (destination and destination != "^all"
+                and self._node_id_to_num(destination) is None):
+            return False
+
         # Try HTTP protobuf first (preferred — no TCP contention, no subprocess)
         if self._send_via_http_protobuf(message, destination, channel,
                                         msg_id=msg_id, record_sent=record_sent,
@@ -1314,6 +1319,9 @@ class MQTTBridgeHandler(BaseMessageHandler):
         Returns:
             True if sent successfully, False otherwise.
         """
+        if 'destination' not in payload:   # not recorded is not "everyone"
+            logger.error("Queued radio row has no receiver recorded: not sent")
+            return False
         destination = payload.get('destination')
         message = self._truncate_if_needed(payload.get('message', ''),
                                            destination=destination)

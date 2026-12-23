@@ -393,12 +393,12 @@ class TestQueueSend:
         )
 
     def test_queue_send_broadcast(self, handler):
-        """Queue send broadcasts when no destination."""
+        """A row whose receiver is recorded as everyone (None) is a broadcast."""
         handler._connected = True
         mock_iface = MagicMock()
         handler._interface = mock_iface
 
-        payload = {'message': 'Broadcast'}
+        payload = {'message': 'Broadcast', 'destination': None}
         result = handler.queue_send(payload)
 
         assert result is True
@@ -408,7 +408,7 @@ class TestQueueSend:
 
     def test_queue_send_not_connected(self, handler):
         """Queue send returns False when disconnected."""
-        result = handler.queue_send({'message': 'test'})
+        result = handler.queue_send({'message': 'test', 'destination': None})
         assert result is False
 
     def test_queue_send_no_interface(self, handler):
@@ -416,7 +416,7 @@ class TestQueueSend:
         handler._connected = True
         handler._interface = None
 
-        result = handler.queue_send({'message': 'test'})
+        result = handler.queue_send({'message': 'test', 'destination': None})
         assert result is False
 
     def test_queue_send_exception(self, handler):
@@ -426,7 +426,7 @@ class TestQueueSend:
         mock_iface.sendText.side_effect = RuntimeError("boom")
         handler._interface = mock_iface
 
-        result = handler.queue_send({'message': 'test'})
+        result = handler.queue_send({'message': 'test', 'destination': None})
         assert result is False
 
     def test_queue_send_truncates_long_message(self, handler):

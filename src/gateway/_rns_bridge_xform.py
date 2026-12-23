@@ -582,7 +582,10 @@ class MessageTransformMixin(PeerRelayMixin):
 
         Args:
             msg: The message that failed to send (BridgedMessage or CanonicalMessage).
-            destination: Target network ("meshtastic", "rns", or "meshcore").
+            destination: Target network ("rns" or "meshcore"). NOT
+                "meshtastic": a raw row carries no receiver, and the radio
+                sender reads that as everyone, so a private message went out
+                as a broadcast. Use _requeue_failed_chunks.
             rns_destinations: for "rns", the LXMF hashes the send already
                 resolved — one "rns" row each, in the shape _queue_send_rns
                 reads (bridge matrix F4). Without them an "rns" message is
@@ -596,6 +599,10 @@ class MessageTransformMixin(PeerRelayMixin):
         Returns:
             True if message was successfully persisted, False otherwise.
         """
+        if destination == "meshtastic":
+            logger.error("Refused to queue a raw message for the radio: "
+                         "its receiver would be lost")
+            return False
         if not self._persistent_queue:
             return False
 
@@ -743,8 +750,18 @@ class MessageTransformMixin(PeerRelayMixin):
         bounded packets to the right target, rather than re-queuing the whole
         un-chunked original (which the retry would truncate and broadcast).
         Returns True if at least one chunk was persisted.
+
+        Marks each chunk that could not be saved as lost: with no queue,
+        or a write that raised, nothing else records it. (The
+        queue records its own refusals: full, or a duplicate.)
         """
-        if not self._persistent_queue or not chunks:
+        if not chunks:
+            return False
+        who = bridge_trace.mesh_recipient(destination_node)
+        if not self._persistent_queue:
+            for _ in chunks:
+                bridge_trace.mark("lost", "meshtastic", who,
+                                  "not sent, no queue to retry from")
             return False
         requeued = 0
         for chunk in chunks:
@@ -768,6 +785,8 @@ class MessageTransformMixin(PeerRelayMixin):
                     requeued += 1
             except Exception as e:
                 logger.error(f"Failed to persist RNS→Mesh chunk for retry: {e}")
+                bridge_trace.mark("lost", "meshtastic", who,
+                                  "could not be saved for retry")
         return requeued > 0
 
     def _resolve_mesh_destination(self, addr_token: str) -> Optional[str]:
@@ -939,7 +958,7 @@ class MessageTransformMixin(PeerRelayMixin):
             f"Bridge RNS→Mesh (true-origin downlink as {origin_id}): {body[:50]}...")
         return True
 
-    def _process_rns_to_mesh(self, msg):
+    def _process_rns_to_mesh(self, msg, *, radio_down: bool = False):
         """Process message from RNS to Meshtastic.
 
         Supports directed downlink via a leading ``@!xxxxxxxx`` or
@@ -960,14 +979,23 @@ class MessageTransformMixin(PeerRelayMixin):
         ``rns.peer_gateway_destinations`` so a single NomadNet send
         reaches every RF preset the cluster covers. Relayed copies
         carry the origin marker so peers don't re-relay.
+
+        ``radio_down``: everything up to the send is the same, then the
+        chunks are queued with their receiver instead of being sent.
         """
         # Lazy import to keep mixin file slim and avoid circular import
         # back into rns_bridge for the HAS_PERSISTENT_QUEUE flag.
         from . import rns_bridge as _rns_bridge_module
         HAS_PERSISTENT_QUEUE = _rns_bridge_module.HAS_PERSISTENT_QUEUE
 
-        with self._stats_lock:
-            self.stats['rns_to_mesh_attempted'] += 1
+        if not radio_down:   # queued only: no attempt, so no outcome either
+            with self._stats_lock:
+                self.stats['rns_to_mesh_attempted'] += 1
+        # Chunks not yet handed to the radio or the queue. None = the receiver
+        # is not worked out yet, and a retry then could tell everyone.
+        owed = None
+        destination = None
+        dedup_cid = ""
         try:
             raw = msg.content
             if isinstance(raw, bytes):
@@ -1168,7 +1196,9 @@ class MessageTransformMixin(PeerRelayMixin):
             # registered the content_id for the M→R loop guard; here we only
             # replicate the delivery bookkeeping the tag path does (stats +
             # health + peer relay) and return.
-            if (destination is None
+            # Not while the radio is down: "delivered" there only means the
+            # broker took it, and a radio that is down never hears the broker.
+            if (destination is None and not radio_down
                     and self._true_origin_on()
                     and lxmf_fields.get('meshforge_source_network') == 'meshtastic'
                     and self._deliver_true_origin(msg, body, lxmf_fields)):
@@ -1224,6 +1254,13 @@ class MessageTransformMixin(PeerRelayMixin):
             # A DM gets the smaller PKI-DM budget (bridge matrix F17).
             chunks = chunk_for_mesh(body, prefix=prefix,
                                     max_bytes=mesh_text_budget(destination))
+            owed = list(chunks)
+            if radio_down:
+                if self._requeue_failed_chunks(owed, destination,
+                                               content_id=dedup_cid):
+                    self.health.record_message_queued_degraded()
+                    logger.debug("RNS→Mesh: Meshtastic subsystem down, message queued")
+                return
             if destination and reply_route:
                 tag = f" -> {destination} (reply:{reply_route})"
             elif destination:
@@ -1281,6 +1318,7 @@ class MessageTransformMixin(PeerRelayMixin):
                         suppressed += 1
                     else:
                         rejected += 1
+                    owed.remove(chunk)   # the queue has answered for it
 
                 if rejected:
                     # At least one chunk was dropped under queue pressure —
@@ -1331,15 +1369,15 @@ class MessageTransformMixin(PeerRelayMixin):
 
             # Direct send (non-MQTT mode or queue unavailable). Send every
             # chunk; success requires all of them to go out.
-            failed_chunks = [
-                chunk for chunk in chunks
-                if not self.send_to_meshtastic(
+            for chunk in chunks:
+                if self.send_to_meshtastic(
                     chunk,
                     destination=destination,
                     channel=self.config.meshtastic.channel,
                     source=self._leg_source(msg),
-                )
-            ]
+                ):
+                    owed.remove(chunk)
+            failed_chunks = list(owed)
             if not failed_chunks:
                 logger.info(f"Bridge RNS→Mesh{tag}{multi}: {content[:50]}...")
                 with self._stats_lock:
@@ -1367,6 +1405,7 @@ class MessageTransformMixin(PeerRelayMixin):
                 # line past the cap, and the payload also lost the DM target
                 # (broadcast to ^all). This preserves the full content and the
                 # destination, and never re-sends the chunks that already went.
+                owed = []
                 requeued = self._requeue_failed_chunks(
                     failed_chunks, destination, "meshtastic",
                     content_id=dedup_cid)
@@ -1376,8 +1415,16 @@ class MessageTransformMixin(PeerRelayMixin):
             logger.error(f"Error bridging RNS→Mesh: {e}")
             with self._stats_lock:
                 self.stats['errors'] += 1
-                self.stats['rns_to_mesh_dropped'] += 1
+                if not radio_down:   # no attempt was counted
+                    self.stats['rns_to_mesh_dropped'] += 1
             self.health.record_error("meshtastic", e)
-            if not self._requeue_failed_message(msg, "meshtastic"):
-                bridge_trace.mark("failed", "meshtastic", reason="internal error, not queued")
-            self.health.record_message_failed("rns_to_mesh", requeued=True)
+            requeued = False
+            if owed is None:
+                logger.error("RNS→Mesh: not sent and not retried — the error came "
+                             "before its receiver was known")
+                bridge_trace.mark("failed", "meshtastic", reason=(
+                    "internal error before its receiver was known"))
+            elif owed:
+                requeued = self._requeue_failed_chunks(
+                    owed, destination, content_id=dedup_cid)
+            self.health.record_message_failed("rns_to_mesh", requeued=requeued)

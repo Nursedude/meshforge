@@ -600,7 +600,7 @@ def test_the_tcp_handler_marks_a_copy_it_suppresses(monkeypatch):
         dc.record(dc.DeliveryState.QUEUED, "q1", protocol="meshtastic",
                   source="rns", recipient=bt.BROADCAST)
         assert mh.MeshtasticHandler.queue_send(
-            h, {"message": "x", "_queue_msg_id": "q1"}) is True
+            h, {"message": "x", "destination": None, "_queue_msg_id": "q1"}) is True
     dc.record(dc.DeliveryState.SENT, "q1", protocol="meshtastic", source="rns")
     assert _legs() == {("meshtastic", "^all"): "not_sent"}
 
@@ -761,9 +761,13 @@ def queue_mode(with_peers, queue):
 
 
 def _from_rns(b, **meta):
+    _from_rns_text(b, "hi", **meta)
+
+
+def _from_rns_text(b, text, **meta):
     from gateway.rns_bridge import BridgedMessage
     msg = BridgedMessage(source_network="rns", source_id="cc" * 16,
-                         destination_id=None, content="hi", is_broadcast=True,
+                         destination_id=None, content=text, is_broadcast=True,
                          title="t", metadata=meta)
     with bt.message(msg, "rns", "meshtastic"), b._peer_relay_owed(msg):
         b._handle_rns_to_mesh(msg)

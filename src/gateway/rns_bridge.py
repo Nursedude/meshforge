@@ -1248,17 +1248,12 @@ class RNSMeshtasticBridge(
 
     def _handle_rns_to_mesh(self, msg) -> None:
         """One RNS message toward the radio: send it, or queue it while the
-        radio is down."""
+        radio is down. Both work out the receiver FIRST: until 2026-12-23 the
+        raw text was queued here, and a private message for one node went out
+        to everyone when the radio came back."""
         mesh_state = self.health.get_subsystem_state("meshtastic")
         if mesh_state in (SubsystemState.DISCONNECTED, SubsystemState.DISABLED):
-            # Meshtastic is down — queue for later delivery
-            requeued = self._requeue_failed_message(msg, "meshtastic")
-            if requeued:
-                self.health.record_message_queued_degraded()
-                logger.debug("RNS→Mesh: Meshtastic subsystem down, message queued")
-            else:
-                bridge_trace.mark("failed", "meshtastic",
-                                  reason="radio down, not queued")
+            self._process_rns_to_mesh(msg, radio_down=True)
         else:
             self._process_rns_to_mesh(msg)
 

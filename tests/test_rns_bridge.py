@@ -1198,7 +1198,7 @@ class TestProcessRNSToMesh:
         )
 
         with patch.object(bridge, 'send_to_meshtastic', side_effect=RuntimeError("err")), \
-             patch.object(bridge, '_requeue_failed_message', return_value=True):
+             patch.object(bridge, '_requeue_failed_chunks', return_value=True):
             bridge._process_rns_to_mesh(msg)
 
         assert bridge.stats['errors'] == 1
@@ -2139,7 +2139,7 @@ class TestRequeueFailedMessage:
             source_network="rns", source_id="abc",
             destination_id=None, content=b"retry with bytes",
         )
-        assert bridge._requeue_failed_message(msg, "meshtastic") is True
+        assert bridge._requeue_failed_message(msg, "meshcore") is True
         call = mock_queue.enqueue.call_args
         assert call.kwargs["payload"]["message"] == "retry with bytes"
         assert isinstance(call.kwargs["payload"]["message"], str)
@@ -5408,7 +5408,7 @@ class TestDualPathDedup:
         bridge._persistent_queue = mock_queue
 
         msg = self._mesh_origin_msg("flap retry text")
-        assert bridge._requeue_failed_message(msg, "meshtastic") is True
+        bridge._process_rns_to_mesh(msg, radio_down=True)
         payload = mock_queue.enqueue.call_args.kwargs['payload']
         assert payload['content_id'] == mesh_origin_content_id(
             "!a2e95ba4", "flap retry text")
@@ -5419,8 +5419,7 @@ class TestDualPathDedup:
         mock_queue.enqueue.return_value = True
         bridge._persistent_queue = mock_queue
 
-        assert bridge._requeue_failed_message(
-            self._msg("plain rns retry"), "meshtastic") is True
+        bridge._process_rns_to_mesh(self._msg("plain rns retry"), radio_down=True)
         payload = mock_queue.enqueue.call_args.kwargs['payload']
         assert payload['content_id'] == ""
 

@@ -4468,3 +4468,20 @@ Quick check: `wc -l /proc/<pid>/maps` — climbing over 30 min = leaking, flat
 | `memory_cap_engaged` on user-1000.slice: "UNRECLAIMABLE memory dominates" (anon+shmem) with PSI ~0 | **tmpfs `/tmp` is RAM** — session leftovers pin shmem (11-19: a dead review session's 2.07 GB of tree exports + mutant copies was the floor under 6 fires/day). **Check**: `du -xsm /tmp/* \| sort -rn \| head` (writers), then `/warmstart`'s 🧹 block (per-session breakdown; measures, never prescribes). ⚠️ the watchdog runs PrivateTmp — it can total /tmp, never list it. ⚠️ OPEN 11-19: 3,469 `/tmp/mf-host-fence-*` (789 MB, conftest sudo fence) still leak on some exit path — normal/`-x`/rc4/rc5/scratch-HOME runs do NOT reproduce <!-- tell: "UNRECLAIMABLE memory dominates" --> |
 | a Heltec **v3** RNode reads a steady `Intrfrnc −71 dBm` and its TX is slow or LOST while a v4 beside it is clean | **the v3 itself makes the −71; interference avoidance then holds its TX** (10-28 bench: IA on 9/20 delivered, off 20/20). **Fix**: `rnodeconf <port> --config` → if `Interference avoidance : Enabled`, `rnodeconf <port> -X` (stop rnsd via the ordered restart first). Firmware fix (bounded hold, IA can stay on): `Nursedude/RNode_Firmware` `meshforge` `11d51d7`, accepted 40/40 and 60/60 (max = the 5 s cap, `5296b02c`). ⚠️ read each unit — a once-configured v3 reads Enabled. ⚠️ `Intrfrnc … N ago` is LAST-SEEN — filter by age <!-- tell: "Intrfrnc" --> |
 | `ssh <name>` gets Permission denied and an unfamiliar host key, while a sibling name to the same address works | two NAMES sharing one NAT front, not one box with a broken config (2026-09-10, hap/moc1). **Quick check**: `ssh-keyscan -t ed25519 <a> <b>` — no auth attempted; an IDENTICAL fingerprint means one sshd, so the names are one endpoint. hap:22 and moc1:22 match (the front forwards :22 to moc1); hap:2222 is the hAP itself. ⚠️ Do NOT declare `via:` between them — the via probe is `ssh <via> true`, so it would consume the box it excuses and turn a real outage into UNOBSERVABLE forever (the 07-25 self-confirming class) <!-- tell: "REMOTE HOST IDENTIFICATION HAS CHANGED" --> |
+
+## A private RNS message went out as a broadcast while the mesh radio was down (fixed 2026-12-23)
+
+**Symptom**: a message an RNS user addressed to ONE mesh node (`@!aabbccdd …`, `@name …`, or a routed reply) reaches everyone on
+the channel, raw, with no `[RNS:xxxx]` tag. **When**: it arrived while the meshtastic subsystem was marked down, or the send raised.
+**Root cause**: both paths queued the RAW text (`_requeue_failed_message(msg, "meshtastic")`) before the receiver was worked out; the
+row had no `destination`, and the radio sender reads no destination as everyone. Long messages were also cut, and an error after a send
+that worked sent it again. **Fix**: work out the receiver first, then queue the chunks with it (`_process_rns_to_mesh(radio_down=True)`,
+`_requeue_failed_chunks`); an error before the receiver is known is NOT retried and reads failed. Last step before the radio: a queued row with no
+`destination` key, or a node id that cannot be read, is refused instead of sent to everyone. **Guard**:
+`tests/test_rns_dm_stays_private.py` (incl. an AST scan: nothing may queue a raw message for the radio).
+**Seen live?** moc + moc3 on 2026-12-23: 0 such rows in the queue, 0 send errors in 14 days of journal.
+**Same shape, not reachable on MeshForge today**: an RNS message for one mesh node is also handed to MeshCore, which has no private
+send here; MeshForge's MeshCore handler refuses to broadcast on a real radio. Check it in the MeshAnchor port.
+**Known, small, left as is**: a queue write that raises part way through a long message lets the later parts go out before the first;
+an error after the receiver is known but before the text is split is not retried; a full queue that takes only some parts still counts
+as queued (the message itself reads failed); a decimal node id is read as hex.

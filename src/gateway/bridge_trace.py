@@ -61,7 +61,10 @@ STATES = (FAILED, UNKNOWN, QUEUED, SENT_NO_PROOF, SENT_BROADCAST, NOT_SENT,
 so it is ``delivered`` only when every part is."""
 
 _PLANNED = "planned"   # not a verdict: a place this message is owed one for
-_MARKS = {"failed": FAILED, "not_sent": NOT_SENT, "queued": QUEUED, "sent": None}
+_MARKS = {"failed": FAILED, "not_sent": NOT_SENT, "queued": QUEUED, "sent": None,
+          "lost": FAILED}
+# "failed" = one live try failed; a queue row can still answer for it.
+# "lost" = one part that will never be retried; nothing answers for it.
 _XFORM = "rns_xform"   # a whole message waiting to re-run, not a transport
 _SHARED_ID = ("dedup-", "rejected-")   # content-hash ids: never join by id
 
@@ -273,6 +276,11 @@ def judge(events: List[Dict[str, Any]], marks: List[Dict[str, Any]],
                 parts.setdefault(("rns", ""), []).append(verdict)
             continue
         parts.setdefault(key, []).append(verdict)
+
+    for m in marks:
+        if m["kind"] == "lost":   # it speaks for its own failed try
+            key = (m["protocol"], m["recipient"])
+            requeues[key] = requeues.get(key, 0) + 1
 
     planned = []
     for m in marks:
