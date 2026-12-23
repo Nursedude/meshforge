@@ -946,7 +946,7 @@ class GatewayHandler(BaseHandler):
         if bridge_lines:
             lines.extend(f"  {ln}" for ln in bridge_lines)
         else:
-            lines.append("  (no recent 'Message bridged' / 'LXMF delivery' entries)")
+            lines.append("  (no recent 'Bridge …' / 'LXMF delivery' entries)")
             lines.append(f"  Searched: {log_dir}")
 
         lines.extend([
@@ -973,13 +973,13 @@ class GatewayHandler(BaseHandler):
 
     @staticmethod
     def _recent_bridge_log_lines(log_dir: Path, max_lines: int = 20) -> list:
-        """Pull the tail of 'Message bridged' / 'LXMF delivery' log entries."""
+        """Pull the tail of the 'Bridge …' / 'LXMF delivery' log entries."""
         if not log_dir.is_dir():
             return []
         logs = sorted(log_dir.glob("meshforge_*.log"), reverse=True)[:2]
         if not logs:
             return []
-        pattern = re.compile(r"(Message bridged|LXMF delivery confirmed|Bridge Mesh\S+)")
+        pattern = re.compile(r"(Message bridged|Bridge RNS→Mesh(?! (?:dropped|suppressed|fully))|LXMF delivery confirmed|Bridge Mesh\S+)")
         hits: list = []
         for log_path in logs:
             try:

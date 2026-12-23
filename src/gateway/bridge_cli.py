@@ -456,17 +456,17 @@ def print_multi_status(instances):
 
 
 def on_message(msg):
-    """Callback for bridged messages.
+    """Callback for each message the bridge took in. It runs BEFORE the
+    routing: a message refused a moment later logged "Message bridged", with
+    a private text's first words (live 2026-12-23). So: received, no text.
 
     Handles both message shapes: rns_bridge's BridgedMessage
     (source_network) and mesh_bridge's BridgedMeshMessage (source_preset).
     """
     source = (getattr(msg, "source_network", None)
               or getattr(msg, "source_preset", None) or "?")
-    dest = msg.destination_id or "broadcast"
-    content = msg.content or ""
-    preview = content[:50] + "..." if len(content) > 50 else content
-    logger.info(f"Message bridged: {source} -> {dest}: {preview}")
+    logger.info(f"Message received: from {source}, "
+                f"{len(msg.content or '')} characters")
 
 
 def main():

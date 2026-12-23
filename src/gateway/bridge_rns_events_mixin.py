@@ -223,6 +223,11 @@ class BridgeRnsEventsMixin:
                 }
             )
 
+            if (not verified and getattr(message, "unverified_reason", None)
+                    == _SOURCE_UNKNOWN):
+                # checked again once his key is here (_private_address.py)
+                msg.lxmf_recheck = getattr(message, "packed", None)
+
             # Mesh oracle (read-only, RNS leg): answer a query directed back to
             # the LXMF source — off-grid, no cloud. Default OFF; never breaks the
             # bridge; a handled query is consumed (not bridged/stored onward)
@@ -301,6 +306,12 @@ class BridgeRnsEventsMixin:
                                               None)):
                 self._record_ingress_refusal(message, content_id)
                 self._notify_message(msg)
+                try:
+                    self._tell_unlisted(message, lxmf_fields,
+                                        _lxmf_text(message.content))
+                except Exception as e:  # noqa: BLE001 — the refusal stands
+                    logger.warning(f"unlisted sender not told: "
+                                   f"{type(e).__name__}")
                 return
 
             # Queue for bridging if enabled (non-blocking to prevent deadlock)
@@ -679,8 +690,8 @@ class BridgeRnsEventsMixin:
         """Put a refusal on the per-message delivery record (BIC-2 gate 3).
 
         LXMF proved delivery before the gate ran, so the sender reads
-        "delivered" and cannot be told otherwise (an unverified source is
-        one whose key this gateway lacks). Witness-only: a failure here
+        "delivered"; a proven one is then told (``_tell_unlisted``), an
+        unverified one is one whose key this gateway lacks. Witness-only: a failure here
         changes nothing about the decision already made."""
         try:
             now = _monotonic()

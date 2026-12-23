@@ -232,7 +232,7 @@ jobs:
             echo "| 4 install_gateway_service.sh | rc=$SVC_RC — unit: $GW_ACTIVE |"
             echo "| stop NomadNet for the probe | rc=$STOP_RC |"
             echo "| **END: validate_mesh_to_rns.py** | **rc=$PROBE_RC** (0 ARRIVED · 1 NOT ARRIVED · 2 UNKNOWN · 3 REFUSED · 124 timeout) — $(grep -m1 -E '^(ARRIVED|NOT ARRIVED|UNKNOWN|REFUSED)' gw_probe.log) |"
-            echo "| gateway 'Message bridged' lines | $(grep -c 'Message bridged' gw_journal_after.log) |"
+            echo "| gateway 'Bridge Mesh→RNS' lines | $(grep -c 'Bridge Mesh→RNS' gw_journal_after.log) |"
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Keep the evidence

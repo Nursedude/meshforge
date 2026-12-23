@@ -65,6 +65,7 @@ PRIVATE_NOTICE_WINDOW_S = 600.0
 # is_already_bridged).
 _REPLY_EXCLUDED_PREFIXES = (
     "[delivered:", "[failed:", "[timeout:", "[Mesh:", "[MC:", "[ch",
+    "✗ Not sent",      # a gateway's own notice (_private_address.py)
 )
 
 
@@ -1074,12 +1075,15 @@ class MessageTransformMixin(PrivateAddressMixin, PeerRelayMixin):
                         destination = resolved
                         body = parts[1]
                     else:
+                        # his fields as SENT: once proven, a gateway's copy
+                        # must still read as one
+                        his = not self._reply_excluded(
+                            original_body,
+                            (msg.metadata or {}).get('lxmf_fields') or {},
+                            msg.source_id or '')
                         self._refuse_unresolved_address(
-                            msg, addr_token,
-                            tell=not (unverified or relayed_by
-                                      or self._reply_excluded(
-                                          original_body, lxmf_fields,
-                                          msg.source_id or '')))
+                            msg, addr_token, tell=his and not unverified,
+                            recheck=his and unverified)
                         return
 
             # Theme-A step 1+2 — reply routing (gated, default off). Only
@@ -1277,6 +1281,8 @@ class MessageTransformMixin(PrivateAddressMixin, PeerRelayMixin):
             else:
                 tag = ""
             multi = f" [{len(chunks)} chunks]" if len(chunks) > 1 else ""
+            shown = ("(private)" if destination   # the log is not its reader
+                     else f"{content[:50]}...")
 
             # In mqtt_bridge mode, use persistent queue for reliable delivery.
             # Each chunk is enqueued as its own item (independent retry).
@@ -1335,7 +1341,7 @@ class MessageTransformMixin(PrivateAddressMixin, PeerRelayMixin):
                     logger.warning(
                         f"Bridge RNS→Mesh dropped under queue pressure "
                         f"({rejected}/{len(chunks)} chunks rejected{tag}): "
-                        f"{content[:50]}..."
+                        f"{shown}"
                     )
                     with self._stats_lock:
                         self.stats['errors'] += 1
@@ -1360,7 +1366,7 @@ class MessageTransformMixin(PrivateAddressMixin, PeerRelayMixin):
                 if enqueued:
                     note = f", {suppressed} dup-suppressed" if suppressed else ""
                     logger.info(
-                        f"Bridge RNS→Mesh (queued{tag}{multi}{note}): {content[:50]}..."
+                        f"Bridge RNS→Mesh (queued{tag}{multi}{note}): {shown}"
                     )
                     # Relay originals onward only when something new was
                     # queued — a fully-suppressed duplicate was already relayed
@@ -1372,7 +1378,7 @@ class MessageTransformMixin(PrivateAddressMixin, PeerRelayMixin):
                         "duplicate of a message already handled" if suppressed
                         else "empty message, nothing to send")
                     logger.debug(
-                        f"Bridge RNS→Mesh fully dup-suppressed: {content[:50]}..."
+                        f"Bridge RNS→Mesh fully dup-suppressed: {shown}"
                     )
                 return
 
@@ -1388,7 +1394,7 @@ class MessageTransformMixin(PrivateAddressMixin, PeerRelayMixin):
                     owed.remove(chunk)
             failed_chunks = list(owed)
             if not failed_chunks:
-                logger.info(f"Bridge RNS→Mesh{tag}{multi}: {content[:50]}...")
+                logger.info(f"Bridge RNS→Mesh{tag}{multi}: {shown}")
                 with self._stats_lock:
                     self.stats['messages_rns_to_mesh'] += 1
                     self.stats['rns_to_mesh_delivered'] += 1

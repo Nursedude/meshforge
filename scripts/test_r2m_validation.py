@@ -21,7 +21,7 @@ Usage (on a Pi running rnsd + meshforge-gateway):
 
 Pass/fail criteria:
   - Script exits 0 if LXMF dispatch reports DELIVERED within 30s
-  - Gateway log shows "Message bridged: rns -> meshtastic" or similar
+  - Gateway log shows a "Bridge RNS→Mesh" line
   - mosquitto_sub shows a publish on msh/US/2/json/meshforge/<topic>
   - meshtasticd journal shows TX of the payload (LoRa airtime consumed)
 

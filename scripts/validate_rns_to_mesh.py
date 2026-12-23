@@ -7,7 +7,7 @@ the local rnsd as a shared-instance client (using Issue #41's pinned rpc_key if
 present), sends an LXMF text message to the target destination hash, and waits
 for delivery confirmation. The gateway then bridges to Meshtastic — verify by
 tailing ``journalctl -u meshforge-gateway`` on the gateway host for a matching
-``Message bridged`` line.
+``Bridge RNS→Mesh`` line.
 
 The target gateway hash is your gateway's LXMF source hash. Find it via:
     journalctl -u meshforge-gateway | grep 'Gateway LXMF destination'
@@ -379,7 +379,7 @@ def main(argv=None) -> int:
         if args.delivery_timeout <= 0:
             print(
                 "handed to LXMRouter — check gateway log for "
-                "'Message bridged' to confirm RNS→Mesh round-trip"
+                "'Bridge RNS→Mesh' to confirm RNS→Mesh round-trip"
             )
             return 0
 

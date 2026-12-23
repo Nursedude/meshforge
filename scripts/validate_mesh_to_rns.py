@@ -377,7 +377,7 @@ def main(argv=None) -> int:
             print(f"ARRIVED — nonce {nonce} came back over LXMF")
             return _verdict(ARRIVED)
         print(f"NOT ARRIVED — nonce {nonce} did not arrive in {args.timeout:.0f}s. "
-              "Check: journalctl -u meshforge-gateway (a 'Message bridged' line?), "
+              "Check: journalctl -u meshforge-gateway (a 'Bridge Mesh→RNS' line?), "
               "docs/GATEWAY_DEPLOYMENT.md 'Green-but-dead'", file=sys.stderr)
         return _verdict(NOT_ARRIVED)
     finally:

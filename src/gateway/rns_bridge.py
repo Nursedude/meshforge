@@ -1101,6 +1101,7 @@ class RNSMeshtasticBridge(
                 if self._connected_rns:
                     # Periodic LXMF re-announce (see _maybe_reannounce).
                     self._maybe_reannounce()
+                    self._drain_rechecks()
 
                     # RNS handles its own event loop
                     self._stop_event.wait(1)

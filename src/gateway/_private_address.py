@@ -15,10 +15,10 @@ address in its text at all, so a peer put it on its channel.
 from __future__ import annotations
 
 import logging
-import time
 from typing import Optional
 
-from gateway import bridge_trace
+from gateway import bridge_trace, notice_limit
+from gateway.notice_limit import NoticeLimit, reverified
 
 logger = logging.getLogger(__name__)
 
@@ -26,7 +26,19 @@ NAME_SHOWN_MAX = 32
 TELL_AGAIN_S = 60.0
 """One notice per sender per window: a bot that answers a notice with another
 ``@name`` line must not start a loop."""
-_TOLD_MAX = 64
+KEY_WAIT_S = 60.0
+"""How long a refused message waits for its sender's key."""
+KEY_ASKS_PER_HOUR = 6
+UNLISTED_AGAIN_S = 86400.0
+UNLISTED_PER_HOUR = 6
+UNLISTED_TEXT = (
+    "✗ Not sent: this gateway only accepts messages from senders on its "
+    "list, and you're not on it. Ask its operator to add your address.")
+KEY_HERE_NOW_TEXT = (
+    "✗ Not sent: this gateway did not have your key yet, so it could not "
+    "check who you are. It has it now: please send the message again.")
+TITLE = "MeshForge Gateway"
+SOURCE_UNKNOWN = 0x01          # LXMF.LXMessage.SOURCE_UNKNOWN (test-pinned)
 RELAY_WHY = "private, and its receiver is not known"
 
 
@@ -53,9 +65,10 @@ class PrivateAddressMixin:
             return token
         return token if self.node_tracker.get_nodes_by_short_name(token) else bare
 
-    def _refuse_unresolved_address(self, msg, name: str, *,
-                                   tell: bool) -> None:
-        """The one end of an addressed message with no single receiver."""
+    def _refuse_unresolved_address(self, msg, name: str, *, tell: bool,
+                                   recheck: bool = False) -> None:
+        """The one end of an addressed message with no single receiver.
+        ``recheck``: his key was unknown, so tell him once it is not."""
         name = name[:NAME_SHOWN_MAX]
         n = 0
         if not name.startswith("!"):
@@ -73,29 +86,111 @@ class PrivateAddressMixin:
         logger.warning("RNS→Mesh: message from %s to %r REFUSED: %d nodes "
                        "with that name; not broadcast",
                        (msg.source_id or "?")[:8], name, n)
-        if not tell or not self._may_tell(msg.source_id):
-            return
         who = (f"{n} Meshtastic nodes are called {name}" if n > 1 else
                f"this gateway knows no Meshtastic node called {name}")
-        try:
-            self.send_to_rns(
-                f"✗ Not sent: {who}. A message that starts with @name is "
+        text = (f"✗ Not sent: {who}. A message that starts with @name is "
                 f"private, so it was not put on any channel. Use the node's "
                 f"id, like @!b29fa244, or put a word before the @ to post it "
-                f"for everyone.",
-                bytes.fromhex(msg.source_id), title="MeshForge Gateway",
-                source="local")
+                f"for everyone.")
+        packed = getattr(msg, "lxmf_recheck", None)
+        if tell:
+            self._tell_sender(msg.source_id, text)
+        elif recheck and isinstance(packed, bytes):
+            self._tell_when_proven(msg.source_id, packed, text)
+
+    def _limit(self, name: str, *args, **kw) -> NoticeLimit:
+        return self.__dict__.setdefault(name, NoticeLimit(*args, **kw))
+
+    def _tell_sender(self, source_id, text: str) -> None:
+        if not self._limit("_told_limit", TELL_AGAIN_S).allow(source_id or ""):
+            return
+        try:
+            self.send_to_rns(text, bytes.fromhex(source_id), title=TITLE,
+                             source="local")
         except Exception as e:  # noqa: BLE001 — the refusal stands
             logger.warning("refusal notice not sent: %s", type(e).__name__)
 
-    def _may_tell(self, source_id) -> bool:
-        if not source_id:
-            return False
-        told = self.__dict__.setdefault("_address_told", {})
-        now = time.monotonic()
-        for k in [k for k, t in told.items() if now - t >= TELL_AGAIN_S]:
-            del told[k]
-        if source_id in told or len(told) >= _TOLD_MAX:
-            return False
-        told[source_id] = now
-        return True
+    # After a restart this process knows no sender's key until he announces
+    # again (hourly), so his message reads unverified and was refused in
+    # silence (live 2026-12-23 10:38). rnsd still has his announce: ask it
+    # once, then let LXMF judge the original bytes again.
+
+    def _tell_when_proven(self, source_id, packed: bytes, text: str) -> None:
+        """Any thread; ``_drain_rechecks`` answers on the RNS loop."""
+        if self._limit("_key_limit", TELL_AGAIN_S,
+                       per_hour=KEY_ASKS_PER_HOUR).allow(source_id or ""):
+            self.__dict__.setdefault("_rechecks", {})[source_id] = {
+                "packed": packed, "text": text, "asked": False,
+                "until": notice_limit._mono() + KEY_WAIT_S}
+
+    def _drain_rechecks(self) -> None:
+        """One tick over the messages waiting for a key. Never raises."""
+        waiting = self.__dict__.get("_rechecks")
+        for source_id, r in list((waiting or {}).items()):
+            try:
+                dest = bytes.fromhex(source_id)
+                # a local dict read; the message is opened only once it hits
+                key = self._rns_recall_identity(dest) is not None
+                if not key and notice_limit._mono() < r["until"]:
+                    if r["asked"]:
+                        continue
+                    r["asked"] = True
+                    if self._has_rns_path(dest):
+                        # own thread, as the allowlist's nudge does: this
+                        # call has no abort and must not park the RNS loop
+                        from gateway import bridge_rns_events_mixin as ev
+                        ev._spawn(self._rns_request_path, dest)
+                        continue
+                waiting.pop(source_id, None)
+                verdict = reverified(r["packed"]) if key else None
+                if verdict is not True:
+                    logger.info("refused sender %s not told: %s",
+                                source_id[:8], "signature invalid"
+                                if verdict is False else "key unknown")
+                elif r["text"] is UNLISTED_TEXT:
+                    self._tell_unlisted_once(source_id)
+                else:
+                    self._tell_sender(source_id, r["text"])
+            except Exception as e:  # noqa: BLE001 — the refusal stands
+                waiting.pop(source_id, None)
+                logger.warning("refused sender not told: %s", type(e).__name__)
+
+    def _has_rns_path(self, dest: bytes) -> bool:
+        """Does rnsd already know the way? Never searches the network. A
+        wedged rnsd ends the process, exactly as in ``send_to_rns``."""
+        import RNS
+        from gateway.bounded_rpc import bounded_call
+        return bool(bounded_call(
+            "rnsd.has_path", RNS.Transport.has_path, dest,
+            target=dest.hex()[:8], timeout_s=3.0))
+
+    def _tell_unlisted(self, message, fields, body: str) -> None:
+        """The allowlist stopped him, and LXMF showed him "delivered": say so
+        (operator 2026-12-23). Only a proven sender, never a gateway or its
+        copies. Just after a restart a LISTED sender lands here too."""
+        source_id = message.source_hash.hex()
+        if self._reply_excluded(body, fields, source_id):
+            return
+        if getattr(message, "signature_validated", None) is True:
+            self._tell_unlisted_once(source_id)
+            return
+        packed = getattr(message, "packed", None)
+        if (getattr(message, "unverified_reason", None) == SOURCE_UNKNOWN
+                and isinstance(packed, bytes)):
+            listed = source_id in {
+                str(h).lower() for h in
+                self.rns_ingress_posture()["identities"]}
+            self._tell_when_proven(
+                source_id, packed,
+                KEY_HERE_NOW_TEXT if listed else UNLISTED_TEXT)
+
+    def _tell_unlisted_once(self, source_id: str) -> None:
+        """Once a day, and never a search for a route."""
+        if not self._limit("_unlisted_limit", UNLISTED_AGAIN_S,
+                           per_hour=UNLISTED_PER_HOUR).allow(source_id):
+            return
+        dest = bytes.fromhex(source_id)
+        sent = self._has_rns_path(dest) and self.send_to_rns(
+            UNLISTED_TEXT, dest, title=TITLE, source="local")
+        logger.info("RNS ingress: unlisted sender %s %s", source_id,
+                    "told" if sent else "could not be told")
