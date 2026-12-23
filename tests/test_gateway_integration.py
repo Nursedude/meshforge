@@ -908,7 +908,7 @@ class TestRNSConnectionStability:
         config.enabled = True
 
         from gateway.rns_bridge import RNSMeshtasticBridge
-        from _fake_rns_identity import make_identity_class
+        from tests._fake_rns_identity import make_identity_class
 
         bridge = RNSMeshtasticBridge(config=config)
         bridge._rns_pre_initialized = True

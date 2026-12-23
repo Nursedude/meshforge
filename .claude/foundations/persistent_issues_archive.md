@@ -4485,3 +4485,16 @@ send here; MeshForge's MeshCore handler refuses to broadcast on a real radio. Ch
 **Known, small, left as is**: a queue write that raises part way through a long message lets the later parts go out before the first;
 an error after the receiver is known but before the text is split is not retried; a full queue that takes only some parts still counts
 as queued (the message itself reads failed); a decimal node id is read as hex.
+
+## A mesh message sent twice within 2 minutes crosses to RNS only once (shown since 2026-12-23, still dropped)
+
+**Symptom**: a person repeats a message ("Live aloha", 43 s apart, operator's live drill); the second never reaches RNS and, before
+this fix, left no entry. **Root cause**: every broadcast bridged mesh→RNS arms the echo guard (`true_origin_loop_guard_window_sec`,
+120 s) with sender + text, so a peer's untagged copy is not bridged again. A person repeating themselves looks the same.
+**Now**: its own entry on Bridged messages ("not sent: same text from this sender N s ago"), stat `mesh_repeat_not_bridged`, and an
+INFO line `Not bridged: same text from …`, without the text. **Guard**: `tests/test_repeat_is_shown.py`.
+**Owed**: let real repeats through. Measure N for real echoes first (`journalctl -u meshforge-gateway | grep 'Not bridged: same text'`),
+then shorten the window to cover them. A guessed shorter window can bring loops back.
+**Known, small, left as is**: a node repeating one text without pause can push older entries off the screen (40 shown, 200 kept);
+a locked delivery database holds the receive thread for up to 60 s per repeat; this box's own delivery heard back inside the window
+of an earlier hand-off reads as a repeat; a packet delivered twice more than 60 s apart does too.

@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional
 from gateway import bridge_trace
 from gateway import delivery_counters as _dc
 from gateway import delivery_legs
+from ._repeat_guard import note_repeat
 from .ack_tracker import (
     AckTracker, parse_routing_ack, routing_error_to_drop_reason,
 )
@@ -750,6 +751,7 @@ class MeshtasticHandler(BaseMessageHandler):
                 registry=get_rf_tx_registry(),
                 cid_window_s=true_origin_loop_guard_window_s(self.config)):
             logger.debug(f"Not re-bridging RNS-tagged content (loop guard): {text[:40]}")
+            note_repeat(self, from_id, loop_cid, text, "meshtastic")
             return
 
         # Cross-box loop guard (transport-truth arc Option A): passed the guard,

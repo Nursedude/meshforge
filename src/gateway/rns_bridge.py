@@ -332,6 +332,7 @@ class RNSMeshtasticBridge(
             'rns_to_mesh_dual_path_suppressed_cid_only': 0,
             'dispatch_dedup_suppressed': 0,
             'dispatch_dedup_suppressed_cid_only': 0,
+            'mesh_repeat_not_bridged': 0,   # _repeat_guard: shown per message
             'errors': 0,
             'bounced': 0,
             'start_time': None,

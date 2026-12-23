@@ -83,3 +83,9 @@ the same text sent twice shows two entries.
   duplicate), folded with two reason texts; re-read of that fold CLEAN.
 - Recorded nits: an internal error right after a send that worked can read failed; an error escaping the RNS→mesh step skips the
   MeshCore fan-out, so its line can be missing.
+
+## Live drill 2026-12-23 05:52 (operator's iPhone; VolcanoAI's NomadNet switched off)
+
+- PASS: the receiver that was off read "no proof seen", then failed, never delivered (9 of 9); the other three read delivered.
+- NOT MET: "the same text sent twice shows two entries". The repeat 43 s later was dropped by the echo guard before the trace began.
+  Now it gets its own entry, "not sent: same text from this sender 43 s ago". Letting real repeats cross waits for measured echo ages.

@@ -442,13 +442,18 @@ class RecentRfTxRegistry:
 
     def seen_handoff_within(self, content_id: str, window_s: float) -> bool:
         """True if ``content_id`` was handed to the RNS path in window_s."""
+        age = self.handoff_age(content_id)
+        return age is not None and age <= window_s
+
+    def handoff_age(self, content_id: str) -> Optional[float]:
+        """Seconds since ``content_id`` was handed to the RNS path, or None."""
         key = self._handoff_key(content_id)
         if key is None:
-            return False
+            return None
         now = time.monotonic()
         with self._lock:
             ts = self._entries.get(key)
-            return ts is not None and (now - ts) <= window_s
+            return None if ts is None else now - ts
 
     def seen_namespace_within(self, text: str, content_id: str,
                               window_s: float) -> str:
