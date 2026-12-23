@@ -45,6 +45,7 @@ from ._rns_bridge_xform import (
     PRIVATE_NOTICE_WINDOW_S, PRIVATE_REFUSED_NOTICE,
     PRIVATE_REFUSED_NOTICE_SESSIONS)
 
+from gateway import bridge_trace
 logger = logging.getLogger(__name__)
 
 M2R_PENDING_CAP = 4096
@@ -182,6 +183,7 @@ class M2RAccountingMixin:
             with self._stats_lock:
                 self._m2r_bump('mesh_to_rns_attempted')
                 self._m2r_bump('mesh_to_rns_dropped')
+            bridge_trace.mark("failed", "rns", reason="RNS down, not queued")
             logger.warning("Mesh→RNS: RNS down and the message could not be "
                            "queued — dropped")
         return requeued
@@ -194,6 +196,8 @@ class M2RAccountingMixin:
             self.stats['mesh_to_rns_private_refused'] = (
                 self.stats.get('mesh_to_rns_private_refused', 0) + 1)
             self.stats['mesh_to_rns_dropped'] += 1
+        bridge_trace.mark("failed", "rns",
+                          reason="private DM with no single RNS recipient")
         logger.warning(
             f"Mesh→RNS: refusing DM from {msg.source_id} to "
             f"{msg.destination_id} — no single RNS recipient; a DM is never "

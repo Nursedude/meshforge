@@ -66,6 +66,7 @@ from enum import Enum
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from gateway import bridge_trace
 from gateway import delivery_legs
 from gateway.delivery_content_id_view import (  # noqa: F401 — re-export (MF025 split)
     CONTENT_ID_VIEW_PAIR_CAP,
@@ -193,6 +194,10 @@ def _add_column(conn: sqlite3.Connection, table: str, col: str) -> None:
     except sqlite3.OperationalError as e:
         if "duplicate column name" not in str(e):
             raise
+
+
+def _is_benign_drop(reason: Optional[str]) -> bool:
+    return reason == DropReason.DEDUP.value
 
 
 def _leg_outcome(event: "DeliveryEvent") -> str:
@@ -500,7 +505,7 @@ class DeliveryCounters:
             # a no-op when the table exists, so the new columns need ALTER).
             existing = {row[1] for row in
                         conn.execute("PRAGMA table_info(events)")}
-            for col in ("content_id", "recipient", "source"):
+            for col in ("content_id", "recipient", "source", "trace_id"):
                 if col not in existing:
                     _add_column(conn, "events", col)
             conn.execute(
@@ -510,7 +515,10 @@ class DeliveryCounters:
                 "CREATE INDEX IF NOT EXISTS idx_events_content_id "
                 "ON events(content_id)"
             )
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_events_trace "
+                         "ON events(trace_id)")
             delivery_legs.init_schema(conn)
+            bridge_trace.init_schema(conn)
             conn.commit()
 
     def _connect(self) -> sqlite3.Connection:
@@ -684,6 +692,7 @@ class DeliveryCounters:
                 # readers see the recovery (Issue #74).
                 self._persist_write_error_state(0, None)
         except sqlite3.Error as e:
+            bridge_trace.note_lost()
             with self._lock:
                 self._consecutive_write_errors += 1
                 self._last_write_error_ts = time.time()
@@ -799,8 +808,8 @@ class DeliveryCounters:
             conn.execute(
                 "INSERT INTO events("
                 "ts, id, state, protocol, drop_reason, content_id, recipient, "
-                "source, note"
-                ") VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "source, note, trace_id"
+                ") VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     event.ts,
                     event.id,
@@ -811,6 +820,7 @@ class DeliveryCounters:
                     event.recipient,
                     event.source or "",
                     event.note,
+                    bridge_trace.for_event(event.source),
                 ),
             )
             outcome = _leg_outcome(event)
@@ -941,6 +951,10 @@ class DeliveryCounters:
                 ).fetchall()
                 ring_capacity = self._ring_cap
                 legs_view = delivery_legs.read(conn, time.time())
+                traces = bridge_trace.read(
+                    conn, self._ring_cap, _is_benign_drop,
+                    (_OTHER_POOL_SQL, _OTHER_POOL_ARGS),
+                    (JUDGED_TERMINAL_SQL, JUDGED_TERMINAL_ARGS))
         except sqlite3.Error as e:
             logger.warning(
                 "delivery_counters: snapshot read failed (%s) — "
@@ -952,6 +966,7 @@ class DeliveryCounters:
             terminal_rows = []
             ring_capacity = self._ring_cap
             legs_view = (None, None, None, None, None)
+            traces = None   # unobservable, never "no messages"
             # G3 (2026-07-18, honest_failure_modes #2): a DB that became
             # unreadable AFTER startup must not serve a healthy-looking
             # health block (stale startup preflight True + local write
@@ -1128,6 +1143,7 @@ class DeliveryCounters:
             "legs_partial_windows": legs_partial,
             "legs_write_errors": legs_write_errors,
             "legs_last_write_error_ts": legs_last_error_ts,
+            "traces": traces,
             "health": health,
         }
 

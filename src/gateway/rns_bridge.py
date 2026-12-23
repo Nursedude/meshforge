@@ -17,6 +17,7 @@ from datetime import datetime
 from typing import Optional, Callable, Dict, Any
 from dataclasses import dataclass
 
+from gateway import bridge_trace
 from .config import GatewayConfig
 from .node_tracker import UnifiedNodeTracker, UnifiedNode, get_node_tracker
 from .reconnect import ReconnectStrategy
@@ -943,8 +944,13 @@ class RNSMeshtasticBridge(
         if not self._mesh_handler:
             logger.warning("Meshtastic handler not initialized")
             return False
-        return self._mesh_handler.send_text(message, destination, channel,
-                                            source=source)
+        ok = self._mesh_handler.send_text(message, destination, channel,
+                                          source=source)
+        if not ok:
+            bridge_trace.mark("failed", "meshtastic", source=source,
+                              recipient=bridge_trace.mesh_recipient(destination),
+                              reason="the radio refused or did not answer")
+        return ok
 
     # ACK/correlation methods inherited from BridgeAckMixin — see
     # bridge_ack_mixin.py: _register_lxmf_delivery_callbacks,
@@ -1240,6 +1246,22 @@ class RNSMeshtasticBridge(
             except Exception as e:
                 logger.debug(f"Operator line stop error: {e}")
 
+    def _handle_rns_to_mesh(self, msg) -> None:
+        """One RNS message toward the radio: send it, or queue it while the
+        radio is down."""
+        mesh_state = self.health.get_subsystem_state("meshtastic")
+        if mesh_state in (SubsystemState.DISCONNECTED, SubsystemState.DISABLED):
+            # Meshtastic is down — queue for later delivery
+            requeued = self._requeue_failed_message(msg, "meshtastic")
+            if requeued:
+                self.health.record_message_queued_degraded()
+                logger.debug("RNS→Mesh: Meshtastic subsystem down, message queued")
+            else:
+                bridge_trace.mark("failed", "meshtastic",
+                                  reason="radio down, not queued")
+        else:
+            self._process_rns_to_mesh(msg)
+
     def _bridge_loop(self):
         """Main loop for message bridging.
 
@@ -1257,51 +1279,51 @@ class RNSMeshtasticBridge(
                 # Process Meshtastic → RNS queue
                 try:
                     msg = self._mesh_to_rns_queue.get(timeout=0.1)
-                    rns_state = self.health.get_subsystem_state("rns")
-                    if rns_state in (SubsystemState.DISCONNECTED, SubsystemState.DISABLED):
-                        self._m2r_rns_down(msg)  # queue for later delivery
-                    else:
-                        self._process_mesh_to_rns(msg)
-                    # Also route Meshtastic → MeshCore if handler active
-                    self._fan_out_to_meshcore(msg)
+                    with bridge_trace.message(msg, self._leg_source(msg), "rns"):
+                        rns_state = self.health.get_subsystem_state("rns")
+                        if rns_state in (SubsystemState.DISCONNECTED, SubsystemState.DISABLED):
+                            self._m2r_rns_down(msg)  # queue for later delivery
+                        else:
+                            self._process_mesh_to_rns(msg)
+                        # Also route Meshtastic → MeshCore if handler active
+                        self._fan_out_to_meshcore(msg)
                 except Empty:
                     pass
 
                 # Process RNS → Meshtastic queue
                 try:
                     msg = self._rns_to_mesh_queue.get(timeout=0.1)
-                    mesh_state = self.health.get_subsystem_state("meshtastic")
-                    if mesh_state in (SubsystemState.DISCONNECTED, SubsystemState.DISABLED):
-                        # Meshtastic is down — queue for later delivery
-                        requeued = self._requeue_failed_message(msg, "meshtastic")
-                        if requeued:
-                            self.health.record_message_queued_degraded()
-                            logger.debug("RNS→Mesh: Meshtastic subsystem down, message queued")
-                    else:
-                        self._process_rns_to_mesh(msg)
-                    # Also route RNS → MeshCore if handler active
-                    self._fan_out_to_meshcore(msg)
+                    with bridge_trace.message(msg, self._leg_source(msg), "meshtastic"):
+                        with self._peer_relay_owed(msg):
+                            self._handle_rns_to_mesh(msg)
+                        # Also route RNS → MeshCore if handler active
+                        self._fan_out_to_meshcore(msg)
                 except Empty:
                     pass
 
                 # Process MeshCore → Bridge queue (route to Meshtastic and/or RNS)
                 try:
                     msg = self._meshcore_to_bridge_queue.get_nowait()
-                    self._process_meshcore_to_bridge(msg)
+                    with bridge_trace.message(msg, "meshcore"):
+                        self._process_meshcore_to_bridge(msg)
                 except Empty:
                     pass
 
                 # Process Bridge → MeshCore queue (messages from other networks)
                 try:
                     msg = self._bridge_to_meshcore_queue.get_nowait()
-                    mc_state = self.health.get_subsystem_state("meshcore")
-                    if mc_state in (SubsystemState.DISCONNECTED, SubsystemState.DISABLED):
-                        requeued = self._requeue_failed_message(msg, "meshcore")
-                        if requeued:
-                            self.health.record_message_queued_degraded()
-                            logger.debug("→MeshCore: subsystem down, message queued")
-                    else:
-                        self._process_bridge_to_meshcore(msg)
+                    with bridge_trace.message(msg, self._leg_source(msg)):
+                        mc_state = self.health.get_subsystem_state("meshcore")
+                        if mc_state in (SubsystemState.DISCONNECTED, SubsystemState.DISABLED):
+                            requeued = self._requeue_failed_message(msg, "meshcore")
+                            if requeued:
+                                self.health.record_message_queued_degraded()
+                                logger.debug("→MeshCore: subsystem down, message queued")
+                            else:
+                                bridge_trace.mark("failed", "meshcore",
+                                                  reason="MeshCore down, not queued")
+                        else:
+                            self._process_bridge_to_meshcore(msg)
                 except Empty:
                     pass
 

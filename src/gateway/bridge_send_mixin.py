@@ -13,6 +13,7 @@ import logging
 from dataclasses import dataclass
 from typing import Dict, Optional
 
+from gateway import bridge_trace
 from gateway.bounded_rpc import bounded_call, default_on_wedge
 from gateway.message_queue_models import (
     AGE_SANITY_CAP_S,
@@ -83,6 +84,17 @@ class BridgeSendMixin:
         ``source`` is the transport the message came from; it names the
         delivery leg (BIC-2). Omitted, the send counts under ``?>rns``.
         """
+        result = self._send_to_rns_once(
+            message, destination_hash, title, fields, source=source)
+        if not result:   # it left no delivery event: say so on the trace
+            bridge_trace.mark(
+                "failed", "rns", source=source, reason=result.reason,
+                recipient=destination_hash.hex() if destination_hash else "")
+        return result
+
+    def _send_to_rns_once(self, message, destination_hash, title, fields, *,
+                          source: Optional[str] = None) -> RnsSendResult:
+        """``send_to_rns``'s one attempt."""
         if not self._connected_rns:
             logger.warning("Not connected to RNS")
             return RnsSendResult(False, "not_connected")

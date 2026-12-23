@@ -11,10 +11,13 @@ import time
 from queue import Full
 from typing import Optional
 
+from gateway import bridge_trace
 from .base_handler import is_already_bridged
 from .bridge_health import SubsystemState, MessageOrigin
 
 logger = logging.getLogger(__name__)
+
+_NOT_RADIO = "came over the internet; MeshCore carries radio traffic only"
 
 # One WARNING per window for a fan-out loss; DEBUG after (twin of MA's
 # _meshcore_ingress.INGRESS_FULL_WARN_WINDOW_S).
@@ -80,13 +83,18 @@ class MeshCoreBridgeMixin:
             return
         if getattr(msg, 'via_internet', False) or \
                 getattr(msg, 'origin', None) == MessageOrigin.MQTT:
-            return   # _process_bridge_to_meshcore's filter, applied early
+            # _process_bridge_to_meshcore's filter, applied early
+            bridge_trace.mark("not_sent", "meshcore", reason=_NOT_RADIO)
+            return
         if getattr(msg, "source_network", None) == "meshtastic" and \
                 is_already_bridged(getattr(msg, "content", None)):
             self._fanout_count('meshcore_fanout_echo_suppressed')
             logger.debug("→MeshCore: bridge-tagged Meshtastic line not fanned "
                          "out (already bridged): %r", str(msg.content)[:48])
+            bridge_trace.mark("not_sent", "meshcore", reason="already bridged once")
             return
+        # Before the hand-off: a copy lost past here must not just vanish.
+        bridge_trace.plan("meshcore", [""])
         # A handler without the attribute predates F5: enqueue as before.
         if not getattr(handler, 'can_broadcast', True):
             total = self._fanout_count('meshcore_fanout_unsendable')
@@ -103,6 +111,7 @@ class MeshCoreBridgeMixin:
             self._bridge_to_meshcore_queue.put_nowait(msg)
         except Full:
             total = self._fanout_count('meshcore_fanout_dropped_queue_full')
+            bridge_trace.mark("failed", "meshcore", reason="bridge queue full")
             self._fanout_warn('queue_full', f"→MeshCore queue full — message dropped "
                               f"({total} so far)")
 
@@ -155,6 +164,15 @@ class MeshCoreBridgeMixin:
             prefix = f"[MC:{src_label}] "
             bridged_content = prefix + content
 
+            dests = []
+            for hex_str in self.config.rns.get_lxmf_destinations():
+                try:
+                    dests.append(bytes.fromhex(hex_str))
+                except ValueError:
+                    logger.warning(f"Invalid default_lxmf_destination hex: {hex_str!r}")
+            bridge_trace.plan("meshtastic", [bridge_trace.BROADCAST])
+            bridge_trace.plan("rns", [d.hex() for d in dests])
+
             # Route to Meshtastic
             mesh_state = self.health.get_subsystem_state("meshtastic")
             if mesh_state not in (SubsystemState.DISCONNECTED, SubsystemState.DISABLED):
@@ -171,6 +189,9 @@ class MeshCoreBridgeMixin:
                     with self._stats_lock:
                         self.stats['errors'] += 1
                     self.health.record_message_failed("meshcore_to_mesh", requeued=False)
+            else:
+                bridge_trace.mark("failed", "meshtastic", bridge_trace.BROADCAST,
+                                  "radio down or off, not queued")
 
             # Route to RNS — fan the MeshCore broadcast out to EACH configured
             # default_lxmf_destination. LXMF is point-to-point (no native broadcast),
@@ -178,12 +199,9 @@ class MeshCoreBridgeMixin:
             # the Meshtastic Mesh→RNS fan-out (get_lxmf_destinations(), str|list).
             rns_state = self.health.get_subsystem_state("rns")
             if rns_state not in (SubsystemState.DISCONNECTED, SubsystemState.DISABLED):
-                dests = []
-                for hex_str in self.config.rns.get_lxmf_destinations():
-                    try:
-                        dests.append(bytes.fromhex(hex_str))
-                    except ValueError:
-                        logger.warning(f"Invalid default_lxmf_destination hex: {hex_str!r}")
+                if not dests:
+                    bridge_trace.mark("failed", "rns",
+                                      reason="no RNS destination configured")
                 sent_count = sum(1 for dh in dests if self.send_to_rns(bridged_content, dh,
                                                                   source="meshcore"))
                 if sent_count:
@@ -197,6 +215,9 @@ class MeshCoreBridgeMixin:
                     self.health.record_message_sent("meshcore_to_rns")
                 else:
                     logger.debug("MC→RNS: not delivered (no default_lxmf_destination or unreachable)")
+            else:
+                for dh in dests or [b""]:
+                    bridge_trace.mark("failed", "rns", dh.hex(), "RNS down or off, not queued")
 
         except Exception as e:
             logger.error(f"Error bridging MeshCore→Bridge: {e}")
@@ -213,9 +234,11 @@ class MeshCoreBridgeMixin:
             # Check internet origin filter — MeshCore is pure radio
             if hasattr(msg, 'via_internet') and msg.via_internet:
                 logger.debug("Dropping internet-origin message destined for MeshCore")
+                bridge_trace.mark("not_sent", "meshcore", reason=_NOT_RADIO)
                 return
             if hasattr(msg, 'origin') and msg.origin == MessageOrigin.MQTT:
                 logger.debug("Dropping MQTT-origin message destined for MeshCore")
+                bridge_trace.mark("not_sent", "meshcore", reason=_NOT_RADIO)
                 return
 
             # Extract content
@@ -243,6 +266,8 @@ class MeshCoreBridgeMixin:
             if self.send_to_meshcore(bridged_content,
                                      source=self._leg_source(msg)):
                 direction = f"{src_net[:4]}_to_meshcore"
+                bridge_trace.mark("queued", "meshcore",
+                                  reason="with the MeshCore worker; its result is not traced")
                 logger.info(f"Bridge {net_prefix}→MC: {bridged_content[:50]}...")
                 with self._stats_lock:
                     key = f'messages_{src_net}_to_meshcore'
@@ -256,6 +281,8 @@ class MeshCoreBridgeMixin:
                 with self._stats_lock:
                     self.stats['errors'] += 1
                 requeued = self._requeue_failed_message(msg, "meshcore")
+                if not requeued:
+                    bridge_trace.mark("failed", "meshcore", reason="not accepted, not queued")
                 self.health.record_message_failed(
                     f"mesh_to_meshcore" if src_net == "meshtastic" else "rns_to_meshcore",
                     requeued=requeued,

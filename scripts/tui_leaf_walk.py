@@ -166,6 +166,10 @@ ALLOWLIST: dict[tuple[str, str], str] = {
     ("dashboard", "delivery_legs"):
         "Delivery legs (BIC-2) — render_route_legs() over the gateway's "
         "published legs snapshot in a textbox. Read-only.",
+    ("dashboard", "delivery_messages"):
+        "Bridged messages (BIC-2) — render_messages() over the same published "
+        "json; only with no file, delivery_view's systemctl show / is-enabled. "
+        "Textbox. Read-only.",
 
     # ---- diagnostics batch — read 2026-10-30.
     ("system", "db_health"):

@@ -1058,7 +1058,12 @@ class TestDeliveryCallbackSymmetry:
             "ledger broken"
         )
 
-        for method in ("send_to_rns", "_queue_send_rns"):
+        # BIC-2 12-22: send_to_rns delegates its one attempt (and marks the
+        # trace when it fails), so the attempt is the send path to hold.
+        assert "_send_to_rns_once" in (_method_calls("send_to_rns") or ()), (
+            "send_to_rns no longer delegates to _send_to_rns_once — point "
+            "this guard at the method that hands the message to LXMF")
+        for method in ("_send_to_rns_once", "_queue_send_rns"):
             attrs = _method_calls(method)
             assert attrs is not None, (
                 f"src/gateway/rns_bridge.py (or its bridge_*_mixin.py "

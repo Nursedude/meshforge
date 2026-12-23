@@ -1171,7 +1171,8 @@ class TestMeshAckConsumption:
         assert resolved == ("mesh-11112222", "meshtastic")
         # direct path records its own SENT (no queue lifecycle)
         rec.assert_any_call(DeliveryState.SENT,
-                            msg_id="mesh-11112222", protocol="meshtastic", source=None)
+                            msg_id="mesh-11112222", protocol="meshtastic", source=None,
+                            recipient="!aabb0001")
 
     def test_broadcast_no_wantack_no_register(self, handler, monkeypatch):
         self._rec(monkeypatch)

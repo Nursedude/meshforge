@@ -20,6 +20,7 @@ import threading
 import time
 from queue import Full
 
+from gateway import bridge_trace
 from .node_tracker import UnifiedNode
 
 #: Guards the lazy first construction of the RNS ingress ledger (see
@@ -308,6 +309,8 @@ class BridgeRnsEventsMixin:
                     self._rns_to_mesh_queue.put_nowait(msg)
                 except Full:
                     logger.warning("RNS→Mesh queue full, dropping message")
+                    with bridge_trace.message(msg, "rns"):
+                        bridge_trace.mark("failed", "meshtastic", reason="bridge queue full")
                     with self._stats_lock:
                         self.stats['errors'] += 1
 

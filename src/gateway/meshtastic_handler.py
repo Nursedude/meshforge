@@ -19,6 +19,7 @@ import time
 from queue import Full
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional
 
+from gateway import bridge_trace
 from gateway import delivery_counters as _dc
 from gateway import delivery_legs
 from .ack_tracker import (
@@ -283,6 +284,7 @@ class MeshtasticHandler(BaseMessageHandler):
                     msg_id=msg_id,
                     protocol="meshtastic",
                     source=source,
+                    recipient=bridge_trace.mesh_recipient(destination),
                 )
             if not (destination and has_pkt and self._ack_consumption_enabled()):
                 return
@@ -557,6 +559,9 @@ class MeshtasticHandler(BaseMessageHandler):
                 logger.info(
                     f"Queue dispatch suppressed (dual-path dedup [{hit}] — "
                     f"already on RF): {message[:50]}...")
+                bridge_trace.mark("not_sent", "meshtastic", bridge_trace.BROADCAST,
+                                  "already on the radio by the other path",
+                                  event_id=payload.get('_queue_msg_id') or "")
                 return True
 
         if not self._connected:
@@ -815,6 +820,8 @@ class MeshtasticHandler(BaseMessageHandler):
                     self._message_queue.put_nowait(msg)
                 except Full:
                     logger.warning("Mesh→RNS queue full, dropping message")
+                    with bridge_trace.message(msg, "meshtastic"):
+                        bridge_trace.mark("failed", "rns", reason="bridge queue full")
                     with self._stats_lock:
                         self.stats['errors'] += 1
                         # A message lost before any attempt: count both halves

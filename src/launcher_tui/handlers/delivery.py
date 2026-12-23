@@ -11,6 +11,9 @@ organ absent by design (no gateway, no soak timer) says inert.
 counts per ``<src>><dst>`` transport over 15m / 1h / 24h. It COUNTS and
 judges no rate — the verdict stays on the Delivery screen.
 
+"Bridged messages" (BIC-2) is the per-MESSAGE view of that record: one entry
+per accepted message, one line per receiver.
+
 ⚠️ READ-ONLY. It reads files the gateway and the soak timers already publish
 — never the delivery DB, never the radio, never a service. The TUI stays a
 surface: acting on delivery stays in scripts run knowingly.
@@ -39,6 +42,7 @@ class DeliveryHandler(BaseHandler):
         return [
             ("delivery", "Delivery            did messages arrive? (source+age)", None),
             ("delivery_legs", "Delivery legs       per route: 15m / 1h / 24h counts", None),
+            ("delivery_messages", "Bridged messages    did THIS one arrive? per receiver", None),
         ]
 
     def execute(self, action):
@@ -46,6 +50,8 @@ class DeliveryHandler(BaseHandler):
             self._show()
         elif action == "delivery_legs":
             self._show_legs()
+        elif action == "delivery_messages":
+            self._show_messages()
 
     @staticmethod
     def _render_or_unknown(title, render, what):
@@ -73,3 +79,10 @@ class DeliveryHandler(BaseHandler):
         # textbox, not msgbox: routes x 3 windows scroll past one screen.
         self.ctx.dialog.textbox("Delivery legs", self._render_or_unknown(
             "Delivery legs", render, "The gateway's delivery record"))
+
+    def _show_messages(self):
+        def render():
+            from utils.delivery_messages_view import render_messages
+            return render_messages()
+        self.ctx.dialog.textbox("Bridged messages", self._render_or_unknown(
+            "Bridged messages", render, "The gateway's message record"))

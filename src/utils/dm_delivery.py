@@ -269,10 +269,11 @@ ROW_NO_ACK = "no_ack_seen"
 ROW_STATES = (ROW_DELIVERED, ROW_FAILED, ROW_LEFT_UNCONFIRMED, ROW_WAITING,
               ROW_NO_ACK)
 
-#: BELIEVED, not measured as a bound (§4b Q2'): n=6 destination acks, max
-#: 24 s; our radio's retries span ~17 s; ONE sender box. A match after it
-#: still flips the row and is marked ``late`` -- the caller counts those as
-#: the witness that this is too short. Re-derive after a soak.
+#: RE-MEASURED 2026-12-22 (read-only, ``dm_kept`` on 8 boxes): 10 kept
+#: deliveries, 1.8-43.2 s, median 3.0 s, 0 past 60 s -- all from ONE sender
+#: box, so not a bound for another. Our radio's retries span ~17 s. A match
+#: after it still flips the row and is marked ``late`` -- the caller counts
+#: those as the witness that this is too short.
 WAITING_S = 60
 #: hfm #6: a send stamped further ahead of now than this is a clock step,
 #: never "waiting" (which would then last until the clock caught up).

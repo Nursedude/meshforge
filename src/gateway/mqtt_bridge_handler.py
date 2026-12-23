@@ -38,6 +38,7 @@ from datetime import datetime
 from queue import Full
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional
 
+from gateway import bridge_trace
 from gateway import delivery_counters as _dc
 from gateway import delivery_legs
 from .ack_tracker import AckTracker, routing_error_to_drop_reason
@@ -285,14 +286,15 @@ class MQTTBridgeHandler(BaseMessageHandler):
         return keys
 
     def _record_direct_sent(self, msg_id: Optional[str],
-                            source: Optional[str]) -> None:
+                            source: Optional[str], dest_num=None) -> None:
         """SENT for a successful direct send (BIC-2 slice 3). Fenced: the
         message is already out, so a counter error never fails the send —
         it leaves a witness instead (hfm #9)."""
         try:
             _dc.record(_dc.DeliveryState.SENT,
                        msg_id=msg_id or delivery_legs.synth_id("mesh"),
-                       protocol="meshtastic", source=source)
+                       protocol="meshtastic", source=source,
+                       recipient=bridge_trace.mesh_recipient(dest_num))
         except Exception as e:
             logger.debug(f"delivery counter SENT not recorded: {e}")
             with self._stats_lock:
@@ -316,7 +318,7 @@ class MQTTBridgeHandler(BaseMessageHandler):
         if not msg_id and has_pkt:
             msg_id = f"mesh-{packet_id:08x}"
         if record_sent:
-            self._record_direct_sent(msg_id, source)
+            self._record_direct_sent(msg_id, source, dest_num)
         try:
             if not self._ack_consumption_enabled():
                 return
@@ -906,7 +908,10 @@ class MQTTBridgeHandler(BaseMessageHandler):
                     # we don't lose traffic on a slow consumer.
                     self._message_queue.put(msg, timeout=0.5)
                 except Full:
-                    persisted = self._spill_to_persistent_queue(msg)
+                    with bridge_trace.message(msg, "mqtt"):
+                        persisted = self._spill_to_persistent_queue(msg)
+                        if not persisted:
+                            bridge_trace.mark("failed", "rns", reason="bridge queue full")
                     if persisted:
                         logger.warning(
                             "Mesh→RNS in-memory queue full; persisted to "
@@ -1129,7 +1134,7 @@ class MQTTBridgeHandler(BaseMessageHandler):
         logger.debug("HTTP protobuf TX unavailable, falling back to CLI")
         if self._send_via_cli(message, destination, channel):
             if record_sent:   # no packet id on this path: nothing to ACK
-                self._record_direct_sent(msg_id, source)
+                self._record_direct_sent(msg_id, source, destination)
             if not destination:
                 get_rf_tx_registry().register(message)
             return True
@@ -1217,7 +1222,7 @@ class MQTTBridgeHandler(BaseMessageHandler):
                 channel_index=channel,
             )
             if ok and record_sent:   # session path returns no packet id
-                self._record_direct_sent(msg_id, source)
+                self._record_direct_sent(msg_id, source, dest_num)
             return ok
         except Exception as e:
             logger.debug(f"Session-based HTTP protobuf TX failed: {e}")
@@ -1343,6 +1348,9 @@ class MQTTBridgeHandler(BaseMessageHandler):
                 logger.info(
                     f"Queue dispatch suppressed (dual-path dedup [{hit}] — "
                     f"already on RF): {message[:50]}...")
+                bridge_trace.mark("not_sent", "meshtastic", bridge_trace.BROADCAST,
+                                  "already on the radio by the other path",
+                                  event_id=payload.get('_queue_msg_id') or "")
                 return True
 
         # Queue owns the SENT transition (mark_delivered on _queue_msg_id);

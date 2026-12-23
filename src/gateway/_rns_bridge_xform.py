@@ -36,7 +36,9 @@ from .base_handler import (
 from .canonical_message import (
     compute_content_id, format_reply_token, parse_reply_token,
 )
+from gateway import bridge_trace
 from .message_queue import MessagePriority
+from ._peer_relay import PeerRelayMixin
 
 logger = logging.getLogger(__name__)
 
@@ -65,7 +67,7 @@ _REPLY_EXCLUDED_PREFIXES = (
 )
 
 
-class MessageTransformMixin:
+class MessageTransformMixin(PeerRelayMixin):
     """Mixin: bidirectional Mesh↔RNS message processing + queue requeue."""
 
     # --- Theme-A step 1: reply routing helpers ---
@@ -214,6 +216,7 @@ class MessageTransformMixin:
         attempt_counted = self._m2r_claim_replay(meta0.get('m2r_origin'))
         outcome_counted = False
         sent_count = 0  # read by the except path: never requeue a sent copy
+        untried: list = []  # receivers a raise mid-fan-out would skip
         try:
             content = msg.content
 
@@ -229,6 +232,7 @@ class MessageTransformMixin:
                     self.stats['mesh_to_rns_own_echo_skipped'] = (
                         self.stats.get('mesh_to_rns_own_echo_skipped', 0) + 1)
                 logger.debug("Mesh→RNS: own-node DM echo skipped")
+                bridge_trace.mark("not_sent", "rns", reason="this gateway's own DM")
                 if attempt_counted:  # cannot happen in practice; never leak
                     self._m2r_count('dropped')
                 return
@@ -403,9 +407,13 @@ class MessageTransformMixin:
             )
             peer_gateways = self._peer_gateway_hash_set() if record_ok else set()
 
+            if not destinations:
+                bridge_trace.mark("failed", "rns", reason="no RNS destination configured")
+            bridge_trace.plan("rns", [d.hex() for d in destinations])
             sent_count = 0
             failed_legs = []
-            for dest_hash in destinations:
+            for n, dest_hash in enumerate(destinations, 1):
+                untried = destinations[n:]
                 if self.send_to_rns(content, dest_hash, title=title, fields=fields,
                                     source=self._leg_source(msg)):
                     sent_count += 1
@@ -499,18 +507,23 @@ class MessageTransformMixin:
             if sent_count:
                 # Already on the wire: a retry would be a duplicate.
                 logger.warning("Mesh→RNS: raised after a send — not requeued")
+                for dest in untried:
+                    bridge_trace.mark("failed", "rns", dest.hex(),
+                                      "internal error before this receiver was tried")
                 if not outcome_counted:
                     self._m2r_count('delivered')
             elif outcome_counted:
                 pass
             elif (msg.metadata or {}).get('m2r_replay'):
                 logger.warning("Mesh→RNS: replay raised again — not requeued")
+                bridge_trace.mark("failed", "rns", reason="internal error on replay")
                 self._m2r_count('dropped')
             else:
                 requeued = self._requeue_failed_message(
                     msg, "rns", origin=self._m2r_new_origin())
                 if not requeued:
                     self._m2r_count('dropped')
+                    bridge_trace.mark("failed", "rns", reason="internal error, not queued")
             try:
                 self.health.record_message_failed("mesh_to_rns",
                                                   requeued=requeued)
@@ -1139,6 +1152,9 @@ class MessageTransformMixin:
                     logger.info(
                         f"Bridge RNS→Mesh suppressed (dual-path dedup [{hit}] — "
                         f"already on RF via mesh_bridge): {body[:50]}...")
+                    self._relay_skipped = "already on the radio by the other path"
+                    bridge_trace.mark("not_sent", "meshtastic", bridge_trace.BROADCAST,
+                                      "already on the radio by the other path")
                     return
 
             # True-origin downlink (transport-truth arc Phase 3, flag-gated,
@@ -1156,6 +1172,7 @@ class MessageTransformMixin:
                     and self._true_origin_on()
                     and lxmf_fields.get('meshforge_source_network') == 'meshtastic'
                     and self._deliver_true_origin(msg, body, lxmf_fields)):
+                bridge_trace.mark("sent", "meshtastic", bridge_trace.BROADCAST)
                 with self._stats_lock:
                     self.stats['messages_rns_to_mesh'] += 1
                     self.stats['rns_to_mesh_delivered'] += 1
@@ -1304,6 +1321,9 @@ class MessageTransformMixin:
                     if not relayed_by:
                         self._maybe_relay_to_peers(msg, original_body)
                 else:
+                    self._relay_skipped = (
+                        "duplicate of a message already handled" if suppressed
+                        else "empty message, nothing to send")
                     logger.debug(
                         f"Bridge RNS→Mesh fully dup-suppressed: {content[:50]}..."
                     )
@@ -1358,119 +1378,6 @@ class MessageTransformMixin:
                 self.stats['errors'] += 1
                 self.stats['rns_to_mesh_dropped'] += 1
             self.health.record_error("meshtastic", e)
-            self._requeue_failed_message(msg, "meshtastic")
+            if not self._requeue_failed_message(msg, "meshtastic"):
+                bridge_trace.mark("failed", "meshtastic", reason="internal error, not queued")
             self.health.record_message_failed("rns_to_mesh", requeued=True)
-
-    def _maybe_relay_to_peers(self, msg, body: str) -> None:
-        """Relay an originally-NomadNet-sourced LXMF to peer gateways.
-
-        Phase 1 of the fluid bridge roadmap. When ``rns.peer_gateway_destinations``
-        is configured, originals (no ``meshforge_relayed_by`` field) are
-        forwarded to each peer gateway hash so a single NomadNet send into
-        one gateway thread reaches every RF preset the cluster covers.
-
-        Each relay carries:
-        - ``meshforge_relayed_by``: this gateway's LXMF hash hex — the
-          loop-prevention marker. Receiving gateways skip re-relay when set.
-        - ``meshforge_origin_source_id``: the original NomadNet's hash hex —
-          preserves the [RNS:xxxx] attribution at the receiving gateway.
-        - ``meshforge_origin_title``: the original LXMF title — best-effort
-          audit.
-
-        Failures are logged and counted; they never propagate to the local
-        R→M code path. The persistent-queue dedup window catches multi-path
-        duplicates at receiving gateways.
-        """
-        # A CLAIM is never relayed: its fields (incl. the relayed_by loop
-        # marker) are not trusted, so a relayed unverified copy would go out
-        # again as an original, signed by us (delta review 2026-10-15).
-        if (getattr(msg, 'metadata', None) or {}).get('source_verified') is False:
-            return
-        try:
-            peer_hexes = list(self.config.rns.get_peer_gateway_destinations())
-        except (AttributeError, TypeError):
-            # AttributeError: older config object missing the helper.
-            # TypeError: MagicMock or non-iterable return — defensive.
-            return
-        if not peer_hexes:
-            return
-
-        own_src = getattr(self, '_lxmf_source', None)
-        own_hash_attr = getattr(own_src, 'hash', None) if own_src else None
-        own_hex = own_hash_attr.hex().lower() if own_hash_attr else ''
-        if not own_hex:
-            logger.debug("Relay-on-receive skipped: own LXMF hash unknown")
-            return
-
-        # Skip relay when the LXMF arrived from a peer gateway (either via
-        # M→R fan-out across the broadcast list OR a prior relay). The
-        # ``meshforge_relayed_by`` field gate already catches explicit
-        # relays; this catches mesh-sourced fan-outs whose peer didn't set
-        # the marker but whose source IS in the peer set. Without it,
-        # every mesh-sourced message (already delivered to all gateways
-        # via M→R fan-out) would be re-relayed → duplicates on every preset.
-        peer_hex_set = {
-            h.lower() for h in peer_hexes
-            if isinstance(h, str) and len(h) == 32
-        }
-        src_id = (msg.source_id or '').lower()
-        if src_id and src_id in peer_hex_set:
-            logger.debug(
-                f"Relay-on-receive skipped: source {src_id[:8]} is a peer gateway"
-            )
-            return
-
-        relay_fields = {
-            'meshforge_relayed_by': own_hex,
-            'meshforge_origin_source_id': msg.source_id or '',
-            'meshforge_origin_title': msg.title or '',
-            # Preserve the logical content_id across the peer-gateway relay so
-            # a relayed copy stays correlatable (the meshforge_* namespace
-            # survives the RNS hop; dedup/identity arc STEP 2b, measure-only).
-            'meshforge_content_id': getattr(msg, 'content_id', '') or '',
-        }
-        title = msg.title or 'MeshForge Gateway (relay)'
-
-        relayed = 0
-        attempted = 0
-        for peer_hex in peer_hexes:
-            if not isinstance(peer_hex, str) or len(peer_hex) != 32:
-                logger.warning(
-                    f"Skipping invalid peer_gateway_destinations entry: {peer_hex!r}"
-                )
-                continue
-            if peer_hex.lower() == own_hex:
-                continue  # defensive: own hash listed in peer set
-            try:
-                dest_bytes = bytes.fromhex(peer_hex)
-            except ValueError:
-                logger.warning(
-                    f"Skipping non-hex peer_gateway_destinations entry: {peer_hex!r}"
-                )
-                continue
-            attempted += 1
-            try:
-                ok = self.send_to_rns(
-                    body, dest_bytes, title=title, fields=relay_fields,
-                    source=self._leg_source(msg),
-                )
-            except Exception as e:
-                logger.warning(f"Relay to peer {peer_hex[:8]} raised: {e}")
-                ok = False
-            if ok:
-                relayed += 1
-            else:
-                logger.warning(f"Relay to peer {peer_hex[:8]} failed")
-
-        if attempted:
-            logger.info(
-                f"Phase-1 relay: forwarded R→M origin to "
-                f"{relayed}/{attempted} peer gateway(s)"
-            )
-            with self._stats_lock:
-                self.stats['relay_to_peers_attempted'] = (
-                    self.stats.get('relay_to_peers_attempted', 0) + attempted
-                )
-                self.stats['relay_to_peers_delivered'] = (
-                    self.stats.get('relay_to_peers_delivered', 0) + relayed
-                )
