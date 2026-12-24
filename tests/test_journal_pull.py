@@ -1096,3 +1096,53 @@ def test_a_reboot_join_names_the_reboot_not_a_vacuum():
     j, _ = join(E(500, sid=SID2), E(1, 2), may_rewind=True)
     assert j.verdict["kind"] == "journal_restarted"
     assert "gone on the box (rebooted)" in j.verdict["unverified_why"]
+
+
+# ── message text never reaches our file (2026-12-23) ─────────────────────
+
+def _mt(seq, msg):
+    return entry(seq, msg=msg).replace(b"MESSAGE=", b"_SYSTEMD_UNIT=meshtasticd.service\nMESSAGE=")
+
+
+def test_relay_writes_no_message_text_counts_it_and_still_resumes(rig):
+    pfx = "INFO  | 02:43:29 310406 [Router] "
+    feed = (_mt(1, pfx + "Lora RX (id=0x01)")
+            + _mt(2, pfx + "Received text msg from=0x1, id=0x2, msg=SECRETWORD hi")
+            + _mt(3, "SECRETWORD line two"))
+    _, st, out, _ = rig(feed)
+    assert b"SECRETWORD" not in out and b"Lora RX" in out
+    assert seqs_in(out) == [1, 2, 3] and st["text_blanked"] == 2
+    assert "message text removed 2" in jp.render_box("lab", st, None, "active", 9, NOW)[1]
+    _, st, out, _ = rig(feed + _mt(4, "SECRETWORD line three"))       # a resume inside the text
+    assert b"SECRETWORD" not in out and seqs_in(out) == [1, 2, 3, 4]
+    assert st["join"]["kind"] == "contiguous"
+
+
+def test_relay_blanks_an_entry_with_no_cursor_too(rig):
+    raw = _mt(1, "INFO  | 02:43:29 1 Received text msg from=0x1, id=0x2, msg=SECRETWORD")
+    assert b"SECRETWORD" not in rig(re.sub(rb"__CURSOR=[^\n]*\n", b"", raw))[2]
+
+
+def test_a_rewind_forgets_which_texts_were_open(rig):
+    """After a rewind we join the box's journal afresh: a loose line is doubtful
+    again, even though the dropped connection had left that stream closed."""
+    pfx = "INFO  | 02:43:29 310406 [Router] "
+    rig(_mt(1, pfx + "Lora RX") + _mt(2, pfx + "Lora RX"))
+    real, primed = jp.Redactor.forget, []
+
+    def forget(self):
+        if hasattr(self, "_open"):            # the rewind, not the construction
+            self.entry(_mt(3, pfx + "Lora RX"))      # this stream reads "no text open"
+            assert self.entry(_mt(4, "plain")) == _mt(4, "plain")
+            primed.append(1)
+        real(self)
+    other = entry(9, sid=SID2, msg="x")
+    loose = entry(10, sid=SID2, msg="SECRETWORD").replace(
+        b"MESSAGE=", b"_SYSTEMD_UNIT=meshtasticd.service\nMESSAGE=")
+    jp.Redactor.forget = forget
+    try:
+        _, st, out, _ = rig(other, on_empty=other + loose)
+    finally:
+        jp.Redactor.forget = real
+    assert st["rewound"] and primed == [1]
+    assert b"SECRETWORD" not in out

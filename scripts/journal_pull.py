@@ -87,6 +87,11 @@ Continuity is measured on every relayed entry:
   unidentified   an entry with no parseable cursor: relayed, can never be
                  deduped (counted)
 
+MESSAGE TEXT IS REMOVED (operator 2026-12-23): every entry goes through
+``utils.journal_redact`` on its way to our file; ids, times and sizes stay.
+What it knows as message text, and its limits, are in that module's doc.
+Entries stored before that keep what they had.
+
 A hard kill, a half-written tail, a lagging journal-remote: whatever did not
 land in the file is simply asked for again — nothing is "committed" by us.
 state.json is DISPLAY only (status, totals, recent breaks). One relay per box
@@ -114,6 +119,7 @@ from typing import BinaryIO, Callable, Dict, Iterator, List, Optional, Tuple
 _HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(_HERE), "src"))
 
+from utils.journal_redact import Redactor  # noqa: E402
 from utils.paths import get_real_user_home  # noqa: E402
 
 JOURNAL_REMOTE = "/usr/lib/systemd/systemd-journal-remote"
@@ -630,7 +636,7 @@ def load_state(path: str) -> Tuple[Optional[dict], Optional[str]]:
         if st.get(k) is not None and not isinstance(st[k], str):
             return None, f"state {k} is not text"
     for k in ("ssh_rc", "jr_rc", "relayed", "dropped_overlap", "rejected",
-              "unidentified", "forged_tags"):
+              "unidentified", "forged_tags", "text_blanked"):
         if st.get(k) is not None and not _is_int(st[k]):
             return None, f"state {k} is not an integer"
     lr = st.get("last_realtime")
@@ -758,6 +764,7 @@ def _relay(box: str, d: str, cfg: str, now, stall_s: float) -> int:
         return top_cache[sid]
 
     joiner = Joiner(held, top_of, may_rewind=bool(request), counts=counts)
+    redactor = Redactor()
     st.update({"box": box, "pid": os.getpid(), "connected_at": now(), "request": request,
                "phase": "connecting", "ended_at": None, "end_why": None, "relayed": 0,
                "dropped_overlap": 0, "join": None, "rewound": None})
@@ -783,6 +790,7 @@ def _relay(box: str, d: str, cfg: str, now, stall_s: float) -> int:
         st.update({"phase": phase, "relayed": relayed, "dropped_overlap": joiner.dropped,
                    "rejected": joiner.rejected, "unidentified": joiner.unidentified,
                    "forged_tags": joiner.forged, "join": joiner.verdict, "gaps": gaps,
+                   "text_blanked": redactor.blanked,
                    "totals": totals, "last_realtime": joiner.last_realtime,
                    "saved_at": now()})
         write_state(spath, st)
@@ -836,6 +844,7 @@ def _relay(box: str, d: str, cfg: str, now, stall_s: float) -> int:
                         totals[ev["kind"]] = totals.get(ev["kind"], 0) + 1
                         if ev["kind"] not in CLEAN_KINDS:
                             gaps = (gaps + [dict(ev, at=now())])[-GAPS_KEPT:]
+                    e.raw = redactor.entry(e.raw)
                     _write_all(jr.stdin, e.tagged() if e.cursor is not None else e.raw)
                     relayed += 1
                     if relayed == 1 or now() - flushed >= STATE_EVERY_S:
@@ -869,6 +878,7 @@ def _relay(box: str, d: str, cfg: str, now, stall_s: float) -> int:
             joiner = Joiner(held, top_of, may_rewind=False, counts=counts)
             joiner.top.update(top_cache)
             joiner.verified = verified
+            redactor.forget()
             save("rewinding")
     except _NoStream as x:
         end_why = str(x) or end_why
@@ -968,7 +978,8 @@ def render_box(box: str, st: Optional[dict], problem: Optional[str],
     else:
         second = "  continuity: nothing pulled yet"
     odd = [f"{label} {st[k]}" for k, label in (
-        ("unidentified", "no cursor"), ("forged_tags", "forged tag"), ("rejected", "no clock"))
+        ("unidentified", "no cursor"), ("forged_tags", "forged tag"), ("rejected", "no clock"),
+        ("text_blanked", "message text removed"))
         if _is_int(st.get(k)) and st[k]]
     if odd:
         second += " · this connection: " + ", ".join(odd)
