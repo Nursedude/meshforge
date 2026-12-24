@@ -1174,6 +1174,11 @@
   "class": "other",
   "count": 1
  },
+ "src/mini_dudeai/dreams.py::_withdraw::open": {
+  "audited": "line-audited 2026-12-24: reads mini_dudeai_memory_deltas.jsonl, never the RNS config",
+  "class": "other",
+  "count": 1
+ },
  "src/mini_dudeai/engine.py::RuleEngine._backup_canonical::open": {
   "audited": "r12 2026-11-22 module never names the RNS config (marker scan) \u2014 not line-audited",
   "class": "other",
@@ -1197,7 +1202,12 @@
  "src/mini_dudeai/history.py::append_jsonl::open": {
   "audited": "r12 2026-11-22 module never names the RNS config (marker scan) \u2014 not line-audited",
   "class": "other",
-  "count": 2
+  "count": 1
+ },
+ "src/mini_dudeai/history.py::jsonl_lock::open": {
+  "audited": "line-audited 2026-12-24: os.open of <path>.lock, reads nothing",
+  "class": "other",
+  "count": 1
  },
  "src/mini_dudeai/local_brain_eval.py::_read_cursor::open": {
   "audited": "r12 2026-11-22 module never names the RNS config (marker scan) \u2014 not line-audited",

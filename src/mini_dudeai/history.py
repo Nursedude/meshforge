@@ -147,8 +147,8 @@ def jsonl_lock(path: str):
                 _lock_degraded_warned = True
                 logging.getLogger(__name__).warning(
                     "jsonl_lock: could not acquire %s.lock after %d tries — "
-                    "an append degrades to UNLOCKED (rotation may race a "
-                    "concurrent writer)", path, _LOCK_RETRIES)
+                    "degrading to UNLOCKED append (rotation may race a "
+                    "concurrent writer); a rewrite is refused", path, _LOCK_RETRIES)
         yield lock_fd is not None
     finally:
         if lock_fd is not None:
