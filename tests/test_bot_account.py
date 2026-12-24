@@ -590,3 +590,11 @@ def test_a_failed_service_step_is_not_success(tui, monkeypatch, error):
         raise error
     monkeypatch.setattr(ext.subprocess, "run", run)
     assert tui._ma_install_service(interactive=False, fresh=True) is False
+
+
+def test_the_menu_looks_where_the_service_is_written(tui):
+    """The worker caught this: the menu read a fixed path, so its tests
+    passed only on a box that happens to have a bot."""
+    tui._meshing_around_menu()
+    subtitle, tags = tui.ctx.dialog.menus[0]
+    assert "service not configured" in subtitle and "svc_install" in tags

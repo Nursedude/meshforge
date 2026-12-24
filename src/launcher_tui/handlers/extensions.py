@@ -73,7 +73,7 @@ class ExtensionsHandler(BaseHandler):
             upstream = Path(self._MA_UPSTREAM_DIR).exists()
             ext_installed = Path(self._MA_EXT_DIR).exists()
             svc_installed = Path(
-                f"/etc/systemd/system/{self._MA_SERVICE}.service").exists()
+                f"{self._MA_UNIT_DIR}/{self._MA_SERVICE}.service").exists()
             running = self._ma_is_running()
 
             if not upstream:
