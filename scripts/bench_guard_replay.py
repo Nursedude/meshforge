@@ -6,25 +6,20 @@ from this project's Claude transcripts through ``bench_guard.decide_bash`` as a
 NON-lab box and splits the refusals by an oracle that is NOT the guard's own
 mention rule (review 11-18 #2: an oracle equal to the rule can only print PASS):
 
-* named   — the raw command carries the name CONTIGUOUSLY (any case), as an
-            accident types it. Most are the accepted plain-shape price (a
-            `cd`/`grep` naming the tool beside quotes); a change that raises this
-            count is a price too (Fable r2 #5), so it is printed and can be
-            compared with ``--baseline-named``;
-* UNNAMED — refused without the contiguous name: a FALSE MENTION, or a name
-            split by quoting inside one word (``ax'io'meta``). Real traffic holds
-            ~none of the latter; read the ``--out`` rows to tell them apart.
+* named   — the raw command carries a flasher's name, or a verb only esptool has,
+            as typed (any case). A refusal here can still be wrong: read it;
+* UNNAMED — refused with no such name anywhere: a FALSE refusal by construction,
+            or a name split by quoting inside one word (``ax'io'meta``).
 
-Why it exists: r4-r5 widened the mention check on the belief that "a false
-mention only costs a re-phrase". Nobody measured it; on 11-18 this replay found
-~2,050–2,080 of ~17,300 commands (11.9 %; first replay 2,079 of 17,404) refused
-while unnamed. Rule (bench_guard's
-docstring): a change to what the guard refuses replays before AND after and
-states both counts.
+Why it exists: r4-r5 widened a mention check on the belief that "a false mention
+only costs a re-phrase"; on 11-18 this replay found 11.9 % of real commands
+refused while unnamed. Rule (bench_guard's docstring): a change to what the guard
+refuses replays before AND after and states both counts.
 
-Baseline (11-18): UNNAMED was 0 until the r3 reviewer typed one demo of the
-accepted residual (bench_guard `_mentions` comment); it reads 1 until that
-transcript leaves the window (~12-02) — use ``--max-unnamed 1`` until then.
+Measured 2026-12-23, 14 d, this box judged as non-lab: 16,725 distinct commands,
+12 refused by the character rule (all mentions), 0 by the effect rule. The lab
+box's own 72 commands judged as lab: 2 before; 10 after, all real flashes whose
+port sat in a variable.
 
 Window = transcript FILE mtime (a session file touched today carries its older
 commands) and includes the sessions that build this guard; counts drift a few
@@ -47,6 +42,7 @@ import argparse
 import glob
 import json
 import os
+import re
 import sys
 import time
 
@@ -62,6 +58,12 @@ from utils.paths import get_real_user_home  # noqa: E402
 
 PROJECT_DIR = "-opt-meshforge"
 TOOLS = ("Bash", "Monitor")
+# written out by hand, NOT derived from the guard: an oracle equal to the rule can only
+# print PASS (review 11-18 #2)
+_TYPED = re.compile(r"axiometa|esptool|espefuse|\bpio\b|platformio|arduino-cli|idf\.py|"
+                    r"mpremote|\bampy\b|rshell|picotool|dfu-util|avrdude|nrfutil|rnodeconf|"
+                    r"miniterm|picocom|minicom|\btio\b|\bcu\b|\bscreen\b|"
+                    r"(write|erase|read)[-_](flash|mac|region)|(chip|flash)[-_]id", re.I)
 
 
 def _mtime(path: str):
@@ -112,8 +114,8 @@ def commands(days: float, root: str | None = None):
 
 
 def named(cmd: str) -> bool:
-    """The independent oracle: the name typed contiguously (any case)."""
-    return bench_guard.NAMES[0] in cmd.lower()
+    """The independent oracle: a tool name or an esptool-only verb, as typed."""
+    return bool(_TYPED.search(cmd))
 
 
 def tally(cmds: dict):

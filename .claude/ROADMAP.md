@@ -238,13 +238,11 @@ PARKED 11-04, revisit 12-04:
 - **REV-SEC** [MF][MA] S+F — non-author reads owed (security-relevant): BIC-3 N1–N3 (MF `security(web): BIC-3 non-author N1-N3` + MA); the 10-07 identity arc fixes (MF `fix(identity)` + MA); the :4403 LISTEN fix (MF `fix(radio)`; MA port decision open)
   Provenance § QUEUED 2026-10-15 ×3. `code-review medium <range>` from the main session.
 - **MCX-PIN** [MF][MA] S+F — pin MeshChatX's version: `install_meshchatx.sh` takes `releases/latest` from a third-party repo; pin a known-good tag, canary new releases (operator 10-21 "queue 3")
-- **DET-DCS** [MF] F — `delivery_confirmation_stall` goes blind for DAYS after every gateway restart on a low-traffic box: the `recent_terminal` ring (`delivery_counters.py`) is in-memory and needs 20 confirmable terminals — fix test-first (detector finding 10-22, moc3 mini delta review)
-  Measured detail + cure shape + acceptance: `research/landscape_2026_11_09.md` appendix.
-- **DET-WEDGE** [MF] F — `probe_lxmf_process_wedge` (`watchdog_probes_rns.py`) calls a lab load-run's own transient `unix_wait_for_peer` an rnsd wedge, and its cure text says "restart rnsd" (the #69 race trigger) — fix test-first (detector finding 10-22, moc mini delta review)
-  Measured detail + cure shape: `research/landscape_2026_11_09.md` appendix.
+- **DET-DCS** [MF] F — `delivery_confirmation_stall` goes blind for DAYS after every gateway restart on a low-traffic box: the `recent_terminal` ring (`delivery_counters.py`) is in-memory and needs 20 confirmable terminals (10-22, moc3); cure: `research/landscape_2026_11_09.md` appendix.
+- **DET-WEDGE** [MF] F — `probe_lxmf_process_wedge` (`watchdog_probes_rns.py`) calls a lab load-run's own transient `unix_wait_for_peer` an rnsd wedge, and its cure text says "restart rnsd" (the #69 race; 10-22, moc); cure: same appendix.
   OWED: no `main_thread_wedge` fire at moc :08 / moc3 :x0 through 10-30; the unit leg `probe_main_thread_wedge` still judges one snapshot.
 - **Q-CLAIM** [MF][MA] S+F twin→MA — persistent-queue claim races (late `mark_failed`/`mark_delivered` resolve a row they no longer own); cure = per-claim token, grill first. `plans/q_claim_2026_10_23.md`
-- **GATE-REPLAY** [MF] S — every PreToolUse gate replays real traffic before/after through ONE harness (`bench_guard_replay` generalised, not copied; loop_gate, privacy, provenance check join it); refusal counts measured first, alert only after a soak. REPLACES per-gate replay tools (op 11-18 "replace not add")
+- **GATE-REPLAY** [MF] S — every PreToolUse gate replays real traffic before/after through ONE harness (`bench_guard_replay` generalised, not copied; loop_gate, privacy, provenance check join it); counts first, alert after a soak. REPLACES per-gate replay tools (op 11-18)
 - **CS-1** [MA][MF] S+F twin→MF — MeshCore observer on meshanchor-server: companion 0x88 → meshcoretomqtt shape → local mosquitto → OUR CoreScope (upstream image, pinned) AND corescope.hawaiimesh.net (outward leg default OFF, TUI-switched); MOC reads CoreScope's API, never rebuilds its UI; MA TUI add/remove (op 11-18: both, no co-dependence). Replaces MC-OBS/HI-OBS/CS-READ (`research/landscape_2026_11_04.md`)
 - **LOG-1** [MF][MA] S+F — the first `get_logger()` in a process clears root handlers a host configured another way (`setup_logging` `_initialized` guard). Provenance § QUEUED 2026-10-18.
 - **SEC-URL3** [MF] F — urllib3 GHSA-vxq7/8988, apt copies (moc2, lehua, moc4): ACCEPTED to 12-13 (`dep_advisory_accepted`).
@@ -259,6 +257,7 @@ PARKED 11-04, revisit 12-04:
   Stage 1 `app_identity` twin; 2 HAM+BOT flags; 3+ after v0.8.0-beta, gateway last; merge needs operator words. Evidence + open Qs: `plans/base1_one_repo_2026_11_14.md`
 - **DAI-0** [MF] S — `offline_oracle.py` corpus reads the operator's `~/.claude/.../memory` (VERIFIED 11-11): a public corpus first
 - **CLAW-1** [MF] S+F — DudeClaw: honest 24/7 RF witnesses, fleet then one ham: `plans/claw1_grilling_2026_11_11.md`
+- **WATCH-1** [MF] S — Watchkeeper, prototype hardware: time, power, climate. Own private repo + plan; MF owes only a read-only TUI pane, after unplug tests. Own product once a stranger builds one and it helps without MF; small until v0.8.0 (op 12-23 "agreed")
 - **MQTT-ARCH** [MF] S+F — local broker per box, kiai the one public uplink (op 11-17): `plans/mqtt_arch_2026_11_17.md`
 - **SRC-1** [MF] S — repo is SoT, pages are the library's dated views (op 11-16/11-18): extend loop_gate TOPIC — source@sha + stale check, generated pages, catalog, `library_publish.py`. `plans/src1_library_2026_11_18.md`
   +11-17 (op): stamps both ways, stale derived from the sha; each page finding gets adopt/refute/drop. `audits/artifact_audit_2026_11_17.md`

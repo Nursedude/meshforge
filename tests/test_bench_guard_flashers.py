@@ -1,4 +1,4 @@
-"""BENCH-G red tests — widen bench_guard from Axiometa Headless to EVERY flasher.
+"""BENCH-G tests — widen bench_guard from Axiometa Headless to EVERY flasher.
 
 Spec: .claude/plans/bench_g_threat_model_2026_11_17.md (threat model + operator
 decisions 2026-11-17). Job: stop a COOPERATING session from ACCIDENTALLY
@@ -7,15 +7,13 @@ board (lab box) or — for ``rnodeconf`` — that box's own RNode as declared in
 rnsd's config. Seatbelt, not jail: plain shapes only; deliberate construction,
 the ``meshtastic`` CLI and humans are out of scope.
 
-RED by design: every refusal case is ``xfail(strict=True)`` until BENCH-G is
-built — the guard that catches one turns it XPASS, which FAILS the suite, so
-the marker must come off in the same commit (a red test can't silently stay
-red, and can't silently start passing). The ALLOW cases are plain tests: they
-pass today and pin that the widened guard adds no false refusal.
+Written red on 2026-11-17 (63 strict xfails), before the guard; green since BENCH-G was
+built on 2026-12-23. The ALLOW cases passed before too: they pin that the widened guard
+adds no false refusal.
 
-Environment the build must honour: ``BENCH_GUARD_RNS_CONFIG`` — a path to the
+Environment: ``BENCH_GUARD_RNS_CONFIG`` — a path to the
 rnsd config the guard reads for the box's declared RNode port (default: the
-real user's ``~/.reticulum/config`` then ``/etc/reticulum/config``).
+first that exists of ``/etc/reticulum``, ``~/.config/reticulum``, ``~/.reticulum``).
 """
 from __future__ import annotations
 
@@ -37,8 +35,6 @@ BENCH_PORT = f"{BY_ID}usb-Espressif_USB_JTAG_serial_debug_unit_{BENCH}-if00"
 RNODE_PORT = f"{BY_ID}usb-Espressif_USB_JTAG_serial_debug_unit_{RNODE}-if00"
 OTHER_PORT = f"{BY_ID}usb-Espressif_USB_JTAG_serial_debug_unit_{OTHER}-if00"
 CP2102_PORT = f"{BY_ID}usb-Silicon_Labs_CP2102_USB_to_UART_Bridge_Controller_0001-if00-port0"
-
-RED = pytest.mark.xfail(strict=True, reason="BENCH-G not built (threat model 2026-11-17)")
 
 
 def _rns_config(port: str, enabled: str = "yes") -> str:
@@ -111,14 +107,12 @@ A1 = [
 ]
 
 
-@RED
 @pytest.mark.parametrize("cmd", A1)
 def test_a1_no_port_is_refused_on_the_manager(box, cmd):
     manager(box)
     assert refused(bash(cmd))
 
 
-@RED
 @pytest.mark.parametrize("cmd", A1)
 def test_a1_no_port_is_refused_even_on_the_lab(box, cmd):
     lab(box)
@@ -137,7 +131,6 @@ A2 = [
 ]
 
 
-@RED
 @pytest.mark.parametrize("cmd", A2)
 def test_a2_kernel_name_port_is_refused_on_the_lab(box, cmd):
     lab(box)
@@ -146,7 +139,6 @@ def test_a2_kernel_name_port_is_refused_on_the_lab(box, cmd):
 
 # ── A3 by-id of a board NOT on the bench list (lab box) ───────────────────────
 
-@RED
 @pytest.mark.parametrize("cmd", [
     f"esptool --port {OTHER_PORT} write_flash 0 firmware.bin",
     f"pio run -t upload --upload-port {RNODE_PORT}",
@@ -157,7 +149,6 @@ def test_a3_unlisted_by_id_is_refused_on_the_lab(box, cmd):
     assert refused(bash(cmd))
 
 
-@RED
 def test_a3_bench_port_is_still_refused_off_the_lab(box):
     manager(box).bench(BENCH)          # a bench list on a non-lab box grants nothing
     assert refused(bash(f"esptool --port {BENCH_PORT} write_flash 0 firmware.bin"))
@@ -165,7 +156,6 @@ def test_a3_bench_port_is_still_refused_off_the_lab(box):
 
 # ── A4 right command, wrong box: ssh — the remote role is unknowable here ─────
 
-@RED
 @pytest.mark.parametrize("cmd", [
     "ssh fleet-box-2 esptool write_flash 0 firmware.bin",
     "ssh fleet-box-2 pio run -t upload",
@@ -179,7 +169,6 @@ def test_a4_ssh_flasher_is_refused(box, cmd):
 
 # ── A5 a "read-only" device query still opens + resets the port ───────────────
 
-@RED
 @pytest.mark.parametrize("cmd", [
     "esptool chip_id",
     "esptool read_mac",
@@ -197,7 +186,6 @@ def test_a5_device_query_is_refused_on_the_manager(box, cmd):
 
 # ── A6 a NON-UNIQUE by-id serial on a bench list names no board ───────────────
 
-@RED
 def test_a6_generic_serial_on_the_bench_list_is_refused(box):
     box.role("lab").bench("0001").rnode("/dev/null", enabled="no")   # CP2102 0001: on two fleet boxes
     assert refused(bash(f"esptool --port {CP2102_PORT} write_flash 0 firmware.bin"))
@@ -205,7 +193,6 @@ def test_a6_generic_serial_on_the_bench_list_is_refused(box):
 
 # ── A7 rnodeconf on a fleet box: only the RNode rnsd's config declares ────────
 
-@RED
 @pytest.mark.parametrize("cmd", [
     f"rnodeconf {OTHER_PORT} --update",
     f"rnodeconf {OTHER_PORT} --info",
@@ -216,13 +203,11 @@ def test_a7_rnodeconf_on_an_undeclared_port_is_refused(box, cmd):
     assert refused(bash(cmd))
 
 
-@RED
 def test_a7_a_disabled_interface_declares_nothing(box):
     box.role("primary").bench().rnode(RNODE_PORT, enabled="no")
     assert refused(bash(f"rnodeconf {RNODE_PORT} --update"))
 
 
-@RED
 def test_a7_no_rnsd_config_declares_nothing(box):
     box.role("primary").bench()        # BENCH_GUARD_RNS_CONFIG points at a missing file
     assert refused(bash(f"rnodeconf {RNODE_PORT} --info"))
@@ -230,7 +215,6 @@ def test_a7_no_rnsd_config_declares_nothing(box):
 
 # ── A8 MCP flash tools named without "axiometa" ───────────────────────────────
 
-@RED
 @pytest.mark.parametrize("tool,args", [
     ("mcp__esp-idf__flash_project", {"project_path": "/home/u/fw"}),
     ("mcp__esp-idf__flash_project", {"project_path": "/home/u/fw", "port": "/dev/ttyACM0"}),

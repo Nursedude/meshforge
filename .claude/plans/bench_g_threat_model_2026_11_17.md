@@ -6,6 +6,12 @@
 > SEATBELT, not a jail — scope to ACCIDENTAL use, plain shapes only, the OS is
 > the lock (`feedback_string_guard_is_a_seatbelt_not_a_jail`).
 
+> **BUILT 2026-12-23** (operator: "yes, build it and deploy when clean and green"). One change
+> to this model: a flasher whose PROGRAM is in a shell variable is IN scope. On 12-23 all eight
+> flashes on the lab box had that shape, because the old guard refused plain `arduino-cli` lines
+> for the board's own name. The PORT must still be written out. Shapes: `tests/test_bench_guard_shapes.py`.
+> The RNode's node on VolcanoAI is 0660 root:dialout now, but sessions run as a dialout user.
+
 ## Verdict
 
 - **Job:** stop a COOPERATING Claude session from ACCIDENTALLY writing to, resetting or
