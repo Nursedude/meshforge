@@ -157,7 +157,7 @@ Operator's order. **Cut 12-16 until the v0.8.0 tag** (MAP-H back 12-21). Product
 --days 7`, logged in each handoff; a measure, not a gate; operator 11-14).
 
 - **REL-1** [MF] S — a release every month: tag + a changelog a ham can read; each runs the gate-5 virtual drill (brief 42fbS7, 10-27)
-  v0.8.0-beta = first GitHub Release (rule 3). 12-01: known-issues release, no cherry-picks (`compatibility.md`); X retired 12-08; one row per deploy in `plans/rel1_v080_soak.md`.
+  v0.8.0-beta = first GitHub Release (rule 3). 12-01: known-issues release, no cherry-picks (`compatibility.md`); X = `2956c6a6` (op 12-24), soak to 12-31; one row per deploy in `plans/rel1_v080_soak.md`.
   12-08 review: cut-recipe fixes + 4 operator calls: soak plan § 12-08.
   SD (op 12-20): v0.8.0-beta ships with the MEASURED SD write rate in known issues; 1-2 GB/day/box gates v0.8.1. Provenance 12-20.
   NEXT (op 12-17, after 3075baef re-trace): moc3 card-swap drill — clone→HE card, same-box check + runbook.
@@ -165,14 +165,14 @@ Operator's order. **Cut 12-16 until the v0.8.0 tag** (MAP-H back 12-21). Product
   Op 12-03 "go with your take in order"; absorbs SEC-2 + MQTT-SEC. Findings, order A→B→C: provenance 12-03.
   12-20 MEASURED: bot chain = HIGH (lehua `mesh_bot` runs as the operator account, passwordless sudo) → own unprivileged user + root-owned install copy. MA map `0.0.0.0:5000` as the operator account, not root; SECURITY.md says loopback → fix or name. Provenance 12-20.
 - **BIC-2** [MF][MA] S+F twin→MA — per-leg delivery truth, shown per message, UNKNOWN first-class (= 1.0 gate 3)
-  Left: bridged legs (`plans/bic2_bridged_legs_design_2026_12_22.md`) drill + MA port, rc1 30-day soak. DM view, ack window, MA 1a-1d done 12-22. 11-10 scope: provenance § BIC-2.
+  Left: MA port of bridged legs (`plans/bic2_bridged_legs_design_2026_12_22.md`; MF drill passed 12-23), rc1 30-day soak. 11-10 scope: provenance § BIC-2.
   Observe before alarming: counters first, then a soak baseline (pass rule: gate 3).
   Counters, twin-fix list, INBOX-2 (folded 11-14, heard-by live 11-15), queue: provenance § BIC-2 / 11-16. Accept on the operator's phone, never on tests alone.
   12-20 folds: source label per field (Reported/Observed/Inferred/Unknown; heard by 0 = Unknown) + per-leg exporter counters (PROM-LEG). Provenance 12-20.
   public: For every message, MeshForge will say which network legs it crossed and whether each one delivered, failed, or cannot be seen.
   status: planned
 - **MAP-H** [MF][MA] S+F twin→MA — map never draws healthy when blind; MA + maps catch up to MF
-  Op 12-21 "yes bring map work back into NOW, 2 hour window for all". Order + exit: `plans/maps_audit_2026_11_06.md` § 12-21 slice.
+  Code shipped 12-22. Left: the exit drill on the MA box, `plans/maps_audit_2026_11_06.md` § 12-21 slice.
 
 ### NEXT
 

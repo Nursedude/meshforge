@@ -1,0 +1,159 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="840.0" height="510" viewBox="0 0 840.0 510" role="img">
+<title>MeshForge TUI — Maps &amp; Visualization</title>
+<rect width="100%" height="100%" fill="#000000"/>
+<rect x="0.0" y="0" width="840.0" height="17" fill="#0000aa"/>
+<rect x="0.0" y="17" width="840.0" height="17" fill="#0000aa"/>
+<rect x="0.0" y="34" width="840.0" height="17" fill="#0000aa"/>
+<rect x="0.0" y="51" width="840.0" height="17" fill="#0000aa"/>
+<rect x="0.0" y="68" width="92.4" height="17" fill="#0000aa"/>
+<rect x="92.4" y="68" width="655.2" height="17" fill="#aaaaaa"/>
+<rect x="747.6" y="68" width="92.4" height="17" fill="#0000aa"/>
+<rect x="0.0" y="85" width="92.4" height="17" fill="#0000aa"/>
+<rect x="92.4" y="85" width="655.2" height="17" fill="#aaaaaa"/>
+<rect x="756.0" y="85" width="84.0" height="17" fill="#0000aa"/>
+<rect x="0.0" y="102" width="92.4" height="17" fill="#0000aa"/>
+<rect x="92.4" y="102" width="655.2" height="17" fill="#aaaaaa"/>
+<rect x="756.0" y="102" width="84.0" height="17" fill="#0000aa"/>
+<rect x="0.0" y="119" width="92.4" height="17" fill="#0000aa"/>
+<rect x="92.4" y="119" width="100.8" height="17" fill="#aaaaaa"/>
+<rect x="193.2" y="119" width="453.6" height="17" fill="#aa0000"/>
+<rect x="646.8" y="119" width="100.8" height="17" fill="#aaaaaa"/>
+<rect x="756.0" y="119" width="84.0" height="17" fill="#0000aa"/>
+<rect x="0.0" y="136" width="92.4" height="17" fill="#0000aa"/>
+<rect x="92.4" y="136" width="655.2" height="17" fill="#aaaaaa"/>
+<rect x="756.0" y="136" width="84.0" height="17" fill="#0000aa"/>
+<rect x="0.0" y="153" width="92.4" height="17" fill="#0000aa"/>
+<rect x="92.4" y="153" width="655.2" height="17" fill="#aaaaaa"/>
+<rect x="756.0" y="153" width="84.0" height="17" fill="#0000aa"/>
+<rect x="0.0" y="170" width="92.4" height="17" fill="#0000aa"/>
+<rect x="92.4" y="170" width="655.2" height="17" fill="#aaaaaa"/>
+<rect x="756.0" y="170" width="84.0" height="17" fill="#0000aa"/>
+<rect x="0.0" y="187" width="92.4" height="17" fill="#0000aa"/>
+<rect x="92.4" y="187" width="655.2" height="17" fill="#aaaaaa"/>
+<rect x="756.0" y="187" width="84.0" height="17" fill="#0000aa"/>
+<rect x="0.0" y="204" width="92.4" height="17" fill="#0000aa"/>
+<rect x="92.4" y="204" width="655.2" height="17" fill="#aaaaaa"/>
+<rect x="756.0" y="204" width="84.0" height="17" fill="#0000aa"/>
+<rect x="0.0" y="221" width="92.4" height="17" fill="#0000aa"/>
+<rect x="92.4" y="221" width="655.2" height="17" fill="#aaaaaa"/>
+<rect x="756.0" y="221" width="84.0" height="17" fill="#0000aa"/>
+<rect x="0.0" y="238" width="92.4" height="17" fill="#0000aa"/>
+<rect x="92.4" y="238" width="655.2" height="17" fill="#aaaaaa"/>
+<rect x="756.0" y="238" width="84.0" height="17" fill="#0000aa"/>
+<rect x="0.0" y="255" width="92.4" height="17" fill="#0000aa"/>
+<rect x="92.4" y="255" width="655.2" height="17" fill="#aaaaaa"/>
+<rect x="756.0" y="255" width="84.0" height="17" fill="#0000aa"/>
+<rect x="0.0" y="272" width="92.4" height="17" fill="#0000aa"/>
+<rect x="92.4" y="272" width="655.2" height="17" fill="#aaaaaa"/>
+<rect x="756.0" y="272" width="84.0" height="17" fill="#0000aa"/>
+<rect x="0.0" y="289" width="92.4" height="17" fill="#0000aa"/>
+<rect x="92.4" y="289" width="655.2" height="17" fill="#aaaaaa"/>
+<rect x="756.0" y="289" width="84.0" height="17" fill="#0000aa"/>
+<rect x="0.0" y="306" width="92.4" height="17" fill="#0000aa"/>
+<rect x="92.4" y="306" width="655.2" height="17" fill="#aaaaaa"/>
+<rect x="756.0" y="306" width="84.0" height="17" fill="#0000aa"/>
+<rect x="0.0" y="323" width="92.4" height="17" fill="#0000aa"/>
+<rect x="92.4" y="323" width="655.2" height="17" fill="#aaaaaa"/>
+<rect x="756.0" y="323" width="84.0" height="17" fill="#0000aa"/>
+<rect x="0.0" y="340" width="92.4" height="17" fill="#0000aa"/>
+<rect x="92.4" y="340" width="655.2" height="17" fill="#aaaaaa"/>
+<rect x="756.0" y="340" width="84.0" height="17" fill="#0000aa"/>
+<rect x="0.0" y="357" width="92.4" height="17" fill="#0000aa"/>
+<rect x="92.4" y="357" width="655.2" height="17" fill="#aaaaaa"/>
+<rect x="756.0" y="357" width="84.0" height="17" fill="#0000aa"/>
+<rect x="0.0" y="374" width="92.4" height="17" fill="#0000aa"/>
+<rect x="92.4" y="374" width="655.2" height="17" fill="#aaaaaa"/>
+<rect x="756.0" y="374" width="84.0" height="17" fill="#0000aa"/>
+<rect x="0.0" y="391" width="92.4" height="17" fill="#0000aa"/>
+<rect x="92.4" y="391" width="655.2" height="17" fill="#aaaaaa"/>
+<rect x="756.0" y="391" width="84.0" height="17" fill="#0000aa"/>
+<rect x="0.0" y="408" width="92.4" height="17" fill="#0000aa"/>
+<rect x="92.4" y="408" width="655.2" height="17" fill="#aaaaaa"/>
+<rect x="756.0" y="408" width="84.0" height="17" fill="#0000aa"/>
+<rect x="0.0" y="425" width="92.4" height="17" fill="#0000aa"/>
+<rect x="92.4" y="425" width="655.2" height="17" fill="#aaaaaa"/>
+<rect x="756.0" y="425" width="84.0" height="17" fill="#0000aa"/>
+<rect x="0.0" y="442" width="100.8" height="17" fill="#0000aa"/>
+<rect x="756.0" y="442" width="84.0" height="17" fill="#0000aa"/>
+<rect x="0.0" y="459" width="840.0" height="17" fill="#0000aa"/>
+<rect x="0.0" y="476" width="840.0" height="17" fill="#0000aa"/>
+<rect x="0.0" y="493" width="840.0" height="17" fill="#0000aa"/>
+<g font-family="DejaVu Sans Mono,Menlo,Consolas,monospace" font-size="14">
+<text x="92.4" y="81" fill="#000000" textLength="235.2" lengthAdjust="spacingAndGlyphs">┌──────────────────────────┤</text>
+<text x="336.0" y="81" fill="#aa0000" textLength="168.0" lengthAdjust="spacingAndGlyphs">Maps &amp; Visualization</text>
+<text x="512.4" y="81" fill="#000000" textLength="235.2" lengthAdjust="spacingAndGlyphs">├──────────────────────────┐</text>
+<text x="92.4" y="98" fill="#000000" textLength="252.0" lengthAdjust="spacingAndGlyphs">│ Network visualization tools:</text>
+<text x="739.2" y="98" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="92.4" y="115" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="739.2" y="115" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="92.4" y="132" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="193.2" y="132" fill="#aaaaaa" textLength="58.8" lengthAdjust="spacingAndGlyphs">livemap</text>
+<text x="268.8" y="132" fill="#aaaaaa" textLength="100.8" lengthAdjust="spacingAndGlyphs">Live NOC Map</text>
+<text x="436.8" y="132" fill="#aaaaaa" textLength="184.8" lengthAdjust="spacingAndGlyphs">Real-time browser view</text>
+<text x="739.2" y="132" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="92.4" y="149" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="193.2" y="149" fill="#000000" textLength="50.4" lengthAdjust="spacingAndGlyphs">mfmaps</text>
+<text x="268.8" y="149" fill="#000000" textLength="117.6" lengthAdjust="spacingAndGlyphs">MeshForge Maps</text>
+<text x="436.8" y="149" fill="#000000" textLength="176.4" lengthAdjust="spacingAndGlyphs">Multi-source map ext.</text>
+<text x="739.2" y="149" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="92.4" y="166" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="193.2" y="166" fill="#000000" textLength="176.4" lengthAdjust="spacingAndGlyphs">coverage Coverage Map</text>
+<text x="436.8" y="166" fill="#000000" textLength="176.4" lengthAdjust="spacingAndGlyphs">Generate coverage map</text>
+<text x="739.2" y="166" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="92.4" y="183" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="193.2" y="183" fill="#000000" textLength="58.8" lengthAdjust="spacingAndGlyphs">heatmap</text>
+<text x="268.8" y="183" fill="#000000" textLength="58.8" lengthAdjust="spacingAndGlyphs">Heatmap</text>
+<text x="436.8" y="183" fill="#000000" textLength="168.0" lengthAdjust="spacingAndGlyphs">Node density heatmap</text>
+<text x="739.2" y="183" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="92.4" y="200" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="193.2" y="200" fill="#000000" textLength="42.0" lengthAdjust="spacingAndGlyphs">tiles</text>
+<text x="268.8" y="200" fill="#000000" textLength="84.0" lengthAdjust="spacingAndGlyphs">Tile Cache</text>
+<text x="436.8" y="200" fill="#000000" textLength="168.0" lengthAdjust="spacingAndGlyphs">Stored, not yet used</text>
+<text x="739.2" y="200" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="92.4" y="217" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="193.2" y="217" fill="#000000" textLength="210.0" lengthAdjust="spacingAndGlyphs">topology Network Topology</text>
+<text x="436.8" y="217" fill="#000000" textLength="134.4" lengthAdjust="spacingAndGlyphs">D3.js graph view</text>
+<text x="739.2" y="217" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="92.4" y="234" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="193.2" y="234" fill="#000000" textLength="58.8" lengthAdjust="spacingAndGlyphs">traffic</text>
+<text x="268.8" y="234" fill="#000000" textLength="142.8" lengthAdjust="spacingAndGlyphs">Traffic Inspector</text>
+<text x="436.8" y="234" fill="#000000" textLength="210.0" lengthAdjust="spacingAndGlyphs">Packet capture &amp; analysis</text>
+<text x="739.2" y="234" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="92.4" y="251" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="193.2" y="251" fill="#000000" textLength="58.8" lengthAdjust="spacingAndGlyphs">quality</text>
+<text x="268.8" y="251" fill="#000000" textLength="100.8" lengthAdjust="spacingAndGlyphs">Link Quality</text>
+<text x="436.8" y="251" fill="#000000" textLength="134.4" lengthAdjust="spacingAndGlyphs">Quality analysis</text>
+<text x="739.2" y="251" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="92.4" y="268" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="193.2" y="268" fill="#000000" textLength="50.4" lengthAdjust="spacingAndGlyphs">export</text>
+<text x="268.8" y="268" fill="#000000" textLength="92.4" lengthAdjust="spacingAndGlyphs">Export Data</text>
+<text x="436.8" y="268" fill="#000000" textLength="176.4" lengthAdjust="spacingAndGlyphs">GeoJSON, CSV, GraphML</text>
+<text x="739.2" y="268" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="92.4" y="285" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="193.2" y="285" fill="#000000" textLength="16.8" lengthAdjust="spacingAndGlyphs">ai</text>
+<text x="268.8" y="285" fill="#000000" textLength="117.6" lengthAdjust="spacingAndGlyphs">AI Diagnostics</text>
+<text x="436.8" y="285" fill="#000000" textLength="210.0" lengthAdjust="spacingAndGlyphs">Knowledge base, assistant</text>
+<text x="739.2" y="285" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="92.4" y="302" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="193.2" y="302" fill="#000000" textLength="33.6" lengthAdjust="spacingAndGlyphs">back</text>
+<text x="268.8" y="302" fill="#000000" textLength="33.6" lengthAdjust="spacingAndGlyphs">Back</text>
+<text x="739.2" y="302" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="92.4" y="319" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="739.2" y="319" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="92.4" y="336" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="739.2" y="336" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="92.4" y="353" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="739.2" y="353" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="92.4" y="370" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="739.2" y="370" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="92.4" y="387" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="739.2" y="387" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="92.4" y="404" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="268.8" y="404" fill="#000000" textLength="33.6" lengthAdjust="spacingAndGlyphs">&lt;Ok&gt;</text>
+<text x="504.0" y="404" fill="#000000" textLength="50.4" lengthAdjust="spacingAndGlyphs">&lt;Back&gt;</text>
+<text x="739.2" y="404" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="92.4" y="421" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="739.2" y="421" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="92.4" y="438" fill="#000000" textLength="655.2" lengthAdjust="spacingAndGlyphs">└────────────────────────────────────────────────────────────────────────────┘</text>
+</g>
+</svg>

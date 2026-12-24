@@ -1,5 +1,7 @@
 # v0.8.0-beta — DRAFT (not tagged; X = `3fb0ddb0`, soak to 12-08 23:35 HST, cut ≥ 12-09 — `rel1_v080_soak.md`)
 
+⚠️ 2026-12-24: X is now `2956c6a6` (operator; soak to 12-31, `rel1_v080_soak.md`). Everything below still stops at the OLD X `3fb0ddb0`: extend it over `3fb0ddb0..2956c6a6` and re-check "Security gaps" before the cut.
+
 Source: `git log v0.7.0-beta..3fb0ddb0` feat/fix/security on product paths = 221 commits
 (10-15 → 11-16; extended 11-25 through `94ee48f2`, 11-16 → 11-24; extended 12-02 through
 X = `3fb0ddb0`, 11-25 → 12-01: 110 commits, 73 feat/fix/security, test/harness-only ones left out).

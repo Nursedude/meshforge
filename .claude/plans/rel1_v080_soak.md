@@ -1,4 +1,21 @@
-# REL-1 v0.8.0-beta — soak record for X = `3fb0ddb0`
+# REL-1 v0.8.0-beta — soak record for X = `2956c6a6`
+
+Rule: `docs/compatibility.md` § "How a release is cut", steps 1–2.
+Operator 2026-12-24 05:55 HST, verbatim: **"yes, make 2956c6a6 the release commit, start the soak"**.
+
+- **X** = `2956c6a60cb53ff42152674ec89b65db8619856f` (committed 2026-12-24 00:13 HST)
+- **CI for X's full SHA:** run 51563873773 `CI` completed **success** (re-read 2026-12-24 ~06:00)
+- **X reached the fleet:** `fleet_sync` started, t0 2026-12-24 00:47:22 HST; `fleet_pull` rc 0, 10/10 @ `2956c6a6` by 00:49:23
+- **X's own deploy row:** FULL honest_status **exit 0** 00:49:36→01:27:36 (last rows of the table)
+- **Soak ends:** 2026-12-31 00:49 HST. Earliest cut: **2026-12-31**, and only if every deploy from t0 has its own FULL exit 0 or an operator ruling.
+- **To name as security gaps in the release notes unless fixed and re-soaked** (measured 12-24 05:45): the mesh bot on lehua runs as
+  the operator account with passwordless sudo; the MeshAnchor map listens on every interface (`0.0.0.0:5000`). Also name the MEASURED SD write rate (operator 12-20).
+- **On cut day** use the steps in "On cut day" below with X = `2956c6a6`; the changelog draft stops at the old X and must be extended to it.
+
+The first X (`3fb0ddb0`) was retired 12-08. Its header, every row and every ruling stay below as history;
+the gate reads only the FIRST t0 in this file.
+
+## History — the first X, `3fb0ddb0` (retired 12-08)
 
 Rule: `docs/compatibility.md` § "How a release is cut", steps 1–2.
 Operator 2026-12-02 ~00:15 (answered just before `date` read 00:15:48): **wait for X = `3fb0ddb0`** (not an X from 11-25 or earlier). Why:

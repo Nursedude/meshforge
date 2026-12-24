@@ -63,3 +63,23 @@ def test_committed_capture_is_leak_free():
     text = " ".join(re.findall(r">([^<]*)</text>", COMMITTED.read_text(encoding="utf-8")))
     assert "Dashboard" in text          # it is the main menu, not an empty file
     assert cap.find_leaks(text) == []
+
+
+# ------------------------------------------------- the title a user sees
+
+def test_section_pictures_carry_the_real_title_prompt_and_back_label():
+    # 12-24 review: the three README submenus were drawn under the smoke
+    # driver's shorthand ("Rf Sdr", "rf_sdr section:"), a screen nobody sees.
+    _smoke, screens = cap._screens_by_name()
+    title, prompt, choices, kwargs = screens["rf_sdr"]
+    assert (title, prompt) == ("RF & SDR Tools",
+                               "Radio frequency tools and monitoring:")
+    assert kwargs == {"cancel_label": "Back"}
+    assert len(choices) == 9
+    assert not [n for n, s in screens.items() if s[1] == f"{n} section:"]
+
+
+def test_committed_submenus_have_no_shorthand_title():
+    for name in ("mesh_networks", "rf_sdr", "maps_viz"):
+        svg = (COMMITTED.parent / f"tui_{name}_menu.svg").read_text(encoding="utf-8")
+        assert f"{name} section:" not in svg

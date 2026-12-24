@@ -242,11 +242,25 @@ def _screens_by_name():
     screens = {}
     for name, title, subtitle, choices in tui_smoke.collect_screens():
         screens[name] = (title, subtitle, choices, {})
+    # Same rule for the sections: run each real menu method once against a
+    # dialog that records what it was asked to draw, then "presses" Back.
+    import main as tui_main
+    from types import SimpleNamespace
+    for name, (_t, _s, choices, _k) in list(screens.items()):
+        method = getattr(tui_main.MeshForgeLauncher, f"_{name}_menu", None)
+        if method is None or _s != f"{name} section:":
+            continue
+        seen = []
+        method(SimpleNamespace(
+            _build_section_menu=lambda *a, _c=choices, **k: _c,
+            dialog=SimpleNamespace(
+                menu=lambda t, s, c, **kw: seen.append((t, s, c, kw)))))
+        if seen:
+            screens[name] = seen[0]
     if "main" in screens:
         # The real main menu's title and Cancel label, not the smoke
         # driver's shorthand — the picture must be the screen a user sees.
         from __version__ import __version__
-        import main as tui_main
         _t, _s, choices, _k = screens["main"]
         screens["main"] = (f"MeshForge NOC v{__version__}", DEMO_STATUS_HINT,
                            choices,

@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="456" viewBox="0 0 1280 456" role="img" font-family="Segoe UI,Helvetica,Arial,DejaVu Sans,sans-serif">
+<title>How a message crosses between Meshtastic and Reticulum</title>
+<rect width="1280" height="456" rx="16" fill="#0e1726"/>
+<text x="36" y="48" font-size="28" fill="#eef3fa" text-anchor="start" font-weight="700">One message, both directions</text>
+<rect x="268" y="112" width="744" height="216" rx="18" fill="none" stroke="#6cb2ff" stroke-width="2" stroke-dasharray="7 7"/>
+<text x="640" y="100" font-size="19" fill="#6cb2ff" text-anchor="middle" font-weight="600">on one MeshForge box</text>
+<rect x="36" y="150" width="208" height="140" rx="12" fill="#17243b" stroke="#2ee6b6" stroke-width="2.5"/>
+<text x="140.0" y="212" font-size="25" fill="#eef3fa" text-anchor="middle" font-weight="700">Mesh node</text>
+<text x="140.0" y="244" font-size="19" fill="#a9bad3" text-anchor="middle" font-weight="400">Meshtastic radio</text>
+<rect x="286" y="150" width="208" height="140" rx="12" fill="#17243b" stroke="#2ee6b6" stroke-width="2.5"/>
+<text x="390.0" y="212" font-size="25" fill="#eef3fa" text-anchor="middle" font-weight="700">Your radio</text>
+<text x="390.0" y="244" font-size="19" fill="#a9bad3" text-anchor="middle" font-weight="400">meshtasticd</text>
+<rect x="536" y="150" width="208" height="140" rx="12" fill="#17243b" stroke="#6cb2ff" stroke-width="2.5"/>
+<text x="640.0" y="212" font-size="25" fill="#eef3fa" text-anchor="middle" font-weight="700">Gateway</text>
+<text x="640.0" y="244" font-size="19" fill="#a9bad3" text-anchor="middle" font-weight="400">dedup + queue</text>
+<rect x="786" y="150" width="208" height="140" rx="12" fill="#17243b" stroke="#b197fc" stroke-width="2.5"/>
+<text x="890.0" y="212" font-size="25" fill="#eef3fa" text-anchor="middle" font-weight="700">Reticulum</text>
+<text x="890.0" y="244" font-size="19" fill="#a9bad3" text-anchor="middle" font-weight="400">rnsd</text>
+<rect x="1036" y="150" width="208" height="140" rx="12" fill="#17243b" stroke="#b197fc" stroke-width="2.5"/>
+<text x="1140.0" y="212" font-size="25" fill="#eef3fa" text-anchor="middle" font-weight="700">Their inbox</text>
+<text x="1140.0" y="244" font-size="19" fill="#a9bad3" text-anchor="middle" font-weight="400">NomadNet (LXMF)</text>
+<line x1="247" y1="192" x2="271.8" y2="192.0" stroke="#2ee6b6" stroke-width="3.5"/><polygon points="283,192 270.4,185.9 270.4,198.1" fill="#2ee6b6"/>
+<line x1="283" y1="250" x2="258.2" y2="250.0" stroke="#b197fc" stroke-width="3.5"/><polygon points="247,250 259.6,256.1 259.6,243.9" fill="#b197fc"/>
+<line x1="497" y1="192" x2="521.8" y2="192.0" stroke="#2ee6b6" stroke-width="3.5"/><polygon points="533,192 520.4,185.9 520.4,198.1" fill="#2ee6b6"/>
+<line x1="533" y1="250" x2="508.2" y2="250.0" stroke="#b197fc" stroke-width="3.5"/><polygon points="497,250 509.6,256.1 509.6,243.9" fill="#b197fc"/>
+<line x1="747" y1="192" x2="771.8" y2="192.0" stroke="#2ee6b6" stroke-width="3.5"/><polygon points="783,192 770.4,185.9 770.4,198.1" fill="#2ee6b6"/>
+<line x1="783" y1="250" x2="758.2" y2="250.0" stroke="#b197fc" stroke-width="3.5"/><polygon points="747,250 759.6,256.1 759.6,243.9" fill="#b197fc"/>
+<line x1="997" y1="192" x2="1021.8" y2="192.0" stroke="#2ee6b6" stroke-width="3.5"/><polygon points="1033,192 1020.4,185.9 1020.4,198.1" fill="#2ee6b6"/>
+<line x1="1033" y1="250" x2="1008.2" y2="250.0" stroke="#b197fc" stroke-width="3.5"/><polygon points="997,250 1009.6,256.1 1009.6,243.9" fill="#b197fc"/>
+<line x1="36" y1="352" x2="1244" y2="352" stroke="#34486b"/>
+<circle cx="48" cy="381" r="7" fill="#2ee6b6"/>
+<text x="66" y="388" font-size="21" fill="#2ee6b6" text-anchor="start" font-weight="700">Mesh to RNS</text>
+<text x="265" y="388" font-size="20" fill="#eef3fa" text-anchor="middle" font-weight="400">LoRa</text>
+<text x="515" y="388" font-size="20" fill="#eef3fa" text-anchor="middle" font-weight="400">MQTT</text>
+<text x="765" y="388" font-size="20" fill="#eef3fa" text-anchor="middle" font-weight="400">LXMF</text>
+<text x="1015" y="388" font-size="20" fill="#eef3fa" text-anchor="middle" font-weight="400">RNS</text>
+<circle cx="48" cy="421" r="7" fill="#b197fc"/>
+<text x="66" y="428" font-size="21" fill="#b197fc" text-anchor="start" font-weight="700">RNS to mesh</text>
+<text x="265" y="428" font-size="20" fill="#eef3fa" text-anchor="middle" font-weight="400">LoRa</text>
+<text x="515" y="428" font-size="20" fill="#eef3fa" text-anchor="middle" font-weight="400">HTTP</text>
+<text x="765" y="428" font-size="20" fill="#eef3fa" text-anchor="middle" font-weight="400">LXMF</text>
+<text x="1015" y="428" font-size="20" fill="#eef3fa" text-anchor="middle" font-weight="400">RNS</text>
+</svg>

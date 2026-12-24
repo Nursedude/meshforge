@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="220" viewBox="0 0 1280 220" role="img" font-family="Segoe UI,Helvetica,Arial,DejaVu Sans,sans-serif">
+<title>Three answers: working, broken, cannot tell</title>
+<rect width="1280" height="220" rx="16" fill="#0e1726"/>
+<rect x="36" y="32" width="390" height="156" rx="12" fill="#17243b" stroke="#2ee6b6" stroke-width="2.5"/>
+<circle cx="102" cy="110" r="34" fill="#2ee6b6" opacity=".18"/>
+<path d="M 87 111 l 10 11 l 20 -23" stroke="#2ee6b6" stroke-width="6" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="158" y="90" font-size="28" fill="#2ee6b6" text-anchor="start" font-weight="700">Working</text>
+<text x="158" y="124" font-size="20" fill="#eef3fa" text-anchor="start" font-weight="400">A check ran</text>
+<text x="158" y="152" font-size="20" fill="#eef3fa" text-anchor="start" font-weight="400">and saw it work.</text>
+<rect x="445" y="32" width="390" height="156" rx="12" fill="#17243b" stroke="#ff7b7b" stroke-width="2.5"/>
+<circle cx="511" cy="110" r="34" fill="#ff7b7b" opacity=".18"/>
+<path d="M 499 98 l 24 24 m 0 -24 l -24 24" stroke="#ff7b7b" stroke-width="6" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="567" y="90" font-size="28" fill="#ff7b7b" text-anchor="start" font-weight="700">Broken</text>
+<text x="567" y="124" font-size="20" fill="#eef3fa" text-anchor="start" font-weight="400">A check ran</text>
+<text x="567" y="152" font-size="20" fill="#eef3fa" text-anchor="start" font-weight="400">and saw it fail.</text>
+<rect x="854" y="32" width="390" height="156" rx="12" fill="#17243b" stroke="#ffb84d" stroke-width="2.5"/>
+<circle cx="920" cy="110" r="34" fill="#ffb84d" opacity=".18"/>
+<text x="920" y="125" font-size="44" fill="#ffb84d" text-anchor="middle" font-weight="700">?</text>
+<text x="976" y="90" font-size="28" fill="#ffb84d" text-anchor="start" font-weight="700">Can’t tell</text>
+<text x="976" y="124" font-size="20" fill="#eef3fa" text-anchor="start" font-weight="400">The check could not look.</text>
+<text x="976" y="152" font-size="20" fill="#eef3fa" text-anchor="start" font-weight="400">Never shown as healthy.</text>
+</svg>

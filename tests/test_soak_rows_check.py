@@ -26,6 +26,7 @@ def _no_live_verdict_history(tmp_path, monkeypatch):
 
 T0 = 1796204110        # 2026-12-01 23:35:10 HST (date -d … +%s)
 NOW = T0 + 86400       # a day later: well past the newest-deploy grace
+LIVE_T0 = 1798109242   # 2026-12-24 00:47:22 HST: X moved to 2956c6a6 (operator 12-24)
 
 SOAK = """# REL-1 v0.8.0-beta — soak record for X = `3fb0ddb0`
 
@@ -268,10 +269,10 @@ def test_the_live_ledger_parses():
     if not live.exists():
         pytest.skip("soak ledger not present")
     text = live.read_text(encoding="utf-8")
-    assert src.parse_t0(text) == T0
+    assert src.parse_t0(text) == LIVE_T0
     assert src.parse_version(text) == "v0.8.0-beta"
     rows = src.parse_rows(text)
-    assert {"3fb0ddb0", "c79e5c80", "7c0e4be1"} <= set(rows)
+    assert {"3fb0ddb0", "c79e5c80", "7c0e4be1", "2956c6a6"} <= set(rows)
     assert {"fc9aac4c", "c79e5c80"} <= src.parse_ruled(text)
     # 12-14 audit, on the real rows: the three false passes stay false and
     # the four failed-then-re-run rows stay true. Rulings are NOT pinned here

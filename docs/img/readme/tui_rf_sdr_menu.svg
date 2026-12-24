@@ -1,0 +1,154 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="840.0" height="510" viewBox="0 0 840.0 510" role="img">
+<title>MeshForge TUI — RF &amp; SDR Tools</title>
+<rect width="100%" height="100%" fill="#000000"/>
+<rect x="0.0" y="0" width="840.0" height="17" fill="#0000aa"/>
+<rect x="0.0" y="17" width="840.0" height="17" fill="#0000aa"/>
+<rect x="0.0" y="34" width="840.0" height="17" fill="#0000aa"/>
+<rect x="0.0" y="51" width="840.0" height="17" fill="#0000aa"/>
+<rect x="0.0" y="68" width="92.4" height="17" fill="#0000aa"/>
+<rect x="92.4" y="68" width="655.2" height="17" fill="#aaaaaa"/>
+<rect x="747.6" y="68" width="92.4" height="17" fill="#0000aa"/>
+<rect x="0.0" y="85" width="92.4" height="17" fill="#0000aa"/>
+<rect x="92.4" y="85" width="655.2" height="17" fill="#aaaaaa"/>
+<rect x="756.0" y="85" width="84.0" height="17" fill="#0000aa"/>
+<rect x="0.0" y="102" width="92.4" height="17" fill="#0000aa"/>
+<rect x="92.4" y="102" width="655.2" height="17" fill="#aaaaaa"/>
+<rect x="756.0" y="102" width="84.0" height="17" fill="#0000aa"/>
+<rect x="0.0" y="119" width="92.4" height="17" fill="#0000aa"/>
+<rect x="92.4" y="119" width="58.8" height="17" fill="#aaaaaa"/>
+<rect x="151.2" y="119" width="537.6" height="17" fill="#aa0000"/>
+<rect x="688.8" y="119" width="58.8" height="17" fill="#aaaaaa"/>
+<rect x="756.0" y="119" width="84.0" height="17" fill="#0000aa"/>
+<rect x="0.0" y="136" width="92.4" height="17" fill="#0000aa"/>
+<rect x="92.4" y="136" width="655.2" height="17" fill="#aaaaaa"/>
+<rect x="756.0" y="136" width="84.0" height="17" fill="#0000aa"/>
+<rect x="0.0" y="153" width="92.4" height="17" fill="#0000aa"/>
+<rect x="92.4" y="153" width="655.2" height="17" fill="#aaaaaa"/>
+<rect x="756.0" y="153" width="84.0" height="17" fill="#0000aa"/>
+<rect x="0.0" y="170" width="92.4" height="17" fill="#0000aa"/>
+<rect x="92.4" y="170" width="655.2" height="17" fill="#aaaaaa"/>
+<rect x="756.0" y="170" width="84.0" height="17" fill="#0000aa"/>
+<rect x="0.0" y="187" width="92.4" height="17" fill="#0000aa"/>
+<rect x="92.4" y="187" width="655.2" height="17" fill="#aaaaaa"/>
+<rect x="756.0" y="187" width="84.0" height="17" fill="#0000aa"/>
+<rect x="0.0" y="204" width="92.4" height="17" fill="#0000aa"/>
+<rect x="92.4" y="204" width="655.2" height="17" fill="#aaaaaa"/>
+<rect x="756.0" y="204" width="84.0" height="17" fill="#0000aa"/>
+<rect x="0.0" y="221" width="92.4" height="17" fill="#0000aa"/>
+<rect x="92.4" y="221" width="655.2" height="17" fill="#aaaaaa"/>
+<rect x="756.0" y="221" width="84.0" height="17" fill="#0000aa"/>
+<rect x="0.0" y="238" width="92.4" height="17" fill="#0000aa"/>
+<rect x="92.4" y="238" width="655.2" height="17" fill="#aaaaaa"/>
+<rect x="756.0" y="238" width="84.0" height="17" fill="#0000aa"/>
+<rect x="0.0" y="255" width="92.4" height="17" fill="#0000aa"/>
+<rect x="92.4" y="255" width="655.2" height="17" fill="#aaaaaa"/>
+<rect x="756.0" y="255" width="84.0" height="17" fill="#0000aa"/>
+<rect x="0.0" y="272" width="92.4" height="17" fill="#0000aa"/>
+<rect x="92.4" y="272" width="655.2" height="17" fill="#aaaaaa"/>
+<rect x="756.0" y="272" width="84.0" height="17" fill="#0000aa"/>
+<rect x="0.0" y="289" width="92.4" height="17" fill="#0000aa"/>
+<rect x="92.4" y="289" width="655.2" height="17" fill="#aaaaaa"/>
+<rect x="756.0" y="289" width="84.0" height="17" fill="#0000aa"/>
+<rect x="0.0" y="306" width="92.4" height="17" fill="#0000aa"/>
+<rect x="92.4" y="306" width="655.2" height="17" fill="#aaaaaa"/>
+<rect x="756.0" y="306" width="84.0" height="17" fill="#0000aa"/>
+<rect x="0.0" y="323" width="92.4" height="17" fill="#0000aa"/>
+<rect x="92.4" y="323" width="655.2" height="17" fill="#aaaaaa"/>
+<rect x="756.0" y="323" width="84.0" height="17" fill="#0000aa"/>
+<rect x="0.0" y="340" width="92.4" height="17" fill="#0000aa"/>
+<rect x="92.4" y="340" width="655.2" height="17" fill="#aaaaaa"/>
+<rect x="756.0" y="340" width="84.0" height="17" fill="#0000aa"/>
+<rect x="0.0" y="357" width="92.4" height="17" fill="#0000aa"/>
+<rect x="92.4" y="357" width="655.2" height="17" fill="#aaaaaa"/>
+<rect x="756.0" y="357" width="84.0" height="17" fill="#0000aa"/>
+<rect x="0.0" y="374" width="92.4" height="17" fill="#0000aa"/>
+<rect x="92.4" y="374" width="655.2" height="17" fill="#aaaaaa"/>
+<rect x="756.0" y="374" width="84.0" height="17" fill="#0000aa"/>
+<rect x="0.0" y="391" width="92.4" height="17" fill="#0000aa"/>
+<rect x="92.4" y="391" width="655.2" height="17" fill="#aaaaaa"/>
+<rect x="756.0" y="391" width="84.0" height="17" fill="#0000aa"/>
+<rect x="0.0" y="408" width="92.4" height="17" fill="#0000aa"/>
+<rect x="92.4" y="408" width="655.2" height="17" fill="#aaaaaa"/>
+<rect x="756.0" y="408" width="84.0" height="17" fill="#0000aa"/>
+<rect x="0.0" y="425" width="92.4" height="17" fill="#0000aa"/>
+<rect x="92.4" y="425" width="655.2" height="17" fill="#aaaaaa"/>
+<rect x="756.0" y="425" width="84.0" height="17" fill="#0000aa"/>
+<rect x="0.0" y="442" width="100.8" height="17" fill="#0000aa"/>
+<rect x="756.0" y="442" width="84.0" height="17" fill="#0000aa"/>
+<rect x="0.0" y="459" width="840.0" height="17" fill="#0000aa"/>
+<rect x="0.0" y="476" width="840.0" height="17" fill="#0000aa"/>
+<rect x="0.0" y="493" width="840.0" height="17" fill="#0000aa"/>
+<g font-family="DejaVu Sans Mono,Menlo,Consolas,monospace" font-size="14">
+<text x="92.4" y="81" fill="#000000" textLength="260.4" lengthAdjust="spacingAndGlyphs">┌─────────────────────────────┤</text>
+<text x="361.2" y="81" fill="#aa0000" textLength="117.6" lengthAdjust="spacingAndGlyphs">RF &amp; SDR Tools</text>
+<text x="487.2" y="81" fill="#000000" textLength="260.4" lengthAdjust="spacingAndGlyphs">├─────────────────────────────┐</text>
+<text x="92.4" y="98" fill="#000000" textLength="327.6" lengthAdjust="spacingAndGlyphs">│ Radio frequency tools and monitoring:</text>
+<text x="739.2" y="98" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="92.4" y="115" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="739.2" y="115" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="92.4" y="132" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="151.2" y="132" fill="#aaaaaa" textLength="33.6" lengthAdjust="spacingAndGlyphs">link</text>
+<text x="235.2" y="132" fill="#aaaaaa" textLength="92.4" lengthAdjust="spacingAndGlyphs">Link Budget</text>
+<text x="403.2" y="132" fill="#aaaaaa" textLength="168.0" lengthAdjust="spacingAndGlyphs">FSPL, Fresnel, range</text>
+<text x="739.2" y="132" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="92.4" y="149" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="151.2" y="149" fill="#000000" textLength="33.6" lengthAdjust="spacingAndGlyphs">site</text>
+<text x="235.2" y="149" fill="#000000" textLength="100.8" lengthAdjust="spacingAndGlyphs">Site Planner</text>
+<text x="403.2" y="149" fill="#000000" textLength="159.6" lengthAdjust="spacingAndGlyphs">Coverage estimation</text>
+<text x="739.2" y="149" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="92.4" y="166" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="151.2" y="166" fill="#000000" textLength="33.6" lengthAdjust="spacingAndGlyphs">freq</text>
+<text x="235.2" y="166" fill="#000000" textLength="126.0" lengthAdjust="spacingAndGlyphs">Frequency Slots</text>
+<text x="403.2" y="166" fill="#000000" textLength="151.2" lengthAdjust="spacingAndGlyphs">Channel calculator</text>
+<text x="739.2" y="166" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="92.4" y="183" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="151.2" y="183" fill="#000000" textLength="58.8" lengthAdjust="spacingAndGlyphs">antenna</text>
+<text x="235.2" y="183" fill="#000000" textLength="134.4" lengthAdjust="spacingAndGlyphs">Antenna Analysis</text>
+<text x="403.2" y="183" fill="#000000" textLength="176.4" lengthAdjust="spacingAndGlyphs">Compare antenna types</text>
+<text x="739.2" y="183" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="92.4" y="200" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="151.2" y="200" fill="#000000" textLength="25.2" lengthAdjust="spacingAndGlyphs">vna</text>
+<text x="235.2" y="200" fill="#000000" textLength="134.4" lengthAdjust="spacingAndGlyphs">Antenna Analyzer</text>
+<text x="403.2" y="200" fill="#000000" textLength="243.6" lengthAdjust="spacingAndGlyphs">NanoVNA sweep, SWR, baselines</text>
+<text x="739.2" y="200" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="92.4" y="217" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="151.2" y="217" fill="#000000" textLength="58.8" lengthAdjust="spacingAndGlyphs">weather</text>
+<text x="235.2" y="217" fill="#000000" textLength="109.2" lengthAdjust="spacingAndGlyphs">Space Weather</text>
+<text x="403.2" y="217" fill="#000000" textLength="184.8" lengthAdjust="spacingAndGlyphs">Propagation &amp; HF bands</text>
+<text x="739.2" y="217" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="92.4" y="234" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="151.2" y="234" fill="#000000" textLength="25.2" lengthAdjust="spacingAndGlyphs">sdr</text>
+<text x="235.2" y="234" fill="#000000" textLength="92.4" lengthAdjust="spacingAndGlyphs">SDR Monitor</text>
+<text x="403.2" y="234" fill="#000000" textLength="193.2" lengthAdjust="spacingAndGlyphs">RF awareness (SoapySDR)</text>
+<text x="739.2" y="234" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="92.4" y="251" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="151.2" y="251" fill="#000000" textLength="235.2" lengthAdjust="spacingAndGlyphs">sdr_watch Interference Watch</text>
+<text x="403.2" y="251" fill="#000000" textLength="285.6" lengthAdjust="spacingAndGlyphs">what the SDR timer saw (read-only)</text>
+<text x="739.2" y="251" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="92.4" y="268" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="151.2" y="268" fill="#000000" textLength="33.6" lengthAdjust="spacingAndGlyphs">back</text>
+<text x="235.2" y="268" fill="#000000" textLength="33.6" lengthAdjust="spacingAndGlyphs">Back</text>
+<text x="739.2" y="268" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="92.4" y="285" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="739.2" y="285" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="92.4" y="302" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="739.2" y="302" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="92.4" y="319" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="739.2" y="319" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="92.4" y="336" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="739.2" y="336" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="92.4" y="353" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="739.2" y="353" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="92.4" y="370" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="739.2" y="370" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="92.4" y="387" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="739.2" y="387" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="92.4" y="404" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="268.8" y="404" fill="#000000" textLength="33.6" lengthAdjust="spacingAndGlyphs">&lt;Ok&gt;</text>
+<text x="504.0" y="404" fill="#000000" textLength="50.4" lengthAdjust="spacingAndGlyphs">&lt;Back&gt;</text>
+<text x="739.2" y="404" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="92.4" y="421" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="739.2" y="421" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="92.4" y="438" fill="#000000" textLength="655.2" lengthAdjust="spacingAndGlyphs">└────────────────────────────────────────────────────────────────────────────┘</text>
+</g>
+</svg>

@@ -1,0 +1,218 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="840.0" height="510" viewBox="0 0 840.0 510" role="img">
+<title>MeshForge TUI — Mesh Networks</title>
+<rect width="100%" height="100%" fill="#000000"/>
+<rect x="0.0" y="0" width="92.4" height="17" fill="#0000aa"/>
+<rect x="92.4" y="0" width="655.2" height="17" fill="#aaaaaa"/>
+<rect x="747.6" y="0" width="92.4" height="17" fill="#0000aa"/>
+<rect x="0.0" y="17" width="92.4" height="17" fill="#0000aa"/>
+<rect x="92.4" y="17" width="655.2" height="17" fill="#aaaaaa"/>
+<rect x="756.0" y="17" width="84.0" height="17" fill="#0000aa"/>
+<rect x="0.0" y="34" width="92.4" height="17" fill="#0000aa"/>
+<rect x="92.4" y="34" width="655.2" height="17" fill="#aaaaaa"/>
+<rect x="756.0" y="34" width="84.0" height="17" fill="#0000aa"/>
+<rect x="0.0" y="51" width="92.4" height="17" fill="#0000aa"/>
+<rect x="92.4" y="51" width="25.2" height="17" fill="#aaaaaa"/>
+<rect x="117.6" y="51" width="596.4" height="17" fill="#aa0000"/>
+<rect x="714.0" y="51" width="33.6" height="17" fill="#aaaaaa"/>
+<rect x="756.0" y="51" width="84.0" height="17" fill="#0000aa"/>
+<rect x="0.0" y="68" width="92.4" height="17" fill="#0000aa"/>
+<rect x="92.4" y="68" width="655.2" height="17" fill="#aaaaaa"/>
+<rect x="756.0" y="68" width="84.0" height="17" fill="#0000aa"/>
+<rect x="0.0" y="85" width="92.4" height="17" fill="#0000aa"/>
+<rect x="92.4" y="85" width="655.2" height="17" fill="#aaaaaa"/>
+<rect x="756.0" y="85" width="84.0" height="17" fill="#0000aa"/>
+<rect x="0.0" y="102" width="92.4" height="17" fill="#0000aa"/>
+<rect x="92.4" y="102" width="655.2" height="17" fill="#aaaaaa"/>
+<rect x="756.0" y="102" width="84.0" height="17" fill="#0000aa"/>
+<rect x="0.0" y="119" width="92.4" height="17" fill="#0000aa"/>
+<rect x="92.4" y="119" width="655.2" height="17" fill="#aaaaaa"/>
+<rect x="756.0" y="119" width="84.0" height="17" fill="#0000aa"/>
+<rect x="0.0" y="136" width="92.4" height="17" fill="#0000aa"/>
+<rect x="92.4" y="136" width="655.2" height="17" fill="#aaaaaa"/>
+<rect x="756.0" y="136" width="84.0" height="17" fill="#0000aa"/>
+<rect x="0.0" y="153" width="92.4" height="17" fill="#0000aa"/>
+<rect x="92.4" y="153" width="655.2" height="17" fill="#aaaaaa"/>
+<rect x="756.0" y="153" width="84.0" height="17" fill="#0000aa"/>
+<rect x="0.0" y="170" width="92.4" height="17" fill="#0000aa"/>
+<rect x="92.4" y="170" width="655.2" height="17" fill="#aaaaaa"/>
+<rect x="756.0" y="170" width="84.0" height="17" fill="#0000aa"/>
+<rect x="0.0" y="187" width="92.4" height="17" fill="#0000aa"/>
+<rect x="92.4" y="187" width="655.2" height="17" fill="#aaaaaa"/>
+<rect x="756.0" y="187" width="84.0" height="17" fill="#0000aa"/>
+<rect x="0.0" y="204" width="92.4" height="17" fill="#0000aa"/>
+<rect x="92.4" y="204" width="655.2" height="17" fill="#aaaaaa"/>
+<rect x="756.0" y="204" width="84.0" height="17" fill="#0000aa"/>
+<rect x="0.0" y="221" width="92.4" height="17" fill="#0000aa"/>
+<rect x="92.4" y="221" width="655.2" height="17" fill="#aaaaaa"/>
+<rect x="756.0" y="221" width="84.0" height="17" fill="#0000aa"/>
+<rect x="0.0" y="238" width="92.4" height="17" fill="#0000aa"/>
+<rect x="92.4" y="238" width="655.2" height="17" fill="#aaaaaa"/>
+<rect x="756.0" y="238" width="84.0" height="17" fill="#0000aa"/>
+<rect x="0.0" y="255" width="92.4" height="17" fill="#0000aa"/>
+<rect x="92.4" y="255" width="655.2" height="17" fill="#aaaaaa"/>
+<rect x="756.0" y="255" width="84.0" height="17" fill="#0000aa"/>
+<rect x="0.0" y="272" width="92.4" height="17" fill="#0000aa"/>
+<rect x="92.4" y="272" width="655.2" height="17" fill="#aaaaaa"/>
+<rect x="756.0" y="272" width="84.0" height="17" fill="#0000aa"/>
+<rect x="0.0" y="289" width="92.4" height="17" fill="#0000aa"/>
+<rect x="92.4" y="289" width="655.2" height="17" fill="#aaaaaa"/>
+<rect x="756.0" y="289" width="84.0" height="17" fill="#0000aa"/>
+<rect x="0.0" y="306" width="92.4" height="17" fill="#0000aa"/>
+<rect x="92.4" y="306" width="655.2" height="17" fill="#aaaaaa"/>
+<rect x="756.0" y="306" width="84.0" height="17" fill="#0000aa"/>
+<rect x="0.0" y="323" width="92.4" height="17" fill="#0000aa"/>
+<rect x="92.4" y="323" width="655.2" height="17" fill="#aaaaaa"/>
+<rect x="756.0" y="323" width="84.0" height="17" fill="#0000aa"/>
+<rect x="0.0" y="340" width="92.4" height="17" fill="#0000aa"/>
+<rect x="92.4" y="340" width="655.2" height="17" fill="#aaaaaa"/>
+<rect x="756.0" y="340" width="84.0" height="17" fill="#0000aa"/>
+<rect x="0.0" y="357" width="92.4" height="17" fill="#0000aa"/>
+<rect x="92.4" y="357" width="655.2" height="17" fill="#aaaaaa"/>
+<rect x="756.0" y="357" width="84.0" height="17" fill="#0000aa"/>
+<rect x="0.0" y="374" width="92.4" height="17" fill="#0000aa"/>
+<rect x="92.4" y="374" width="655.2" height="17" fill="#aaaaaa"/>
+<rect x="756.0" y="374" width="84.0" height="17" fill="#0000aa"/>
+<rect x="0.0" y="391" width="92.4" height="17" fill="#0000aa"/>
+<rect x="92.4" y="391" width="655.2" height="17" fill="#aaaaaa"/>
+<rect x="756.0" y="391" width="84.0" height="17" fill="#0000aa"/>
+<rect x="0.0" y="408" width="92.4" height="17" fill="#0000aa"/>
+<rect x="92.4" y="408" width="655.2" height="17" fill="#aaaaaa"/>
+<rect x="756.0" y="408" width="84.0" height="17" fill="#0000aa"/>
+<rect x="0.0" y="425" width="92.4" height="17" fill="#0000aa"/>
+<rect x="92.4" y="425" width="655.2" height="17" fill="#aaaaaa"/>
+<rect x="756.0" y="425" width="84.0" height="17" fill="#0000aa"/>
+<rect x="0.0" y="442" width="92.4" height="17" fill="#0000aa"/>
+<rect x="92.4" y="442" width="655.2" height="17" fill="#aaaaaa"/>
+<rect x="756.0" y="442" width="84.0" height="17" fill="#0000aa"/>
+<rect x="0.0" y="459" width="92.4" height="17" fill="#0000aa"/>
+<rect x="92.4" y="459" width="655.2" height="17" fill="#aaaaaa"/>
+<rect x="756.0" y="459" width="84.0" height="17" fill="#0000aa"/>
+<rect x="0.0" y="476" width="92.4" height="17" fill="#0000aa"/>
+<rect x="92.4" y="476" width="655.2" height="17" fill="#aaaaaa"/>
+<rect x="756.0" y="476" width="84.0" height="17" fill="#0000aa"/>
+<rect x="0.0" y="493" width="100.8" height="17" fill="#0000aa"/>
+<rect x="756.0" y="493" width="84.0" height="17" fill="#0000aa"/>
+<g font-family="DejaVu Sans Mono,Menlo,Consolas,monospace" font-size="14">
+<text x="92.4" y="13" fill="#000000" textLength="260.4" lengthAdjust="spacingAndGlyphs">┌─────────────────────────────┤</text>
+<text x="361.2" y="13" fill="#aa0000" textLength="109.2" lengthAdjust="spacingAndGlyphs">Mesh Networks</text>
+<text x="478.8" y="13" fill="#000000" textLength="268.8" lengthAdjust="spacingAndGlyphs">├──────────────────────────────┐</text>
+<text x="92.4" y="30" fill="#000000" textLength="285.6" lengthAdjust="spacingAndGlyphs">│ Manage mesh network connections:</text>
+<text x="739.2" y="30" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="92.4" y="47" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="739.2" y="47" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="92.4" y="64" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="117.6" y="64" fill="#aaaaaa" textLength="84.0" lengthAdjust="spacingAndGlyphs">meshtastic</text>
+<text x="252.0" y="64" fill="#aaaaaa" textLength="84.0" lengthAdjust="spacingAndGlyphs">Meshtastic</text>
+<text x="420.0" y="64" fill="#aaaaaa" textLength="168.0" lengthAdjust="spacingAndGlyphs">Radio, channels, CLI</text>
+<text x="739.2" y="64" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="92.4" y="81" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="117.6" y="81" fill="#000000" textLength="67.2" lengthAdjust="spacingAndGlyphs">meshcore</text>
+<text x="252.0" y="81" fill="#000000" textLength="67.2" lengthAdjust="spacingAndGlyphs">MeshCore</text>
+<text x="420.0" y="81" fill="#000000" textLength="193.2" lengthAdjust="spacingAndGlyphs">Companion radio, config</text>
+<text x="739.2" y="81" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="92.4" y="98" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="117.6" y="98" fill="#000000" textLength="25.2" lengthAdjust="spacingAndGlyphs">rns</text>
+<text x="252.0" y="98" fill="#000000" textLength="126.0" lengthAdjust="spacingAndGlyphs">RNS / Reticulum</text>
+<text x="420.0" y="98" fill="#000000" textLength="218.4" lengthAdjust="spacingAndGlyphs">Status, gateway, messaging</text>
+<text x="739.2" y="98" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="92.4" y="115" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="117.6" y="115" fill="#000000" textLength="58.8" lengthAdjust="spacingAndGlyphs">gateway</text>
+<text x="252.0" y="115" fill="#000000" textLength="117.6" lengthAdjust="spacingAndGlyphs">Gateway Bridge</text>
+<text x="420.0" y="115" fill="#000000" textLength="193.2" lengthAdjust="spacingAndGlyphs">RNS-Meshtastic-MeshCore</text>
+<text x="739.2" y="115" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="92.4" y="132" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="117.6" y="132" fill="#000000" textLength="67.2" lengthAdjust="spacingAndGlyphs">services</text>
+<text x="252.0" y="132" fill="#000000" textLength="126.0" lengthAdjust="spacingAndGlyphs">Service Control</text>
+<text x="420.0" y="132" fill="#000000" textLength="151.2" lengthAdjust="spacingAndGlyphs">Start/stop/restart</text>
+<text x="739.2" y="132" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="92.4" y="149" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="117.6" y="149" fill="#000000" textLength="50.4" lengthAdjust="spacingAndGlyphs">wizard</text>
+<text x="252.0" y="149" fill="#000000" textLength="117.6" lengthAdjust="spacingAndGlyphs">Gateway Wizard</text>
+<text x="420.0" y="149" fill="#000000" textLength="243.6" lengthAdjust="spacingAndGlyphs">Guided SF↔MeshForge↔RNS setup</text>
+<text x="739.2" y="149" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="92.4" y="166" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="117.6" y="166" fill="#000000" textLength="42.0" lengthAdjust="spacingAndGlyphs">check</text>
+<text x="252.0" y="166" fill="#000000" textLength="151.2" lengthAdjust="spacingAndGlyphs">Gateway Pre-Flight</text>
+<text x="420.0" y="166" fill="#000000" textLength="210.0" lengthAdjust="spacingAndGlyphs">Validate bridge readiness</text>
+<text x="739.2" y="166" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="92.4" y="183" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="117.6" y="183" fill="#000000" textLength="50.4" lengthAdjust="spacingAndGlyphs">export</text>
+<text x="252.0" y="183" fill="#000000" textLength="109.2" lengthAdjust="spacingAndGlyphs">Export Config</text>
+<text x="420.0" y="183" fill="#000000" textLength="285.6" lengthAdjust="spacingAndGlyphs">Snapshot current state as template</text>
+<text x="739.2" y="183" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="92.4" y="200" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="117.6" y="200" fill="#000000" textLength="260.4" lengthAdjust="spacingAndGlyphs">test_gateway_rx Test Gateway RX</text>
+<text x="420.0" y="200" fill="#000000" textLength="243.6" lengthAdjust="spacingAndGlyphs">MQTT probe -&gt; RNS -&gt; NomadNet</text>
+<text x="739.2" y="200" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="92.4" y="217" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="117.6" y="217" fill="#000000" textLength="42.0" lengthAdjust="spacingAndGlyphs">aredn</text>
+<text x="252.0" y="217" fill="#000000" textLength="84.0" lengthAdjust="spacingAndGlyphs">AREDN Mesh</text>
+<text x="420.0" y="217" fill="#000000" textLength="142.8" lengthAdjust="spacingAndGlyphs">AREDN integration</text>
+<text x="739.2" y="217" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="92.4" y="234" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="117.6" y="234" fill="#000000" textLength="75.6" lengthAdjust="spacingAndGlyphs">messaging</text>
+<text x="252.0" y="234" fill="#000000" textLength="75.6" lengthAdjust="spacingAndGlyphs">Messaging</text>
+<text x="420.0" y="234" fill="#000000" textLength="176.4" lengthAdjust="spacingAndGlyphs">Send/receive messages</text>
+<text x="739.2" y="234" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="92.4" y="251" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="117.6" y="251" fill="#000000" textLength="67.2" lengthAdjust="spacingAndGlyphs">nomadnet</text>
+<text x="252.0" y="251" fill="#000000" textLength="126.0" lengthAdjust="spacingAndGlyphs">NomadNet Client</text>
+<text x="420.0" y="251" fill="#000000" textLength="109.2" lengthAdjust="spacingAndGlyphs">RNS messaging</text>
+<text x="739.2" y="251" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="92.4" y="268" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="117.6" y="268" fill="#000000" textLength="33.6" lengthAdjust="spacingAndGlyphs">mqtt</text>
+<text x="252.0" y="268" fill="#000000" textLength="100.8" lengthAdjust="spacingAndGlyphs">MQTT Monitor</text>
+<text x="420.0" y="268" fill="#000000" textLength="210.0" lengthAdjust="spacingAndGlyphs">Nodeless mesh observation</text>
+<text x="739.2" y="268" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="92.4" y="285" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="117.6" y="285" fill="#000000" textLength="92.4" lengthAdjust="spacingAndGlyphs">broker-menu</text>
+<text x="252.0" y="285" fill="#000000" textLength="117.6" lengthAdjust="spacingAndGlyphs">Broker Manager</text>
+<text x="420.0" y="285" fill="#000000" textLength="142.8" lengthAdjust="spacingAndGlyphs">MQTT broker setup</text>
+<text x="739.2" y="285" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="92.4" y="302" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="117.6" y="302" fill="#000000" textLength="92.4" lengthAdjust="spacingAndGlyphs">mesh_alerts</text>
+<text x="252.0" y="302" fill="#000000" textLength="92.4" lengthAdjust="spacingAndGlyphs">Mesh Alerts</text>
+<text x="386.4" y="302" fill="#000000" textLength="252.0" lengthAdjust="spacingAndGlyphs">Battery, emergency, disconnect</text>
+<text x="739.2" y="302" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="92.4" y="319" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="117.6" y="319" fill="#000000" textLength="84.0" lengthAdjust="spacingAndGlyphs">automation</text>
+<text x="252.0" y="319" fill="#000000" textLength="84.0" lengthAdjust="spacingAndGlyphs">Automation</text>
+<text x="394.8" y="319" fill="#000000" textLength="252.0" lengthAdjust="spacingAndGlyphs">Auto-ping, traceroute, welcome</text>
+<text x="739.2" y="319" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="92.4" y="336" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="117.6" y="336" fill="#000000" textLength="109.2" lengthAdjust="spacingAndGlyphs">dual_failover</text>
+<text x="252.0" y="336" fill="#000000" textLength="159.6" lengthAdjust="spacingAndGlyphs">Dual-Radio Failover</text>
+<text x="445.2" y="336" fill="#000000" textLength="268.8" lengthAdjust="spacingAndGlyphs">Configure, test, deploy failover</text>
+<text x="739.2" y="336" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="92.4" y="353" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="117.6" y="353" fill="#000000" textLength="109.2" lengthAdjust="spacingAndGlyphs">load_balancer</text>
+<text x="252.0" y="353" fill="#000000" textLength="134.4" lengthAdjust="spacingAndGlyphs">TX Load Balancer</text>
+<text x="420.0" y="353" fill="#000000" textLength="218.4" lengthAdjust="spacingAndGlyphs">Dual-radio TX distribution</text>
+<text x="739.2" y="353" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="92.4" y="370" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="117.6" y="370" fill="#000000" textLength="75.6" lengthAdjust="spacingAndGlyphs">favorites</text>
+<text x="252.0" y="370" fill="#000000" textLength="75.6" lengthAdjust="spacingAndGlyphs">Favorites</text>
+<text x="420.0" y="370" fill="#000000" textLength="176.4" lengthAdjust="spacingAndGlyphs">Manage favorite nodes</text>
+<text x="739.2" y="370" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="92.4" y="387" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="117.6" y="387" fill="#000000" textLength="25.2" lengthAdjust="spacingAndGlyphs">ham</text>
+<text x="252.0" y="387" fill="#000000" textLength="75.6" lengthAdjust="spacingAndGlyphs">Ham Radio</text>
+<text x="420.0" y="387" fill="#000000" textLength="193.2" lengthAdjust="spacingAndGlyphs">Callsign, Part 97, ARES</text>
+<text x="739.2" y="387" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="92.4" y="404" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="117.6" y="404" fill="#000000" textLength="33.6" lengthAdjust="spacingAndGlyphs">back</text>
+<text x="252.0" y="404" fill="#000000" textLength="33.6" lengthAdjust="spacingAndGlyphs">Back</text>
+<text x="739.2" y="404" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="92.4" y="421" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="739.2" y="421" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="92.4" y="438" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="739.2" y="438" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="92.4" y="455" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="268.8" y="455" fill="#000000" textLength="33.6" lengthAdjust="spacingAndGlyphs">&lt;Ok&gt;</text>
+<text x="504.0" y="455" fill="#000000" textLength="50.4" lengthAdjust="spacingAndGlyphs">&lt;Back&gt;</text>
+<text x="739.2" y="455" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="92.4" y="472" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="739.2" y="472" fill="#000000" textLength="8.4" lengthAdjust="spacingAndGlyphs">│</text>
+<text x="92.4" y="489" fill="#000000" textLength="655.2" lengthAdjust="spacingAndGlyphs">└────────────────────────────────────────────────────────────────────────────┘</text>
+</g>
+</svg>

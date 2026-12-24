@@ -1,7 +1,8 @@
 # MeshForge
 
 <p align="center">
-  <img src="assets/shaka-simple.svg" alt="Shaka" width="64" height="64"/>
+  <img src="docs/img/readme/banner.svg" width="100%"
+       alt="Two meshes that can't hear each other, joined: a Meshtastic mesh and a Reticulum mesh, both linked to one Raspberry Pi running MeshForge"/>
 </p>
 
 <p align="center">
@@ -36,6 +37,11 @@
 > degraded reading is reported as degraded — never smoothed into a healthy
 > number — and "I cannot see that right now" is a first-class answer. The same
 > rule binds the tools that watch the tools: unobservable is not healthy.
+
+<p align="center">
+  <img src="docs/img/readme/three_answers.svg" width="100%"
+       alt="The three answers a MeshForge check can give. Working: a check ran and saw it work. Broken: a check ran and saw it fail. Can't tell: the check could not look, and that is never shown as healthy"/>
+</p>
 
 Modern mesh networks are fragmented. Meshtastic nodes can't talk to Reticulum
 nodes. AREDN operates on a different layer entirely. Each ecosystem has its own
@@ -74,12 +80,100 @@ report green without quoting the check that produced it.
 scripts/meshforge-launcher.sh
 ```
 
+## See it
+
+### The live map
+
+<p align="center">
+  <img src="docs/img/readme/map_links.png" width="100%"
+       alt="The live NOC map with sample data: 39 of 48 nodes mapped on an invented island, 36 online, with gateways, a router, Meshtastic, Reticulum, AREDN and MQTT nodes. Dashed link lines run from nodes to the nearest gateway or router, colored by signal from excellent above 10 dB to poor below 0 dB. Thick blue lines join the gateways and router to each other"/>
+  <br><em>The live map, served on port <code>5000</code> (<strong>Field-Tested</strong>). The real page drawn with
+  made-up nodes on an island that does not exist, 2026-12-22. A line joins a node to its <strong>nearest</strong> gateway or
+  router within 50 km and takes its color from the node's SNR. The blue lines join gateways and routers within 100 km of each
+  other and carry no signal reading. Lines are a guide, not proof that two nodes hear each other.</em>
+</p>
+
+Turn on the heatmap to see where signal is strong. This view is taller, so the whole side panel shows:
+
+<p align="center">
+  <img src="docs/img/readme/map_heat.png" width="100%"
+       alt="The same sample map with the signal heatmap on and link lines off: green where signal is strong, orange where it is marginal, blue at the edges. The side panel lists node counts, 12 filters, the RF Calculator button, terrain coverage, space weather and 4 planning tools"/>
+  <br><em>Signal heatmap (<strong>Field-Tested</strong>), same made-up nodes, 2026-12-22. It spreads each online node's SNR
+  over an estimated radius, so it is an estimate between nodes, not a survey.</em>
+</p>
+
+The **RF Calculator** button on the map opens the line-of-sight page:
+
+<p align="center">
+  <img src="docs/img/readme/rf_calculator.png" width="100%"
+       alt="The RF Line of Sight page for two built-in mountain-top presets 128.37 km apart at 915 MHz with 10 m antennas: a path map, an elevation profile with the Fresnel zone, and the results Clear LOS, minimum clearance 10.0 m, widest first Fresnel zone radius 102.5 m and free space path loss 133.8 dB"/>
+  <br><em>The RF calculator (RF engineering: <strong>Field-Tested</strong>), the whole page, 2026-12-24. The result is
+  computed by MeshForge's own terrain engine from public elevation data, between the coordinates of two mountain tops on the preset list
+  (loaded by link, so the two menus are not set).
+  If elevation data is missing on a path, it answers Unknown, not Clear.</em>
+</p>
+
+| On the map | What it gives you |
+|------------|-------------------|
+| **Link lines** | Each online node joined to its nearest gateway or router, colored by SNR; gateways joined to each other in blue |
+| **Signal heatmap** | Estimated signal strength around the nodes you can see |
+| **Filters** | By network, role, region, online only, or what your own radio hears right now |
+| **RF Calculator** | Line of sight, Fresnel clearance and path loss between two points |
+| **Terrain coverage** | Click a node, then see what its terrain lets it reach |
+| **Space weather** | Solar flux, K and A index, X-ray class and geomagnetic state |
+| **Planning tools** | Place a trial node, find weak points, suggest sites, look back in time |
+
+The table lists what is on the page. Tiers are in [capabilities](docs/capabilities.md).
+
+<details>
+<summary><strong>See the topology view (Beta)</strong></summary>
+<br>
+<img src="docs/img/readme/map_topology.png" width="100%"
+     alt="The topology view with sample data: nodes drawn as a network around 3 gateways, 2 links observed and 33 inferred. Solid lines are observed in the AREDN link table, dashed lines are inferred from distance and were not seen on air"/>
+<p align="center"><em>Topology (<strong>Beta</strong>), made-up nodes, 2026-12-22. It says how many links were observed and how many are inferred.</em></p>
+</details>
+
+### The whole fleet on one web page
+
+<p align="center">
+  <img src="docs/img/readme/fleet_page_top.png" width="100%"
+       alt="The Fleet Truth web page with sample data. The verdict reads FAILED: 3 boxes healthy, 1 failed, 1 dark, 4 of 5 answered, so it cannot be green. Below it are box tiles, a subsystem matrix, watchdog coverage per box, known blind spots, escalations, naming and source errors"/>
+  <br><em>Fleet Truth, served at <code>/fleet</code> on the map server (<strong>Field-Tested</strong>). The real page
+  drawn with made-up boxes and readings, 2026-12-22. One box did not answer, so it reads dark, not healthy.</em>
+</p>
+
+Keep scrolling and the same page shows the box you are on:
+
+| Panel | The question it answers |
+|-------|-------------------------|
+| **Internet: the path out** | Where does the loss start: the LAN, the ISP, or further out? |
+| **Uplink: Starlink** | What has the dish seen, and what is in its way? |
+| **Delivery** | Did messages arrive? |
+| **Cron verdicts, schedules & services** | Which jobs ran on time, and what did each one say? |
+| **Logs** | What did the services on this box just report? |
+
+<details>
+<summary><strong>See the rest of the page</strong></summary>
+<br>
+<img src="docs/img/readme/fleet_page_box.png" width="100%"
+     alt="The lower half of the Fleet Truth page with sample data: internet path loss by rung, a Starlink sky map with one obstruction, delivery sources that read UNKNOWN because no record exists, scheduled job verdicts with 1 concern and 5 OK, 4 timers on cadence, and a log tail"/>
+</details>
+
+### The terminal interface
+
 <p align="center">
   <img src="docs/img/readme/tui_main_menu.svg" width="640"
        alt="The MeshForge NOC v0.7.0-beta main menu in a terminal: NOC Home, then numbered sections 1 Dashboard to 8 Extensions, Tactical Ops, Quick Actions, Emergency Mode, About and Exit, with Ok and Exit buttons"><br>
   <em>The TUI main menu (<strong>Field-Tested</strong>) — real whiptail, rendered to SVG
-  with no radio and no live box (<code>scripts/readme_tui_capture.py</code>). Captured 2026-12-19.</em>
+  with no radio and no live box (<code>scripts/readme_tui_capture.py</code>). Captured 2026-12-24.</em>
 </p>
+
+| Mesh Networks | RF & SDR | Maps & Viz |
+|:---:|:---:|:---:|
+| <img src="docs/img/readme/tui_mesh_networks_menu.svg" alt="The Mesh Networks menu: 20 tools from Meshtastic, MeshCore and RNS to the gateway bridge, gateway wizard, AREDN, messaging, NomadNet and MQTT monitor"> | <img src="docs/img/readme/tui_rf_sdr_menu.svg" alt="The RF and SDR Tools menu: 8 tools, including link budget, site planner, frequency slots, antenna analysis, NanoVNA analyzer, space weather, SDR monitor and interference watch"> | <img src="docs/img/readme/tui_maps_viz_menu.svg" alt="The Maps and Visualization menu: 10 tools, including the live NOC map, coverage map, heatmap, network topology, traffic inspector, link quality and data export"> |
+
+<p align="center"><em>Three of the menus behind it (TUI: <strong>Field-Tested</strong>), captured the same way on 2026-12-24. A menu lists
+what is there, not what is proven: tiers are in <a href="docs/capabilities.md">capabilities</a>.</em></p>
 
 **Built for:** hams, engineers and off-grid builders who want to *measure* their
 mesh, not just look at it.
@@ -165,6 +259,12 @@ python3 src/standalone.py
 ```
 
 ### Bridge your mesh to Reticulum (gateway)
+
+<p align="center">
+  <img src="docs/img/readme/message_path.svg" width="100%"
+       alt="The path of one message. Mesh to RNS: LoRa from the mesh node to your radio, MQTT to the gateway, LXMF to Reticulum, RNS to the NomadNet inbox. RNS to mesh is the same path back, with HTTP instead of MQTT between gateway and radio. The radio, gateway and Reticulum steps run on one MeshForge box"/>
+  <br><em>What the steps below set up (<strong>Field-Tested</strong>). A diagram, not a measurement.</em>
+</p>
 
 After the install above, on a box with a Meshtastic radio running under
 `meshtasticd`. Steps 1, 3 and 4 are safe to re-run; step 2's `psk random`

@@ -368,3 +368,14 @@ class TestSlotsEnvIsGuarded:
             assert ep._slots_from_env(2) == 1
         with patch.dict("os.environ", {"MESHFORGE_TERRAIN_SLOTS": "4"}):
             assert ep._slots_from_env(2) == 4
+
+
+def test_page_does_not_call_the_full_fresnel_radius_sixty_percent():
+    # The server publishes the FULL first-zone radius (17.3*sqrt(...)); the
+    # page drew and printed it under "60%" until the 12-24 README review.
+    from pathlib import Path
+    page = (Path(__file__).resolve().parent.parent / "web"
+            / "los_visualization.html").read_text(encoding="utf-8")
+    assert "60% Fresnel Zone" not in page
+    assert "Fresnel Zone (60%)" not in page
+    assert "Widest Fresnel Radius" in page
