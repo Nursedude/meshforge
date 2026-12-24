@@ -839,14 +839,25 @@ def test_property_a_glob_in_place_of_a_letter_is_never_a_mention():
 
 def test_mention_check_is_linear_on_hostile_input(box):
     """r4 F1: fnmatch on unclosed brackets was quadratic — 90 KB took > 60 s, and a
-    hook that times out may let the tool run. Now: decided well under a second."""
+    hook that times out may let the tool run.
+
+    GROWTH in CPU time, not a wall clock: a 1.0 s wall limit failed two of five
+    suite runs on a busy Pi at nice 19 (2026-12-24, 1.018 s) while the code was
+    linear. 4x the input costs ~4x when linear, ~16x when quadratic."""
     import time
     box.role("lab")
-    for junk in ("[a-", "{a,", "$(", "[", "*?", "'\"\\"):
-        cmd = ": ax" + junk * 40000 + " ; axiometa monitor"
-        t0 = time.monotonic()
+
+    def cost(junk, n):
+        cmd = ": ax" + junk * n + " ; axiometa monitor"
+        t0 = time.process_time()
         assert bench_guard.decide(bash(cmd)), junk
-        assert time.monotonic() - t0 < 1.0, junk
+        return time.process_time() - t0
+
+    for junk in ("[a-", "{a,", "$(", "[", "*?", "'\"\\"):
+        small = min(cost(junk, 10000) for _ in range(3))
+        large = min(cost(junk, 40000) for _ in range(2))
+        assert large < 9 * max(small, 0.005), (junk, small, large)
+        assert large < 10, (junk, large)      # the hook's own limit is 15 s
 
 
 @pytest.mark.parametrize("cmd", [

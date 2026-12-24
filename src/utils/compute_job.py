@@ -62,12 +62,15 @@ class Job:
     agent_sha256: str
     test_args: Tuple[str, ...]
     timeout_s: int
+    repo: str               # which repo's tests: a verdict is about ONE repo
 
     def validate(self) -> "Job":
         if not _NAME.fullmatch(self.job_id or ""):
             raise ValueError(f"job_id {self.job_id!r}")
         if not _NAME.fullmatch(self.worker or ""):
             raise ValueError(f"worker {self.worker!r}")
+        if not _NAME.fullmatch(self.repo or ""):
+            raise ValueError(f"repo {self.repo!r}")
         for f in ("commit", "tree"):
             if not _SHA40.fullmatch(getattr(self, f) or ""):
                 raise ValueError(f"{f} is not a full sha")

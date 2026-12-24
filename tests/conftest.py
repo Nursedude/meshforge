@@ -43,6 +43,7 @@ from tests.host_fence import _install_sudo_fence  # noqa: E402
 from tests.host_fence import _release_log as _fence_release_log  # noqa: E402
 from tests.host_fence import _report_lines as _fence_report_lines  # noqa: E402
 from tests import radio_exec_fence  # noqa: E402  (12-07 live-radio write)
+from tests import basetemp_clean  # noqa: E402
 
 
 def pytest_unconfigure(config):
@@ -57,6 +58,7 @@ def pytest_unconfigure(config):
     _uninstall = getattr(config, "_mf_radio_exec_uninstall", None)
     if _uninstall is not None:
         _uninstall()
+    basetemp_clean.clean(config, _SESSION_EXITSTATUS[0])
     _arm_exit_watchdog()                # THR-1: armed FIRST (r7 F2: a Ctrl-C in the census
     _end_if_wedged()                     # grace escaped before it was armed); then name + end fast
 

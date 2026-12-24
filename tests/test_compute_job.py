@@ -42,7 +42,8 @@ JUNIT_ZERO = (b'<?xml version="1.0" encoding="utf-8"?><testsuites>'
 def _job(**kw):
     base = dict(job_id="20261206T190000-aaaaaaaaaaaa", commit=SHA, tree=TREE,
                 worker="pro", env_fingerprint=ENV, interpreter=INTERP,
-                agent_sha256=AGENT_SHA, test_args=("tests/",), timeout_s=60)
+                agent_sha256=AGENT_SHA, test_args=("tests/",), timeout_s=60,
+                repo="meshforge")
     base.update(kw)
     return cj.Job(**base)
 
@@ -376,7 +377,7 @@ def _started(monkeypatch, cli, fake):
     monkeypatch.setattr(cli, "ssh", fake)
     monkeypatch.setattr(cli.cj, "stream_bundle", lambda *a, **k: None)
     # r2 N1: never read the ambient repo's HEAD (a bare copy has no .git)
-    monkeypatch.setattr(cli, "_rev", lambda rev: TREE if "tree" in rev else SHA)
+    monkeypatch.setattr(cli, "_rev", lambda rev, repo: TREE if "tree" in rev else SHA)
     cli.save_workers({"pro": dict(_PRO)})
 
 
@@ -1014,3 +1015,78 @@ def test_a_workers_huge_answer_is_clipped_in_the_record(monkeypatch, tmp_path):
     assert cli.main(["run", "pro"]) == 2
     rec = next(cli.records_dir().glob("*.json")).read_text()
     assert len(rec) < 5000
+
+
+# ── run --repo: a sister repo's tests on the same workers (2026-12-24) ───────
+
+def _sister(tmp_path, name="meshanchor"):
+    repo = tmp_path / name
+    repo.mkdir()
+    env = {**os.environ, "GIT_CONFIG_GLOBAL": "/dev/null",
+           "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid",
+           "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.invalid"}
+    for args in (["init", "-q"], ["commit", "-q", "--allow-empty", "-m", "x"]):
+        subprocess.run(["git", "-c", "core.hooksPath=/dev/null", *args],
+                       cwd=repo, env=env, check=True, timeout=30)
+    return repo
+
+
+def test_repo_sends_that_repos_commit_and_names_it_everywhere(monkeypatch, tmp_path):
+    cli = _cli(monkeypatch, tmp_path)
+    real_rev = cli._rev
+    repo = _sister(tmp_path)
+    head = _rev(repo, "HEAD")
+    _started(monkeypatch, cli, _FakeSSH({}, raise_on="ActiveState"))
+    monkeypatch.setattr(cli, "_rev", real_rev)
+    sent = []
+    monkeypatch.setattr(cli.cj, "stream_bundle",
+                        lambda r, commit, *a, **k: sent.append((r, commit)))
+    clock = iter(range(0, 10 ** 6, 100))
+    monkeypatch.setattr(cli.time, "monotonic", lambda: next(clock))
+    job, _v, rec = cli.run_job("pro", "HEAD", [], 60, repo=str(repo),
+                               wait=lambda s: None)
+    assert sent == [(repo, head)]
+    assert (job.repo, job.commit, job.tree) == (
+        "meshanchor", head, _rev(repo, "HEAD^{tree}"))
+    assert json.loads(rec.read_text())["job"]["repo"] == "meshanchor"
+    assert "    repo: meshanchor" in cli.status().splitlines()
+
+
+def test_without_repo_the_job_is_this_checkout(monkeypatch, tmp_path):
+    cli = _cli(monkeypatch, tmp_path)
+    _started(monkeypatch, cli, _FakeSSH({}, raise_on="ActiveState"))
+    clock = iter(range(0, 10 ** 6, 100))
+    monkeypatch.setattr(cli.time, "monotonic", lambda: next(clock))
+    job, _v, _rec = cli.run_job("pro", "HEAD", [], 60, wait=lambda s: None)
+    assert job.repo == cli.REPO.name
+
+
+@pytest.mark.parametrize("bad", ["absent", "not-a-repo", "meshanchor/sub"])
+def test_a_path_that_is_not_a_checkout_root_is_refused_before_ssh(
+        monkeypatch, tmp_path, capsys, bad):
+    # "sub" is inside a checkout: git would quietly answer for the parent
+    cli = _cli(monkeypatch, tmp_path)
+    (_sister(tmp_path) / "sub").mkdir()
+    (tmp_path / "not-a-repo").mkdir()
+    fake = _FakeSSH({})
+    _started(monkeypatch, cli, fake)
+    assert cli.main(["run", "pro", "--repo", str(tmp_path / bad)]) == 2
+    err = capsys.readouterr().err
+    assert "UNKNOWN" in err and "--repo" in err
+    assert fake.calls == []
+
+
+def test_a_record_from_before_repo_says_it_was_not_recorded(monkeypatch, tmp_path):
+    cli = _cli(monkeypatch, tmp_path)
+    cli.save_workers({"pro": dict(_PRO)})
+    p = cli._record(_job(), cj.Verdict("pass", []))
+    rec = json.loads(p.read_text())
+    del rec["job"]["repo"]
+    p.write_text(json.dumps(rec))
+    assert "    repo: (not recorded)" in cli.status().splitlines()
+
+
+@pytest.mark.parametrize("bad", ["", "a b", "../x", None])
+def test_a_job_refuses_a_repo_name_it_cannot_print(bad):
+    with pytest.raises(ValueError, match="repo"):
+        _job(repo=bad).validate()

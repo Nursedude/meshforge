@@ -4,7 +4,7 @@ result ONLY for its tree + env (operator 2026-12-06).
 
   compute_job.py status                       workers + last verdict each
   compute_job.py enroll NAME --ssh HOST --python REL --root REL
-  compute_job.py run NAME [--commit REV] [--timeout S] [TEST ...]
+  compute_job.py run NAME [--repo PATH] [--commit REV] [--timeout S] [TEST ...]
 
 enroll copies the agent to the worker and records the interpreter + env
 fingerprint the worker MEASURES (in pytest's own env). A job is judged
@@ -13,6 +13,9 @@ operator re-enrolls — a result counts only for the env it was asked for.
 run measures the env first: a changed one is refused before the job starts.
 enroll refuses a worker without systemd linger (the job unit would die with
 the ssh session that started it).
+
+--repo runs a sister repo's tests (MeshAnchor: --repo /opt/meshanchor) on the
+same workers; its name is on the record and in status.
 
 run streams a git bundle of COMMIT over ssh (a real checkout, never an
 archive), starts the agent as a transient user unit (nice 19, ionice idle,
@@ -254,8 +257,23 @@ def enroll(name, host, python, root) -> dict:
     return entry
 
 
-def _rev(rev: str) -> str:
-    return subprocess.run(["git", "rev-parse", "--verify", rev], cwd=REPO,
+def _repo_root(path) -> Path:
+    """The checkout ``--repo`` names. Its ROOT exactly: from a subdirectory
+    git answers for the parent, and the job would be about another repo than
+    the one the record names."""
+    root = Path(path).resolve()
+    r = subprocess.run(["git", "-C", str(root), "rev-parse", "--show-toplevel"],
+                       capture_output=True, text=True, timeout=30)
+    if r.returncode != 0:
+        raise ValueError(f"--repo {root}: {r.stderr.strip()[:200]}")
+    if Path(r.stdout.strip()).resolve() != root:
+        raise ValueError(f"--repo {root} is inside {r.stdout.strip()}, "
+                         "not a checkout root")
+    return root
+
+
+def _rev(rev: str, repo: Path) -> str:
+    return subprocess.run(["git", "rev-parse", "--verify", rev], cwd=repo,
                           check=True, capture_output=True, text=True,
                           timeout=30).stdout.strip()
 
@@ -390,7 +408,8 @@ def _signals_raise():
             signal.signal(s, h)
 
 
-def run_job(name, commit_rev, tests, timeout_s, *, wait=threading.Event().wait):
+def run_job(name, commit_rev, tests, timeout_s, *, repo=None,
+            wait=threading.Event().wait):
     workers = load_workers()
     if name not in workers:
         raise ValueError(f"worker {name!r} is not enrolled "
@@ -398,14 +417,15 @@ def run_job(name, commit_rev, tests, timeout_s, *, wait=threading.Event().wait):
     w = workers[name]
     host = check_host(w.get("ssh"))
     root = w.get("root")
-    commit = _rev(f"{commit_rev}^{{commit}}")
+    src = REPO if repo is None else _repo_root(repo)
+    commit = _rev(f"{commit_rev}^{{commit}}", src)
     job = cj.Job(job_id=_new_job_id(commit),
-                 commit=commit, tree=_rev(f"{commit}^{{tree}}"), worker=name,
+                 commit=commit, tree=_rev(f"{commit}^{{tree}}", src), worker=name,
                  env_fingerprint=w.get("env_fingerprint"),
                  interpreter=w.get("interpreter"),
                  agent_sha256=agent.self_sha256(),
                  test_args=tuple(tests or ("tests/",)),
-                 timeout_s=timeout_s).validate()
+                 timeout_s=timeout_s, repo=src.name).validate()
     jobrel = f"{root}/jobs/{job.job_id}"
     _h(jobrel), _h(w.get("python"))          # validate before anything leaves
     unit = f"mf-compute-{job.job_id}"
@@ -421,7 +441,7 @@ def run_job(name, commit_rev, tests, timeout_s, *, wait=threading.Event().wait):
             outcome = (v, "env")
             return job, v, _record(job, v, "env")
         cj.stream_bundle(
-            REPO, commit,
+            src, commit,
             _ssh_argv(host, f"cat > {_h(jobrel + '/' + agent.BUNDLE_NAME)}"),
             job_tag=job.job_id)
         _put(host, f"{jobrel}/{agent.JOB_NAME}",
@@ -442,7 +462,7 @@ def run_job(name, commit_rev, tests, timeout_s, *, wait=threading.Event().wait):
                          f"{_h(w['python'])} -I "
                          f"{_h(jobrel + '/' + agent.AGENT_NAME)} "
                          f"run --jobdir {_h(jobrel)}"), "start unit")
-        _say(f"started {unit} on {name} ({host}) for {commit[:12]}")
+        _say(f"started {unit} on {name} ({host}) for {src.name} {commit[:12]}")
         deadline = time.monotonic() + timeout_s + DEADLINE_SLACK_S
         state = "active"
         while time.monotonic() < deadline:
@@ -590,6 +610,8 @@ def status(width: int = cj.STATUS_WIDTH) -> str:
                      else "    verdict: none - no job judged yet")
         if d:
             lines += _detail(d, width)
+            lines += _field("repo", d["job"].get("repo") or "(not recorded)",
+                            width)
             lines += _field("job", d["job"]["job_id"], width)
             lines += _env_drift(d["job"], w, width)
         lines += _field("ssh", f"{w.get('ssh')} - env "
@@ -652,6 +674,7 @@ def main(argv=None) -> int:
     e.add_argument("--root", required=True)
     r = sub.add_parser("run")
     r.add_argument("name")
+    r.add_argument("--repo", help="checkout to test (default: this one)")
     r.add_argument("--commit", default="HEAD")
     r.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT_S)
     r.add_argument("tests", nargs="*")
@@ -666,8 +689,9 @@ def main(argv=None) -> int:
                   f"{ent['env_fingerprint'][:12]}")
             return 0
         with _signals_raise():
-            job, v, rec = run_job(a.name, a.commit, a.tests, a.timeout)
-        _say(f"{job.job_id} on {job.worker}: {v.line()} (record {rec})")
+            job, v, rec = run_job(a.name, a.commit, a.tests, a.timeout,
+                                  repo=a.repo)
+        _say(f"{job.repo} {job.job_id} on {job.worker}: {v.line()} (record {rec})")
         return {"pass": 0, "fail": 1}.get(v.outcome, 2)
     except (Exception, Aborted, KeyboardInterrupt) as ex:  # noqa: BLE001 —
         # ANY error or stop is UNKNOWN (2), never a traceback's exit 1, which

@@ -28,7 +28,8 @@
 #     here); an interrupted run is UNKNOWN, never FAIL or PASS.
 # Stop a run with SIGINT: `systemctl --user kill -s INT mf-suite-<id>`.
 #
-# Seams (tests): MF_SUITE_STATE, MF_SUITE_TMP_BASE, MF_REPO_ROOT,
+# Seams (tests): MF_SUITE_STATE, MF_SUITE_TMP_BASE, MF_SUITE_TMP_DISK,
+# MF_SUITE_TMP_NEED_MB, MF_REPO_ROOT,
 # MF_SUITE_PROC (a fake /proc for the scan), MF_PYTEST_VERDICT_SH (default: the sibling pytest_verdict.sh), MF_PYTEST_PY
 # (forwarded into the unit), MF_SUITE_MEMMAX, MF_SUITE_OTHER_SCAN (0 = skip the /proc
 # scan; tests only — a real suite elsewhere on the box must not flip them).
@@ -290,6 +291,25 @@ if [[ -n "$others" ]]; then
     echo "run_suite: REFUSED — a full-suite pytest of this repo is already running outside the launcher:" >&2
     echo "$others" >&2
     exit 3
+fi
+
+# Room for the whole run, measured BEFORE it starts (2026-12-24: /tmp filled at
+# 94 % of the suite, 559 false failures; tmpfs is RAM, on a Pi that is a box
+# down). A run writes ~1.1 GB. Too little, or not measurable: use the disk,
+# slower and safe. /var/tmp, never under $HOME: three isolation tests refuse a
+# temp dir inside the operator's home. No room there either: refuse.
+_free_mb() { df -Pm -- "$1" 2>/dev/null | awk 'NR==2 && $4 ~ /^[0-9]+$/ {print $4}'; }
+need="${MF_SUITE_TMP_NEED_MB:-1500}"
+free="$(_free_mb "$TMP_BASE")"
+if [[ -z "$free" || "$free" -lt "$need" ]]; then
+    disk="$(realpath -m "${MF_SUITE_TMP_DISK:-/var/tmp}")"
+    dfree="$(_free_mb "$disk")"
+    if [[ -z "$dfree" || "$dfree" -lt "$need" ]]; then
+        echo "run_suite: REFUSED — not enough temp space: $TMP_BASE ${free:-unreadable} MB free, $disk ${dfree:-unreadable} MB, a run needs $need" >&2
+        exit 3
+    fi
+    echo "run_suite: $TMP_BASE has ${free:-unreadable} MB free, a run needs $need — temp files go to $disk (slower)" >&2
+    TMP_BASE="$disk"
 fi
 
 id="$(date +%Y%m%d-%H%M%S)-$$"

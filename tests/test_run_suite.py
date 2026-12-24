@@ -320,6 +320,52 @@ def test_outer_launches_a_unit_that_owns_its_cleanup(tmp_path):
     assert "MF_SUITE_TMP_BASE=/tmp" in args
 
 
+def _df(tmp_path, mb):
+    """A df that answers per path; a path not in ``mb`` cannot be measured."""
+    d = tmp_path / "bin"
+    d.mkdir(exist_ok=True)
+    cases = "".join(f'  {p}) echo "x 1 1 {n} 1% /" ;;\n' for p, n in mb.items())
+    (d / "df").write_text('#!/bin/sh\nfor p; do :; done\necho header\ncase "$p" in\n'
+                          + cases + '  *) exit 1 ;;\nesac\n')
+    (d / "df").chmod(0o755)
+
+
+def _space(tmp_path, ram, disk):
+    mb = {}
+    if ram is not None:
+        mb["/tmp"] = ram
+    if disk is not None:
+        mb["/var/tmp"] = disk
+    _df(tmp_path, mb)
+    r = _outer(tmp_path, False)
+    rec = tmp_path / "systemd-run.args"
+    return r, rec.read_text().splitlines() if rec.exists() else None
+
+
+def test_enough_ram_disk_space_stays_there_and_says_nothing(tmp_path):
+    r, args = _space(tmp_path, 1500, 9000)
+    assert r.returncode == 0 and "MF_SUITE_TMP_BASE=/tmp" in args
+    assert "free" not in r.stderr
+
+
+@pytest.mark.parametrize("ram", [1499, 0, None])
+def test_too_little_or_unmeasurable_space_moves_the_run_to_disk(tmp_path, ram):
+    # 2026-12-24: /tmp filled at 94 % of the suite, 559 false failures.
+    r, args = _space(tmp_path, ram, 9000)
+    assert r.returncode == 0, r.stderr
+    assert "MF_SUITE_TMP_BASE=/var/tmp" in args
+    stop = [a for a in args if a.startswith("ExecStopPost=")][0]
+    assert f"/var/tmp/mf-suite-{args[args.index('--inner') + 1]}" in stop
+    assert "/var/tmp" in r.stderr and ("unreadable" in r.stderr) == (ram is None)
+
+
+@pytest.mark.parametrize("disk", [1499, None])
+def test_no_room_anywhere_refuses_before_starting(tmp_path, disk):
+    r, args = _space(tmp_path, 10, disk)
+    assert r.returncode == 3 and args is None
+    assert "REFUSED" in r.stderr and "not enough temp space" in r.stderr
+
+
 @pytest.mark.parametrize("verdict,rc", [("PASS 1 passed", 0), ("FAIL 1 failed", 1),
                                         ("VOID tree changed", 5), ("UNKNOWN why", 2)])
 def test_wait_maps_the_verdict_to_the_exit_code(tmp_path, verdict, rc):
