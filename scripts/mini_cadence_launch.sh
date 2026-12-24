@@ -127,9 +127,11 @@ fi
 # deltas a prior session timed out on" from "genuinely new work". Hash failure
 # (no sha256sum) -> empty hash -> backoff still applies on time alone (safe: we
 # err toward sparing the box, and a missing tool is itself anomalous).
+# mini's nightly look count is not a new finding, so it is left out of the hash.
 cur_hash=""
 if command -v sha256sum >/dev/null 2>&1; then
   cur_hash="$(grep -E '"status"[[:space:]]*:[[:space:]]*"proposed"' "$DELTAS" 2>/dev/null \
+              | sed -E 's/, "quiet_look(s|_ts)": [0-9.]+//g' \
               | sha256sum | cut -d' ' -f1)"
 fi
 

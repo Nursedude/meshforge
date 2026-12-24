@@ -407,6 +407,12 @@ def build_brief(state: dict, history: list[dict], now_ts: float,
                     f"delta's resolved_note, just not in the structured field. "
                     f"Only `unspecified` means nothing was recorded.")
 
+    # Outside ``resolved``: a box nobody reviews has withdrawals and no verdicts,
+    # and that is exactly the box where this line matters.
+    if tr.get("withdrawn"):
+        lines.append(f"\n- 💭 {tr['withdrawn']} withdrawn unreviewed: the "
+                     "condition was not seen on 7 nightly looks. No one judged them.")
+
     # W1 — the local-tier triage witness. Two modes (both SUGGEST, never ratify):
     # "pre-score" = ran to orient the frontier pass that is about to consume it;
     # "fallback"  = ran DEGRADED because the frontier was away. Freshness is

@@ -423,7 +423,8 @@ def check_provenance_gate(ctx: AuditContext) -> CheckResult:
     only honest if it carries EXTERNAL resolution evidence — in the real
     deltas schema that is ``resolved_ts`` and/or ``resolved_note`` (written
     by a cloud session or operator, never by the deterministic engine,
-    which only ever writes status='proposed'). A ratified delta with NO
+    which only ever writes 'proposed' or takes its own proposal back as
+    'withdrawn'). A ratified delta with NO
     resolution evidence would be mini certifying its own work.
 
     (This check is deliberately keyed on the ACTUAL on-disk schema —

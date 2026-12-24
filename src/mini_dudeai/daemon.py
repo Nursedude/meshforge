@@ -204,13 +204,17 @@ def main(argv: list[str] | None = None) -> int:
             history_path=engine.history.path,
             deltas_path=os.path.join(base, DELTAS_BASENAME),
             narrative_path=os.path.join(base, "mini_dudeai_dreams.md"),
+            rules_path=engine.rules_path,
         )
         print(f"mini-dudeai dream: detected={summary['detected']} "
               f"appended={summary['appended']} deduped={summary['deduped']} "
+              f"withdrawn={summary['withdrawn']} "
               f"-> {summary['narrative_path']}")
-        if summary["append_error"] or summary["narrative_error"]:
+        if (summary["append_error"] or summary["narrative_error"]
+                or summary["withdraw_error"]):
             print(f"  WARN: append_error={summary['append_error']} "
-                  f"narrative_error={summary['narrative_error']}")
+                  f"narrative_error={summary['narrative_error']} "
+                  f"withdraw_error={summary['withdraw_error']}")
         return 0
 
     # --once and the daemon run a full tick — the SAME writers on the SAME

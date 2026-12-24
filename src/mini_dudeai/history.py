@@ -11,6 +11,7 @@ keep ticking.
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import os
@@ -110,26 +111,14 @@ def _repair_torn_tail(path: str) -> None:
         pass
 
 
-def append_jsonl(path: str, entries: list[dict], max_bytes: int) -> str | None:
-    """The one append-only JSONL write posture, shared by every appender
-    (history, audit ledger, dream deltas): rotate-if-over-cap, repair a torn
-    tail, append, swallow OSError into a returned string.
+@contextlib.contextmanager
+def jsonl_lock(path: str):
+    """Hold the sidecar flock every writer of a shared JSONL takes.
 
-    Returns None on success, error string on failure. Never raises — a
-    disk/perms problem must never crash an observation loop.
-
-    Concurrency (07-23 audit; the cron_verdict.sh truncation-race class,
-    honest_failure_modes #8): some of these files have SEVERAL independent
-    writer processes (the routing ledger: hourly cron + every SessionStart +
-    manual CLI), and rotation rewrites the file via tmp+os.replace — a row
-    appended between the read and the replace was silently lost. The whole
-    rotate→repair→append sequence is serialized under a sidecar flock; a
-    lock failure degrades to the old unlocked behavior (append must never
-    die on a lock problem — the append itself still reports its own errors).
+    Yields True when held. Yields False (with a once-per-process warning) when
+    it could not be taken: an append goes on without it, a rewrite must not.
     """
     global _lock_degraded_warned
-    if not entries:
-        return None
     lock_fd = None
     try:
         try:
@@ -157,9 +146,38 @@ def append_jsonl(path: str, entries: list[dict], max_bytes: int) -> str | None:
             if not _lock_degraded_warned:
                 _lock_degraded_warned = True
                 logging.getLogger(__name__).warning(
-                    "append_jsonl: could not acquire %s.lock after %d tries — "
-                    "degrading to UNLOCKED append (rotation may race a "
+                    "jsonl_lock: could not acquire %s.lock after %d tries — "
+                    "an append degrades to UNLOCKED (rotation may race a "
                     "concurrent writer)", path, _LOCK_RETRIES)
+        yield lock_fd is not None
+    finally:
+        if lock_fd is not None:
+            try:
+                os.close(lock_fd)  # closing releases the flock
+            except OSError:
+                pass
+
+
+def append_jsonl(path: str, entries: list[dict], max_bytes: int) -> str | None:
+    """The one append-only JSONL write posture, shared by every appender
+    (history, audit ledger, dream deltas): rotate-if-over-cap, repair a torn
+    tail, append, swallow OSError into a returned string.
+
+    Returns None on success, error string on failure. Never raises — a
+    disk/perms problem must never crash an observation loop.
+
+    Concurrency (07-23 audit; the cron_verdict.sh truncation-race class,
+    honest_failure_modes #8): some of these files have SEVERAL independent
+    writer processes (the routing ledger: hourly cron + every SessionStart +
+    manual CLI), and rotation rewrites the file via tmp+os.replace — a row
+    appended between the read and the replace was silently lost. The whole
+    rotate→repair→append sequence is serialized under a sidecar flock; a
+    lock failure degrades to the old unlocked behavior (append must never
+    die on a lock problem — the append itself still reports its own errors).
+    """
+    if not entries:
+        return None
+    with jsonl_lock(path):
         _rotate_if_needed(path, max_bytes)
         if os.path.exists(path):
             _repair_torn_tail(path)
@@ -170,12 +188,6 @@ def append_jsonl(path: str, entries: list[dict], max_bytes: int) -> str | None:
             return None
         except OSError as e:
             return f"{type(e).__name__}: {e}"
-    finally:
-        if lock_fd is not None:
-            try:
-                os.close(lock_fd)  # closing releases the flock
-            except OSError:
-                pass
 
 
 class HistoryWriter:

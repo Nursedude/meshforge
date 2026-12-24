@@ -31,7 +31,7 @@ import re
 import time
 
 from ._util import atomic_write_text, read_json, resolve_home
-from .history import append_jsonl
+from .history import append_jsonl, jsonl_lock
 
 # --- tunables (conservative defaults; override per call for tests/tuning) -----
 
@@ -49,6 +49,18 @@ PERSISTENT_MIN_ACTIVE_S = 3600.0      # currently_active >= 1h = a persistent co
 # run until the 24h state window ages out the signal. After the window, if the
 # condition still detects, it re-surfaces (genuinely persistent → worth another look).
 DEFAULT_RESOLVE_SUPPRESS_S = 604800.0  # 7 days
+# A proposal no one reviewed is withdrawn after this many LOOKS in a row that did
+# not see its condition. Looks are counted, not dated: a week of blindness or a
+# clock step is no evidence, and dates alone cannot tell them apart. Only one box
+# has a scheduled reviewer; on the others proposals piled up for good
+# (2026-12-24: 75 on 8 boxes, none still active).
+WITHDRAW_QUIET_LOOKS = 7
+# One look a night: passes closer together than this (an hourly cadence) are one.
+WITHDRAW_LOOK_SPACING_S = 20 * 3600.0
+# Withdrawing needs a mini that can SEE: a tick older than this proves nothing.
+WITHDRAW_MAX_TICK_AGE_S = 900.0
+# Key kinds shaped ``kind::rule_id::subject``. Any other key waits for a person.
+_CONDITION_KINDS = ("chronic_flap", "new_subject", "persistent_active", "escalation")
 # new_subject: a rule seen for the first time this recently makes EVERY subject
 # it touches look new — the subject is minted by the rule's arrival, not by a
 # topology change. Measured: `detector_blind_any` merged 2026-07-25 and minted
@@ -636,9 +648,144 @@ def _skip_keys(deltas: list[dict], now_ts: float,
     return skip
 
 
+def _num(v) -> float | None:
+    """A real number, or None. ``True`` and text are not timestamps."""
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or v != v:
+        return None
+    return float(v)
+
+
+def _look(state: dict, history: list[dict], rules_doc, now_ts: float):
+    """What mini can say tonight: ``judge(key, since_ts) -> bool | None``. PURE.
+
+    True = looked, not there. False = there, or seen since ``since_ts``.
+    None = cannot tell, so nothing may be counted. Returns None instead of a
+    judge when mini itself was not seeing: stale tick, source error, no rules.
+    """
+    state = state if isinstance(state, dict) else {}
+    rules = state.get("rules")
+    tick = _num(state.get("last_tick_ts"))
+    configured = rules_doc.get("rules") if isinstance(rules_doc, dict) else None
+    if (not isinstance(rules, dict) or not isinstance(configured, list)
+            or tick is None or not 0 <= now_ts - tick <= WITHDRAW_MAX_TICK_AGE_S
+            or state.get("error_count") != 0 or not state.get("rule_count")):
+        return None
+
+    # Which watchdog class feeds each rule. Asked of the rules file, never of the
+    # name: cron_verdict_concern_any is fed by cron_verdict_stale.
+    feeds: dict[str, str | None] = {}
+    for r in configured:
+        if isinstance(r, dict) and isinstance(r.get("id"), str):
+            m = r.get("match")
+            feeds[r["id"]] = m.get("class") if isinstance(m, dict) else None
+
+    present: set[tuple] = set()
+    blind: set[str] = set()
+    last_seen: dict[tuple, float] = {}
+
+    def saw(pair: tuple, ts) -> None:
+        ts = _num(ts)
+        if ts is not None:
+            last_seen[pair] = max(ts, last_seen.get(pair, ts))
+
+    for rs in rules.values():
+        if not isinstance(rs, dict):
+            continue
+        pair = (str(rs.get("rule_id")), str(rs.get("subject")))
+        # A pending streak counts as there: detector_blind_any waits 24 h.
+        if rs.get("currently_active") or rs.get("pending_since_ts"):
+            present.add(pair)
+            if pair[0] == "detector_blind_any":
+                blind.add(pair[1])
+        saw(pair, rs.get("last_fired_ts"))
+    for h in history:
+        saw((str(h.get("rule_id")), str(h.get("subject"))), h.get("ts"))
+
+    def judge(key: str, since_ts: float) -> bool | None:
+        kind, _, rest = key.partition("::")
+        if kind not in _CONDITION_KINDS:
+            return None
+        # Matched against the ids that exist, so "::" inside one cannot split it.
+        rids = [r for r in feeds if rest.startswith(r + "::")]
+        if len(rids) != 1:
+            return None  # a retired rule can no longer look
+        pair = (rids[0], rest[len(rids[0]) + 2:])
+        if pair in present or last_seen.get(pair, since_ts) > since_ts:
+            return False
+        fed_by = feeds[rids[0]]
+        if fed_by in blind or (fed_by is None and blind):
+            return None  # its detector, or one that may be its detector, is blind
+        return True
+
+    return judge
+
+
+def _withdraw(deltas_path: str, state: dict, history: list[dict], rules_doc,
+              now_ts: float) -> tuple[int, str | None]:
+    """Count tonight's look on each outstanding proposal; withdraw at the limit.
+
+    Mini takes back its OWN proposal; it never ratifies or rejects, which stay a
+    reviewer's. Every other line is kept byte for byte, a corrupt one included.
+    Runs under the file's lock or not at all. Returns (withdrawn, error).
+    """
+    judge = _look(state, history, rules_doc, now_ts)
+    if judge is None or not os.path.exists(deltas_path):
+        return 0, None
+    try:
+        with jsonl_lock(deltas_path) as held:
+            if not held:
+                return 0, "deltas file is locked; left for the next pass"
+            with open(deltas_path) as f:
+                lines = f.readlines()
+            changed = withdrawn = 0
+            for i, line in enumerate(lines):
+                try:
+                    d = json.loads(line)
+                except ValueError:
+                    continue
+                if (not isinstance(d, dict) or d.get("status") != "proposed"
+                        or not isinstance(d.get("key"), str)):
+                    continue
+                last_look = _num(d.get("quiet_look_ts"))
+                since = _num(d.get("ts")) if last_look is None else last_look
+                if since is None:
+                    continue
+                verdict = judge(d["key"], since)
+                if verdict is None:
+                    continue
+                recent = 0 <= now_ts - since < WITHDRAW_LOOK_SPACING_S
+                if verdict is False:
+                    if recent and d.get("quiet_looks") == 0:
+                        continue  # already at zero; spare the SD card a write
+                    # The week starts over from here, not from the proposal.
+                    d["quiet_look_ts"], d["quiet_looks"] = now_ts, 0
+                elif recent:
+                    continue
+                elif now_ts < since:
+                    # The clock went back: start the spacing from here, uncounted.
+                    d["quiet_look_ts"] = now_ts
+                else:
+                    looks = int(_num(d.get("quiet_looks")) or 0) + 1
+                    d["quiet_look_ts"], d["quiet_looks"] = now_ts, looks
+                    if looks >= WITHDRAW_QUIET_LOOKS:
+                        d.update(status="withdrawn", resolved_ts=now_ts,
+                                 resolved_iso=_iso(now_ts),
+                                 resolved_note="withdrawn by mini, unreviewed: "
+                                 f"condition not seen on {looks} nightly looks")
+                        withdrawn += 1
+                lines[i] = json.dumps(d, default=str) + "\n"
+                changed += 1
+            if changed:
+                atomic_write_text(deltas_path, "".join(lines))
+            return withdrawn, None
+    except (OSError, UnicodeDecodeError) as e:
+        return 0, f"{type(e).__name__}: {e}"
+
+
 def write_dreams(state_path: str, history_path: str, deltas_path: str,
                  narrative_path: str, history_tail: int = 500,
-                 now_ts: float | None = None) -> dict:
+                 now_ts: float | None = None,
+                 rules_path: str | None = None) -> dict:
     """Read state + history-tail, build dreams, dedup-append new deltas, write the
     narrative snapshot. Returns a small summary dict. Never raises on I/O — the
     daemon must survive a bad dream.
@@ -647,6 +794,10 @@ def write_dreams(state_path: str, history_path: str, deltas_path: str,
     state, _ = read_json(state_path)
     history = _read_history_tail(history_path, history_tail)
     narrative, detected = build_dreams(state or {}, history, now_ts)
+
+    withdrawn, withdraw_err = _withdraw(
+        deltas_path, state, history,
+        read_json(rules_path)[0] if rules_path else None, now_ts)
 
     existing = _load_deltas(deltas_path)
     skip = _skip_keys(existing, now_ts)
@@ -667,10 +818,12 @@ def write_dreams(state_path: str, history_path: str, deltas_path: str,
         "detected": len(detected),
         "appended": 0 if appended_err else len(fresh),
         "deduped": len(detected) - len(fresh),
+        "withdrawn": withdrawn,
         "narrative_path": narrative_path,
         "deltas_path": deltas_path,
         "append_error": appended_err,
         "narrative_error": narr_err,
+        "withdraw_error": withdraw_err,
     }
 
 
@@ -702,33 +855,42 @@ def resolve_delta(deltas_path: str, key: str, status: str,
     rejected — the difference between "the loop is ignored" and "detector X is
     noise." Open vocabulary; most meaningful on a rejection.
 
-    This is the ONLY mutation of the deltas file besides append — and it is
-    invoked by the cloud session, never by the daemon. Canonical memory is still
+    Invoked by the cloud session, never by the daemon. The nightly pass's
+    ``_withdraw`` is the other writer that rewrites this file: same lock, and it
+    never touches a row already resolved here. Canonical memory is still
     written through the normal memory tooling; this just closes the proposal.
     """
     if status not in ("ratified", "rejected"):
         raise ValueError("status must be 'ratified' or 'rejected'")
     now_ts = time.time() if now_ts is None else now_ts
-    deltas = _load_deltas(deltas_path)
-    if not deltas:
+    if not os.path.exists(deltas_path):
         return False
-    # newest matching proposed entry
-    for d in reversed(deltas):
-        if d.get("key") == key and d.get("status") == "proposed":
-            d["status"] = status
-            d["resolved_ts"] = now_ts
-            d["resolved_iso"] = _iso(now_ts)
-            if note:
-                d["resolved_note"] = note
-            if reason:
-                d["resolved_reason"] = reason
-            break
-    else:
-        return False
-    atomic_write_text(
-        deltas_path,
-        "".join(json.dumps(d, default=str) + "\n" for d in deltas))
-    return True
+    with jsonl_lock(deltas_path) as held:
+        if not held:
+            # Written anyway, the holder's rewrite would put the row back to
+            # "proposed" after we had reported it resolved.
+            raise BlockingIOError(f"{deltas_path} is locked by another writer; "
+                                  "nothing was recorded, run it again")
+        deltas = _load_deltas(deltas_path)
+        if not deltas:
+            return False
+        # newest matching proposed entry
+        for d in reversed(deltas):
+            if d.get("key") == key and d.get("status") == "proposed":
+                d["status"] = status
+                d["resolved_ts"] = now_ts
+                d["resolved_iso"] = _iso(now_ts)
+                if note:
+                    d["resolved_note"] = note
+                if reason:
+                    d["resolved_reason"] = reason
+                break
+        else:
+            return False
+        atomic_write_text(
+            deltas_path,
+            "".join(json.dumps(d, default=str) + "\n" for d in deltas))
+        return True
 
 
 # mtime-keyed cache: the brief calls count_pending_deltas EVERY tick, but
@@ -764,7 +926,7 @@ def proposal_track_record(deltas_path: str) -> dict:
     way the calibration ledger shows the session its broken VERIFIED
     claims. Missing/unreadable file = zeros (no data, and the brief omits
     the line — absence is absence). mtime-cached like count_pending_deltas."""
-    zeros = {"proposed": 0, "ratified": 0, "rejected": 0,
+    zeros = {"proposed": 0, "ratified": 0, "rejected": 0, "withdrawn": 0,
              "rows_ratified": 0, "rows_rejected": 0, "reproposed_keys": 0}
     try:
         mtime_ns = os.stat(deltas_path).st_mtime_ns
@@ -792,7 +954,7 @@ def proposal_track_record(deltas_path: str) -> dict:
         if d.get("status") in ("ratified", "rejected"):
             rec[f"rows_{d['status']}"] += 1
     for status in latest.values():
-        if status in ("proposed", "ratified", "rejected"):
+        if status in ("proposed", "ratified", "rejected", "withdrawn"):
             rec[status] += 1
     # The gap between the two is not noise — it is re-proposal churn: a key
     # resurfaces once DEFAULT_RESOLVE_SUPPRESS_S expires and the condition
@@ -926,7 +1088,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         ok = resolve_delta(path, args.resolve, args.status, note=args.note,
                            reason=args.reason)
-    except ValueError as exc:
+    except (ValueError, BlockingIOError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 2
     if ok:
