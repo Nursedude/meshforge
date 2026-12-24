@@ -101,7 +101,7 @@ MeshForge retains MeshCore as an optional gateway handler.
 
 | Feature | Notes |
 |---------|-------|
-| Gateway field-deployed | Canonical gateway live in the fleet; LXMF directed downlink via `@id` / `@short_name`; bidirectional Meshtastic ↔ LXMF broadcast bridge symmetric on both ecosystems |
+| Gateway field-deployed | Canonical gateway live in the fleet; LXMF directed downlink via `@id` / `@short_name` / `@mt:short_name` (`@mc:` and `@rns:` are refused, and the sender is told how); bidirectional Meshtastic ↔ LXMF broadcast bridge symmetric on both ecosystems |
 | Live NOC map (`:5000`) | Field-validated on 5-Pi fleet; per-protocol counts, federation across fleet boxes |
 | Public cloud demo (`:8808` → VPS) | `https://meshforge-maps.ddns.net/` — static-push from on-prem, dark CartoDB tiles, NOAA space weather + alerts, slide-14-style network-layer pills |
 | Federation across fleet | Each box's map sees every other box's nodes (24h freshness window) |
@@ -164,7 +164,7 @@ and how proven it is — never plans.
 ### Testing Reality Check
 
 MeshForge's automated tests (run `python3 -m pytest tests/ --co -q` for the
-live count — never a hand-typed number here) span <!--STAT:testfiles-->810<!--/STAT--> test files. However, automated tests
+live count — never a hand-typed number here) span <!--STAT:testfiles-->812<!--/STAT--> test files. However, automated tests
 validate code paths with mocks — they do not replace field testing. The following
 features have strong unit test coverage but have **not been run with real services
 and radios** in a live deployment:

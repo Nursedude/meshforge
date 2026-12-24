@@ -962,8 +962,8 @@ class MessageTransformMixin(PrivateAddressMixin, PeerRelayMixin):
     def _process_rns_to_mesh(self, msg, *, radio_down: bool = False):
         """Process message from RNS to Meshtastic.
 
-        Supports directed downlink via a leading ``@!xxxxxxxx`` or
-        ``@shortname`` token — for RNS-AUTHORED originals ONLY (review
+        Supports directed downlink via a leading ``@!xxxxxxxx``,
+        ``@shortname`` or ``@mt:shortname`` token — for RNS-AUTHORED originals ONLY (review
         2026-07-01). When resolvable, the token is stripped and the message
         is sent as a Meshtastic DM to that node; unresolvable = refused, its
         author is told (_private_address.py); absent = broadcast. MESH-originated relayed content always stays a broadcast:
@@ -1067,13 +1067,11 @@ class MessageTransformMixin(PrivateAddressMixin, PeerRelayMixin):
             if (body.lstrip().startswith('@')
                     and lxmf_fields.get('meshforge_source_network')
                     != 'meshtastic'):
-                parts = body.split(None, 1)
-                if len(parts) == 2 and parts[0] != "@":
-                    addr_token = self._typed_name(parts[0][1:])
-                    resolved = self._resolve_mesh_destination(addr_token)
-                    if resolved:
-                        destination = resolved
-                        body = parts[1]
+                address = self._address(body)
+                if address:
+                    net, addr_token, destination, text = address
+                    if destination:
+                        body = text
                     else:
                         # his fields as SENT: once proven, a gateway's copy
                         # must still read as one
@@ -1083,7 +1081,8 @@ class MessageTransformMixin(PrivateAddressMixin, PeerRelayMixin):
                             msg.source_id or '')
                         self._refuse_unresolved_address(
                             msg, addr_token, tell=his and not unverified,
-                            recheck=his and unverified)
+                            recheck=his and unverified,
+                            net=net, has_text=bool(text))
                         return
 
             # Theme-A step 1+2 — reply routing (gated, default off). Only

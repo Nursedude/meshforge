@@ -201,6 +201,9 @@ class GatewayHandler(BaseHandler):
             f"  Interval:   {config.telemetry.update_interval}s",
         ])
 
+        from gateway.net_prefix import HOW_TO_LINES
+        lines.extend(["", *HOW_TO_LINES])
+
         # Circuit breaker status for gateway-related services
         try:
             registries = get_all_registries()
@@ -222,7 +225,7 @@ class GatewayHandler(BaseHandler):
 
         # textbox scrolls (--scrolltext): the msgbox showed ~19 rows and cut
         # every section below them (counters r1 F2).
-        self.ctx.dialog.textbox("Gateway Status", "\n".join(lines), width=60, height=25)
+        self.ctx.dialog.textbox("Gateway Status", "\n".join(lines), width=64, height=25)
 
     def _show_operator_line(self, config):
         """BIC-15: the line runs inside the gateway process; render the status

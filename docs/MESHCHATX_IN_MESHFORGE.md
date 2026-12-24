@@ -121,7 +121,7 @@ wiring. To make Meshtastic traffic flow to/from it, enroll it like NomadNet:
   its main identity.
 - **TX (you → mesh):** message the gateway's main LXMF identity
   (`<gateway-lxmf-hash>`). Broadcasts to the channel; prefix `@!<nodeid>` or
-  `@<shortname>` to direct it (Issue #39). Already content-dedup-covered.
+  `@<shortname>` (or `@mt:<shortname>`) to direct it (Issue #39). Already content-dedup-covered.
 
 > **Deliberately pick ONE gateway.** On an active-active fleet (e.g. two gateways
 > bridging the same channel) the two gateways do **not** cross-dedup, so enrolling

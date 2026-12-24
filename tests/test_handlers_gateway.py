@@ -109,6 +109,7 @@ class TestGatewayStatus:
         assert "localhost" in text
         assert "bidirectional" in text
         assert "meshforge_gateway" in text  # RNS identity
+        assert "@mt:BORG" in text           # how to write to one person
 
     def test_show_status_mqtt_mode(self):
         h = _make_gateway()

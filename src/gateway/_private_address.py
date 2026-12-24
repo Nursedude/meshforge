@@ -11,6 +11,11 @@ A message that HAS its receiver is relayed to peer gateways under his node
 id (``relay_text``), never as typed: a peer matched a bare name again among
 its own contacts (a stranger on MeshCore), and a routed reply carries no
 address in its text at all, so a peer put it on its channel.
+
+``@mt:name`` says Meshtastic, ``@mc:`` and ``@rns:`` the other two
+(net_prefix.py). This gateway can address one Meshtastic node only, so the
+other two are refused with the way that works. A bare name that a Meshtastic
+node AND a MeshCore node have is refused too: nobody is picked for him.
 """
 from __future__ import annotations
 
@@ -18,6 +23,8 @@ import logging
 from typing import Optional
 
 from gateway import bridge_trace, notice_limit
+from gateway.meshcore_contact_match import norm_name
+from gateway.net_prefix import incomplete_text, rns_text, split_net
 from gateway.notice_limit import NoticeLimit, reverified, route_known
 
 logger = logging.getLogger(__name__)
@@ -56,6 +63,37 @@ class PrivateAddressMixin:
     """Mixed into MessageTransformMixin; uses the bridge's node_tracker,
     stats, ``send_to_rns`` and ``_reply_excluded``."""
 
+    def _address(self, body: str):
+        """(network, name, node id, text) of an RNS-authored body, or None
+        when it is ordinary public text. No node id = refuse it."""
+        parts = body.split(None, 1)
+        if not parts or not parts[0].startswith("@") or parts[0] == "@":
+            return None
+        net, name = split_net(parts[0][1:])
+        text = parts[1] if len(parts) == 2 else ""
+        if net is None and not text:
+            return None
+        if net in (None, "mt"):
+            name = self._typed_name(name)
+        node = None
+        if text and (net == "mt" or (
+                net is None and not self._also_on_meshcore(name))):
+            node = self._resolve_mesh_destination(name)
+        return net, name, node, text
+
+    def _also_on_meshcore(self, name: str) -> bool:
+        """Has a MeshCore node announced exactly this name? A node id is not
+        a name."""
+        if name.startswith("!"):
+            return False
+        try:
+            return any(norm_name(n.name or "") == norm_name(name)
+                       for n in self.node_tracker.get_meshcore_nodes())
+        except Exception as e:  # noqa: BLE001 — his one node is still his
+            logger.warning("MeshCore name lookup failed (%s): a clash would "
+                           "not be seen", type(e).__name__)
+            return False
+
     def _typed_name(self, token: str) -> str:
         """``@BORG: text`` as chat users type it means BORG — but only when
         NOBODY has the name as typed: with one holder it is his, with several
@@ -65,33 +103,58 @@ class PrivateAddressMixin:
             return token
         return token if self.node_tracker.get_nodes_by_short_name(token) else bare
 
-    def _refuse_unresolved_address(self, msg, name: str, *, tell: bool,
-                                   recheck: bool = False) -> None:
-        """The one end of an addressed message with no single receiver.
-        ``recheck``: his key was unknown, so tell him once it is not."""
+    def _refusal_words(self, net: Optional[str], name: str, has_text: bool):
+        """(reason for the record, notice to the author)."""
+        if net and not (name and has_text):
+            return "private: no name or no text", incomplete_text(net)
+        if net == "rns":
+            return "private: for an RNS address", rns_text(name)
         name = name[:NAME_SHOWN_MAX]
-        n = 0
+        if net == "mc":
+            return "private: for a MeshCore contact", (
+                f"✗ Not sent: this gateway cannot send a private message to "
+                f"one MeshCore contact, and it was not put on any channel. "
+                f"Send it as @mc:{name} through a MeshAnchor gateway.")
+        n, on_mc = 0, False
         if not name.startswith("!"):
             try:
                 n = len(self.node_tracker.get_nodes_by_short_name(name))
+                on_mc = net is None and self._also_on_meshcore(name)
             except Exception as e:  # noqa: BLE001 — only the wording needs it
                 logger.debug("short name count failed: %s", type(e).__name__)
-        with self._stats_lock:
-            self.stats["rns_to_mesh_address_refused"] = (
-                self.stats.get("rns_to_mesh_address_refused", 0) + 1)
-        self._relay_skipped = RELAY_WHY
-        bridge_trace.mark("not_sent", "meshtastic", reason=(
-            "private: more than one node has that name" if n > 1
-            else "private: no node with that name"))
-        logger.warning("RNS→Mesh: message from %s to %r REFUSED: %d nodes "
-                       "with that name; not broadcast",
-                       (msg.source_id or "?")[:8], name, n)
+        by_mc = f"@mc:{name} through a MeshAnchor gateway"
+        if n == 1 and on_mc:
+            return "private: that name is on two networks", (
+                f"✗ Not sent: {name} is on both Meshtastic and MeshCore, and "
+                f"it was not put on any channel. Write @mt:{name} for the "
+                f"Meshtastic node, or {by_mc}.")
         who = (f"{n} Meshtastic nodes are called {name}" if n > 1 else
                f"this gateway knows no Meshtastic node called {name}")
         text = (f"✗ Not sent: {who}. A message that starts with @name is "
                 f"private, so it was not put on any channel. Use the node's "
-                f"id, like @!b29fa244, or put a word before the @ to post it "
-                f"for everyone.")
+                f"id, like @!b29fa244")
+        if net is None:
+            if not name.startswith("!"):
+                text += f". For a MeshCore contact write {by_mc}"
+            text += ". Or put a word before the @ to post it for everyone"
+        return ("private: more than one node has that name" if n > 1
+                else "private: no node with that name"), text + "."
+
+    def _refuse_unresolved_address(self, msg, name: str, *, tell: bool,
+                                   recheck: bool = False,
+                                   net: Optional[str] = None,
+                                   has_text: bool = True) -> None:
+        """The one end of an addressed message with no single receiver.
+        ``recheck``: his key was unknown, so tell him once it is not."""
+        reason, text = self._refusal_words(net, name, has_text)
+        name = name[:NAME_SHOWN_MAX]
+        with self._stats_lock:
+            self.stats["rns_to_mesh_address_refused"] = (
+                self.stats.get("rns_to_mesh_address_refused", 0) + 1)
+        self._relay_skipped = RELAY_WHY
+        bridge_trace.mark("not_sent", "meshtastic", reason=reason)
+        logger.warning("RNS→Mesh: message from %s to %r REFUSED (%s); not "
+                       "broadcast", (msg.source_id or "?")[:8], name, reason)
         packed = getattr(msg, "lxmf_recheck", None)
         if tell:
             self._tell_sender(msg.source_id, text)

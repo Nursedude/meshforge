@@ -444,10 +444,19 @@ trade-off we picked; this section names it explicitly.
 From a NomadNet client:
 
 ```
-@HAT-moc <your message>     # DM to a specific mesh node by short name
-@!ebfa1b11 <your message>   # DM by mesh node hex id
+@BORG <your message>        # private, to the one mesh node with that short name
+@mt:BORG <your message>     # the same, when a MeshCore contact has that name too
+@!ebfa1b11 <your message>   # private, by mesh node hex id
 <your message>              # broadcast to the meshforge channel
 ```
+
+A line that starts with `@` is private. If it cannot be delivered to exactly
+one node it goes to no channel, and a "Not sent" reply says why (at most one
+reply a minute).
+`@mc:name` is for a MeshCore contact: send it to a MeshAnchor gateway, a
+MeshForge gateway refuses it. `@rns:` is refused with the advice to write to
+that RNS address yourself. There is no space after the colon. The TUI shows
+this under Gateway → Status.
 
 Verify via MQTT at the gateway box:
 

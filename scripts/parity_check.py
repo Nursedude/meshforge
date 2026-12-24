@@ -77,6 +77,12 @@ BYTE_IDENTICAL = (
     # map cache gates read it; a drifted copy would judge one stamp two ways.
     "src/utils/stamp_age.py",
     "src/gateway/canonical_message.py",
+    # Private messages from RNS (2026-12-23): the @mt:/@mc:/@rns: rule and its
+    # wording, and how often a gateway may answer. Drift = the same line is
+    # private at one gateway and chatter at the other.
+    "src/gateway/net_prefix.py",
+    "tests/test_net_prefix.py",
+    "src/gateway/notice_limit.py",
     # The MeshCore contact resolver (MA BIC-2 1c → MF port, 2026-12-12, Q8):
     # ONE rule for "which contact does @x / a DM destination mean" across
     # both bridges — key PREFIX >= 6 hex, normalised names, ambiguity
