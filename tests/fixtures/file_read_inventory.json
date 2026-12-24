@@ -769,6 +769,11 @@
   "class": "other",
   "count": 1
  },
+ "src/launcher_tui/handlers/extensions.py::ExtensionsHandler._ma_account_to_keep::read_text": {
+  "audited": "2026-12-24 line-audited: the mesh bot's own systemd unit, not the RNS config",
+  "class": "other",
+  "count": 1
+ },
  "src/launcher_tui/handlers/extensions.py::ExtensionsHandler._ma_config_menu::read_text": {
   "audited": "r12 2026-11-22 module never names the RNS config (marker scan) \u2014 not line-audited",
   "class": "other",
@@ -1551,6 +1556,41 @@
  },
  "src/utils/backup_paths.py::reserve_backup_path::open": {
   "audited": "r12 2026-11-22 module never names the RNS config (marker scan) \u2014 not line-audited",
+  "class": "other",
+  "count": 1
+ },
+ "src/utils/bot_account.py::_read_config::open": {
+  "audited": "2026-12-24 line-audited: the mesh bot's own files or our drop-in, not the RNS config",
+  "class": "other",
+  "count": 1
+ },
+ "src/utils/bot_account.py::fill_config::open": {
+  "audited": "2026-12-24 line-audited: the mesh bot's own files or our drop-in, not the RNS config",
+  "class": "other",
+  "count": 1
+ },
+ "src/utils/bot_account.py::fill_config::read_bytes": {
+  "audited": "2026-12-24 line-audited: the mesh bot's own files or our drop-in, not the RNS config",
+  "class": "other",
+  "count": 1
+ },
+ "src/utils/bot_account.py::fill_config::read_text": {
+  "audited": "2026-12-24 line-audited: the mesh bot's own files or our drop-in, not the RNS config",
+  "class": "other",
+  "count": 1
+ },
+ "src/utils/bot_account.py::problem::read_text": {
+  "audited": "2026-12-24 line-audited: the mesh bot's own files or our drop-in, not the RNS config",
+  "class": "other",
+  "count": 1
+ },
+ "src/utils/bot_account.py::snapshot::read_text": {
+  "audited": "2026-12-24 line-audited: the mesh bot's own files or our drop-in, not the RNS config",
+  "class": "other",
+  "count": 1
+ },
+ "src/utils/bot_account.py::write_dropin::read_text": {
+  "audited": "2026-12-24 line-audited: our own systemd drop-in, not the RNS config",
   "class": "other",
   "count": 1
  },

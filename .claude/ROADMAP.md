@@ -163,7 +163,7 @@ Operator's order. **Cut 12-16 until the v0.8.0 tag** (MAP-H back 12-21). Product
   NEXT (op 12-17, after 3075baef re-trace): moc3 card-swap drill — clone→HE card, same-box check + runbook.
 - **SEC-3** [MF][MA] S+F twin→MA — security slice gating REL-1's v0.8.0 tag (= gate 10): every high finding fixed or named in known issues
   Op 12-03 "go with your take in order"; absorbs SEC-2 + MQTT-SEC. Findings, order A→B→C: provenance 12-03.
-  12-20 MEASURED: bot chain = HIGH (lehua `mesh_bot` runs as the operator account, passwordless sudo) → own unprivileged user + root-owned install copy. MA map `0.0.0.0:5000` as the operator account, not root; SECURITY.md says loopback → fix or name. Provenance 12-20.
+  Bot chain (HIGH 12-20) CLOSED on lehua 12-24: own `meshbot` account, no sudo; TUI installs + "Secure the Bot" do it after v0.8.0. MA map `0.0.0.0:5000` as the operator account, not root; SECURITY.md says loopback → fix or name. Provenance 12-20.
 - **BIC-2** [MF][MA] S+F twin→MA — per-leg delivery truth, shown per message, UNKNOWN first-class (= 1.0 gate 3)
   Left: MA port of bridged legs (`plans/bic2_bridged_legs_design_2026_12_22.md`; MF drill passed 12-23), rc1 30-day soak. 11-10 scope: provenance § BIC-2.
   Observe before alarming: counters first, then a soak baseline (pass rule: gate 3).

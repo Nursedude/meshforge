@@ -15,11 +15,13 @@ import pwd
 import re
 import socket
 import subprocess
+import threading
 import time
 from pathlib import Path
 from typing import Optional, Tuple
 
 from handler_protocol import BaseHandler
+from utils import bot_account
 
 logger = logging.getLogger(__name__)
 
@@ -35,6 +37,7 @@ class ExtensionsHandler(BaseHandler):
     _MA_EXT_DIR = "/opt/meshing_around_meshforge"
     _MA_SERVICE = "mesh_bot"
     _MA_SERVICE_TEMPLATE = "/opt/meshing_around_meshforge/templates/mesh_bot.service"
+    _MA_UNIT_DIR = "/etc/systemd/system"
     # The bot clones from the MeshForge T2 fork's deployed branch, not
     # upstream SpudGunMan/meshing-around: the fork carries the bridge-compat
     # customizations (e.g. trailing @mentions, 34fdb4c — a leading '@name '
@@ -94,10 +97,16 @@ class ExtensionsHandler(BaseHandler):
                     problem, fixable = self._ma_diagnose_service()
                     status = f"FAILED — {problem}" if problem else "Stopped"
 
+                user, own = bot_account.runs_as(
+                    self._MA_SERVICE, self._MA_UNIT_DIR)
                 choices = []
                 if problem and fixable:
                     choices.append(
                         ("fix", f"Fix Service    {problem}"))
+                if own is False:
+                    choices.append(
+                        ("own", f"Secure the Bot Runs as {user}; give it "
+                                "its own account"))
                 choices.extend([
                     ("status", "Service Status"),
                     ("start", "Start Service"),
@@ -110,7 +119,8 @@ class ExtensionsHandler(BaseHandler):
                     ("update", "Update (git pull)"),
                     ("back", "Back"),
                 ])
-                subtitle = f"Meshing Around — {status}"
+                subtitle = (f"Meshing Around — {status}, runs as "
+                            f"{user or 'UNKNOWN (could not read the unit)'}")
 
             choice = self.ctx.dialog.menu(
                 "Meshing Around", subtitle, choices)
@@ -123,6 +133,8 @@ class ExtensionsHandler(BaseHandler):
                 self._ma_install_service()
             elif choice == "fix":
                 self._ma_install_service()
+            elif choice == "own":
+                self._ma_own_account()
             elif choice == "status":
                 self._ma_show_status()
             elif choice in ("start", "stop", "restart"):
@@ -149,9 +161,14 @@ class ExtensionsHandler(BaseHandler):
     def _ma_diagnose_service(self) -> Tuple[Optional[str], bool]:
         """Diagnose why the mesh_bot service is failing."""
         svc_path = Path(
-            f"/etc/systemd/system/{self._MA_SERVICE}.service")
+            f"{self._MA_UNIT_DIR}/{self._MA_SERVICE}.service")
         if not svc_path.exists():
             return None, False
+
+        account = bot_account.problem(
+            self._MA_UPSTREAM_DIR, self._MA_SERVICE, self._MA_UNIT_DIR)
+        if account:
+            return account, True
 
         content = svc_path.read_text()
 
@@ -206,7 +223,8 @@ class ExtensionsHandler(BaseHandler):
             "  1. Clone meshing-around (MeshForge fork) to /opt/meshing-around\n"
             "  2. Clone meshforge extension to /opt/meshing_around_meshforge\n"
             "  3. Create virtual environment + install dependencies\n"
-            "  4. Install and start the systemd service\n\n"
+            "  4. Install and start the systemd service, under its\n"
+            "     own account (meshbot: no login, no sudo)\n\n"
             "Requires internet access."
         ):
             return
@@ -229,11 +247,6 @@ class ExtensionsHandler(BaseHandler):
                         "Error",
                         f"Clone failed:\n{result.stderr[:500]}")
                     return
-
-                # Fix ownership
-                subprocess.run(
-                    ["chown", "-R", f"{username}:{username}",
-                     self._MA_UPSTREAM_DIR], timeout=30)
             else:
                 self.ctx.dialog.infobox(
                     "Installing",
@@ -298,7 +311,8 @@ class ExtensionsHandler(BaseHandler):
             # Step 5: Install service
             self.ctx.dialog.infobox(
                 "Installing", "Setting up systemd service...")
-            self._ma_install_service(interactive=False)
+            if not self._ma_install_service(interactive=False, fresh=True):
+                return                      # it has said why
 
             if self._ma_is_running():
                 self.ctx.dialog.msgbox(
@@ -319,8 +333,24 @@ class ExtensionsHandler(BaseHandler):
         except Exception as e:
             self.ctx.dialog.msgbox("Error", f"Installation failed:\n{e}")
 
-    def _ma_install_service(self, interactive: bool = True):
-        """Install the mesh_bot systemd service."""
+    def _ma_account_to_keep(self, unit: Path) -> Optional[str]:
+        """The account an existing, never-moved service runs as, if that
+        account exists; None = the bot gets (or already has) its own."""
+        if not unit.exists():
+            return None
+        user, own = bot_account.runs_as(self._MA_SERVICE, self._MA_UNIT_DIR)
+        if user is None:
+            # systemd cannot load it, which is what a repair is for: ask the
+            # file, and our own drop-in, instead.
+            found = re.search(r"^User=(\S+)", unit.read_text(), re.MULTILINE)
+            user = found.group(1) if found else "root"
+            own = bot_account.dropin_path(
+                self._MA_SERVICE, self._MA_UNIT_DIR).exists()
+        return None if own or not self._ma_user_exists(user) else user
+
+    def _ma_install_service(self, interactive: bool = True,
+                            fresh: bool = False) -> bool:
+        """Install the mesh_bot systemd service. False = it was refused."""
         # Prefer meshforge extension template, fall back to upstream
         svc_src = Path(self._MA_SERVICE_TEMPLATE)
         if not svc_src.exists():
@@ -329,32 +359,33 @@ class ExtensionsHandler(BaseHandler):
         if not svc_src.exists():
             self.ctx.dialog.msgbox(
                 "Error", "Service template not found.")
-            return
+            return False
 
         if interactive and not self.ctx.dialog.yesno(
             "Install Service",
             "Install mesh_bot systemd service?\n\n"
             "This creates the service file and enables it at boot."
         ):
-            return
+            return False
 
         try:
             from utils.paths import get_real_username
 
-            username = get_real_username()
+            dest = Path(f"{self._MA_UNIT_DIR}/{self._MA_SERVICE}.service")
+            # One decision, used for the unit AND the files. A repair must not
+            # move a bot to another account unasked: that is the "Secure the
+            # Bot" row, with its own undo. A fresh install always gets one.
+            keep = None if fresh else self._ma_account_to_keep(dest)
+            account = keep or bot_account.ACCOUNT
 
             content = svc_src.read_text()
-
-            # Replace template placeholders
-            content = content.replace("__USER__", username)
             content = content.replace("__BOT_DIR__", self._MA_UPSTREAM_DIR)
-
-            # Also fix hardcoded pi user if present
-            content = content.replace("User=pi", f"User={username}")
-            content = content.replace("Group=pi", f"Group={username}")
-
-            dest = f"/etc/systemd/system/{self._MA_SERVICE}.service"
-            Path(dest).write_text(content)
+            content = re.sub(r"^(User|Group)=.*$", rf"\1={account}", content,
+                             flags=re.MULTILINE)
+            if keep is None:
+                bot_account.apply(self._MA_UPSTREAM_DIR, self._MA_SERVICE,
+                                  get_real_username(), self._MA_UNIT_DIR)
+            dest.write_text(content)
 
             subprocess.run(
                 ["systemctl", "daemon-reload"], timeout=10, check=True)
@@ -369,18 +400,159 @@ class ExtensionsHandler(BaseHandler):
                         f"{result.stderr.strip()}\n\n"
                         f"Configure the radio connection first,\n"
                         f"then start the service.")
-                return
+                return True
 
             if interactive:
                 self.ctx.dialog.msgbox(
                     "Installed",
-                    "mesh_bot service installed and started!")
+                    "mesh_bot service installed and started!\n\n"
+                    f"It runs as '{account}'"
+                    + (": no login, no sudo."
+                       if keep is None else
+                       ", as before. 'Secure the Bot' gives it its own "
+                       "account."))
+        except (bot_account.BotAccountError, OSError) as e:
+            self.ctx.dialog.msgbox(
+                "Error",
+                f"The bot's service was not set up:\n{e}\n\n"
+                "Nothing was started.")
+            return False
         except subprocess.CalledProcessError as e:
             stderr = getattr(e, 'stderr', '') or ''
             self.ctx.dialog.msgbox(
                 "Error", f"Service install failed:\n{stderr or e}")
+            return False
         except subprocess.TimeoutExpired:
             self.ctx.dialog.msgbox("Timeout", "Command timed out.")
+            return False
+        return True
+
+    def _ma_own_account(self):
+        """Move an existing install to the bot's own account, or put it back."""
+        if os.geteuid() != 0:
+            self.ctx.dialog.msgbox(
+                "Root Required",
+                "Run MeshForge with sudo to change the bot's account.")  # in-domain-ok: privilege separation — accounts and /etc need root (in_domain_principle.md)
+            return
+        from utils.paths import get_real_username
+        operator = get_real_username()
+        user, _own = bot_account.runs_as(self._MA_SERVICE, self._MA_UNIT_DIR)
+        if not self.ctx.dialog.yesno(
+            "Secure the Bot",
+            f"The bot reads text from strangers over the radio and runs\n"
+            f"as '{user or 'UNKNOWN'}'. Give it its own account?\n\n"
+            "  - no login, no sudo, no access to your home folder\n"
+            "  - it can write only its data and logs folders\n"
+            "  - config.ini stays yours to edit\n"
+            "  - its saved messages are kept\n"
+            "  - updating its code by hand will need sudo\n\n"
+            "The bot is offline for a few seconds. If it does not come\n"
+            "back, the old setup is put back."
+        ):
+            return
+        was_running = self._ma_is_running()
+        before = None
+        try:
+            # Always: a bot that keeps dying is "not running" and still
+            # restarted by systemd every few seconds.
+            self._ma_systemctl("stop")
+            before = bot_account.apply(
+                self._MA_UPSTREAM_DIR, self._MA_SERVICE, operator,
+                self._MA_UNIT_DIR)
+            if was_running:
+                self._ma_systemctl("start")
+                self.ctx.dialog.infobox(
+                    "Secure the Bot", "Watching the bot for 15 seconds...")
+                if not self._ma_settled_running():
+                    raise bot_account.BotAccountError(
+                        "the bot did not stay running")
+        except (bot_account.BotAccountError, OSError) as e:
+            self._ma_put_back(before, was_running, e)
+            return
+        self.ctx.dialog.msgbox(
+            "Secure the Bot",
+            f"The bot now runs as '{bot_account.ACCOUNT}'.\n\n"
+            + ("It is running. Send it a ping from another radio to see it "
+               "answer." if was_running
+               else "It was not running, so it was left stopped.")
+            + (f"\n\nAdded to config.ini, with the bot's own defaults: "
+               f"{', '.join(before.added)}." if before.added else ""))
+
+    @staticmethod
+    def _ma_user_exists(user: str) -> bool:
+        try:
+            pwd.getpwnam(user)
+            return True
+        except KeyError:
+            return False
+
+    def _ma_put_back(self, before, was_running: bool, why: Exception):
+        """Undo a failed move; say whether the undo itself worked.
+
+        ``before`` is None when nothing was changed: ``apply`` never ran, or
+        it failed and already put its own changes back."""
+        try:
+            if before is not None:
+                self._ma_systemctl("stop")
+                bot_account.restore(
+                    before, self._MA_UPSTREAM_DIR, self._MA_SERVICE,
+                    self._MA_UNIT_DIR)
+            if was_running:
+                self._ma_systemctl("start")
+        except (bot_account.BotAccountError, OSError) as undo:
+            self.ctx.dialog.msgbox(
+                "Error", f"Moving the bot failed: {why}\n\n"
+                f"Putting the old setup back ALSO failed: {undo}\n\n"
+                "The bot may be stopped. See View Logs.")
+            return
+        self.ctx.dialog.msgbox(
+            "Not Changed", f"Moving the bot failed: {why}\n\n"
+            "The bot's old setup is in place"
+            + (" and it was started again." if was_running
+               else "; it was not running before, so it was left stopped."))
+
+    def _ma_systemctl(self, verb: str):
+        """One systemctl call that raises instead of going quiet."""
+        try:
+            result = subprocess.run(
+                ["systemctl", verb, self._MA_SERVICE],
+                capture_output=True, text=True, timeout=60)
+        except subprocess.TimeoutExpired as e:
+            raise bot_account.BotAccountError(f"{verb} timed out") from e
+        if result.returncode != 0:
+            raise bot_account.BotAccountError(
+                f"{verb} failed: {result.stderr.strip()[:300]}")
+
+    def _ma_settled_running(self) -> bool:
+        """Active after 15 s with no restart: the unit restarts a bot that
+        dies after 10 s, so 'active' right after a start proves nothing."""
+        seen = []
+        for wait in (0, 15):
+            threading.Event().wait(wait)
+            try:
+                result = subprocess.run(
+                    ["systemctl", "show", self._MA_SERVICE, "-p",
+                     "ActiveState", "-p", "NRestarts", "-p", "MainPID"],
+                    capture_output=True, text=True, timeout=10)
+            except (OSError, subprocess.TimeoutExpired):
+                return False
+            seen.append(set(result.stdout.split()))
+        return "ActiveState=active" in seen[1] and seen[0] == seen[1]
+
+    def _ma_match_radio(self):
+        """config.ini may name another radio now: match the bot's groups."""
+        try:
+            bot_account.refresh(
+                self._MA_UPSTREAM_DIR, self._MA_SERVICE, self._MA_UNIT_DIR)
+        except PermissionError:
+            self.ctx.dialog.msgbox(
+                "Root Required",
+                "The bot's access must be updated to match config.ini.\n"
+                "Run MeshForge with sudo, then restart the bot here.")  # in-domain-ok: privilege separation — /etc needs root (in_domain_principle.md)
+        except (bot_account.BotAccountError, OSError) as e:
+            self.ctx.dialog.msgbox(
+                "Warning", "The bot's access could not be matched to "
+                f"config.ini:\n{e}")
 
     def _ma_show_status(self):
         """Show systemd service status."""
@@ -396,6 +568,8 @@ class ExtensionsHandler(BaseHandler):
 
     def _ma_service_action(self, action: str):
         """Start/stop/restart/enable/disable the mesh_bot service."""
+        if action in ("start", "restart"):
+            self._ma_match_radio()
         try:
             result = subprocess.run(
                 ["systemctl", action, self._MA_SERVICE],
@@ -430,7 +604,8 @@ class ExtensionsHandler(BaseHandler):
                     f"{self._MA_UPSTREAM_DIR}/logs/prior_prior_prior.log")
                 if not log_file.exists():
                     log_file = Path(f"{self._MA_UPSTREAM_DIR}/prior_prior_prior.log")
-                if log_file.exists():
+                # The bot can write in logs/: never follow a link from there.
+                if log_file.is_file() and not log_file.is_symlink():
                     lines = log_file.read_text().splitlines()[-50:]
                     self.ctx.dialog.msgbox(
                         "Meshing Around Logs",
@@ -447,7 +622,7 @@ class ExtensionsHandler(BaseHandler):
             self.ctx.dialog.msgbox(
                 "No Config",
                 f"config.ini not found at:\n{config_path}\n\n"
-                "Start the service once to generate defaults.")
+                "Copy config.template to config.ini there, or reinstall.")
             return
 
         import configparser
@@ -586,6 +761,7 @@ class ExtensionsHandler(BaseHandler):
         """Save config.ini and prompt for restart."""
         with open(config_path, 'w') as f:
             config.write(f)
+        self._ma_match_radio()
         if self._ma_is_running():
             if self.ctx.dialog.yesno(
                 "Restart?",
@@ -613,6 +789,19 @@ class ExtensionsHandler(BaseHandler):
                         f"{label}: {result.stderr.strip()[:100]}")
             except subprocess.TimeoutExpired:
                 msgs.append(f"{label}: timeout")
+
+        # A pull run by root leaves new files root's, in data/ too.
+        if bot_account.dropin_path(
+                self._MA_SERVICE, self._MA_UNIT_DIR).exists():
+            from utils.paths import get_real_username
+            try:
+                bot_account.set_ownership(
+                    self._MA_UPSTREAM_DIR, get_real_username())
+                # New code may want a config section the bot cannot add.
+                bot_account.refresh(self._MA_UPSTREAM_DIR, self._MA_SERVICE,
+                                    self._MA_UNIT_DIR)
+            except (bot_account.BotAccountError, OSError) as e:
+                msgs.append(f"the bot's account: {e}")
 
         self.ctx.dialog.msgbox("Update", "\n".join(msgs) or "Nothing to update.")
 
