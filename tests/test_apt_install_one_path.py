@@ -284,6 +284,30 @@ def test_orchestrator_never_runs_an_unroutable_apt_command_raw():
     fake.assert_not_called()
 
 
+@pytest.mark.parametrize("module, cls, method", [
+    ("radio_menu", "RadioMenuHandler", "_install_meshtastic_cli"),
+])
+def test_an_operator_who_cannot_read_root_gets_past_the_path_step(module, cls, method, capsys):
+    """Path('/root/.local/bin').is_dir() RAISES for a non-root operator."""
+    import importlib
+    h = _make(getattr(importlib.import_module(f"handlers.{module}"), cls))
+    h.ctx.dialog = MagicMock()
+    ran, real = [], os.stat
+
+    def stat(p, *a, **k):
+        if str(p).startswith("/root"):
+            raise PermissionError(13, "Permission denied", str(p))
+        return real(p, *a, **k)
+    with patch("os.stat", stat), \
+         patch("shutil.which", return_value="/usr/bin/pipx"), \
+         patch.object(h, "_is_nomadnet_installed", return_value=False, create=True), \
+         patch.dict(os.environ, {"SUDO_USER": ""}), \
+         patch("subprocess.run", lambda argv, **k: ran.append(list(argv)) or SimpleNamespace(
+             returncode=1, stdout="", stderr="")):
+        getattr(h, method)()
+    assert any(c[:2] == ["pipx", "install"] for c in ran), ran
+
+
 # --- structural guard: no NEW copy -----------------------------------------
 #
 # Scope (said, not implied): argv LIST/TUPLE literals in src/ in which an

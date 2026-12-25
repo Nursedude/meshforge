@@ -27,7 +27,7 @@ from typing import Tuple
 
 #: Debian package-name grammar (policy 5.6.1): lowercase alnum, then
 #: [a-z0-9+.-]; at least two characters; never a leading '-' (an option).
-_PACKAGE_RE = re.compile(r"^[a-z0-9][a-z0-9+.\-]+$")
+_PACKAGE_RE = re.compile(r"^[a-z0-9][a-z0-9+.\-]+\Z")
 
 
 #: Same room the other in-app installers get (pip_install 600 s): a timeout
