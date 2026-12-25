@@ -354,6 +354,10 @@ BYTE_IDENTICAL = (
     # after MF stopped, because the fix lived inside an untracked twin.
     "src/utils/battery_level.py",
     "src/utils/hop_header.py",
+    # 2026-12-24: a passed pytest run removes the --basetemp it filled in RAM.
+    # Each repo's conftest calls it; a stale copy fills the shared /tmp again.
+    "tests/basetemp_clean.py",
+    "tests/test_basetemp_clean.py",
 )
 
 # The fork-pin block is compared as a normalized sub-block: the lines that
