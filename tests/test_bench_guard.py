@@ -854,10 +854,18 @@ def test_mention_check_is_linear_on_hostile_input(box):
         return time.process_time() - t0
 
     for junk in ("[a-", "{a,", "$(", "[", "*?", "'\"\\"):
-        small = min(cost(junk, 10000) for _ in range(3))
-        large = min(cost(junk, 40000) for _ in range(2))
-        assert large < 9 * max(small, 0.005), (junk, small, large)
-        assert large < 10, (junk, large)      # the hook's own limit is 15 s
+        # Measured in pairs, one clean pair is enough: a shared CI machine
+        # slowed both large samples once (18x, 2026-12-25; 4.0-4.4x here).
+        # Quadratic code is ~16x in EVERY pair, so it still fails.
+        pairs = []
+        for _ in range(6):
+            small, large = cost(junk, 10000), cost(junk, 40000)
+            assert large < 10, (junk, large)  # the hook's own limit is 15 s
+            pairs.append((small, large))
+            if large < 9 * max(small, 0.005):
+                break
+        else:
+            pytest.fail(f"cost grows faster than the input: {junk!r} {pairs}")
 
 
 @pytest.mark.parametrize("cmd", [
