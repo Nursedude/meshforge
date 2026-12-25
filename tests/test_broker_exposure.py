@@ -207,7 +207,10 @@ def test_the_kernel_table_is_read_as_written(tmp_path):
     with patch.object(ex, "_PROC_TCP", (str(v4), str(v6))):
         assert ex._sockets(51000) == ["127.0.0.1", "::1", "198.51.100.9"]
         assert ex._sockets(51001) == []
-        v6.unlink()                             # a kernel without IPv6
+        v6.unlink()
+        v6.mkdir()                              # there, and not readable
+        assert ex._sockets(51000) is None
+        v6.rmdir()                              # a kernel without IPv6
         assert ex._sockets(51000) == ["127.0.0.1"]
         v4.write_text(head + "garbage\n")
         assert ex._sockets(51000) is None
@@ -257,6 +260,31 @@ def test_an_anonymous_line_is_judged_by_the_listener_it_covers(confd, per, want)
     assert row.lan is want and row.line == "allow_anonymous 1"
 
 
+@pytest.mark.parametrize("first,second,where", [
+    ("true", "false", "main"), ("false", "true", "main"), ("true", "0", "sibling")])
+def test_mixed_per_listener_settings_never_quiet_an_anonymous_line(confd, first, second, where):
+    """r3 I-1, measured on 2.0.21: true then false is GLOBAL, and our LAN
+    listener was open with no "!!" while the broker was stopped. Which value is
+    parsed last is not modelled: mixed = the line may cover every listener."""
+    main = f"per_listener_settings {first}\n"
+    zz = "listener 1884 127.0.0.1\nallow_anonymous true\n"
+    if where == "main":
+        main += f"per_listener_settings {second}\n"
+    else:
+        zz = f"per_listener_settings {second}\n" + zz
+    (confd.parent / "mosquitto.conf").write_text(main + f"include_dir {confd}\n")
+    (confd / OURS).write_text("listener 1883\n")
+    (confd / "zz.conf").write_text(zz)
+    assert [l for l in _lines({}, claim_shown=False) if l.startswith("!!")]
+
+
+def test_an_anonymous_line_beside_an_unread_file_may_reach_the_lan(confd):
+    (confd / "a.conf").write_text("listener 1883 127.0.0.1\nallow_anonymous true\n")
+    (confd / "gone.conf").symlink_to(confd / "nowhere")
+    row, = [r for r in sc.broker_openings().rows if r.port is None]
+    assert row.lan is True
+
+
 def test_a_per_listener_line_above_any_listener_covers_the_default_one(confd):
     (confd / "a.conf").write_text("per_listener_settings true\nallow_anonymous true\n"
                                   "bind_address 0.0.0.0\nlistener 1884 127.0.0.1\n")
@@ -295,7 +323,7 @@ def test_openings_are_capped_and_counted_lan_first(confd):
 
 @pytest.mark.parametrize("login,lan,mark,words", [
     ("accepted", True, "!!", "WITHOUT a password, and it listens on the network"),
-    ("accepted", None, "!!", "whether it listens beyond this box is UNKNOWN"),
+    ("accepted", None, "!!", "whether it listens beyond this box is UNKNOWN (login tried"),
     ("accepted", False, "Note:", "it listens on this box only"),
     ("refused", True, "OK:", "refused a login without a password"),
     ("unknown", True, "!!", "is UNKNOWN (why)"),
@@ -346,6 +374,30 @@ def test_loopback_only_open_broker_is_a_note_never_an_alarm(confd):
     (confd / "01-x.conf").write_text("listener 1883 127.0.0.1\nallow_anonymous true\n")
     out = _lines({1883: ("accepted", False)}, claim_shown=False)
     assert len(out) > 3 and not [l for l in out if l.startswith("!!")]
+
+
+@pytest.mark.parametrize("port", [1883, 1899])
+def test_our_own_lan_listener_with_a_password_is_never_an_alarm(confd, port):
+    """r2 N-1: the LAN mode this app offers read as a fault. 1899 = the
+    installed profile is not the active one, so the screen asks for 1883."""
+    (confd / OURS).write_text(f"listener {port}\nallow_anonymous false\npassword_file /x\n")
+    out = _lines({port: ("refused", True)}, claim_shown=False)
+    assert not [l for l in out if l.startswith("!!")]
+    assert "this app's own config" in _said(out) and f"listener {port}" in _said(out)
+    with _broker({port: ("refused", True)}):
+        assert ex.exposure_warning(1883) == []
+
+
+def test_our_own_lan_listener_without_a_password_still_warns(confd):
+    (confd / OURS).write_text("listener 1883\nallow_anonymous true\n")
+    out = _lines({}, claim_shown=False)         # stopped: only the file speaks
+    assert [l for l in out if l.startswith("!!")] and "sets 'allow_anonymous true'" in _said(out)
+
+
+def test_another_files_lan_listener_warns_even_with_a_password(confd):
+    (confd / "zz.conf").write_text("listener 1884\nallow_anonymous false\n")
+    text = _said(_lines({1884: ("refused", True)}, claim_shown=False))
+    assert f"!! {confd / 'zz.conf'} opens a listener: listener 1884" in text
 
 
 def test_another_open_listener_is_asked_and_named(confd):

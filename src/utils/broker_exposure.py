@@ -165,17 +165,18 @@ def _running_lines(ports: List[int], found: "_scan.Openings") -> List[str]:
             reach = {True: "it listens on the network, not only on this box",
                      False: "it listens on this box only",
                      None: "whether it listens beyond this box is UNKNOWN"}[lan]
+            when = "(login tried just now)" if lan is None else "(both checked just now)"
             if state == "accepted":
                 out += _wrap("Note:" if lan is False else "!!",
                              f"{at}: the running broker lets a client in WITHOUT a "
-                             f"password, and {reach} (both checked just now).")
+                             f"password, and {reach} {when}.")
                 if complete and not allowed and any(r.port for r in found.rows):
                     out += _wrap("Note:" if lan is False else "!!",
                                  "No config file allows that: mosquitto may still be "
                                  "running an older config. Restart it to apply the files.")
             elif state == "refused":
                 out += _wrap("OK:", f"{at}: the running broker refused a login without a "
-                             f"password; {reach} (both checked just now).")
+                             f"password; {reach} {when}.")
             else:
                 out += _wrap("!!" if lan is not False else "Note:",
                              f"{at}: whether a client gets in without a password is "
@@ -188,8 +189,8 @@ def _running_lines(ports: List[int], found: "_scan.Openings") -> List[str]:
 def exposure_lines(port: int, claim_shown: bool = True) -> List[str]:
     """Screen lines: can someone get in without a password, and where else does
     this broker listen? "!!" only for what the network may reach or what cannot
-    be judged; "Note:" for this box only. ``claim_shown``: the screen already
-    names ``port``'s own listeners."""
+    be judged; "Note:" for this box only, or for this app's own listener.
+    ``claim_shown``: the screen already names ``port``'s own listeners."""
     port = int(port)
     found = _scan.broker_openings()
     ports = list(dict.fromkeys([port] + [r.port for r in found.rows if r.port is not None]))
@@ -200,7 +201,13 @@ def exposure_lines(port: int, claim_shown: bool = True) -> List[str]:
         if r.port is None:
             files += _wrap(mark, f"{r.path} sets '{r.line}': clients may get in without a "
                            "password" + ("." if r.lan else ", on this box only."))
-        elif not (r.port == port and claim_shown):
+        elif r.port == port and claim_shown:
+            continue
+        elif r.ours:            # the operator's own choice, never an alarm (r2 N-1):
+            # without a password the login above, or the allow_anonymous row, warns
+            files += _wrap("Note:", f"this app's own config, {r.path}, opens a listener"
+                           f"{' on the network' if r.lan else ' (this box only)'}: {r.line}")
+        else:
             files += _wrap(mark, f"{r.path} opens a listener"
                            f"{'' if r.lan else ' (this box only)'}: {r.line}")
     if found.more:

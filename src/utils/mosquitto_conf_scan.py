@@ -1114,8 +1114,13 @@ def broker_openings(conf_dir: Optional[Path] = None) -> Openings:
     # without per_listener_settings one allow_anonymous covers every listener;
     # with it, only the listener it stands under in its own file
     any_lan = bool(unsure) or any(r.lan for r in rows)
+    # (mixed true/false: the last one parsed wins, and which is last is not
+    # modelled — so the wide reading, measured open on 2.0.21, r3 I-1)
+    alone = per_listener and not any(
+        tok[:1] == ["per_listener_settings"] and tok[1:2] not in (["true"], ["1"])
+        for _, ls in parsed for tok, _ in ls)
     rows += [Opening(str(p), line, None,
-                     bool(unsure) or (lan if at is None else at) if per_listener else any_lan,
+                     bool(unsure) or (lan if at is None else at) if alone else any_lan,
                      p == ours) for p, line, at in anon]
     rows = sorted(dict.fromkeys(rows), key=lambda r: (not r.lan, r.port is not None))
     shown = tuple(r._replace(path=_shown(r.path), line=_shown(r.line))
