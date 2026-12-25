@@ -13,12 +13,12 @@ BYTE-IDENTICAL in MeshForge and MeshAnchor (MeshForge scripts/parity_check.py).
 import ipaddress
 import os
 import socket
-import sys
 import textwrap
 import time
 from typing import List, Optional, Tuple
 
 from utils import mosquitto_conf_scan as _scan
+from utils.listen_sockets import listeners
 
 #: one address, connect to answer; a local broker answers in milliseconds
 PROBE_TIMEOUT_S = 1.0
@@ -28,7 +28,6 @@ SCREEN_TIMEOUT_S = 3.0
 _MAX_PROBES = 4
 #: MQTT 3.1.1 CONNACK: bad user name or password / not authorised
 _LOGIN_REFUSED = (4, 5)
-_PROC_TCP = ("/proc/net/tcp", "/proc/net/tcp6")
 _WIDTH = 64
 
 #: (address to ask, does it listen beyond this box — None = could not be read)
@@ -36,32 +35,10 @@ Target = Tuple[str, Optional[bool]]
 
 
 def _sockets(port: int) -> Optional[List[str]]:
-    """Addresses a TCP socket LISTENS on for ``port``, from the kernel's own
-    table (no root, no tool). [] = none; None = the table could not be read."""
-    found = []
-    for name in _PROC_TCP:
-        try:
-            with open(name, encoding="ascii") as f:
-                rows = f.read().splitlines()[1:]
-        except FileNotFoundError:
-            if name == _PROC_TCP[0]:
-                return None
-            continue                            # a kernel without IPv6
-        except (OSError, ValueError):
-            return None
-        for row in rows:
-            col = row.split()
-            try:
-                addr, _, p = col[1].partition(":")
-                if col[3] != "0A" or int(p, 16) != port:        # 0A = LISTEN
-                    continue
-                raw = b"".join(int(addr[i:i + 8], 16).to_bytes(4, sys.byteorder)
-                               for i in range(0, len(addr), 8))
-                ip = ipaddress.ip_address(raw)
-            except (IndexError, ValueError, OverflowError):
-                return None                     # not the table we know
-            found.append(str(getattr(ip, "ipv4_mapped", None) or ip))
-    return found
+    """Addresses a TCP socket LISTENS on for ``port``. [] = none; None = the
+    kernel's table could not be read."""
+    table = listeners()
+    return None if table is None else [x.addr for x in table if x.port == port]
 
 
 def listening_on(port: int) -> List[Target]:

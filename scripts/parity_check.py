@@ -78,6 +78,12 @@ BYTE_IDENTICAL = (
     "src/utils/stamp_age.py",
     # What the broker screens say about who can get in (2026-12-25)
     "src/utils/broker_exposure.py",
+    # …and the Security screen: which service is root, what the network reaches
+    "src/utils/listen_sockets.py",
+    "src/utils/service_exposure.py",
+    "src/launcher_tui/handlers/security_check.py",
+    "tests/test_service_exposure.py",
+    "tests/test_update_rnsd_unit.py",
     "tests/test_broker_exposure.py",
     "src/gateway/canonical_message.py",
     # Private messages from RNS (2026-12-23): the @mt:/@mc:/@rns: rule and its

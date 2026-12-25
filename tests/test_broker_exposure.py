@@ -190,34 +190,6 @@ def test_who_to_ask(socks, want):
         assert ex.listening_on(1883) == want
 
 
-def _hexed(ip):
-    raw = socket.inet_pton(socket.AF_INET6 if ":" in ip else socket.AF_INET, ip)
-    return "".join(f"{int.from_bytes(raw[i:i + 4], sys.byteorder):08X}"
-                   for i in range(0, len(raw), 4))
-
-
-def test_the_kernel_table_is_read_as_written(tmp_path):
-    head = "  sl  local_address rem_address   st\n"
-    row = "   0: {}:C738 00000000:0000 {} 00000000:00000000\n"      # 0xC738 = 51000
-    v4, v6 = tmp_path / "tcp", tmp_path / "tcp6"
-    v4.write_text(head + row.format(_hexed("127.0.0.1"), "0A")
-                  + row.format(_hexed("198.51.100.7"), "01"))       # not LISTEN
-    v6.write_text(head + row.format(_hexed("::1"), "0A")
-                  + row.format(_hexed("::ffff:198.51.100.9"), "0A"))
-    with patch.object(ex, "_PROC_TCP", (str(v4), str(v6))):
-        assert ex._sockets(51000) == ["127.0.0.1", "::1", "198.51.100.9"]
-        assert ex._sockets(51001) == []
-        v6.unlink()
-        v6.mkdir()                              # there, and not readable
-        assert ex._sockets(51000) is None
-        v6.rmdir()                              # a kernel without IPv6
-        assert ex._sockets(51000) == ["127.0.0.1"]
-        v4.write_text(head + "garbage\n")
-        assert ex._sockets(51000) is None
-        v4.unlink()
-        assert ex._sockets(51000) is None
-
-
 # --- the files ---------------------------------------------------------------
 
 def test_openings_lists_other_ports_and_anonymous_lines(confd):

@@ -14,7 +14,7 @@ live ``menu_items()`` byte-for-byte. ``lifecycle: True`` handlers stay
 EAGER (their on_startup/on_shutdown cannot run if imported lazily).
 """
 
-# 89 handlers · 125 menu actions (derived from get_all_handlers(), never hand-edited).
+# 90 handlers · 126 menu actions (derived from get_all_handlers(), never hand-edited).
 
 HANDLER_MANIFEST = [
     {
@@ -874,6 +874,17 @@ HANDLER_MANIFEST = [
         "error": None,
         "menu_items": [
             ('sdr_watch', 'Interference Watch  what the SDR timer saw (read-only)', None),
+        ],
+    },
+    {
+        "handler_id": 'security_check',
+        "module": 'handlers.security_check',
+        "class_name": 'SecurityCheckHandler',
+        "menu_section": 'system',
+        "lifecycle": False,
+        "error": None,
+        "menu_items": [
+            ('security_check', 'Security Check      root services, open ports', None),
         ],
     },
     {

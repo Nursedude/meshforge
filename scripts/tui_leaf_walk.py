@@ -219,6 +219,12 @@ ALLOWLIST: dict[tuple[str, str], str] = {
         "View Alerts — get_alert_engine() constructs MeshAlertEngine (its "
         "disconnect thread is declared, not started, in __init__) and reads "
         "current alerts.",
+    # ---- security_check.py — read 2026-12-25.
+    ("system", "security_check"):
+        "Security Check — `systemctl list-units` + `show` (argument lists, "
+        "timeout), /proc, the broker config files, and MQTT logins without a "
+        "password (two per address, at most four addresses, all on this box) "
+        "that publish and subscribe to nothing.",
     # ---- platform_posture.py (338) — read 2026-10-30.
     ("system", "platform_posture"):
         "Platform Posture — docs/fleet_platform.yaml + declarations, "

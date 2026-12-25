@@ -10,7 +10,7 @@
 > X?", grep this file for the capability, then open the handler under
 > `src/launcher_tui/handlers/`.
 
-**89 handlers · 125 menu actions · 12 sections** (all derived from `get_all_handlers()`, never hardcoded).
+**90 handlers · 126 menu actions · 12 sections** (all derived from `get_all_handlers()`, never hardcoded).
 
 A non-empty **Flag** names the deployment-profile feature that gates the action. Gated does NOT mean hidden: when the feature is off the row is still SHOWN, marked `[off]`, and refuses to run with an explanation naming the profile (`HandlerRegistry.mark_label` / `OFF_MARK`). Nothing is removed from the menu — someone new to the domain cannot go looking for a capability they have never been shown. Blank = never gated.
 
@@ -199,6 +199,7 @@ A non-empty **Flag** names the deployment-profile feature that gates the action.
 | `platform_posture` | Platform Posture — OS base vs declared, per box |  | local-only | ✓ 2026-09-26 dev/manager box | PlatformPostureHandler |
 | `platform_updates` | Update Readiness — pending, reboot owed, holds |  | sweep | ✓ 2026-09-26 dev/manager box | PlatformPostureHandler |
 | `reboot` | Reboot/Shutdown — Safe system control |  | sweep |  | RebootHandler |
+| `security_check` | Security Check — root services, open ports |  | sweep |  | SecurityCheckHandler |
 | `starlink_skymap` | Starlink Sky Map — Obstruction map + bearings |  | sweep |  | StarlinkHandler |
 | `starlink_status` | Starlink Dish — Uplink telemetry (read-only) |  | sweep | ◐ 2026-09-26 dev/manager box | StarlinkHandler |
 | _(no menu items)_ | lifecycle / dispatch only |  |  |  | StartupHealthHandler |
