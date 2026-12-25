@@ -154,7 +154,8 @@ _MAX_PORTS = 6
 #: unit prefix -> what an operator can do about "runs as root". Only what is true
 #: today; a service not named here gets no advice.
 _ABOUT_ROOT = (
-    ("meshtasticd", "There is no fix in the app yet."),
+    ("meshtasticd-alt", "There is no fix in the app yet."),
+    ("meshtasticd", "System > Radio Off Root moves it to its own user."),
     ("rnsd", "The app offers to change it only when an RNS tool cannot connect."),
     ("meshforge-watchdog", "By design: it watches and repairs system services."),
     ("meshanchor.service", "By design for now: it starts and stops rnsd and "

@@ -228,7 +228,7 @@ def test_a_very_long_unit_name_is_cut():
 
 
 @pytest.mark.parametrize("unit,words", [
-    ("meshtasticd", "no fix in the app yet"), ("meshtasticd-alt", "no fix in the app yet"),
+    ("meshtasticd", "System > Radio Off Root"), ("meshtasticd-alt", "no fix in the app yet"),
     ("rnsd", "only when an RNS tool cannot connect"), ("meshforge-watchdog", "By design"),
     ("meshanchor", "starts and stops rnsd"), ("meshanchor-map", "scripts/update.sh"),
 ])

@@ -131,9 +131,10 @@ SECTION_ORDERINGS = {
         # fold beside shell/reboot until 2026-10-03.
         "status",
         "hardware", "logs", "network", "discover", "diagnose", "db_health",
-        # Read-only posture surfaces sit beside db_health: all three answer
-        # "what is true here", none of them change anything.
-        "security_check", "platform_posture", "platform_pins", "platform_updates",
+        # Read-only posture surfaces sit beside db_health: they answer "what is
+        # true here" and change nothing. radio_account is the fix for one row
+        # of security_check, so it sits under it; it asks before it changes.
+        "security_check", "radio_account", "platform_posture", "platform_pins", "platform_updates",
         # Uplink telemetry joins the read-only posture group above it: both
         # answer "what is true here" and neither changes anything.
         "starlink_status", "starlink_skymap",

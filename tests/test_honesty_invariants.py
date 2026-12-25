@@ -747,7 +747,7 @@ TEMPLATE_PROVENANCE: dict = {
     "meshchatx-user.service":            ("installer", "install_meshchatx.sh"),
     "nomadnet-user.service":             ("installer", "install_nomadnet.sh"),
     "rnsd-user.service":                 ("installer", "install_noc.sh"),
-    "meshtasticd-native.service":        ("installer", "install_noc.sh"),
+    "meshtasticd-native.service":        ("tui", "utils/meshtasticd_setup.py"),  # its one writer
     "meshforge-echo-user.service":       ("installer", "install_lab_traffic.sh"),
     "meshforge-tracer-user.service":     ("installer", "install_lab_traffic.sh"),
     "meshforge-tracer-user.timer":       ("installer", "install_lab_traffic.sh"),

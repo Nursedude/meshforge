@@ -5,9 +5,14 @@ After=network.target meshtasticd.service
 
 [Service]
 Type=simple
-User=root
+User=meshtasticd
+Group=meshtasticd
+AmbientCapabilities=CAP_NET_BIND_SERVICE
 WorkingDirectory=/etc/meshtasticd-alt
-ExecStart=@MESHTASTICD_BIN@ -c /etc/meshtasticd-alt/config.yaml
+# Its own data folder: without --fsdir both radios would use the primary's, and
+# with it one node identity.
+StateDirectory=meshtasticd-alt
+ExecStart=@MESHTASTICD_BIN@ -c /etc/meshtasticd-alt/config.yaml --fsdir=/var/lib/meshtasticd-alt
 Restart=on-failure
 RestartSec=5
 StartLimitBurst=3

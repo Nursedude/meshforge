@@ -19,6 +19,9 @@ The proof is the radio's own log (which folder it reads, every settings file
 loaded, the radio chip opened), the same hardware and ports open, and the node
 id. Settings files hold keys: they are compared by fingerprint, and nothing from
 inside them, and no mesh traffic, is ever printed.
+
+In the app: System > Radio Off Root. BYTE-IDENTICAL in MeshForge and MeshAnchor
+(MeshForge scripts/parity_check.py).
 """
 import argparse
 import contextlib
@@ -39,8 +42,8 @@ from typing import Any, Callable, Dict, FrozenSet, Iterator, List, NamedTuple, O
 
 if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from utils.meshtasticd_state import _fields, _Malformed, unit_state_root  # noqa: E402
 from utils.observation import Seen  # noqa: E402
-from utils.radio_txpower_truth import _fields, _Malformed, unit_state_root  # noqa: E402
 
 UNIT = "meshtasticd.service"
 USER = "meshtasticd"
@@ -409,6 +412,24 @@ def plan() -> Plan:
     return Plan(radio, node_id(radio.data), target, _dropin_text())
 
 
+def backups() -> List[Path]:
+    """The folders `undo` takes, newest first. Refused = they cannot be read."""
+    try:
+        return sorted((p for p in BACKUPS.glob("meshtasticd-own-user-*")
+                       if (p / "record.json").is_file()), key=lambda p: p.name, reverse=True)
+    except OSError as e:
+        raise Refused(f"{BACKUPS} could not be read ({type(e).__name__})") from e
+
+
+def check() -> Plan:
+    """plan(), but never beside a run that is working: its open backup would read
+    as "cut off", and undoing that is the wrong thing to do."""
+    if os.geteuid() != 0:
+        raise Refused("this needs root (Admin mode)")
+    with _alone():
+        return plan()
+
+
 # --- apply and undo ----------------------------------------------------------
 
 @contextlib.contextmanager
@@ -655,7 +676,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     a = ap.parse_args(argv)
     try:
         if a.do == "check":
-            p = plan()
+            p = check()
             move = "" if p.radio.data == p.target else f" -> {p.target}"
             _say(f"node {p.node}: can run as {USER}\n  data: {p.radio.data}{move}\n"
                  f"  ports: {list(p.radio.ports)}\n"

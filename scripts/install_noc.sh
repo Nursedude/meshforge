@@ -552,6 +552,30 @@ get_template_description() {
     esac
 }
 
+# Which meshtasticd service this box runs is decided in ONE place, for this
+# script and the app: src/utils/meshtasticd_setup.py. It keeps a service somebody
+# chose, never writes a root one for a new radio, and never makes an existing
+# radio come back as a new node.
+MESHTASTICD_UNIT_OK=true
+settle_meshtasticd_unit() {
+    if [[ "$DRY_RUN" == "true" ]]; then
+        mf_dry_note "python3 $REAL_INSTALL_DIR/src/utils/meshtasticd_setup.py (keeps an existing service; else the package's own; else writes one, for the meshtasticd user unless this node's data is under /root)"
+        return 0
+    fi
+    local said
+    if said=$(PYTHONDONTWRITEBYTECODE=1 python3 "$REAL_INSTALL_DIR/src/utils/meshtasticd_setup.py" 2>&1); then
+        echo -e "  ${GREEN}✓ meshtasticd service: ${said}${NC}"
+    else
+        echo -e "  ${RED}✗ meshtasticd service NOT set up: ${said}${NC}" >&2
+        MESHTASTICD_UNIT_OK=false
+        return 1
+    fi
+}
+
+# A placeholder only where there is no service at all: it must never replace a
+# radio's own unit because its program was not found this minute.
+no_meshtasticd_unit() { ! systemctl cat meshtasticd.service &>/dev/null; }
+
 deploy_meshforge_templates() {
     # Deploy MeshForge's curated hardware templates to available.d/.
     # Uses cp -f to overwrite system templates (which have garbage descriptions)
@@ -1054,6 +1078,7 @@ UDEV_RULES
                     fi
 
                     # Create placeholder service explaining the requirement
+                    if no_meshtasticd_unit; then
                     mf_write_stdin /etc/systemd/system/meshtasticd.service << 'SPI_NEEDS_NATIVE'
 [Unit]
 Description=Meshtastic (Native daemon required for SPI)
@@ -1067,6 +1092,7 @@ ExecStart=/bin/echo "SPI radios require native meshtasticd. Install from meshtas
 [Install]
 WantedBy=multi-user.target
 SPI_NEEDS_NATIVE
+                    fi
                     DAEMON_TYPE="spi-pending"
                     RADIO_TYPE="spi"  # Mark as SPI mode needing native daemon
 
@@ -1355,37 +1381,15 @@ SPI_CONFIG
                         echo -e "  ${GREEN}✓ Created config.yaml${NC}"
                     fi
 
-                    # ── Step 4: Create systemd service ──
-                    if [[ -f "$INSTALL_DIR/templates/systemd/meshtasticd-native.service" ]]; then
-                        sed "s|@MESHTASTICD_BIN@|${MESHTASTICD_BIN}|g" \
-                            "$INSTALL_DIR/templates/systemd/meshtasticd-native.service" \
-                            | mf_write_stdin /etc/systemd/system/meshtasticd.service
-                    else
-                        mf_write_stdin /etc/systemd/system/meshtasticd.service << NATIVE_SERVICE
-[Unit]
-Description=Meshtastic Daemon (Native SPI)
-Documentation=https://meshtastic.org
-After=network.target
-
-[Service]
-Type=simple
-User=root
-WorkingDirectory=/etc/meshtasticd
-ExecStart=${MESHTASTICD_BIN} -c /etc/meshtasticd/config.yaml
-Restart=on-failure
-RestartSec=5
-
-[Install]
-WantedBy=multi-user.target
-NATIVE_SERVICE
-                    fi
-
-                    systemctl daemon-reload
+                    # ── Step 4: The systemd service ──
+                    if settle_meshtasticd_unit; then
 
                     # ── Step 5: Start meshtasticd ──
                     echo -e "  ${CYAN}Starting meshtasticd...${NC}"
-                    systemctl enable meshtasticd 2>/dev/null
-                    systemctl restart meshtasticd
+                    # || true: under set -e a radio that does not start would end the
+                    # whole install here, silently. Step 6 looks and says it.
+                    systemctl enable meshtasticd 2>/dev/null || true
+                    systemctl restart meshtasticd || true
 
                     # ── Step 6: Verify service is running ──
                     echo -e "  ${CYAN}Verifying meshtasticd...${NC}"
@@ -1420,6 +1424,7 @@ NATIVE_SERVICE
                         fi
                     fi
 
+                    fi
                     DAEMON_TYPE="native"
                 else
                     # SPI not enabled / needs reboot - service not started
@@ -1469,24 +1474,7 @@ NATIVE_SERVICE
                 echo -e "  ${GREEN}✓ Native meshtasticd available: ${MESHTASTICD_BIN}${NC}"
                 echo -e "  ${YELLOW}  Configure hardware in /etc/meshtasticd/config.d/${NC}"
 
-                # Create service using native meshtasticd
-                mf_write_stdin /etc/systemd/system/meshtasticd.service << NATIVE_GENERIC
-[Unit]
-Description=Meshtastic Daemon
-Documentation=https://meshtastic.org
-After=network.target
-
-[Service]
-Type=simple
-User=root
-WorkingDirectory=/etc/meshtasticd
-ExecStart=${MESHTASTICD_BIN} -c /etc/meshtasticd/config.yaml
-Restart=on-failure
-RestartSec=5
-
-[Install]
-WantedBy=multi-user.target
-NATIVE_GENERIC
+                settle_meshtasticd_unit || true     # it said so; the rest goes on
 
                 DAEMON_TYPE="native"
             else
@@ -1532,7 +1520,11 @@ NO_RADIO_SERVICE
 
     systemctl daemon-reload
 
-    echo -e "  ${GREEN}✓ meshtasticd installed (${DAEMON_TYPE})${NC}"
+    if $MESHTASTICD_UNIT_OK; then
+        echo -e "  ${GREEN}✓ meshtasticd installed (${DAEMON_TYPE})${NC}"
+    else
+        echo -e "  ${RED}✗ meshtasticd is installed, but its service was NOT set up (reason above)${NC}" >&2
+    fi
     echo -e "  ${GREEN}✓ Config directory: $MESHTASTICD_CONFIG_DIR${NC}"
 else
     mf_phase "4/8" "Skipping meshtasticd..."

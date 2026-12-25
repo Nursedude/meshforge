@@ -446,49 +446,29 @@ class ServiceMenuHandler(BaseHandler):
                         "Error", f"Failed to install meshtasticd:\n{out[-500:]}{update_note}")
                     return
 
-            result = subprocess.run(['which', 'meshtasticd'], capture_output=True, text=True, timeout=5)
-            meshtasticd_bin = result.stdout.strip() if result.returncode == 0 else '/usr/bin/meshtasticd'
-
-            config_dir = Path('/etc/meshtasticd')
-            config_yaml = config_dir / 'config.yaml'
             from core.meshtasticd_config import MeshtasticdConfig
             MeshtasticdConfig().ensure_structure()
-            if config_yaml.exists():
-                self.ctx.dialog.infobox("Installing", "Config structure ready")
 
-            usb_config = config_dir / 'config.d' / 'usb-serial.yaml'
-            if usb_config.exists():
-                usb_config.unlink()
-                self.ctx.dialog.infobox("Installing", "Removed incorrect USB config")
+            # The package ships config.yaml, available.d/ and its own unit
+            # (it runs as the meshtasticd user): fill gaps, replace nothing.
+            from utils.meshtasticd_setup import SETTLE_S, finish_install
+            self.ctx.dialog.infobox("Installing", "Starting meshtasticd and checking that it stays up...")
+            done = finish_install(enable_service)
 
-            service_content = f"""[Unit]
-Description=Meshtastic Daemon (Native SPI)
-Documentation=https://meshtastic.org
-After=network.target
-
-[Service]
-Type=simple
-User=root
-WorkingDirectory=/etc/meshtasticd
-ExecStart={meshtasticd_bin} -c /etc/meshtasticd/config.yaml
-Restart=on-failure
-RestartSec=5
-
-[Install]
-WantedBy=multi-user.target
-"""
-            Path('/etc/systemd/system/meshtasticd.service').write_text(service_content)
-
-            success, msg = enable_service('meshtasticd', start=True)
-            if not success:
-                self.ctx.dialog.msgbox("Warning", f"Service setup issue: {msg}")
-
-            self.ctx.dialog.msgbox(
-                "Success",
-                "Native meshtasticd installed!\n\n"
+            next_step = (
                 "NEXT STEP: select your HAT config in-app:\n"
-                "  meshtasticd → Device Templates\n\n"
+                "  meshtasticd → Device Templates\n"
                 "Then restart meshtasticd from Service Control."
+            )
+            self.ctx.report_action(
+                done.running,
+                "Success",
+                f"Native meshtasticd installed ({done.unit}).\n"
+                f"It was still running {SETTLE_S:.0f} seconds after the start.\n\n"
+                "If you use a radio HAT and have not selected it yet:\n" + next_step,
+                "Installed — Setup NOT Finished",
+                "The meshtasticd package is installed, but its setup did not "
+                "finish:\n" + "\n".join(done.problems) + "\n\n" + next_step,
             )
 
         except Exception as e:

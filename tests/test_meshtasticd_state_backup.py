@@ -31,6 +31,7 @@ import pytest
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "src"))
 
+from utils import meshtasticd_state as state  # noqa: E402
 from utils import radio_txpower_truth as rt  # noqa: E402
 from utils.observation import Failed, Seen, Unobservable  # noqa: E402
 
@@ -119,15 +120,15 @@ class TestDescribeStateRoot:
         assert rc == 2 and line.startswith("UNOBSERVABLE ")
 
     def test_unit_state_root_is_the_prefs_resolver_minus_prefs(self, monkeypatch):
-        monkeypatch.setattr(rt, "_systemctl_show", lambda prop: Seen("{ argv[]=x ; }"))
-        monkeypatch.setattr(rt, "_unit_prefs_path",
+        monkeypatch.setattr(state, "_systemctl_show", lambda prop: Seen("{ argv[]=x ; }"))
+        monkeypatch.setattr(state, "_unit_prefs_path",
                             lambda: Seen(Path("/srv/mt/prefs/config.proto")))
         assert rt.unit_state_root() == Seen(Path("/srv/mt"))
-        monkeypatch.setattr(rt, "_unit_prefs_path", lambda: Unobservable("x"))
+        monkeypatch.setattr(state, "_unit_prefs_path", lambda: Unobservable("x"))
         assert rt.unit_state_root() == Unobservable("x")
 
     def test_empty_execstart_is_unobservable_not_root(self, monkeypatch):
-        monkeypatch.setattr(rt, "_systemctl_show", lambda prop: Seen(""))
+        monkeypatch.setattr(state, "_systemctl_show", lambda prop: Seen(""))
         assert isinstance(rt.unit_state_root(), Unobservable)
 
     def test_script_prints_one_tagged_line(self):

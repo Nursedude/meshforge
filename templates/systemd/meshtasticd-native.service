@@ -5,7 +5,9 @@ After=network.target
 
 [Service]
 Type=simple
-User=root
+User=meshtasticd
+Group=meshtasticd
+AmbientCapabilities=CAP_NET_BIND_SERVICE
 WorkingDirectory=/etc/meshtasticd
 ExecStart=@MESHTASTICD_BIN@ -c /etc/meshtasticd/config.yaml
 Restart=on-failure

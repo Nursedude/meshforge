@@ -42,8 +42,6 @@ from utils.service_check import (
     check_port as _centralized_check_port,
     check_service,
     _detect_radio_hardware,
-    _sudo_cmd,
-    _sudo_write,
     ServiceState as _CheckState,
     unit_boot_history,
 )
@@ -674,14 +672,14 @@ class ServiceOrchestrator:
 
         When a previous install created a placeholder systemd unit (Type=oneshot,
         ExecStart=/bin/echo ...) but the real binary has since been installed,
-        regenerate the service file from the template and daemon-reload.
+        utils.meshtasticd_setup puts a usable service in its place.
 
         Returns:
             True if a fix was applied, False if no fix was needed or possible.
         """
         config = self.SERVICES.get(service_name)
-        if not config or not config.check_binary:
-            return False
+        if not config or config.systemd_name != 'meshtasticd':
+            return False                # only its installer writes a placeholder
 
         # Read the current ExecStart from systemd
         try:
@@ -723,53 +721,13 @@ class ServiceOrchestrator:
             f"real binary found at {binary_path}"
         )
 
-        # Regenerate from template (same logic as install_noc.sh)
-        template_path = (
-            Path(__file__).resolve().parent.parent.parent
-            / 'templates' / 'systemd' / 'meshtasticd-native.service'
-        )
-
-        if template_path.exists():
-            template = template_path.read_text()
-            service_content = template.replace('@MESHTASTICD_BIN@', binary_path)
-        else:
-            # Inline fallback (matches install_noc.sh NATIVE_USB_SERVICE)
-            service_content = (
-                "[Unit]\n"
-                "Description=Meshtastic Daemon\n"
-                "Documentation=https://meshtastic.org\n"
-                "After=network.target\n"
-                "\n"
-                "[Service]\n"
-                "Type=simple\n"
-                "User=root\n"
-                "WorkingDirectory=/etc/meshtasticd\n"
-                f"ExecStart={binary_path} -c /etc/meshtasticd/config.yaml\n"
-                "Restart=on-failure\n"
-                "RestartSec=5\n"
-                "\n"
-                "[Install]\n"
-                "WantedBy=multi-user.target\n"
-            )
-
-        service_path = f'/etc/systemd/system/{config.systemd_name}.service'
-        success, msg = _sudo_write(service_path, service_content)
+        # One decision, shared with the installers: which unit, and as whom.
+        from utils import meshtasticd_setup
+        success, msg = meshtasticd_setup.settle_unit()
         if not success:
             logger.error(f"Failed to fix placeholder service: {msg}")
             return False
-
-        # Reload systemd so it picks up the new unit file
-        try:
-            subprocess.run(
-                _sudo_cmd(['systemctl', 'daemon-reload']),
-                capture_output=True,
-                text=True,
-                timeout=10
-            )
-        except (subprocess.TimeoutExpired, FileNotFoundError):
-            logger.warning("daemon-reload failed after fixing placeholder")
-
-        logger.info(f"Fixed stale placeholder service for {service_name}")
+        logger.info(f"Fixed stale placeholder service for {service_name}: {msg}")
         return True
 
     def start_service(self, service_name: str, wait: bool = True) -> bool:

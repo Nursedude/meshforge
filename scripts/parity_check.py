@@ -83,6 +83,17 @@ BYTE_IDENTICAL = (
     "src/utils/service_exposure.py",
     "src/launcher_tui/handlers/security_check.py",
     "tests/test_service_exposure.py",
+    # Which meshtasticd service a box gets, and as whom (2026-12-25)
+    "src/utils/meshtasticd_setup.py",
+    # …the tool that takes an older root radio off root, and its screen
+    "src/utils/radio_account.py",
+    "src/utils/meshtasticd_state.py",
+    "src/launcher_tui/handlers/radio_account.py",
+    "tests/test_radio_account.py",
+    "tests/test_radio_account_screen.py",
+    "tests/test_meshtasticd_unit.py",
+    "templates/systemd/meshtasticd-native.service",
+    "templates/systemd/meshtasticd-alt.service",
     "tests/test_update_rnsd_unit.py",
     "tests/test_broker_exposure.py",
     "src/gateway/canonical_message.py",

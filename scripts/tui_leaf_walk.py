@@ -225,6 +225,10 @@ ALLOWLIST: dict[tuple[str, str], str] = {
         "timeout), /proc, the broker config files, and MQTT logins without a "
         "password (two per address, at most four addresses, all on this box) "
         "that publish and subscribe to nothing.",
+    # ---- radio_account.py — read 2026-12-25.
+    ("system", "radio_account"):
+        "Radio Off Root — without root one msgbox; with root a menu, which the "
+        "stand-in cancels, so neither the check nor the switch is ever run.",
     # ---- platform_posture.py (338) — read 2026-10-30.
     ("system", "platform_posture"):
         "Platform Posture — docs/fleet_platform.yaml + declarations, "

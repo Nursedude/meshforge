@@ -744,3 +744,18 @@ def test_run_never_uses_our_folder_or_our_terminal(tmp_path, monkeypatch):
     assert ra._run(["pwd"]) == (0, "/")
     assert ra._run(["cat"]) == (0, "")
     assert ra._run(["/no/such"])[0] == 127
+
+
+def test_check_beside_a_working_run_does_not_call_it_cut_off(box):
+    """Else the next step it names is undoing a switch that is going well."""
+    box.shape("moves")
+    seen = []
+
+    def look(b):
+        with pytest.raises(ra.Refused) as e:
+            ra.check()
+        seen.append(str(e.value))
+    box.on_start = look
+    ra.apply(box.said.append)
+    assert seen == ["another run is working on this radio"]
+    assert box.user() == ra.USER

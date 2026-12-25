@@ -14,7 +14,7 @@ live ``menu_items()`` byte-for-byte. ``lifecycle: True`` handlers stay
 EAGER (their on_startup/on_shutdown cannot run if imported lazily).
 """
 
-# 90 handlers · 126 menu actions (derived from get_all_handlers(), never hand-edited).
+# 91 handlers · 127 menu actions (derived from get_all_handlers(), never hand-edited).
 
 HANDLER_MANIFEST = [
     {
@@ -713,6 +713,17 @@ HANDLER_MANIFEST = [
         "error": None,
         "menu_items": [
             ('q', 'Quick Actions       Single-key NOC shortcuts', None),
+        ],
+    },
+    {
+        "handler_id": 'radio_account',
+        "module": 'handlers.radio_account',
+        "class_name": 'RadioAccountHandler',
+        "menu_section": 'system',
+        "lifecycle": False,
+        "error": None,
+        "menu_items": [
+            ('radio_account', 'Radio Off Root      meshtasticd as its own user', None),
         ],
     },
     {

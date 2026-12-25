@@ -70,6 +70,9 @@ FAILOVER_NOT_HERE = (
 )
 
 
+ALT_UNIT = Path("/etc/systemd/system/meshtasticd-alt.service")
+
+
 class DualRadioFailoverHandler(BaseHandler):
     """TUI handler for dual-radio failover setup and management."""
 
@@ -540,6 +543,7 @@ class DualRadioFailoverHandler(BaseHandler):
             "Deploy Secondary Radio",
             "This will:\n\n"
             "1. Create /etc/systemd/system/meshtasticd-alt.service\n"
+            "   (an existing one is kept)\n"
             "2. Create /etc/meshtasticd-alt/ config directory\n"
             "3. Generate a minimal config (port 4404, HTTP 9444)\n"
             "4. Enable and start the service\n\n"
@@ -576,14 +580,20 @@ class DualRadioFailoverHandler(BaseHandler):
             unit_content = template_path.read_text()
             unit_content = unit_content.replace("@MESHTASTICD_BIN@", meshtasticd_bin)
 
-            success, msg = _sudo_write(
-                "/etc/systemd/system/meshtasticd-alt.service",
-                unit_content,
-            )
-            if not success:
-                self.ctx.dialog.msgbox("Deploy Failed", f"Service file:\n{msg}")
-                return
-            steps_done.append("Created meshtasticd-alt.service")
+            if ALT_UNIT.exists():
+                # Its node's identity belongs to the user and folder it names.
+                steps_done.append("Kept the existing meshtasticd-alt.service")
+            else:
+                from utils.meshtasticd_setup import ready_user
+                success, msg = ready_user()
+                if not success:
+                    self.ctx.dialog.msgbox("Deploy Failed", f"The meshtasticd user:\n{msg}")
+                    return
+                success, msg = _sudo_write(str(ALT_UNIT), unit_content)
+                if not success:
+                    self.ctx.dialog.msgbox("Deploy Failed", f"Service file:\n{msg}")
+                    return
+                steps_done.append("Created meshtasticd-alt.service")
 
             # Step 2: Create config directory
             import subprocess

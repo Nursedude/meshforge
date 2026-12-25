@@ -259,11 +259,6 @@
   "class": "other",
   "count": 1
  },
- "src/core/orchestrator.py::ServiceOrchestrator._fix_stale_placeholder::read_text": {
-  "audited": "r12 2026-11-22 module never names the RNS config (marker scan) \u2014 not line-audited",
-  "class": "other",
-  "count": 1
- },
  "src/core/orchestrator.py::ServiceOrchestrator._load_config::open": {
   "audited": "r12 2026-11-22 module never names the RNS config (marker scan) \u2014 not line-audited",
   "class": "other",
@@ -2021,6 +2016,26 @@
  },
  "src/utils/map_http_handler.py::MapRequestHandler._serve_static_html::open": {
   "audited": "r12 2026-11-22 module never names the RNS config (marker scan) \u2014 not line-audited",
+  "class": "other",
+  "count": 1
+ },
+ "src/utils/meshtasticd_setup.py::_dropin_is_a_choice::read_text": {
+  "audited": "2026-12-25 meshtasticd.service.d/*.conf \u2014 not the RNS config",
+  "class": "other",
+  "count": 1
+ },
+ "src/utils/meshtasticd_setup.py::_write_unit::read_text": {
+  "audited": "2026-12-25 our meshtasticd unit template \u2014 not the RNS config",
+  "class": "other",
+  "count": 1
+ },
+ "src/utils/meshtasticd_setup.py::ensure_main_config::read_text": {
+  "audited": "2026-12-25 meshtasticd's config.yaml and our template of it \u2014 not the RNS config",
+  "class": "other",
+  "count": 2
+ },
+ "src/utils/meshtasticd_setup.py::settle_unit::read_text": {
+  "audited": "2026-12-25 /etc/systemd/system/meshtasticd.service \u2014 not the RNS config",
   "class": "other",
   "count": 1
  },
