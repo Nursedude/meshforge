@@ -1684,6 +1684,11 @@
   "class": "other",
   "count": 1
  },
+ "src/utils/broker_exposure.py::_sockets::open": {
+  "audited": "2026-12-25 /proc/net/tcp{,6} LISTEN addresses (tcp_listen_state answers yes/no only; MeshAnchor has none, and this module is byte-locked) \u2014 not the RNS config",
+  "class": "other",
+  "count": 1
+ },
  "src/utils/broker_profiles.py::_read_store_full::open": {
   "audited": "r12 2026-11-22 module never names the RNS config (marker scan) \u2014 not line-audited",
   "class": "other",

@@ -76,6 +76,9 @@ BYTE_IDENTICAL = (
     # (2026-12-18, hfm #6/#5): ok/future/malformed and fmt_secs. MeshAnchor's
     # map cache gates read it; a drifted copy would judge one stamp two ways.
     "src/utils/stamp_age.py",
+    # What the broker screens say about who can get in (2026-12-25)
+    "src/utils/broker_exposure.py",
+    "tests/test_broker_exposure.py",
     "src/gateway/canonical_message.py",
     # Private messages from RNS (2026-12-23): the @mt:/@mc:/@rns: rule and its
     # wording, and how often a gateway may answer. Drift = the same line is

@@ -301,7 +301,9 @@ class BrokerHandler(BaseHandler):
             ]
             if profile.broker_type == BrokerType.PRIVATE.value:
                 lines.append(self._listener_line(profile))
+                from utils.broker_exposure import exposure_warning
                 lines.append(self._installed_line(profile))
+                lines += exposure_warning(profile.port)
             lines += ["", profile.description]
 
             choices = [
@@ -467,7 +469,8 @@ class BrokerHandler(BaseHandler):
         elif state in ("unknown", "unreadable"):
             lines += ["!! Whether other nodes can reach this broker is UNKNOWN —",
                       "   the installed config could not be read."]
-        return lines
+        from utils.broker_exposure import exposure_lines
+        return lines + exposure_lines(profile.port)
 
     def _toggle_lan_listener(self, name, profile, profiles) -> bool:
         """Flip a profile's LAN listener on the operator's Yes
@@ -994,6 +997,14 @@ class BrokerHandler(BaseHandler):
             running, run_msg = check_mosquitto_running()
             lines.append(f"Running: {'Yes' if running else 'No'}")
 
+            # FIRST, above systemd's lines: a box clips from the bottom (r1 I-1)
+            from utils.broker_exposure import exposure_lines
+            active = get_active_profile()
+            port = (active.port if active
+                    and active.broker_type == BrokerType.PRIVATE.value else 1883)
+            lines += ["", "WHO CAN GET IN:"]
+            lines += exposure_lines(port, claim_shown=False)
+
             try:
                 result = subprocess.run(
                     ["systemctl", "status", "mosquitto", "--no-pager", "-l"],
@@ -1013,7 +1024,7 @@ class BrokerHandler(BaseHandler):
             lines.append("")
             lines.append(f"MeshForge config: {shown}")
 
-        self.ctx.dialog.msgbox("Mosquitto Status", "\n".join(lines), width=60)
+        self.ctx.dialog.textbox("Mosquitto Status", "\n".join(lines), width=72)
 
     def _mosquitto_action(self, action: str):
         """Start/stop mosquitto service."""

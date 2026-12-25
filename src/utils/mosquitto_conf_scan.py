@@ -791,12 +791,64 @@ def sibling_listeners(port: int, conf_dir: Optional[Path] = None) -> List[Tuple[
     Conservative: any listener on the port counts, whatever its address.
     """
     port = int(port)                        # a str port never matches (r3 N-5)
-    conf_dir = conf_dir or _default_conf_dir()
+    hits, parsed, unread = _loaded_files(conf_dir or _default_conf_dir(), _ScanBudget())
+    per_listener = any(_per_listener_settings(ls) for _, ls in parsed)   # global (r4 I-1)
+    opener, hosts, ports, torn_at, port_torn = None, set(), set(), None, False
+    refused = None
+    for p, ls in parsed:                    # ONE default listener over all files
+        dl = _default_listener(ls, per_listener)
+        opener = opener or (dl.opener and (str(p), dl.opener))
+        hosts.update(dl.hosts)
+        ports.update(dl.ports)
+        torn_at = torn_at or (str(p) if dl.torn else None)
+        port_torn = port_torn or dl.torn_port
+        refused = refused or (dl.port_refused and (str(p), dl.port_refused))
+    for p, ls in parsed:
+        hits += _port_hits(p, ls, port)
+    # mosquitto parses include_dir files INLINE (:1326-1349), so which `port`
+    # is parsed last is not the scan order: EVERY port named is a candidate —
+    # the safe side (Fable r5 I-2); none named = 1883 (:464-467)
+    cand = ports or {1883}
+    # PARTIAL: a file went unread, or a `port` line was read but torn (r7 F2:
+    # `port 1884<TAB>x` is 1884 to mosquitto, unknown to us). ONLY a port line:
+    # a torn opener / bind_address cannot move the port (non-author read of r7)
+    partial = unread or port_torn
+    if opener and port in cand and refused and not ports:   # MEASURED, not unread (r1)
+        why = _port_refusal(refused[1].split(" "))
+        said = (why if why == PORT_UNDEFINED else f"mosquitto refuses ({why})")
+        hits.append((opener[0], f"{UNREADABLE}its port is UNKNOWN: {said} — "   # reason
+                                f"{refused[0]}: '{refused[1]}'; {opener[1]} opens "   # first
+                                "mosquitto's default listener)"))                     # (R3-2)
+    elif opener and port in cand and partial and not ports:
+        hits.append((opener[0], f"{UNREADABLE}{opener[1]} opens mosquitto's default "
+                                f"listener — on port {port} unless a file the scan "
+                                "could not read sets 'port')"))   # r6 F2: ASSUMED
+    elif opener and port in cand:
+        which = f"port {port}" if len(cand) == 1 and not partial else \
+            f"port {port} if it is the last 'port' mosquitto parses"
+        hits.append((opener[0], f"{opener[1]} (opens mosquitto's default listener, "
+                                f"{which}, {', '.join(sorted(hosts)) or 'every interface'}"
+                                f"{' as far as read' if unread or torn_at else ''})"))   # r7 F3:
+    # the HOSTS caveat: a torn bind_address (or any torn line) may hold one
+    elif torn_at and port in cand:
+        hits.append((torn_at, f"{UNREADABLE}torn default-listener line)"))
+    # deduped RAW in _kept (r3 N-4: include_dir of main's own dir); never
+    # again after _shown — rows that RENDER alike are distinct lines, and
+    # merging them made "and N more" undercount (r4 N1)
+    return [(_shown(a), _shown(b)) for a, b in _kept(hits)]
+
+
+def _loaded_files(conf_dir: Path, budget: _ScanBudget
+                  ) -> Tuple[List[Tuple[str, str]],
+                             List[Tuple[Path, List[Tuple[List[str], bool]]]], bool]:
+    """THE one walk of what mosquitto loads, our own conf.d file left out:
+    (read-failure hits, [(path, _conf_lines)], unread). ``unread`` = a file it
+    may load was not read, so a verdict over the rest is PARTIAL.
+    sibling_listeners and broker_openings both judge this one reading."""
     main = conf_dir.parent / "mosquitto.conf"
     hits: List[Tuple[str, str]] = []
     text: Optional[str] = None
-    budget = _ScanBudget()                  # ONE time bound for the scan (r13 N2)
-    kind, why, _ = _probe(main)
+    kind, why, _ = _probe(main)             # ``budget``: ONE time bound (r13 N2)
     if kind == "file":                      # ONE read of main for both parses
         text, hits = _read_conf(main, budget)
     elif kind != "missing":                 # a FIFO would block the screen (r5 nit)
@@ -881,50 +933,7 @@ def sibling_listeners(port: int, conf_dir: Optional[Path] = None) -> List[Tuple[
         unread = unread or bool(h)          # every _scan_dir hit is a read failure
         hits += h
         parsed += t
-    per_listener = any(_per_listener_settings(ls) for _, ls in parsed)   # global (r4 I-1)
-    opener, hosts, ports, torn_at, port_torn = None, set(), set(), None, False
-    refused = None
-    for p, ls in parsed:                    # ONE default listener over all files
-        dl = _default_listener(ls, per_listener)
-        opener = opener or (dl.opener and (str(p), dl.opener))
-        hosts.update(dl.hosts)
-        ports.update(dl.ports)
-        torn_at = torn_at or (str(p) if dl.torn else None)
-        port_torn = port_torn or dl.torn_port
-        refused = refused or (dl.port_refused and (str(p), dl.port_refused))
-    for p, ls in parsed:
-        hits += _port_hits(p, ls, port)
-    # mosquitto parses include_dir files INLINE (:1326-1349), so which `port`
-    # is parsed last is not the scan order: EVERY port named is a candidate —
-    # the safe side (Fable r5 I-2); none named = 1883 (:464-467)
-    cand = ports or {1883}
-    # PARTIAL: a file went unread, or a `port` line was read but torn (r7 F2:
-    # `port 1884<TAB>x` is 1884 to mosquitto, unknown to us). ONLY a port line:
-    # a torn opener / bind_address cannot move the port (non-author read of r7)
-    partial = unread or port_torn
-    if opener and port in cand and refused and not ports:   # MEASURED, not unread (r1)
-        why = _port_refusal(refused[1].split(" "))
-        said = (why if why == PORT_UNDEFINED else f"mosquitto refuses ({why})")
-        hits.append((opener[0], f"{UNREADABLE}its port is UNKNOWN: {said} — "   # reason
-                                f"{refused[0]}: '{refused[1]}'; {opener[1]} opens "   # first
-                                "mosquitto's default listener)"))                     # (R3-2)
-    elif opener and port in cand and partial and not ports:
-        hits.append((opener[0], f"{UNREADABLE}{opener[1]} opens mosquitto's default "
-                                f"listener — on port {port} unless a file the scan "
-                                "could not read sets 'port')"))   # r6 F2: ASSUMED
-    elif opener and port in cand:
-        which = f"port {port}" if len(cand) == 1 and not partial else \
-            f"port {port} if it is the last 'port' mosquitto parses"
-        hits.append((opener[0], f"{opener[1]} (opens mosquitto's default listener, "
-                                f"{which}, {', '.join(sorted(hosts)) or 'every interface'}"
-                                f"{' as far as read' if unread or torn_at else ''})"))   # r7 F3:
-    # the HOSTS caveat: a torn bind_address (or any torn line) may hold one
-    elif torn_at and port in cand:
-        hits.append((torn_at, f"{UNREADABLE}torn default-listener line)"))
-    # deduped RAW in _kept (r3 N-4: include_dir of main's own dir); never
-    # again after _shown — rows that RENDER alike are distinct lines, and
-    # merging them made "and N more" undercount (r4 N1)
-    return [(_shown(a), _shown(b)) for a, b in _kept(hits)]
+    return hits, parsed, unread
 
 
 def _kept(hits: List[Tuple[str, str]]) -> List[Tuple[str, str]]:
@@ -1030,3 +1039,87 @@ def port_claim_refusal(port: int, claim: Tuple[str, List[Tuple[str, str]]]
     return text + ("Give this profile another port, or remove that listener "
                    "first.")
 
+
+class Opening(NamedTuple):
+    """One line that lets clients in: a TCP listener, or a file saying
+    ``allow_anonymous true`` (``port`` None)."""
+    path: str
+    line: str
+    port: Optional[int]
+    lan: bool               # not loopback only; for allow_anonymous: a listener
+    #                         it may apply to is not, or one could not be read
+    ours: bool              # in the file Install writes
+
+
+class Openings(NamedTuple):
+    rows: Tuple[Opening, ...]   # LAN first, then allow_anonymous; at most _MAX_HITS
+    more: int                   # rows left out
+    unknown: Optional[str]      # why the list may be short (None = all read)
+
+
+def broker_openings(conf_dir: Optional[Path] = None) -> Openings:
+    """Every listener and every ``allow_anonymous true`` in the files mosquitto
+    loads, ours included — on ANY port; port_claim judges one port.
+
+    MEASURED 2026-12-25 (mosquitto 2.x, scratch broker): ours says
+    ``allow_anonymous false``, a later conf.d file says true -> a client with no
+    password gets in. This LISTS lines; which file wins (load order,
+    per_listener_settings) is not modelled — utils.broker_exposure asks the
+    running broker instead."""
+    conf_dir = conf_dir or _default_conf_dir()
+    budget = _ScanBudget()
+    hits, parsed, _ = _loaded_files(conf_dir, budget)
+    ours = conf_dir / MESHFORGE_CONF_PATH.name
+    kind, why, _ = _probe(ours)
+    if kind == "file":
+        text, err = _read_conf(ours, budget)
+        hits += err if text is None else []
+        parsed += [(ours, _conf_lines(text))] if text is not None else []
+    elif kind != "missing":
+        hits.append((str(ours), f"{UNREADABLE}{why})"))
+    rows: List[Opening] = []
+    unsure = list(hits)
+    per_listener = any(_per_listener_settings(ls) for _, ls in parsed)
+    opener, hosts, ports = None, set(), set()
+    anon: List[Tuple[Path, str, Optional[bool]]] = []   # (file, line, its listener's reach)
+    for p, ls in parsed:
+        here: Optional[bool] = None             # None = still the default listener
+        for tok, torn in ls:
+            if not tok or tok[0] not in ("listener", "port", "bind_address",
+                                         "allow_anonymous"):
+                continue
+            line = " ".join(tok)
+            why = None if tok[0] in ("bind_address", "allow_anonymous") else _port_refusal(tok)
+            if torn or why:
+                unsure.append((str(p), f"{UNREADABLE}{why or 'torn line'}: {line})"))
+            elif tok[0] == "allow_anonymous":
+                if tok[1:2] in (["true"], ["1"]):       # conf__parse_bool
+                    anon.append((p, line, here))
+            elif tok[0] == "listener":
+                here = bool(_atoi(tok[1])) and (    # 0 = a unix socket: no TCP
+                    len(tok) < 3 or not _bound_loopback(tok[2]))
+                if _atoi(tok[1]):
+                    rows.append(Opening(str(p), line, _atoi(tok[1]), here, p == ours))
+        dl = _default_listener(ls, per_listener)
+        opener = opener or (dl.opener and (p, dl.opener))
+        hosts.update(dl.hosts)
+        ports.update(dl.ports)
+        if dl.torn:
+            unsure.append((str(p), f"{UNREADABLE}torn default-listener line)"))
+    lan = bool(opener) and (not hosts or not all(_bound_loopback(h) for h in hosts))
+    if opener:                                  # ONE default listener, all files
+        rows += [Opening(str(opener[0]), f"{opener[1]} (opens mosquitto's default "
+                         f"listener, port {n})", n, lan, opener[0] == ours)
+                 for n in sorted(ports or {1883})]
+    # without per_listener_settings one allow_anonymous covers every listener;
+    # with it, only the listener it stands under in its own file
+    any_lan = bool(unsure) or any(r.lan for r in rows)
+    rows += [Opening(str(p), line, None,
+                     bool(unsure) or (lan if at is None else at) if per_listener else any_lan,
+                     p == ours) for p, line, at in anon]
+    rows = sorted(dict.fromkeys(rows), key=lambda r: (not r.lan, r.port is not None))
+    shown = tuple(r._replace(path=_shown(r.path), line=_shown(r.line))
+                  for r in rows[:_MAX_HITS])
+    return Openings(shown, len(rows) - len(shown),
+                    _shown(f"{unsure[0][0]}: {unsure[0][1][len(UNREADABLE):-1]}")
+                    if unsure else None)

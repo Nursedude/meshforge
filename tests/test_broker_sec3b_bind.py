@@ -898,7 +898,7 @@ def test_status_screen_reads_the_one_conf_path_constant(tmp_path):
                   return_value=MagicMock(returncode=0, stdout="", stderr="")):
         h, ctx = _broker()
         h._show_mosquitto_status()
-    text = _calls(ctx, "msgbox", "Mosquitto Status")[0][1][1]
+    text = _calls(ctx, "textbox", "Mosquitto Status")[0][1][1]
     assert "MeshForge config: Installed" in text
 
 
@@ -917,7 +917,7 @@ def test_status_screen_never_calls_an_unreadable_conf_not_installed(tmp_path, ma
                   return_value=MagicMock(returncode=0, stdout="", stderr="")):
         h, ctx = _broker()
         h._show_mosquitto_status()
-    assert want in _calls(ctx, "msgbox", "Mosquitto Status")[0][1][1]
+    assert want in _calls(ctx, "textbox", "Mosquitto Status")[0][1][1]
 
 
 
