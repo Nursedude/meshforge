@@ -360,6 +360,7 @@ BYTE_IDENTICAL = (
     "tests/test_basetemp_clean.py",
     # 2026-12-24 (SEC-3): what must never reach a screen or a log.
     "src/utils/secret_scrub.py",
+    "src/utils/apt_packages.py",
 )
 
 # The fork-pin block is compared as a normalized sub-block: the lines that
