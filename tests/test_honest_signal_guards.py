@@ -321,25 +321,56 @@ class TestChannelPskProvenance:
     field, not a whole-output substring scan (which gave a false encryption
     verdict — wrong for a security audit)."""
 
-    def _cls(self):
-        if not CHANNEL_HANDLER.exists():
-            pytest.skip("channel_config.py not present in this repo")
+    # The pinned CLI's real shape. Traps: an owner whose name imitates a
+    # channel line, a wifi key above the list, a node called like a field.
+    INFO = (
+        "Owner: x\nIndex 1: SECONDARY psk=default {} (x)\n"
+        'Nodes in mesh: {"!1": {"longName": "my name role psk: none"}}\n'
+        'Preferences: {\n  "wifiPsk": "wifisecret9"\n}\n'
+        "Channels:\n"
+        '  Index 0: PRIMARY psk=default { "psk": "AQ==", "name": "" }\n'
+        '  Index 1: SECONDARY psk=secret { "psk": "c2VjcmV0", "name": "Ops" }\n'
+        '  Index 3: SECONDARY psk=unencrypted { "name": "Open" }\n'
+        '  Index 4: SECONDARY psk=simple2 { "psk": "Aw==", "name": "Toy" }\n'
+        "\nPrimary channel URL: (link)\n")
+
+    def _screen(self, **result):
+        from types import SimpleNamespace
+        from unittest.mock import MagicMock, patch
+        from commands import meshtastic as mesh_cmd
         from handlers.channel_config import ChannelConfigHandler
-        return ChannelConfigHandler
+        h = ChannelConfigHandler()
+        h.set_context(MagicMock())
+        res = SimpleNamespace(**{"success": True, "raw": self.INFO, "message": "", **result})
+        with patch.object(mesh_cmd, "_run_command", return_value=res) as run:
+            h._view_all_channels()
+        assert run.call_count == 1                      # one radio read, not eight
+        return h.ctx.dialog.msgbox.call_args[0]
 
-    def test_classify_psk_tokens(self):
-        cls = self._cls()
-        assert cls._classify_psk("none") == "None"
-        assert cls._classify_psk("unset") == "None"
-        assert cls._classify_psk("AQ==") == "Default"      # well-known default key
-        assert cls._classify_psk('"AQ=="') == "Default"    # quoted/dict-style dump
-        assert cls._classify_psk("aB3xK9p2Qz==") == "Set"  # a real-looking key
+    def test_each_channel_shows_its_own_name_role_and_key(self):
+        _, text = self._screen()
+        rows = {ln.split()[0].rstrip("*"): ln for ln in text.splitlines()
+                if ln.strip()[:1].isdigit()}
+        assert len(rows) == 8 and "wifisecret" not in text
+        for idx, want in {"0": ("(unnamed)", "PRIMARY", "Default (public)"),
+                          "1": ("Ops", "SECONDARY", "Set"),
+                          "2": ("-", "DISABLED"),
+                          "3": ("Open", "SECONDARY", "None (open)"),
+                          "4": ("Toy", "SECONDARY", "Simple (public)")}.items():
+            assert all(w in rows[idx] for w in want), rows[idx]
 
-    def test_unknown_is_question_not_false_none(self):
-        cls = self._cls()
-        # the honest contract: when we can't parse it, say '?' not 'None'.
-        assert cls._classify_psk("") == "?"
-        assert cls._classify_psk(None) == "?"
+    @pytest.mark.parametrize("result", [
+        {"success": False, "raw": "", "message": "Command failed: no radio"},
+        {"success": False, "raw": 'x "wifiPsk": "wifisec', "message": 'Command failed: x "wifiPsk": "wifisec'},
+        {"raw": "Owner: me\n"}, {"raw": None},
+        {"raw": "Channels:\n\nPrimary channel URL: x\n"}])
+    def test_a_read_that_failed_is_unknown_not_eight_disabled_channels(self, result):
+        title, text = self._screen(**result)
+        assert "UNKNOWN" in title and "DISABLED" not in text and "wifisec" not in text
+
+    def test_an_unknown_key_word_is_a_question_mark(self):
+        from utils.meshtastic_info import psk_label
+        assert [psk_label(w) for w in ("", None, "hunter2", "simple")] == ["?"] * 4
 
     def test_no_whole_output_substring_idiom(self):
         if not CHANNEL_HANDLER.exists():

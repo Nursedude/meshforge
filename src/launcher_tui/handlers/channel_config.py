@@ -11,7 +11,7 @@ import base64
 
 from backend import ARGV_CHANNEL_KEY_POSTURE
 from handler_protocol import BaseHandler
-from utils.meshtastic_info import CH0_LINE, parse_primary_channel_name
+from utils.meshtastic_info import CH0_LINE, parse_channels, parse_primary_channel_name
 from utils.secret_scrub import redact_password_lines
 
 
@@ -111,66 +111,39 @@ class ChannelConfigHandler(BaseHandler):
 
     def _view_all_channels(self):
         """View all 8 channels with their configuration."""
-        self.ctx.dialog.infobox("Channels", "Loading channels (timeout: 10s)...")
+        self.ctx.dialog.infobox("Channels", "Loading channels (timeout: 30s)...")
 
         try:
             sys.path.insert(0, str(self.ctx.src_dir))
             from commands import meshtastic as mesh_cmd
 
-            channels = []
-            consecutive_failures = 0
-            for i in range(8):
-                result = mesh_cmd._run_command(
-                    ["--ch-index", str(i), "--info"], timeout=10
-                )
-                if result.success:
-                    consecutive_failures = 0
-                    raw = result.raw or ''
-                    name = self._parse_channel_field(raw, 'name', f'Channel {i}')
-                    role = self._parse_channel_field(raw, 'role', 'DISABLED')
-                    # Classify THIS channel's psk field (not a whole-output
-                    # substring scan: 'none'/'psk' appearing anywhere in the blob
-                    # gave a false encryption verdict — wrong for a security
-                    # audit). Unparseable -> '?' (honest unknown, never false
-                    # 'None'). (S6, #74-#77)
-                    psk = self._classify_psk(self._parse_channel_field(raw, 'psk', ''))
-                    channels.append({
-                        'index': i,
-                        'name': name,
-                        'role': role,
-                        'psk': psk
-                    })
-                else:
-                    consecutive_failures += 1
-                    channels.append({
-                        'index': i,
-                        'name': f'Channel {i}',
-                        'role': 'DISABLED',
-                        'psk': '-'
-                    })
-                    if consecutive_failures >= 2:
-                        for j in range(i + 1, 8):
-                            channels.append({
-                                'index': j,
-                                'name': f'Channel {j}',
-                                'role': 'DISABLED',
-                                'psk': '-'
-                            })
-                        break
+            # One read: the output lists every enabled channel.
+            result = mesh_cmd._run_command(["--info"], timeout=30)
+            channels = parse_channels(result.raw) if result.success else None
+            if channels is None:
+                self.ctx.dialog.msgbox(
+                    "Channels UNKNOWN",
+                    "The radio's channels could not be read, so none are "
+                    "shown. This does not mean they are disabled.\n\n"
+                    + self._info_failure(result))
+                return
 
             text = "Channel Configuration (8 slots):\n\n"
-            text += "Slot  Name           Role        PSK\n"
-            text += "\u2500" * 40 + "\n"
+            text += "Slot  Name          Role        Encryption key\n"
+            text += "-" * 52 + "\n"
 
-            for ch in channels:
-                idx = ch['index']
-                name = ch['name'][:12].ljust(12)
-                role = ch['role'][:10].ljust(10)
-                psk = ch['psk']
-                marker = "*" if idx == 0 else " "
-                text += f"  {idx}{marker}   {name}  {role}  {psk}\n"
+            for idx in range(8):
+                ch = channels.get(idx)
+                if ch is None:
+                    name, role, psk = "-", "DISABLED", "-"
+                else:
+                    name = {None: "?", "": "(unnamed)"}.get(ch["name"], ch["name"])
+                    role, psk = ch["role"], ch["psk"]
+                marker = "*" if role == "PRIMARY" else " "
+                text += f"  {idx}{marker}  {name[:12]:<12}  {role[:10]:<10}  {psk}\n"
 
             text += "\n* = Primary channel"
+            text += "\nA public key is published: anyone can read that channel"
             text += "\nUse 'Edit Channel' to configure individually"
 
             self.ctx.dialog.msgbox("All Channels", text)
@@ -178,34 +151,16 @@ class ChannelConfigHandler(BaseHandler):
         except Exception as e:
             self.ctx.dialog.msgbox("Error", f"Failed to load channels:\n{e}")
 
-    def _parse_channel_field(self, raw: str, field: str, default: str) -> str:
-        """Parse a field from channel info output."""
-        for line in raw.split('\n'):
-            if field.lower() in line.lower():
-                parts = line.split(':')
-                if len(parts) >= 2:
-                    return parts[1].strip()[:15]
-        return default
-
     @staticmethod
-    def _classify_psk(psk_field: str) -> str:
-        """Map a parsed channel 'psk' field value to an honest display token.
-
-        Derived from the channel's own psk field, so the encryption state
-        shown is trustworthy for a security audit (S6, #74-#77):
-          ''/unparseable -> '?'   (unknown, NOT a false 'None')
-          none/unset      -> 'None'
-          AQ== (the well-known default key) -> 'Default' (effectively public)
-          anything else   -> 'Set'
-        """
-        v = re.sub(r'[^a-z0-9=]', '', (psk_field or '').lower())
-        if not v:
-            return '?'
-        if v in ('none', 'unset', 'disabled', '0', 'null'):
-            return 'None'
-        if v in ('aq', 'aq=', 'aq=='):
-            return 'Default'
-        return 'Set'
+    def _info_failure(result) -> str:
+        """Why an info read failed, never the cut-off output itself: no
+        redactor is safe on text that can stop inside a secret."""
+        raw = (result.raw or '').strip()
+        if result.success:
+            return "The radio answered without a channel list."
+        if raw and raw in str(result.message):
+            return "(partial output withheld — it may contain secrets)"
+        return redact_password_lines(result.message)
 
     def _edit_channel_menu(self):
         """Select and edit a specific channel."""
@@ -525,20 +480,17 @@ class ChannelConfigHandler(BaseHandler):
             from commands import meshtastic as mesh_cmd
 
             result = mesh_cmd.get_channel_info(idx)
-            raw = result.raw or ''
-            if result.success:
+            channels = parse_channels(result.raw) if result.success else None
+            if channels is None:
+                text = f"Failed to get channel {idx}:\n{self._info_failure(result)}"
+            elif idx in channels:
                 # The channel's own line only: the output starts with every
                 # node and the radio's settings, passwords included.
-                line = re.search(rf"(?m)^\s*Index {int(idx)}: .*$", raw)
-                text = f"Channel {idx} Settings:\n\n" + (
-                    line.group(0).strip() if line
-                    else "The radio lists no such channel (it is disabled).")
-            elif raw.strip() and raw.strip() in str(result.message):
-                # the failure text IS the cut-off output: no redactor is safe
-                text = (f"Failed to get channel {idx}.\n\n(partial output "
-                        "withheld — it may contain secrets)")
+                ch = channels[idx]
+                text = (f"Channel {idx} Settings:\n\nEncryption key: {ch['psk']}\n\n"
+                        f"{ch['line']}")
             else:
-                text = f"Failed to get channel {idx}:\n{redact_password_lines(result.message)}"
+                text = f"Channel {idx} Settings:\n\nThe radio lists no such channel (it is disabled)."
 
             self.ctx.dialog.msgbox(f"Channel {idx}", text[:1500])
 

@@ -889,6 +889,7 @@ INFO = ('Nodes in mesh: {"!1": {"longName": "x"}}\n'
 @pytest.mark.parametrize("ok,raw,message,want", [
     (True, INFO, "", "Ops"),
     (True, INFO.replace("Index 1", "Index 2"), "", "disabled"),
+    (True, "Owner: x\nIndex 1: SECONDARY psk=default {}\n" + INFO, "", "Ops"),
     (False, INFO[:80], "Command failed: " + INFO[:80].strip(), "withheld"),
     (False, "", "Command failed: no radio", "no radio"),
 ])
