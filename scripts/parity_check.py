@@ -358,6 +358,8 @@ BYTE_IDENTICAL = (
     # Each repo's conftest calls it; a stale copy fills the shared /tmp again.
     "tests/basetemp_clean.py",
     "tests/test_basetemp_clean.py",
+    # 2026-12-24 (SEC-3): what must never reach a screen or a log.
+    "src/utils/secret_scrub.py",
 )
 
 # The fork-pin block is compared as a normalized sub-block: the lines that

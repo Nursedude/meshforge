@@ -102,7 +102,7 @@ soak runs ON rc1 → `1.0.0`. **No date.** Progress = N of 10 gates passing, eac
 by its check. This table is the record. Status is measured, never carried: re-run
 the check before changing a cell.
 
-**Release cadence (operator 2026-10-29):** monthly, tag X once the fleet
+**Release cadence (operator 2026-12-24):** when ready (~quarterly); deploys ~1/day, no gate. Tag X once fleet
 ran X + later commits 7 days green; X ships as it ran + a "known
 issues" list (12-01; 11-28 cherry-picks measured infeasible) — never HEAD; none → no release. Steps: `docs/compatibility.md`.
 
@@ -156,7 +156,7 @@ the RNS/LXMF forks. Offering: S standalone · F fleet.
 Operator's order. **Cut 12-16 until the v0.8.0 tag** (MAP-H back 12-21). Product share ≥ 50 % (`harness_share.py
 --days 7`, logged in each handoff; a measure, not a gate; operator 11-14).
 
-- **REL-1** [MF] S — a release every month: tag + a changelog a ham can read; each runs the gate-5 virtual drill (brief 42fbS7, 10-27)
+- **REL-1** [MF] S — a release when ready (~quarterly): tag + a changelog a ham can read; each runs the gate-5 virtual drill (brief 42fbS7, 10-27)
   v0.8.0-beta = first GitHub Release (rule 3). 12-01: known-issues release, no cherry-picks (`compatibility.md`); X = `2956c6a6` (op 12-24), soak to 12-31; one row per deploy in `plans/rel1_v080_soak.md`.
   12-08 review: cut-recipe fixes + 4 operator calls: soak plan § 12-08.
   SD (op 12-20): v0.8.0-beta ships with the MEASURED SD write rate in known issues; 1-2 GB/day/box gates v0.8.1. Provenance 12-20.

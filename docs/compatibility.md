@@ -9,7 +9,11 @@ fleet and passed the named check on this date". Anything not in a row is
 
 Each tag sits on the commit where that version was set, not on a later HEAD.
 
-### How a release is cut (monthly, from 2026-11)
+### How a release is cut (when it is ready)
+
+There is no release date. We expect about one a quarter, and quality decides, not
+the calendar or the version number. (Until 2026-12-24 this page said monthly;
+v0.7.0 to the first possible v0.8.0 took 11 weeks.)
 
 MeshForge commits straight to `main` and the reference fleet runs `main`, so
 HEAD has soaked nowhere and no single commit stays on the fleet for a week.
@@ -49,8 +53,8 @@ ancestor*:
 6. **Tag:** the tag points at the release commit; no branch does, and
    `main` gets the same version bump separately. Its date goes in the table
    above, and a "Tested together" row records the checks.
-7. **Nothing qualifies → no release that month**, and the changelog says so.
-   A skipped month is an honest result; a forced tag is not.
+7. **Nothing qualifies → no release yet.** Waiting is an honest result; a forced
+   tag is not.
 
 A release says "this exact code ran for a week on real radios, and here is
 every later fix on `main` that touched its shipped code, and whether that
