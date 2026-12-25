@@ -255,39 +255,17 @@ if [[ -f /etc/systemd/system/meshforge.service ]] && [[ -f "$INSTALL_DIR/scripts
 fi
 
 # Update rnsd.service (system-level) if it exists
+# Two lines are added and nothing else changes: rewriting the whole unit turned
+# one that ran as the operator into a root one and lost its own start options.
 if [[ -f /etc/systemd/system/rnsd.service ]]; then
-    RNSD_BIN=$(command -v rnsd 2>/dev/null || echo "/usr/local/bin/rnsd")
-    # Only update if the current service lacks crash-loop protection
-    if ! grep -q "StartLimitBurst" /etc/systemd/system/rnsd.service 2>/dev/null; then
-        cat > /etc/systemd/system/rnsd.service << RNSD_SVC
-[Unit]
-Description=Reticulum Network Stack Daemon
-Documentation=https://reticulum.network
-After=network-online.target
-Wants=network-online.target
-
-# Stop crash-looping after 5 failures in 60 seconds
-StartLimitIntervalSec=60
-StartLimitBurst=5
-
-[Service]
-Type=simple
-User=root
-ExecStart=${RNSD_BIN} --service
-Restart=on-failure
-RestartSec=5
-
-StandardOutput=journal
-StandardError=journal
-SyslogIdentifier=rnsd
-
-[Install]
-WantedBy=multi-user.target
-RNSD_SVC
+    if grep -q "StartLimitBurst" /etc/systemd/system/rnsd.service; then
+        echo -e "  ${GREEN}✓ rnsd.service already current${NC}"
+    elif grep -q '^\[Unit\]' /etc/systemd/system/rnsd.service \
+            && sed -i '0,/^\[Unit\]/s//[Unit]\nStartLimitIntervalSec=60\nStartLimitBurst=5/' /etc/systemd/system/rnsd.service; then
         echo -e "  ${GREEN}✓ rnsd.service updated (added crash-loop protection)${NC}"
         SVC_UPDATED=true
     else
-        echo -e "  ${GREEN}✓ rnsd.service already current${NC}"
+        echo -e "  ${YELLOW}⚠ rnsd.service NOT updated: it has no [Unit] section to add crash-loop protection to${NC}"
     fi
 fi
 
