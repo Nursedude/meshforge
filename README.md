@@ -269,13 +269,17 @@ started, about 13 days, and includes our own frequent updates, so you may see le
 - **The maps are the biggest pieces.** Across all our Pi 4s, the live map used 85 to
   393 MB and the second map (`meshforge-maps`) 287 to 300 MB. Leave them off a 1 GB
   board, as we do.
-- **Allow for Reticulum (`rnsd`) too:** about 30 MB on most boxes, but 116 MB on the
-  Pi 3B and near 290 MB on one Pi 4. We do not know why yet.
+- **Allow for Reticulum (`rnsd`) too:** about 30 MB on a box that only uses the network,
+  120 to 290 MB on the three that relay for others (`enable_transport = yes`). A relay
+  remembers up to a million recent packets so it does not repeat them. In a test,
+  800,000 of them took about 125 MB. We do not know yet what the rest is.
 - **The watchdog is a steady load:** 6 to 11 % of one core on the Pi 4s, 18 % on the
   Pi 3B.
 - **SD cards wear out by writing.** In a 50-second sample, the system log was the
-  biggest writer on both boxes that keep it on the card. For a box that must last, use
-  a good card or an SSD, and keep a backup.
+  biggest writer on both boxes that keep it on the card. Our updater moves the log to
+  memory where there is room (`/run` of 640 MB or more), so it is lost at a power cut;
+  the Pi 5 row was measured with the log on the card. For a box that must last, use a
+  good card or an SSD, and keep a backup.
 - **`/tmp` may be memory, not disk.** It is on Raspberry Pi OS trixie; on bookworm it
   is normally on the card. `findmnt /tmp` shows `tmpfs` when it is memory. Filling it
   cost our 16 GB Pi its whole user session on 2026-11-29, so we capped it there at 3 GB.

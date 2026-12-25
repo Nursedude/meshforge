@@ -45,4 +45,6 @@ entry once its journal reaches the 75.9 MiB cap (projected ~19:00 HST
 ## Not achieved by this slice
 
 The deploy chain does not run update.sh's journald block (verified 12-09),
-so no box changes until an operator-go roll. moc3 / lehua / moc1 stay HELD.
+so no box changes until an operator-go roll. moc3 / lehua stay HELD.
+moc1: operator go 2026-12-24, log moved to memory 17:22 HST (card writes 87 -> 15 KB/s,
+60 s each side, n=1; re-measure 12-25).
