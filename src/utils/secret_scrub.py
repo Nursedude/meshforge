@@ -19,9 +19,10 @@ _PASSWORD_LINE = re.compile(r"(?im)^(\s*[\w.]*password\s*[:=]\s*)(\S.*)$")
 #: the same field in JSON (``meshtastic --info`` prints module preferences
 #: as JSON: ``"password": "<value>"`` — review r2: the line form misses it)
 _PASSWORD_JSON = re.compile(
-    r"""(?i)(["'][\w.]*(?:password|passphrase|wifi_?psk)["']\s*:\s*)(["'])"""
+    r"""(?i)(["'][\w.]*(?:password|passphrase|wifi_?psk|private_?key)["']\s*:\s*)(["'])"""
     r"""(?:(?!\2)[^\\]|\\.)*\2""")
-# JSON or a dict repr (r1); wifiPsk is a password in all but name (r2). A
+# JSON or a dict repr (r1); wifiPsk is a password in all but name (r2);
+# privateKey opens the radio's direct messages, and --info prints it (12-24). A
 # COMPLETE value only: a cut-off chunk is never fed here — the one caller that
 # could produce one (a timed-out Radio Info) withholds partial output instead
 # (r3: an end-of-text match let a crafted node name blank the rest of the

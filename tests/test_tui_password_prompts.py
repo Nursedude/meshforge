@@ -859,3 +859,12 @@ def test_restore_timeout_message_names_the_real_window(tmp_path, caplog):
         result = db.restore_backup("b1")
     assert got == [7, 7, 7]
     assert result["error"] == "A meshtastic command timed out after 7 s (radio not answering?)"
+
+
+def test_radio_info_hides_the_radios_private_key():
+    """--info prints the security block; whoever reads privateKey reads the
+    radio's direct messages. The public key stays: people compare it."""
+    doc = '"security": {\n  "publicKey": "UFVC",\n  "privateKey": "UFJJVg==",\n  "serialEnabled": true\n}'
+    out = redact_password_lines(doc)
+    assert "UFJJVg" not in out and '"privateKey": "<hidden>"' in out
+    assert '"publicKey": "UFVC"' in out and '"serialEnabled": true' in out
