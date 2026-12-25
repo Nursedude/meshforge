@@ -1,6 +1,6 @@
-# v0.8.0-beta — DRAFT (not tagged; X = `3fb0ddb0`, soak to 12-08 23:35 HST, cut ≥ 12-09 — `rel1_v080_soak.md`)
+# v0.8.0-beta — DRAFT (not tagged; X = `2956c6a6`, soak to 12-31 00:49 HST, cut ≥ 12-31 — `rel1_v080_soak.md`)
 
-⚠️ 2026-12-24: X is now `2956c6a6` (operator; soak to 12-31, `rel1_v080_soak.md`). Everything below still stops at the OLD X `3fb0ddb0`: extend it over `3fb0ddb0..2956c6a6` and re-check "Security gaps" before the cut.
+⚠️ 2026-12-24: X is now `2956c6a6` (operator; soak to 12-31, `rel1_v080_soak.md`). Everything below still stops at the OLD X `3fb0ddb0`: extend it over `3fb0ddb0..2956c6a6`. "Security" and "Security gaps" were re-checked against it 12-24.
 
 Source: `git log v0.7.0-beta..3fb0ddb0` feat/fix/security on product paths = 221 commits
 (10-15 → 11-16; extended 11-25 through `94ee48f2`, 11-16 → 11-24; extended 12-02 through
@@ -11,6 +11,7 @@ Every line below names its commit so the release page can be re-derived.
 Every cited commit is an ancestor of X (84/84, `git merge-base --is-ancestor`, 12-08 01:1x);
 a post-X fix belongs ONLY under "Security gaps" / "Known issues", never as a shipped change
 (12-08: a SEC-3/A "no longer 0666" bullet from 414fd292 had been added here — v0.8.0 does not carry it).
+2026-12-24: that bullet is BACK, correctly: 414fd292 is an ancestor of the new X (`git merge-base --is-ancestor`).
 ⚠️ Draft for the operator's edit — wording is mine, facts are from commit subjects only
 (BELIEVED until each is re-checked against the shipped behaviour).
 
@@ -129,26 +130,30 @@ a post-X fix belongs ONLY under "Security gaps" / "Known issues", never as a shi
 - RNS storage handed to rnsd's own user, symlink-safe — no more 0777/0666. (1377d17c, 5503d7da, e5154e0f)
 - MPTCP disabled via a sysctl drop-in installed by update.sh. (ba1ce93e)
 
+- **USB and SPI radios are no longer open to every local user.** New installs write
+  `MODE="0660"` with a group. An older install keeps its old rule: check and fix it with
+  the steps in SECURITY.md "Known gaps". (414fd292)
+- **A generated Mosquitto config listens on this box only**, unless you choose LAN, which
+  needs a username and password. Install refuses a port another config already uses.
+  (7ee1201c, bb5fb087)
+- **Every in-app apt install goes through one hardened installer.** (756429e9)
+
 ### Security gaps this release still has (read before installing)
 
-This release is X exactly as the fleet ran it. These three were found and
-named in SECURITY.md "Known gaps" before X; the fixes landed on `main`
-AFTER X, so **v0.8.0 does not carry them** (roadmap SEC-3 = 1.0 gate 10:
-named here, fixed in the next release):
+This release is X exactly as the fleet ran it, so a fix made after X is not in it
+(roadmap SEC-3 = 1.0 gate 10: named here, fixed on `main`).
+Re-measured against `2956c6a6` on 2026-12-24:
 
-- **Radio udev rules are `0666`.** The installer lets any local user talk to
-  a USB/SPI radio. Check: `grep MODE /etc/udev/rules.d/99-meshtastic.rules`.
-  Fix by hand: change every `MODE="0666"` to `MODE="0660"` (the `GROUP=` is
-  already there), `sudo usermod -aG dialout $USER` (log out and back in), then
-  `sudo udevadm control --reload && sudo udevadm trigger`. (fixed on `main`: 414fd292)
-- **A generated Mosquitto config listens on every interface**
-  (`bind_address 0.0.0.0`). Fine for a gateway that takes MQTT from LAN
-  radios; otherwise change it to `bind_address 127.0.0.1` and restart
-  mosquitto. (fixed on `main`: 7ee1201c, bb5fb087 — loopback unless you choose LAN)
-- **The map listens on every interface with no login** (`--host 0.0.0.0`,
-  port 5000 + WebSocket 5001). Read-only map data; transmit endpoints are
-  limited to loopback and the box's own /24. Kept by design for a LAN map;
-  run it on a trusted LAN or set `--host 127.0.0.1` in the unit.
+- **The mesh bot is installed under your own account.** On most Pis that account has
+  sudo, so a flaw in the bot could reach the whole box. Leave the bot out, or use `main`,
+  where new installs get a locked-down `meshbot` account and an installed bot can be
+  moved with "Secure the Bot". (fixed on `main`: cc3a0789, cf980cea)
+- **The map listens on every interface, and part of it answers without a login**
+  (port 5000, and its live-message socket on 5001). Transmit and settings are limited
+  to this box and its own /24. Kept by design for a LAN map: run it on a LAN you trust,
+  or set `--host 127.0.0.1` in the unit.
+- **A gateway's own system log holds message text.** Root and members of `adm` on that
+  box can read it. The copies made for our log box have the text removed.
 
 - **Passwords are typed masked and never shown.** Every MQTT password, broker
   setup and custom channel key prompt shows stars; MeshForge keeps no stored copy
