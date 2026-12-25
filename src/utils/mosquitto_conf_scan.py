@@ -988,6 +988,13 @@ def port_claim(port: int, conf_dir: Optional[Path] = None
 #: the refusal names it, and the cap keeps it on screen (Fable r6 N-1)
 MESHANCHOR_CONF_NAME = "01-meshanchor.conf"
 
+#: the refusal's way out when that file holds the port. The ONE definition whose
+#: text differs between the twins (parity_check RENAMED_TWINS)
+MESHANCHOR_CONF_ADVICE = (
+    "01-meshanchor.conf is MeshAnchor's broker and may be in use: "
+    "point this profile at it rather than removing it. "
+    "Give this profile another port, or remove that listener first.")
+
 #: most hits a screen names — 150k sibling lines made a 15 MB refusal (r5 N-1)
 _MAX_HITS = 12
 
@@ -1019,8 +1026,7 @@ def port_claim_refusal(port: int, claim: Tuple[str, List[Tuple[str, str]]]
             f"{named}\n\nTwo listeners on one port stop mosquitto with "
             f"'Address already in use'. Nothing installed.\n")
     if any(Path(p).name == MESHANCHOR_CONF_NAME for p, _ in hits):
-        text += ("01-meshanchor.conf is MeshAnchor's broker and may be in use: "
-                 "point this profile at it rather than removing it. ")
+        return text + MESHANCHOR_CONF_ADVICE
     return text + ("Give this profile another port, or remove that listener "
                    "first.")
 

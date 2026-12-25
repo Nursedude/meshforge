@@ -902,6 +902,25 @@ def test_status_screen_reads_the_one_conf_path_constant(tmp_path):
     assert "MeshForge config: Installed" in text
 
 
+@pytest.mark.parametrize("make,want", [
+    (lambda c: None, "MeshForge config: Not installed"),
+    (lambda c: c.symlink_to(c.parent / "gone"), "MeshForge config: UNKNOWN ("),
+])
+def test_status_screen_never_calls_an_unreadable_conf_not_installed(tmp_path, make, want):
+    """Fable r1 #7 (hfm #1): exists() is False for a dangling link."""
+    conf = tmp_path / "meshforge.conf"
+    make(conf)
+    with patch("utils.mosquitto_conf_scan.MESHFORGE_CONF_PATH", conf), \
+            patch("handlers.broker.check_mosquitto_installed", return_value=(True, "ok")), \
+            patch("handlers.broker.check_mosquitto_running", return_value=(True, "ok")), \
+            patch("handlers.broker.subprocess.run",
+                  return_value=MagicMock(returncode=0, stdout="", stderr="")):
+        h, ctx = _broker()
+        h._show_mosquitto_status()
+    assert want in _calls(ctx, "msgbox", "Mosquitto Status")[0][1][1]
+
+
+
 def test_shipped_example_conf_has_no_bind_address_and_requires_auth():
     """r3 #9: the gateway-pair example is copied to meshforge.conf by hand
     (templates/gateway-pair/moc-mqtt-bridge.md). It listens on the LAN on

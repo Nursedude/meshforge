@@ -1007,9 +1007,11 @@ class BrokerHandler(BaseHandler):
                 pass
 
             from utils import mosquitto_conf_scan as _scan   # r3 #8: ONE path (hfm #5)
-            mf_conf = _scan.MESHFORGE_CONF_PATH
+            state, detail = _scan.installed_listener(_scan.MESHFORGE_CONF_PATH)
+            shown = {"absent": "Not installed",     # unreadable: e.g. a dangling link
+                     "unreadable": f"UNKNOWN ({detail})"}.get(state, "Installed")
             lines.append("")
-            lines.append(f"MeshForge config: {'Installed' if mf_conf.exists() else 'Not installed'}")
+            lines.append(f"MeshForge config: {shown}")
 
         self.ctx.dialog.msgbox("Mosquitto Status", "\n".join(lines), width=60)
 

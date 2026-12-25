@@ -455,3 +455,87 @@ def test_meshcore_contact_resolver_is_byte_locked():
     tier = _load().BYTE_IDENTICAL
     assert "src/gateway/meshcore_contact_match.py" in tier
     assert "tests/test_meshcore_contact_match.py" in tier
+
+
+# --- renamed-twin tier (2026-12-25) ------------------------------------------
+
+pc = _load()
+_SCAN = "src/utils/mosquitto_conf_scan.py"
+
+
+def _renamed(tmp_path, ma_edit):
+    """The renamed finding for MeshForge's real scan vs a derived twin."""
+    src = (ROOT / _SCAN).read_text(encoding="utf-8")
+    twin = src
+    for old, new in pc._APP_RENAMES:
+        twin = twin.replace(old, new)
+    for root, text in (("mf", src), ("ma", ma_edit(twin))):
+        f = tmp_path / root / _SCAN
+        f.parent.mkdir(parents=True)
+        f.write_text(text, encoding="utf-8")
+    findings, _ = pc.check_parity(str(tmp_path / "mf"), str(tmp_path / "ma"))
+    return next(f for f in findings if f.section == "renamed")
+
+
+def test_renamed_twin_is_ok_when_only_the_app_name_differs(tmp_path):
+    assert _renamed(tmp_path, lambda s: "# a comment is free\n" + s).status == "ok"
+
+
+@pytest.mark.parametrize("old,new,named", [
+    ("_SCAN_DEADLINE_S = 1.0", "_SCAN_DEADLINE_S = 9.0", "_SCAN_DEADLINE_S"),
+    ('return "clear", []', 'return "clear", [()]', "port_claim"),
+    ("def _clip(", "def _clip2(", "_clip"),
+])
+def test_renamed_twin_planted_drift_names_the_definition(tmp_path, old, new, named):
+    def edit(s):
+        assert old in s
+        return s.replace(old, new, 1)
+    f = _renamed(tmp_path, edit)
+    assert f.status == "drift" and named in f.detail
+
+
+_ADVICE = "MESHANCHOR_CONF_ADVICE"
+
+
+def test_renamed_twin_exempt_text_may_differ(tmp_path):
+    def edit(s):
+        assert "may be in use: " in s
+        return s.replace("may be in use: ", "is yours: ")
+    assert _renamed(tmp_path, edit).status == "ok"
+
+
+@pytest.mark.parametrize("tail", [
+    f"del {_ADVICE}", f"{_ADVICE} = ''", f"{_ADVICE} = None", f"def {_ADVICE}(): pass"])
+def test_renamed_twin_exempt_text_may_not_vanish_or_be_code(tmp_path, tail):
+    def edit(s):
+        assert f"\n{_ADVICE} = (" in s
+        return s.replace(f"\n{_ADVICE} = (", "\n_gone = (") + f"\n{tail}\n"
+    f = _renamed(tmp_path, edit)
+    assert f.status == "drift" and _ADVICE in f.detail
+
+
+def test_renamed_twin_exempt_text_gone_from_both_is_drift(tmp_path, monkeypatch):
+    monkeypatch.setattr(pc, "RENAMED_TWINS", {_SCAN: ("NO_SUCH_TEXT",)})
+    f = _renamed(tmp_path, lambda s: s)
+    assert f.status == "drift" and "NO_SUCH_TEXT" in f.detail
+
+
+def test_renamed_twin_gutted_refusal_is_drift(tmp_path):
+    f = _renamed(tmp_path, lambda s: s.replace(
+        '    state, hits = claim\n    if state == "clear":\n        return None\n',
+        "    return None\n"))
+    assert f.status == "drift" and "port_claim_refusal" in f.detail
+
+
+def test_renamed_twin_still_naming_meshforge_is_drift(tmp_path):
+    """Fable r1 #1: both sides were renamed, so MeshAnchor writing MeshForge's
+    own conf file read OK."""
+    raw = (ROOT / _SCAN).read_text(encoding="utf-8")
+    assert _renamed(tmp_path / "copy", lambda s: raw).status == "drift"
+    f = _renamed(tmp_path / "path", lambda s: s.replace(
+        'conf.d/meshanchor.conf")', 'conf.d/meshforge.conf")'))
+    assert f.status == "drift" and "MESHANCHOR_CONF_PATH" in f.detail
+
+
+def test_renamed_twin_unparseable_is_blind(tmp_path):
+    assert _renamed(tmp_path, lambda s: s + "\ndef (").status == "blind"

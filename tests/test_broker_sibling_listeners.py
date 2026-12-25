@@ -441,6 +441,21 @@ def test_loopback_fact_survives_any_claim_but_advice_does_not(claim):
         lines = h._reach_lines(p)
     assert any(l.startswith("!! The installed config listens on LOOPBACK ONLY") for l in lines)
     assert not [l for l in lines if "Install Mosquitto Config" in l]
+    # the claim itself is on screen, in its own words (12-25: dropping the
+    # UNKNOWN note passed every test)
+    assert claim[1][0][0] in lines[0]
+    assert ("could not be checked" in lines[0] and "UNKNOWN" in lines[0]) == (claim[0] == "unknown")
+
+
+def test_reach_lines_absent_and_unchecked_port_says_unknown():
+    h, _ = _broker()
+    p = create_private_profile(password="pw")
+    with patch("utils.broker_profiles.installed_listener", return_value=("absent", "")), \
+            patch("utils.broker_profiles.port_claim",
+                  return_value=("unknown", [("/x.conf", "unreadable (PermissionError)")])):
+        text = "\n".join(h._reach_lines(p)[1:])
+    assert "is UNKNOWN (unchecked item above)" in text
+    assert "Install Mosquitto Config" not in text
 
 
 def test_a_directory_named_conf_says_why_and_a_bare_dot_conf_is_skipped(tmp_path):

@@ -426,6 +426,21 @@ SHAPE_SYMBOLS = {
     ),
 }
 
+# ── Renamed-twin tier ──────────────────────────────────────────────────
+# repo-relative path -> top-level TEXT constants that legitimately differ (each
+# must be a non-empty string literal in BOTH). MeshAnchor's copy must BE
+# MeshForge's after _APP_RENAMES; only MeshForge's side is renamed, so a copy
+# still naming MeshForge's own file is drift (Fable r1 #1). Never exempt a
+# function: a gutted one read OK (r1 #2). Comments + module docstring are free.
+# mosquitto_conf_scan (2026-12-25, SEC-3/B): a port of mosquitto's own line
+# reader that took 13 review rounds — MeshAnchor carried the old reader for
+# three weeks. The advice differs: 01-meshanchor.conf is MA's own file.
+RENAMED_TWINS = {
+    "src/utils/mosquitto_conf_scan.py": ("MESHANCHOR_CONF_ADVICE",),
+}
+_APP_RENAMES = (("MESHFORGE", "MESHANCHOR"), ("meshforge.conf", "meshanchor.conf"),
+                ("MeshForge", "MeshAnchor"))
+
 # ── Calibration claim-gate shared core ─────────────────────────────────
 # The detection vocabularies (compared as SETS via AST) + the core decision
 # functions (compared as substring presence) that MUST agree between the two
@@ -688,6 +703,37 @@ def _extract_def_dump(text, name):
     return None
 
 
+def _renamed_twin_defs(text, exempt, rename):
+    """{label: ast.dump} per top-level statement of ``text`` (after
+    _APP_RENAMES when ``rename``: MeshForge's side only), without the module
+    docstring. An ``exempt`` name's value is dropped only when it is a
+    non-empty string literal. None = unparseable."""
+    if rename:
+        for old, new in _APP_RENAMES:
+            text = text.replace(old, new)
+    try:
+        body = ast.parse(text).body
+    except (SyntaxError, ValueError):
+        return None
+    if body and isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant):
+        body = body[1:]
+    out = {}
+    for i, node in enumerate(body):
+        name = getattr(node, "name", None)
+        if name is None and isinstance(node, (ast.Assign, ast.AnnAssign)):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            name = ",".join(ast.unparse(t) for t in targets)
+        label = name or f"{type(node).__name__} {ast.unparse(node)[:40]}"
+        if label in out:                    # a second binding is code too
+            label = f"{label} (#{i})"
+        value = getattr(node, "value", None)
+        free = (name in exempt and isinstance(node, ast.Assign)
+                and isinstance(value, ast.Constant)
+                and isinstance(value.value, str) and value.value.strip())
+        out[label] = "<text>" if free else ast.dump(node, include_attributes=False)
+    return out
+
+
 def _fork_pin_block(text):
     """Extract the normalized parity-relevant lines from requirements/rns.txt:
     the ``# MF-FORK-PIN`` markers and the ``rns @ git+`` / ``lxmf @ git+``
@@ -711,7 +757,7 @@ class ParityFinding:
     one of 'ok'|'drift'|'missing'|'blind'; ``detail`` is the formatted line
     suffix. 'blind' = the file is present but this tool cannot read the
     compared value (an extractor limit, not an absent file) — see _overall."""
-    section: str   # 'byte' | 'forkpin' | 'shape' | 'probe' | 'reasons' | 'calibgate'
+    section: str   # 'byte' | 'forkpin' | 'shape' | 'renamed' | 'probe' | 'reasons' | 'calibgate'
     label: str
     status: str
     detail: str = ""
@@ -771,6 +817,24 @@ def check_parity(mf=DEFAULT_MESHFORGE, ma=DEFAULT_MESHANCHOR):
                 # an absent file. Tag it 'drift' (the CLI counted it that way too).
                 findings.append(ParityFinding("shape", f"{rel} :: {sym}", "drift",
                     f"(mf={'y' if in_a else 'n'} ma={'y' if in_b else 'n'})"))
+
+    # ── Renamed-twin tier ──
+    for rel, exempt in RENAMED_TWINS.items():
+        ta, tb = _read(os.path.join(mf, rel)), _read(os.path.join(ma, rel))
+        if ta is None or tb is None:
+            findings.append(ParityFinding("renamed", rel, "missing",
+                f"(mf={'ok' if ta is not None else 'absent'} "
+                f"ma={'ok' if tb is not None else 'absent'})"))
+            continue
+        da, db = _renamed_twin_defs(ta, exempt, True), _renamed_twin_defs(tb, exempt, False)
+        if da is None or db is None:
+            findings.append(ParityFinding("renamed", rel, "blind", "(does not parse)"))
+            continue
+        differs = sorted({k for k in da.keys() | db.keys() if da.get(k) != db.get(k)}
+                         | {k for k in exempt
+                            if da.get(k) != "<text>" or db.get(k) != "<text>"})
+        findings.append(ParityFinding("renamed", rel, "drift" if differs else "ok",
+            f"(differs: {', '.join(differs[:8])})" if differs else ""))
 
     # probes (different module per repo)
     for root, (rel, syms) in PROBE_SYMBOLS.items():
@@ -858,6 +922,7 @@ _TAG = {"ok": "OK     ", "drift": "DRIFT  ", "missing": "MISSING", "blind": "BLI
 _SECTION_HEADER = {
     "byte": "Byte-identical tier:",
     "shape": "\nShape tier (symbol presence in both repos):",
+    "renamed": "\nRenamed-twin tier (same code, app name swapped):",
     "probe": "\nRNS-wedge probes (each repo, own idiom):",
     "reasons": "\nDelivery-failure reasons (the set, both twins):",
     "calibgate": "\nCalibration claim-gate shared core (detection vocabulary + decision fns):",
