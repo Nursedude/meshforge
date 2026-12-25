@@ -2079,6 +2079,66 @@
   "class": "other",
   "count": 1
  },
+ "src/utils/radio_account.py::_alone::open": {
+  "audited": "2026-12-25 /proc of the radio, its prefs folder (fingerprints and its own id only), its backup record \u2014 not the RNS config",
+  "class": "other",
+  "count": 1
+ },
+ "src/utils/radio_account.py::_daemon_pid::read_text": {
+  "audited": "2026-12-25 /proc of the radio, its prefs folder (fingerprints only), its own drop-ins and backup record \u2014 not the RNS config",
+  "class": "other",
+  "count": 1
+ },
+ "src/utils/radio_account.py::_dropin_text::cat": {
+  "audited": "2026-12-25 /proc of the radio, its prefs folder (fingerprints and its own id only), its backup record \u2014 not the RNS config",
+  "class": "other",
+  "count": 1
+ },
+ "src/utils/radio_account.py::_manifest::read_bytes": {
+  "audited": "2026-12-25 /proc of the radio, its prefs folder (fingerprints only), its own drop-ins and backup record \u2014 not the RNS config",
+  "class": "other",
+  "count": 1
+ },
+ "src/utils/radio_account.py::_open_files::read_text": {
+  "audited": "2026-12-25 /proc of the radio, its prefs folder (fingerprints only), its own drop-ins and backup record \u2014 not the RNS config",
+  "class": "other",
+  "count": 1
+ },
+ "src/utils/radio_account.py::_ports::read_text": {
+  "audited": "2026-12-25 /proc of the radio, its prefs folder (fingerprints only), its own drop-ins and backup record \u2014 not the RNS config",
+  "class": "other",
+  "count": 1
+ },
+ "src/utils/radio_account.py::_process_user::read_text": {
+  "audited": "2026-12-25 /proc of the radio, its prefs folder (fingerprints only), its own drop-ins and backup record \u2014 not the RNS config",
+  "class": "other",
+  "count": 1
+ },
+ "src/utils/radio_account.py::_this_start::cat": {
+  "audited": "2026-12-25 /proc of the radio, its prefs folder (fingerprints and its own id only), its backup record \u2014 not the RNS config",
+  "class": "other",
+  "count": 1
+ },
+ "src/utils/radio_account.py::_unfinished::read_text": {
+  "audited": "2026-12-25 /proc of the radio, its prefs folder (fingerprints and its own id only), its backup record \u2014 not the RNS config",
+  "class": "other",
+  "count": 1
+ },
+ "src/utils/radio_account.py::node_id::read_bytes": {
+  "audited": "2026-12-25 /proc of the radio, its prefs folder (fingerprints and its own id only), its backup record \u2014 not the RNS config",
+  "class": "other",
+  "count": 1
+ },
+ "src/utils/radio_account.py::settings_of::read_bytes": {
+  "audited": "2026-12-25 /proc of the radio, its prefs folder (fingerprints and its own id only), its backup record \u2014 not the RNS config",
+  "class": "other",
+  "count": 1
+ },
+ "src/utils/radio_account.py::undo::read_text": {
+  "audited": "2026-12-25 /proc of the radio, its prefs folder (fingerprints only), its own drop-ins and backup record \u2014 not the RNS config",
+  "class": "other",
+  "count": 1
+ },
  "src/utils/radio_txpower_truth.py::_read_prefs::read_bytes": {
   "audited": "r12 2026-11-22 module never names the RNS config (marker scan) \u2014 not line-audited",
   "class": "other",
