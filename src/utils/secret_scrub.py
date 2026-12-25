@@ -15,7 +15,12 @@ from typing import Optional
 #: a "password: value" / "password = value" line in a tool's own output —
 #: the value is hidden even when the caller does not know it (a radio's
 #: stored mqtt.password read back with --get)
-_PASSWORD_LINE = re.compile(r"(?im)^(\s*[\w.]*password\s*[:=]\s*)(\S.*)$")
+_PASSWORD_LINE = re.compile(r"(?im)^(\s*[\w.]*(?:password|private_?key)\s*[:=]\s*)(\S.*)$")
+#: the same field in real JSON, hidden FIRST: a node may be NAMED
+#: ``'password':'``, and the quote-agnostic form below would then match from
+#: that name into a later value and print the rest of it (review 12-24)
+_SECRET_JSON = re.compile(
+    r"""(?i)("[\w.]*(?:password|passphrase|wifi_?psk|private_?key)"\s*:\s*)"(?:[^"\\]|\\.)*\"""")
 #: the same field in JSON (``meshtastic --info`` prints module preferences
 #: as JSON: ``"password": "<value>"`` — review r2: the line form misses it)
 _PASSWORD_JSON = re.compile(
@@ -54,5 +59,6 @@ def scrub_secret(text: Optional[str], *secrets: Optional[str],
 def redact_password_lines(text: Optional[str]) -> str:
     """``text`` with the value of any ``password: …`` / ``password = …`` line
     hidden — for output whose secret the caller never saw."""
-    out = _PASSWORD_JSON.sub(r"\1\2<hidden>\2", text or "")
+    out = _SECRET_JSON.sub(r'\1"<hidden>"', text or "")
+    out = _PASSWORD_JSON.sub(r"\1\2<hidden>\2", out)
     return _PASSWORD_LINE.sub(r"\1<hidden>", out)

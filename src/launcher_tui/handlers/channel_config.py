@@ -12,6 +12,7 @@ import base64
 from backend import ARGV_CHANNEL_KEY_POSTURE
 from handler_protocol import BaseHandler
 from utils.meshtastic_info import CH0_LINE, parse_primary_channel_name
+from utils.secret_scrub import redact_password_lines
 
 
 class ChannelConfigHandler(BaseHandler):
@@ -524,10 +525,20 @@ class ChannelConfigHandler(BaseHandler):
             from commands import meshtastic as mesh_cmd
 
             result = mesh_cmd.get_channel_info(idx)
+            raw = result.raw or ''
             if result.success:
-                text = f"Channel {idx} Settings:\n\n{result.raw or 'No data'}"
+                # The channel's own line only: the output starts with every
+                # node and the radio's settings, passwords included.
+                line = re.search(rf"(?m)^\s*Index {int(idx)}: .*$", raw)
+                text = f"Channel {idx} Settings:\n\n" + (
+                    line.group(0).strip() if line
+                    else "The radio lists no such channel (it is disabled).")
+            elif raw.strip() and raw.strip() in str(result.message):
+                # the failure text IS the cut-off output: no redactor is safe
+                text = (f"Failed to get channel {idx}.\n\n(partial output "
+                        "withheld — it may contain secrets)")
             else:
-                text = f"Failed to get channel {idx}:\n{result.message}"
+                text = f"Failed to get channel {idx}:\n{redact_password_lines(result.message)}"
 
             self.ctx.dialog.msgbox(f"Channel {idx}", text[:1500])
 

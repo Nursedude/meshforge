@@ -219,7 +219,8 @@ class RadioMenuHandler(BaseHandler):
         try:
             if redact:
                 from utils.secret_scrub import redact_password_lines
-                result = subprocess.run(cmd, timeout=30, capture_output=True, text=True)
+                result = subprocess.run(cmd, timeout=30, capture_output=True,
+                                        text=True, errors="replace")
                 # stdout only from a CLEAN exit: a child that dies mid-output
                 # (killed, crashed) leaves cut-off text no redactor is safe on
                 # (review r4 — the same class as the timeout, another exit)
