@@ -12,6 +12,7 @@ import sys
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -51,12 +52,32 @@ def _said(lines):
 
 # --- the probe ---------------------------------------------------------------
 
+_open = []      # (listening socket, stop event, thread) of this test's fake brokers
+
+
+@pytest.fixture(autouse=True)
+def _close_fake_brokers():
+    """A fake broker never outlives its test: one closing later moved the fd
+    count another file's test compares (1 failure in 6 runs, 2026-12-25)."""
+    yield
+    while _open:
+        srv, stop, thread = _open.pop()
+        stop.set()
+        try:
+            srv.shutdown(socket.SHUT_RDWR)      # wakes a blocked accept()
+        except OSError:
+            pass                                # it already closed itself
+        thread.join(5)
+        assert not thread.is_alive()
+
+
 def _serve(reply, seen=None, second=None):
     """A fake broker for two logins; returns its port. ``second`` = the answer
     to the second one (default: the same)."""
     srv = socket.socket()
     srv.bind(("127.0.0.1", 0))
     srv.listen(2)
+    stop = threading.Event()
 
     def one(reply):
         c, _ = srv.accept()
@@ -65,7 +86,7 @@ def _serve(reply, seen=None, second=None):
             if seen is not None:
                 seen.append(data)
             if reply is None:
-                time.sleep(1)
+                stop.wait(5)
                 return
             for b in reply:                     # one byte at a time: a short read
                 c.sendall(bytes([b]))           # is not the whole answer
@@ -84,8 +105,11 @@ def _serve(reply, seen=None, second=None):
                 one(reply if second is None else second)
             except OSError:
                 pass
-    threading.Thread(target=run, daemon=True).start()
-    return srv.getsockname()[1]
+    port = srv.getsockname()[1]
+    thread = threading.Thread(target=run, daemon=True)
+    _open.append((srv, stop, thread))
+    thread.start()
+    return port
 
 
 @pytest.mark.parametrize("reply,want", [
@@ -346,7 +370,7 @@ def test_slow_answers_are_bounded_for_the_whole_screen(confd):
     """r1 N-4: four silent ports held one menu redraw for 8 s."""
     (confd / "a.conf").write_text("".join(f"listener {n}\n" for n in range(2000, 2003)))
     clock = iter(range(0, 100, 2))              # each look at the clock: 2 s later
-    with patch.object(ex.time, "monotonic", lambda: next(clock)):
+    with patch.object(ex, "time", SimpleNamespace(monotonic=lambda: next(clock))):
         text = _said(_lines({n: ("unknown", True) for n in (1883, 2000, 2001, 2002)}))
     assert "were not tried" in text and text.count("is UNKNOWN (why)") < 3
 
