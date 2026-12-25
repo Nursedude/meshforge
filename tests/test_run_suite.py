@@ -244,6 +244,10 @@ def _shims(tmp_path, active: bool, systemctl_rc: int = 0) -> Path:
         'mkdir -p "$MF_SUITE_STATE/$id" && : > "$MF_SUITE_STATE/$id/started"\n'
         '[ -n "${VERDICT:-}" ] && echo "$VERDICT" > "$MF_SUITE_STATE/$id/verdict"\n'
         'exit "${SDRUN_RC:-0}"\n')
+    if not (d / "df").exists():
+        # Pinned: the launcher picks its temp dir by free space, and a full
+        # suite uses up the real /tmp while these tests run (2026-12-24).
+        (d / "df").write_text("#!/bin/sh\necho header\necho 'x 1 1 9000 1% /'\n")
     for f in d.iterdir():
         f.chmod(0o755)
     return d
@@ -255,6 +259,8 @@ def _outer(tmp_path, active=False, *args, systemctl_rc=0, extra_env=None):
            "MF_SUITE_STATE": str(tmp_path / "state"),
            # a real suite elsewhere on the box must not flip these tests
            "MF_SUITE_OTHER_SCAN": "0", **(extra_env or {})}
+    for seam in ("MF_SUITE_TMP_BASE", "MF_SUITE_TMP_DISK", "MF_SUITE_TMP_NEED_MB"):
+        env.pop(seam, None)          # the caller's own run may set them
     return subprocess.run(["bash", str(RUN_SUITE), *args], env=env, cwd=str(REPO),
                           capture_output=True, text=True, timeout=90)
 
