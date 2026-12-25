@@ -695,19 +695,22 @@ def test_exit_codes(box, capsys):
 
 @pytest.fixture
 def daemon(tmp_path, monkeypatch):
-    """A real process whose program is called meshtasticd, under a shell."""
+    """A real process whose program is called meshtasticd, under a shell. A copy
+    of bash: coreutils' `sleep` may be one program with many names, which does
+    not run under a new one (CI, 2026-12-25)."""
     exe = tmp_path / "meshtasticd-patched"
-    shutil.copy(shutil.which("sleep"), exe)
+    shutil.copy(shutil.which("bash"), exe)
     held = tmp_path / "held"
     held.write_text("x")
-    p = subprocess.Popen(["bash", "-c", f"{exe} 60 3<>{held}; true"])
+    p = subprocess.Popen(["bash", "-c", f"{exe} -c 'read -t 60 x' 3<>{held}; true"],
+                         stdin=subprocess.PIPE)
     for _ in range(200):
         kids = Path(f"/proc/{p.pid}/task/{p.pid}/children").read_text().split()
         if kids and os.path.realpath(f"/proc/{kids[0]}/exe") == str(exe):
             break
         time.sleep(0.02)
     yield SimpleNamespace(shell=p.pid, pid=int(kids[0]), held=held)
-    os.kill(int(kids[0]), signal.SIGKILL)
+    p.stdin.close()                         # both end by themselves
     p.wait(timeout=10)
 
 
