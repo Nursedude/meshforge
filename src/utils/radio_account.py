@@ -35,7 +35,7 @@ import sys
 import tempfile
 import time
 from pathlib import Path
-from typing import Dict, FrozenSet, List, NamedTuple, Optional, Tuple
+from typing import Any, Callable, Dict, FrozenSet, Iterator, List, NamedTuple, Optional, Tuple
 
 if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -250,8 +250,8 @@ def node_id(data: Path) -> str:
     message kept in the same file may name another node."""
     path = data / "prefs" / "device.proto"
     try:
-        owner = next(v for f, w, v in _fields(path.read_bytes()) if f == 3 and w == 2)
-        found = next(v for f, w, v in _fields(owner) if f == 1 and w == 2).decode()
+        owner = next(v for f, _, v in _fields(path.read_bytes()) if f == 3 and isinstance(v, bytes))
+        found = next(v for f, _, v in _fields(owner) if f == 1 and isinstance(v, bytes)).decode()
     except OSError as e:
         raise Refused(f"{path}: {type(e).__name__}") from e
     except (_Malformed, StopIteration, UnicodeDecodeError):
@@ -412,9 +412,9 @@ def plan() -> Plan:
 # --- apply and undo ----------------------------------------------------------
 
 @contextlib.contextmanager
-def _alone():
+def _alone() -> Iterator[None]:
     """One run at a time, and a signal becomes an exception we can put right."""
-    def stop(signum, frame):
+    def stop(signum: int, frame: Any) -> None:
         _deaf()                 # first: a session that ends sends TERM and HUP together
         raise _Stopped(signal.Signals(signum).name)
     with open(LOCK, "w", encoding="ascii") as lock:
@@ -464,6 +464,7 @@ def _wait_up(user: str, want: Radio, data: Path,
     SETTLE_S without a crash. With ``settings``: its own log must prove it."""
     end, since, crashes = time.monotonic() + START_WAIT_S, None, 0
     while True:
+        now = None
         try:
             now = measure()
             gone = [f"port {p}" for p in want.ports if p not in now.ports]
@@ -482,21 +483,21 @@ def _wait_up(user: str, want: Radio, data: Path,
             since = None
         elif since is None:
             since = time.monotonic()
-        elif time.monotonic() - since >= SETTLE_S:
+        elif now is not None and time.monotonic() - since >= SETTLE_S:
             return now
         if since is None and time.monotonic() >= end:
             raise Failed(f"not proven after {START_WAIT_S} s: {why}")
         time.sleep(2)
 
 
-def apply(say=_say) -> Path:
+def apply(say: Callable[[str], None] = _say) -> Path:
     if os.geteuid() != 0:
         raise Refused("this needs root (Admin mode)")
     with _alone():
         return _apply(plan(), say)
 
 
-def _apply(p: Plan, say) -> Path:
+def _apply(p: Plan, say: Callable[[str], None]) -> Path:
     source, moving = p.radio.data, p.radio.data != p.target
     BACKUPS.mkdir(parents=True, exist_ok=True)
     keep = Path(tempfile.mkdtemp(prefix=time.strftime("meshtasticd-own-user-%Y%m%dT%H%M%S-"),
@@ -582,7 +583,7 @@ def _put_back(keep: Path, want: Radio, source: Path, target: Path, node: str,
     _finished()
 
 
-def undo(keep: Path, say=_say) -> None:
+def undo(keep: Path, say: Callable[[str], None] = _say) -> None:
     """Root again. The data as it is NOW goes along: settings changed since the
     switch and nodes heard since then are kept, never replaced by the backup."""
     if os.geteuid() != 0:
