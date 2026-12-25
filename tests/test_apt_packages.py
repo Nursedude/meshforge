@@ -70,7 +70,7 @@ def test_missing_binary_is_failure(monkeypatch):
     assert apt_packages.apt_install("dialog")[0] is False
 
 
-@pytest.mark.parametrize("bad", ["", "-y", "a b", "dialog;rm", "../x"])
+@pytest.mark.parametrize("bad", ["", "-y", "a b", "dialog;rm", "../x", "tmux\n"])
 def test_rejects_a_name_apt_would_not_take_as_one_package(bad):
     with pytest.raises(ValueError):
         apt_packages.apt_install(bad)
