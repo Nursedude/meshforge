@@ -252,6 +252,37 @@ README install is checked to complete on fresh Raspberry Pi OS bookworm and
 trixie (64-bit) images, not yet on each board from scratch. Anything else (other
 boards, other Debian-based systems) may work, untested.
 
+### What it costs your Pi
+
+Read from our own running boxes on 2026-12-24, one reading each. "In use" is the
+whole system, not only MeshForge. "Written" is the average since that box
+started, about 13 days, and includes our own frequent updates, so you may see less.
+
+| Board | What it runs | Memory in use | Written to the SD card |
+|---|---|---|---|
+| Pi Zero 2 W (512 MB) | radio, bot, small watcher; **not** the NOC | 180 of 415 MB | 2.5 GB a day |
+| Pi 3B (1 GB) | radio, gateway, watchdog; no map | 553 of 904 MB | 6.7 GB a day |
+| Pi 4 (4 GB) | radio, live map, watchdog | 604 of 3,795 MB | 2.2 GB a day |
+| Pi 4 (4 GB) | radio, gateway, both maps, watchdog | 1,360 of 3,795 MB | 6.6 GB a day |
+| Pi 5 (4 GB) | radio, both maps, watchdog | 1,129 of 4,048 MB | 10.4 GB a day |
+
+- **The maps are the biggest pieces.** Across all our Pi 4s, the live map used 85 to
+  393 MB and the second map (`meshforge-maps`) 287 to 300 MB. Leave them off a 1 GB
+  board, as we do.
+- **Allow for Reticulum (`rnsd`) too:** about 30 MB on most boxes, but 116 MB on the
+  Pi 3B and near 290 MB on one Pi 4. We do not know why yet.
+- **The watchdog is a steady load:** 6 to 11 % of one core on the Pi 4s, 18 % on the
+  Pi 3B.
+- **SD cards wear out by writing.** In a 50-second sample, the system log was the
+  biggest writer on both boxes that keep it on the card. For a box that must last, use
+  a good card or an SSD, and keep a backup.
+- **`/tmp` may be memory, not disk.** It is on Raspberry Pi OS trixie; on bookworm it
+  is normally on the card. `findmnt /tmp` shows `tmpfs` when it is memory. Filling it
+  cost our 16 GB Pi its whole user session on 2026-11-29, so we capped it there at 3 GB.
+- **Developers: run the tests on a PC.** A full run needs about 1.2 GB of `/tmp`
+  and 35 minutes on a Pi 5. `scripts/run_suite.sh` checks for room first, and
+  `scripts/compute_job.py` sends the work to another machine.
+
 Zero-dependency RF tools, no install required:
 
 ```bash
