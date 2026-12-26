@@ -5,6 +5,7 @@ result ONLY for its tree + env (operator 2026-12-06).
   compute_job.py status                       workers + last verdict each
   compute_job.py enroll NAME --ssh HOST --python REL --root REL
   compute_job.py run NAME [--repo PATH] [--commit REV] [--timeout S] [TEST ...]
+  compute_job.py suite [--repo PATH] [--commit REV] [--timeout S]
 
 enroll copies the agent to the worker and records the interpreter + env
 fingerprint the worker MEASURES (in pytest's own env). A job is judged
@@ -24,13 +25,20 @@ them with ``utils.compute_job.verify``. Once the unit is started, ANY way
 out (deadline, ssh stall, Ctrl-C, crash) stops the unit, writes a refused
 record and prunes the worker's old job dirs.
 
-Exit (run): 0 ACCEPTED PASS · 1 ACCEPTED FAIL · 2 REFUSED / UNKNOWN (no
+suite runs EVERY test file the commit holds, split over all workers that
+answer, by the times measured on them before; then the files that measure
+speed, alone. Each part is a ``run`` with its own record. It passes only when
+every part passed and every file is in a result. One suite at a time: a second
+one waits.
+
+Exit (run, suite): 0 ACCEPTED PASS · 1 ACCEPTED FAIL · 2 REFUSED / UNKNOWN (no
 witness, transport failure, deadline, ANY unexpected error) — UNKNOWN is
 never a pass and never a fail. Worker paths are HOME-RELATIVE on the
 worker. The witness proves consistency, not honesty (see utils.compute_job).
 """
 import argparse
 import contextlib
+import fcntl
 import json
 import os
 import re
@@ -48,6 +56,7 @@ sys.path.insert(0, str(REPO / "src"))
 
 try:
     from utils import compute_job as cj  # noqa: E402
+    from utils import compute_suite as cs  # noqa: E402
     from utils import compute_worker_agent as agent  # noqa: E402
     from utils.paths import get_real_user_home  # noqa: E402
 except Exception as _imp:  # noqa: BLE001 — a broken tree is UNKNOWN (2),
@@ -63,9 +72,12 @@ except Exception as _imp:  # noqa: BLE001 — a broken tree is UNKNOWN (2),
 SSH_TIMEOUT_S = 60
 POLL_S = 15
 DEADLINE_SLACK_S = 600
-KEEP_REMOTE_JOBS = 10
+#: more than one suite's parts on a worker, or a part that ends would prune one
+#: that still runs (review r1)
+KEEP_REMOTE_JOBS = 40
 KEEP_LOCAL_RECORDS = 50
 DEFAULT_TIMEOUT_S = 3600
+SUITE_STAGGER_S = 3     # starting all parts at once overloads ssh on the worker
 # an ssh_config alias or hostname — never anything ssh could parse as an option
 _HOST = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,252}$")
 
@@ -318,12 +330,26 @@ def _read_records():
     return good, bad
 
 
-def _record(job: cj.Job, verdict: cj.Verdict, note: str = "") -> Path:
+@contextlib.contextmanager
+def _locked(path: Path):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "w", encoding="ascii") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        yield
+
+
+def _record(job: cj.Job, verdict: cj.Verdict, note: str = "", more=None) -> Path:
+    """One writer at a time: two parallel runs once took the same ``seq``."""
+    with _locked(records_dir() / ".lock"):
+        return _record_locked(job, verdict, note, more or {})
+
+
+def _record_locked(job, verdict, note, more) -> Path:
     recs, _ = _read_records()
     seq = (recs[-1][0] + 1) if recs else 1
     p = records_dir() / f"{job.job_id}.json"
     _write_atomic(p, json.dumps({
-        "seq": seq, "job": job.to_dict(), "outcome": verdict.outcome,
+        **more, "seq": seq, "job": job.to_dict(), "outcome": verdict.outcome,
         "reasons": verdict.reasons, "counts": verdict.counts, "note": note,
         "judged_at": int(time.time())}, sort_keys=True))
     # r4 N4: prune OTHERS only, counted after the write — a verdict never
@@ -343,6 +369,24 @@ def _record(job: cj.Job, verdict: cj.Verdict, note: str = "") -> Path:
     for old in others[:max(0, len(recs) - KEEP_LOCAL_RECORDS)]:
         old.unlink(missing_ok=True)
     return p
+
+
+def _test_files(src: Path, commit: str) -> list:
+    out = subprocess.run(["git", "ls-tree", "-r", "-z", "--name-only", commit, "tests/"],
+                         cwd=src, check=True, capture_output=True, timeout=30).stdout
+    return [f for f in out.decode("utf-8", "replace").split("\0") if cs.is_test_file(f)]
+
+
+def _per_file(v, junit, src, commit) -> dict:
+    """For the record: what each file did and which tests failed. Never costs a
+    verdict; without it the suite calls the part's files missing."""
+    if not v.accepted:
+        return {}
+    try:
+        files, failed = cs.per_file(junit, _test_files(src, commit))
+        return {"files": files, "failed": failed}
+    except Exception as e:  # noqa: BLE001
+        return {"files_error": f"{type(e).__name__}: {e}"[:200]}
 
 
 def _unit_state(host, unit) -> str:
@@ -393,11 +437,22 @@ class Aborted(BaseException):
 @contextlib.contextmanager
 def _signals_raise():
     """r3 I2: a closed terminal (HUP) or a stopped wrapper unit (TERM) takes
-    the same path as Ctrl-C: stop the unit, record the refusal."""
+    the same path as Ctrl-C: stop the unit, record the refusal. Only the FIRST
+    signal raises: a second one (a session that ends sends TERM and HUP
+    together) would cut that clean-up short and leave the units running."""
+    stopping = []
+
     def _raise(signum, _frame):
+        if stopping:
+            return
+        stopping.append(signum)
+        if signum == signal.SIGINT:
+            raise KeyboardInterrupt
         raise Aborted(signal.Signals(signum).name)
 
     sigs = [signal.SIGTERM]
+    if signal.getsignal(signal.SIGINT) is not signal.SIG_IGN:
+        sigs.append(signal.SIGINT)
     if signal.getsignal(signal.SIGHUP) is not signal.SIG_IGN:
         sigs.append(signal.SIGHUP)   # r4 N2: `nohup` means survive a HUP
     old = {s: signal.signal(s, _raise) for s in sigs}
@@ -497,7 +552,7 @@ def run_job(name, commit_rev, tests, timeout_s, *, repo=None,
             witness = None
         v = cj.verify(job, witness, jr.stdout if jr.returncode == 0 else None)
         outcome = (v, "")
-        return job, v, _record(job, v)
+        return job, v, _record(job, v, more=_per_file(v, jr.stdout, src, commit))
     except BaseException as e:
         if outcome is None:
             stop = (f"unit state unknown; {_stop_unit(host, unit)}" if started
@@ -508,6 +563,208 @@ def run_job(name, commit_rev, tests, timeout_s, *, repo=None,
         raise
     finally:
         _prune_remote(host, root)
+
+
+# --- the whole suite ---------------------------------------------------------
+
+def _suite_path(repo: str) -> Path:
+    return records_dir().parent / "compute_suite" / f"{repo}.json"
+
+
+def _suite_lock():
+    return _locked(records_dir().parent / "compute_suite" / ".lock")
+
+
+def _cores(host) -> int:
+    r = ssh(host, "nproc")
+    _check(r, "nproc")
+    return int(r.stdout)
+
+
+def _load_suite(repo) -> dict:
+    """The last suite's record, with the times it measured; ValueError if torn."""
+    try:
+        d = json.loads(_suite_path(repo).read_text())
+    except FileNotFoundError:
+        return {}
+    except (OSError, RecursionError) as e:
+        raise ValueError(f"suite record: {type(e).__name__}") from None
+    try:
+        d["times"] = {w: {f: (float(t[0]), int(t[1]), int(t[2])) for f, t in fs.items()}
+                      for w, fs in d["times"].items()}
+    except (KeyError, TypeError, AttributeError, IndexError, OverflowError) as e:
+        raise ValueError(f"suite record: {type(e).__name__}") from None
+    return d
+
+
+def _run_part(part, commit, src, timeout_s, stop):
+    """One part, through the same run_job as a run by hand. ``wait`` is where a
+    stop reaches it: run_job then stops the unit and records the refusal."""
+    def wait(seconds):
+        if stop.wait(seconds):
+            raise Aborted("the suite was stopped")
+    try:
+        wait(0)
+        _job, v, rec = run_job(part.worker, commit, list(part.files), timeout_s,
+                               repo=src, wait=wait)
+        d = json.loads(rec.read_text())
+        why = list(v.reasons) + ([d["files_error"]] if "files_error" in d else [])
+        res = cs.Result(part, v.outcome, why, v.counts,
+                        {f: tuple(t) for f, t in d.get("files", {}).items()},
+                        list(d.get("failed", {})), d.get("failed", {}))
+        _say(f"  {part.worker}, {len(part.files)} files: {v.line()}")
+    except (Exception, Aborted) as e:  # noqa: BLE001 — a part that broke is a
+        # part without a verdict, never a traceback in a thread nobody reads
+        res = cs.Result(part, "refused", [f"{type(e).__name__}: {e}"[:300]], None, {}, [])
+        _say(f"  {part.worker}, {len(part.files)} files: no verdict: {res.reasons[0]}")
+    return res
+
+
+def _run_parts(parts, commit, src, timeout_s, stop, results) -> None:
+    """All at once, each in its thread. On a stop: tell every part, then wait
+    for all, so no unit is left running on a worker."""
+    threads = []
+    try:
+        for p in parts:
+            t = threading.Thread(target=lambda p=p: results.append(
+                _run_part(p, commit, src, timeout_s, stop)))
+            threads.append(t)       # first: a stop inside start() must still find it
+            t.start()
+            stop.wait(SUITE_STAGGER_S)
+        for t in threads:
+            # never without a limit: Python runs a signal's handler in THIS
+            # thread, and a stop another thread took would wait for the part
+            while t.is_alive():
+                t.join(0.5)
+    except BaseException:
+        stop.set()
+        _say("stopping: telling every worker to stop its part")
+        for t in threads:
+            while t.is_alive():         # one never started has nothing to stop
+                t.join(0.5)
+        raise
+
+
+def run_suite(commit_rev, timeout_s, *, repo=None) -> int:
+    src = REPO if repo is None else _repo_root(repo)
+    commit = _rev(f"{commit_rev}^{{commit}}", src)
+    files = _test_files(src, commit)
+    if not files:
+        raise ValueError(f"no test files in {src.name} {commit[:12]}")
+    r = subprocess.run(["git", "grep", "-l", "-z", "-e", f"^{cs.ALONE_MARK}$", commit, "--", "tests/"],
+                       cwd=src, capture_output=True, timeout=30)
+    if r.returncode not in (0, 1):          # 1 = no such line anywhere
+        raise ValueError(f"git grep rc {r.returncode}")
+    alone = sorted({f.partition(":")[2] for f in r.stdout.decode().split("\0")} & set(files))
+    _say("waiting for any other suite to end" if _busy() else f"suite {src.name} {commit[:12]}")
+    with _suite_lock():
+        room, cores = {}, {}
+        for name, w in sorted(load_workers().items()):
+            try:
+                cores[name] = _cores(check_host(w.get("ssh")))
+                room[name] = cs.slots(cores[name])
+            except Exception as e:  # noqa: BLE001 — said, and the others do the work
+                _say(f"  {name} left out: {type(e).__name__}: {str(e)[:200]}")
+        if not room:
+            raise ValueError("no enrolled worker answered")
+        try:
+            times = _load_suite(src.name).get("times", {})
+        except ValueError as e:
+            _say(f"  the measured times are gone ({e}): this split is a guess")
+            times = {}
+        started = time.monotonic()
+        rec = {"repo": src.name, "commit": commit, "times": times}
+
+        def save(outcome, why, counts=None, failed=(), skips=()):
+            _write_atomic(_suite_path(src.name), json.dumps({
+                **rec, "outcome": outcome, "reasons": why, "counts": counts,
+                "failed": list(failed)[:cs.MAX_FAILED_NAMES],
+                "failed_why": dict(failed) if failed else {}, "more_skips": list(skips)[:20],
+                "took_s": round(time.monotonic() - started), "judged_at": int(time.time())}))
+        save("unjudged", ["running now, or it died before a verdict"])
+        stop, results = threading.Event(), []
+        parts = cs.plan([f for f in files if f not in alone], room, times) if len(alone) < len(files) else []
+        _say(f"  {len(files)} test files in {len(parts)} parts on {', '.join(room)}"
+             + (f"; then {len(alone)} alone" if alone else ""))
+        try:
+            _run_parts(parts, commit, src, timeout_s, stop, results)
+            if alone:
+                best = max(cores, key=lambda n: (cores[n], n))
+                _run_parts([cs.Part(best, tuple(alone))], commit, src, timeout_s, stop, results)
+        except BaseException as e:
+            save("refused", [f"stopped: {type(e).__name__}: {e}"[:300]])
+            raise
+        outcome, why, counts = cs.judge(files, results)
+        skips = cs.more_skips(results, times)
+        failed = {n: t for x in results for n, t in x.texts.items()}
+        new = {w: dict(t) for w, t in times.items()}
+        for x in results:
+            new.setdefault(x.part.worker, {}).update(x.files)
+        rec["times"] = {w: {f: t for f, t in fs.items() if f in set(files)} for w, fs in new.items()}
+        save(outcome, why, counts, failed, skips)
+    v = cj.Verdict(outcome, why, counts)
+    for n, text in failed.items():
+        _say(f"  FAILED {_safe(n)}")
+        for ln in text.splitlines()[-12:]:
+            _say(f"    | {_safe(ln)}")
+    for n in skips:
+        _say(f"  more skipped than before: {_safe(n)}")
+    if outcome == "fail":
+        for n in why:
+            _say(f"  also UNKNOWN: {_safe(n)}")
+    _say(f"suite {src.name} {commit[:12]}: {v.line()} ({round(time.monotonic() - started)} s)")
+    return {"pass": 0, "fail": 1}.get(outcome, 2)
+
+
+def _busy() -> bool:
+    """Is a suite running now? Only to say so; the lock decides."""
+    try:
+        with open(records_dir().parent / "compute_suite" / ".lock", encoding="ascii") as f:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return False
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+
+
+def _suite_lines(width: int) -> list:
+    """The last whole suite of each repo, for status and the app."""
+    d = records_dir().parent / "compute_suite"
+    try:
+        names = sorted(n for n in os.listdir(d) if n.endswith(".json"))
+    except FileNotFoundError:
+        _absent_for_real(d)
+        return []
+    lines = []
+    for n in names:
+        try:
+            if not stat.S_ISREG((d / n).lstat().st_mode):
+                raise ValueError("not a regular file")
+            rec = json.loads((d / n).read_text())
+            if rec["outcome"] not in cj.OUTCOMES:
+                raise ValueError("outcome")
+            rows = [f"  suite {_safe(rec['repo'])}", f"    verdict: {rec['outcome']}"]
+            c = rec.get("counts")
+            if isinstance(c, dict):
+                rows += _field("counts", f"{c.get('tests')} tests, {c.get('failures')} failed, "
+                               f"{c.get('errors')} errors, {c.get('skipped')} skipped", width, 2)
+            for f in rec["failed"][:10]:
+                rows += _field("failed", f, width, 3)
+            if len(rec["failed"]) > 10:
+                rows.append(f"    ! {len(rec['failed']) - 10} more failed")
+            for f in rec.get("more_skips", [])[:5]:
+                rows += _field("more skipped", f, width, 3)
+            if rec["reasons"]:
+                rows += _field("why", _why(rec), width, 4)
+            rows += _field("commit", f"{str(rec['commit'])[:12]} - "
+                           + time.strftime("%Y-%m-%d %H:%M", time.localtime(rec["judged_at"]))
+                           + f", {rec['took_s']} s", width)
+            lines += rows
+        except (ValueError, OSError, KeyError, TypeError, AttributeError, OverflowError,
+                RecursionError):
+            lines += ["! suite record unreadable:", *_field(None, n, width, 2)]
+    return lines
 
 
 def _safe(value) -> str:
@@ -617,6 +874,7 @@ def status(width: int = cj.STATUS_WIDTH) -> str:
         lines += _field("ssh", f"{w.get('ssh')} - env "
                         f"{str(w.get('env_fingerprint'))[:12]}", width)
         lines += _field("python", w.get("interpreter"), width, 2)
+    lines += _suite_lines(width)
     return "\n".join(_clip(ln, width) for ln in lines)
 
 
@@ -678,6 +936,10 @@ def main(argv=None) -> int:
     r.add_argument("--commit", default="HEAD")
     r.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT_S)
     r.add_argument("tests", nargs="*")
+    u = sub.add_parser("suite")
+    u.add_argument("--repo", help="checkout to test (default: this one)")
+    u.add_argument("--commit", default="HEAD")
+    u.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT_S)
     a = ap.parse_args(argv)
     try:
         if a.cmd == "status":
@@ -688,6 +950,9 @@ def main(argv=None) -> int:
             _say(f"enrolled {a.name}: {ent['interpreter']} · env "
                   f"{ent['env_fingerprint'][:12]}")
             return 0
+        if a.cmd == "suite":
+            with _signals_raise():
+                return run_suite(a.commit, a.timeout, repo=a.repo)
         with _signals_raise():
             job, v, rec = run_job(a.name, a.commit, a.tests, a.timeout,
                                   repo=a.repo)

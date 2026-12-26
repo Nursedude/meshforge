@@ -198,8 +198,10 @@ check "provenance line names the SSOT file" \
   "$(echo "$out" | grep -q "source: $hosts" && echo ok)"
 check "list = file hosts + self (3 boxes, not a hardcoded 5)" \
   "$(echo "$out" | grep -q 'fleet legs cover 3 box(es)' && echo ok)"
+# The skew leg reads THIS machine's real units, and a machine that pulls journals
+# has one named after each box (journal-pull@<box>): not a fleet entry.
 check "no box from the retired hardcode appears" \
-  "$(echo "$out" | grep -q 'moc1' && echo '' || echo ok)"
+  "$(echo "$out" | sed 's/journal-pull@[A-Za-z0-9_-]*//g' | grep -q 'moc1' && echo '' || echo ok)"
 
 # ── 2. missing SSOT narrows LOUDLY, it does not invent a fleet ───────────
 out="$(MESHFORGE_FLEET_HOSTS="$TMP/nope" run)"

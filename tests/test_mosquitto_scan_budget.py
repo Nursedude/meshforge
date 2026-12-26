@@ -16,6 +16,7 @@ entries, include targets — and the guard is the HOSTILE-SHAPE TABLE below:
 every shape any round measured, each must end fast and never read clear.
 Spent = an UNREADABLE hit (UNKNOWN); a clash read before that still wins.
 """
+# compute-suite: alone
 import gc
 import os
 import re

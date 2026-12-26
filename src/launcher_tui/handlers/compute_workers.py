@@ -30,7 +30,8 @@ _FOOTER = (
     "\n\nA verdict counts only for its exact tree + env.\n"
     "pass / fail: the witness matched the job and the suite ran.\n"
     "refused / unjudged: no suite verdict - never a pass, never a fail.\n"
-    "Run a job from a shell: scripts/compute_job.py run NAME [TEST ...]"
+    "Run a job from a shell: scripts/compute_job.py run NAME [TEST ...]\n"
+    "Run every test on all workers: scripts/compute_job.py suite"
 )
 
 
