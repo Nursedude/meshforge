@@ -145,7 +145,10 @@ def box(tmp_path, monkeypatch):
                             BACKUPS=b.backups, LOCK=tmp_path / "lock", START_WAIT_S=0.05,
                             SETTLE_S=0, _run=b.run, measure=b.measure).items():
         monkeypatch.setattr(ra, name, value)
-    monkeypatch.setattr(ra.time, "sleep", lambda s: None)
+    # its own clock, not time.sleep itself: that is every thread's, and a waiting
+    # one left by another test then spins and starves this one (CI 51900455249)
+    monkeypatch.setattr(ra, "time", SimpleNamespace(
+        monotonic=time.monotonic, strftime=time.strftime, sleep=lambda s: None))
     monkeypatch.setattr(ra.os, "geteuid", lambda: 0)
 
     def sync():
