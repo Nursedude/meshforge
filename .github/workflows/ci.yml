@@ -274,6 +274,19 @@ jobs:
           sudo apt-get install -y -qq mosquitto age
           # the package starts a broker on 1883; the tests start their own
           sudo systemctl disable --now mosquitto
+          # Ubuntu's AppArmor profile keeps mosquitto out of /tmp, where the
+          # tests write its config (CI run 51899141472). Then prove it: a
+          # broker that stays up is ended by timeout, exit 124.
+          for f in /etc/apparmor.d/*mosquitto*; do
+            [ -e "$f" ] && sudo apparmor_parser -R "$f"
+          done
+          printf 'listener 18899 127.0.0.1\nallow_anonymous true\n' > /tmp/mosq-proof.conf
+          rc=0; timeout 3 mosquitto -c /tmp/mosq-proof.conf || rc=$?
+          if [ "$rc" != 124 ]; then
+            echo "mosquitto cannot run from /tmp (exit $rc)"
+            sudo dmesg | grep -i 'apparmor.*DENIED' | tail -5 || true
+            exit 1
+          fi
 
       - name: Install whiptail (screen tests draw on the real textbox)
         # tests/test_compute_handler.py renders panes through the REAL
