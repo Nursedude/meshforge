@@ -14,6 +14,8 @@ VERDICTS="$TMP/verdicts.log"
 # Every invocation below must prune a FIXTURE, never the live session scratch
 # under /tmp/claude-<uid> — exported so no call site can forget it.
 export CLAUDE_TMP_BASE="$TMP/claude-none"
+# ...and never the real /var/tmp.
+export SCRATCH_DISK_BASE="$TMP/disk-none"
 
 mkrun() {  # $1 = number, $2 = optional lock age in seconds
   d="$BASE/pytest-$1"; mkdir -p "$d/some_test0"
@@ -1132,6 +1134,44 @@ if [ "$(id -u)" != 0 ]; then   # root writes through 555: nothing to drill
     "$([ -f "$CHF/mf-only.patch" ] && echo "$out" | grep -q "first: $CHF (parent not writable" && ! echo "$out" | grep -q 'no non-writable dir' && echo ok)"
   chmod 755 "$CHF"
 fi
+
+# ── disk scratch: the same prefix in /var/tmp (2026-12-25) ───────────────
+DS="$TMP/disk"; mkdir -p "$DS"
+mkdir -p "$DS/mf-bt-old/test_makes_a_repo0/repo/.git"; echo x > "$DS/mf-bt-old/test_makes_a_repo0/repo/f"
+mkdir -p "$DS/mf-clone-old/repo/.git"; echo w > "$DS/mf-clone-old/repo/work"
+ln -s test_makes_a_repo0 "$DS/mf-bt-old/test_makes_a_repocurrent"   # pytest's own mark
+mkdir -p "$DS/mf-both-old/test_a0/.git" "$DS/mf-both-old/repo/.git"; ln -s test_a0 "$DS/mf-both-old/test_acurrent"
+# hand-named dirs that only LOOK like pytest's (review r1), and a worktree FILE
+mkdir -p "$DS/mf-hand-old/test_fix2/.git" "$DS/mf-wt-old/test_v2"; echo "gitdir: /x" > "$DS/mf-wt-old/test_v2/.git"
+HC="$TMP/cache-hand"; mkdir -p "$HC/mf-hand-old/test_fix2/.git" "$HC/mf-bt-old/test_b0/r/.git"; ln -s test_b0 "$HC/mf-bt-old/test_bcurrent"
+mkdir -p "$DS/mf-host-fence-u1-abc"; echo s > "$DS/mf-host-fence-u1-abc/systemctl"
+mkdir -p "$DS/systemd-private-x" "$DS/meshforge-backup-abcdef"
+echo l > "$DS/mf-old.log"
+out="$(PRUNE_NOW_S=$(( $(date +%s) + 71*3600 )) SCRATCH_DISK_BASE="$DS" run_pgrep 1)"
+check "disk: nothing goes before the window" "$([ -d "$DS/mf-bt-old" ] && [ -f "$DS/mf-old.log" ] && echo ok)"
+out="$(PRUNE_NOW_S=$(( $(date +%s) + 73*3600 )) CACHE_EXPORT_BASE="$TMP/no-such-cache" SCRATCH_DISK_BASE="$DS" run_pgrep 1)"
+check "disk: an idle pytest tree goes, a fixture repo inside does not keep it" "$([ -e "$DS/mf-bt-old" ] && echo '' || echo ok)"
+check "disk: an idle log FILE goes" "$([ -e "$DS/mf-old.log" ] && echo '' || echo ok)"
+check "disk: a real clone is KEPT" "$([ -f "$DS/mf-clone-old/repo/work" ] && echo ok)"
+check "disk: a real clone beside a fixture repo is KEPT" "$([ -d "$DS/mf-both-old/repo/.git" ] && echo ok)"
+check "disk: a clone in a hand-named test_fix2/ is KEPT, and so is a worktree" \
+  "$([ -d "$DS/mf-hand-old/test_fix2/.git" ] && [ -f "$DS/mf-wt-old/test_v2/.git" ] && echo ok)"
+PRUNE_NOW_S=$(( $(date +%s) + 73*3600 )) CACHE_EXPORT_BASE="$HC" run_pgrep 1 >/dev/null
+check "cache: the same rule: hand-named clone KEPT, pytest fixture repo goes" \
+  "$([ -d "$HC/mf-hand-old/test_fix2/.git" ] && [ ! -e "$HC/mf-bt-old" ] && echo ok)"
+check "disk: the test fence is KEPT" "$([ -f "$DS/mf-host-fence-u1-abc/systemctl" ] && echo ok)"
+check "disk: other names are never touched" "$([ -d "$DS/systemd-private-x" ] && [ -d "$DS/meshforge-backup-abcdef" ] && echo ok)"
+check "disk: the verdict counts it, with no cache base at all" \
+  "$(echo "$out" | grep -q 'disk scratch (.*): pruned 2 idle > 72h, freed [0-9]* MB; 4 kept (git inside' && echo "$out" | grep -q '0 not ours' && echo ok)"
+# another user's entry (the real case: a root-run log). A stub stat says root
+# owns that one name, inside this fixture; never aim this at the real /var/tmp.
+DF="$TMP/disk-foreign"; mkdir -p "$DF"; echo r > "$DF/mf-rootlog.log"; echo m > "$DF/mf-mine.log"
+printf '#!/usr/bin/env bash\ncase "$*" in *%%u*mf-rootlog*) echo 0 ;; *) exec %s "$@" ;; esac\n' "$(command -v stat)" > "$STUB/stat"
+chmod +x "$STUB/stat"
+out="$(PRUNE_NOW_S=$(( $(date +%s) + 73*3600 )) SCRATCH_DISK_BASE="$DF" run_pgrep 1)"
+rm -f "$STUB/stat"
+check "disk: another user's entry is counted, left, and does not FAIL the run" \
+  "$([ -f "$DF/mf-rootlog.log" ] && [ ! -e "$DF/mf-mine.log" ] && echo "$out" | grep -q '1 not ours' && ! echo "$out" | grep -q FAIL && echo ok)"
 
 # ── it leaves a cron verdict so #78 can see it ───────────────────────────
 check "writes a cron_verdict line under its own name" \

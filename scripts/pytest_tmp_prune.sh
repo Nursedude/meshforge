@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # pytest_tmp_prune.sh — keep pytest's temp tree bounded, because /tmp is RAM.
-# Also prunes idle Claude Code session scratch under /tmp/claude-<uid> (2026-10-13).
+# Also prunes idle Claude Code session scratch under /tmp/claude-<uid> (2026-10-13)
+# and idle mf-*/ma-* scratch in ~/.cache (2026-12-13) and /var/tmp (2026-12-25).
 #
 # WHY (2026-07-28, measured on the manager box): /tmp is a tmpfs on every
 # fleet Pi, so pytest's per-test temp tree is unreclaimable RAM, not disk. A
@@ -394,7 +395,7 @@ _prune_cache_copy() {  # $1 = a candidate dir
 # session parks on disk goes under ~/.cache/mf-<arc> or ma-<arc>, nothing else
 # is ever named so, and such an entry is judged HERE only (never twice).
 # Same window as the copies (one knob, CACHE_EXPORT_IDLE_H), by CTIME. Kept:
-# .git anywhere inside (unpushed work — counted), a process cwd inside (counted),
+# .git inside, except in a pytest test dir (unpushed work — counted), a process cwd inside (counted),
 # a newline name, a symlink (never followed). A dir another user owns that rm
 # cannot empty is refused BEFORE any rm and FAILs every run (chmod would bump
 # ctime and hide it); our OWN read-only dirs (test fixtures) are made writable
@@ -402,7 +403,27 @@ _prune_cache_copy() {  # $1 = a candidate dir
 # unobservable — kept and counted, never guessed idle.
 s_pruned=0; s_freed_kb=0; s_git=0; s_git_kb=0; s_unobs=0; s_live=0; s_skip=0
 _is_scratch() { case "$(basename -- "$1")" in mf-?*|ma-?*) return 0 ;; esac; return 1; }
-_prune_scratch() {  # $1 = a direct child of the cache base named mf-*/ma-*
+# The first .git that could hold unpushed work. A repo inside a test dir PYTEST
+# made is a fixture, not work (2026-12-25: one kept a whole --basetemp tree
+# forever). The name test_<x><n> alone is no proof (review r1: it deleted a
+# clone in test_fix2/); pytest also leaves a symlink test_<x>current beside it.
+# Returns nonzero when find could not see everything (unobservable = keep).
+_work_git() {  # $1 = scratch dir
+  local g d base stem rc
+  { while IFS= read -r -d '' g; do
+      [ "$g" = rc ] && { IFS= read -r -d '' rc; break; }
+      d="$(dirname -- "$g")"; stem=""
+      while [ "${#d}" -gt "${#1}" ]; do
+        base="${d##*/}"
+        if [[ "$base" =~ ^(test_.*[^0-9])[0-9]+$ ]] \
+           && [ -L "${d%/*}/${BASH_REMATCH[1]}current" ]; then stem=pytest; break; fi
+        d="${d%/*}"
+      done
+      [ -n "$stem" ] || { printf '%s' "$g"; return 0; }
+    done; return "${rc:-1}"
+  } < <(find "$1" -name .git -prune -print0 2>/dev/null; printf 'rc\0%s\0' "$?")
+}
+_prune_scratch() {  # $1 = a direct child of a scratch base named mf-*/ma-*
   local x="$1" g recent kb
   [ -L "$x" ] && { s_skip=$((s_skip + 1)); return 0; }   # never followed, but COUNTED (12-13 nit 3)
   case "$x" in *$'\n'*) s_unobs=$((s_unobs + 1)); return 0 ;; esac
@@ -417,7 +438,7 @@ _prune_scratch() {  # $1 = a direct child of the cache base named mf-*/ma-*
   fi
   [ -d "$x" ] || { s_skip=$((s_skip + 1)); return 0; }   # FIFO / socket / device: not ours to judge
   [ -r "$x" ] && [ -x "$x" ] || { s_unobs=$((s_unobs + 1)); return 0; }
-  g="$(find "$x" -name .git -print -quit 2>/dev/null)" || { s_unobs=$((s_unobs + 1)); return 0; }
+  g="$(_work_git "$x")" || { s_unobs=$((s_unobs + 1)); return 0; }
   if [ -n "$g" ]; then s_git=$((s_git + 1)); s_git_kb=$((s_git_kb + $(_kb "$x"))); return 0; fi
   recent="$(find "$x" -newerct "@$_cache_cutoff" -print -quit 2>/dev/null)" \
     || { s_unobs=$((s_unobs + 1)); return 0; }
@@ -434,6 +455,9 @@ _prune_scratch() {  # $1 = a direct child of the cache base named mf-*/ma-*
   else
     c_failed=$((c_failed + 1)); _note_stuck "$x"
   fi
+}
+_scratch_counts() {
+  printf '%s' "pruned $s_pruned idle > ${_idle_h}h, freed $((s_freed_kb / 1024)) MB; $s_git kept (git inside, not provably regenerable: $((s_git_kb / 1024)) MB); $s_unobs unobservable kept; $s_live in use by a process; $s_skip not judged (symlink or special file, never followed)"
 }
 s_note="review scratch (mf-*/ma-*): not judged (cache leg skipped)"
 k_note="cache copies: skipped (no cache base)"
@@ -476,13 +500,44 @@ else
               _is_scratch "$x" || continue          # the ONE prefix test (both legs)
               _prune_scratch "$x"
             done
-            s_note="review scratch (mf-*/ma-*): pruned $s_pruned idle > ${_idle_h}h, freed $((s_freed_kb / 1024)) MB; $s_git kept (git inside, not provably regenerable: $((s_git_kb / 1024)) MB); $s_unobs unobservable kept; $s_live in use by a process; $s_skip not judged (symlink or special file, never followed)"
+            s_note="review scratch (mf-*/ma-*): $(_scratch_counts)"
           else
             s_note="review scratch (mf-*/ma-*): not judged (own uid unreadable)"
           fi
       fi ;;
   esac
 fi
+
+# ── the same prefix in /var/tmp (2026-12-25) ────────────────────────────
+# Test output moved there from /tmp (RAM) on 12-24 and nothing removed it: 3 GB
+# in two days on the manager's SD card. Same prefix, window and rules as the
+# leg above. Two differences, because this dir is shared and sticky:
+#   - only entries WE own are judged; another user's (a root-run log) cannot be
+#     unlinked by us and would FAIL every run. Counted, never touched.
+#   - mf-host-fence-* is kept: tests/conftest's stand-ins for systemctl/reboot
+#     live there for good, and a running suite relies on them.
+# Independent of the cache base: a box without ~/.cache still gets this leg.
+SCRATCH_DISK_BASE="${SCRATCH_DISK_BASE:-/var/tmp}"
+_db="$(CDPATH='' cd -P -- "$SCRATCH_DISK_BASE" >/dev/null 2>&1 && pwd -P)" || _db=""
+while [ "${_db#//}" != "$_db" ]; do _db="${_db#/}"; done
+d_note="disk scratch: not judged"
+if [ -z "$_idle_h" ] || [ -z "$_now_s" ]; then d_note="$d_note (bad window or clock)"
+elif ! _uid="$(id -u 2>/dev/null)" || [ -z "$(_uint "$_uid" 10)" ]; then d_note="$d_note (own uid unreadable)"
+elif [ ! -e "$SCRATCH_DISK_BASE" ]; then d_note="disk scratch: none"
+elif [ -z "$_db" ] || [ "$_db" = / ] || [ ! -r "$_db" ]; then d_note="$d_note (base unlistable)"
+elif [ "$_db" = "${_cb:-}" ]; then d_note="disk scratch: same dir as the cache base"
+else
+  s_pruned=0; s_freed_kb=0; s_git=0; s_git_kb=0; s_unobs=0; s_live=0; s_skip=0; d_other=0
+  for x in "$_db"/*; do
+    _is_scratch "$x" || continue
+    case "$(basename -- "$x")" in mf-host-fence-*) continue ;; esac
+    # an owner stat cannot read is not ours either
+    [ "$(stat -c %u -- "$x" 2>/dev/null)" = "$_uid" ] || { d_other=$((d_other + 1)); continue; }
+    _prune_scratch "$x"
+  done
+  d_note="disk scratch ($_db mf-*/ma-*): $(_scratch_counts); $d_other not ours (another user, or owner unreadable), not touched"
+fi
+s_note="$s_note; $d_note"
 
 if [ -n "$c_skip" ]; then
   c_detail="claude scratch: skipped ($c_skip) — sessions and exports NOT judged; $k_note; $s_note"
