@@ -10,6 +10,7 @@ Usage:
 """
 
 import os
+import pwd
 import sys
 import shutil
 import subprocess
@@ -34,13 +35,43 @@ from utils.service_check import (
     _sudo_write,
 )
 
-from utils.paths import get_real_user_home, ReticulumPaths
+from utils.paths import get_real_user_home, get_real_username, ReticulumPaths
+from utils.rns_tree_perms import apply_logfile_perms
 from utils.safe_import import safe_import
 
 # Deployment profiles (optional)
 _list_profiles, _save_profile, _detect_profile, _get_profile_by_name, _HAS_PROFILES = safe_import(
     'utils.deployment_profiles', 'list_profiles', 'save_profile', 'detect_profile', 'get_profile_by_name'
 )
+
+
+SHARED_RNS_CONFIG = Path('/etc/reticulum/config')
+PINNED_RNS = Path(__file__).resolve().parent.parent / 'requirements' / 'rns.txt'
+
+
+def _is_login(user: str) -> bool:
+    """A login on this box that is not root under another name."""
+    try:
+        return pwd.getpwnam(user).pw_uid != 0
+    except (KeyError, ValueError):
+        return False
+
+
+def _rnsd_uids() -> set:
+    """Who runs rnsd now. Empty = nobody seen, which is not proof of nobody."""
+    try:
+        r = subprocess.run(['ps', '-o', 'uid=', '-C', 'rnsd'],
+                           capture_output=True, text=True, timeout=5)
+        return {int(uid) for uid in r.stdout.split()}
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return set()
+
+
+def _unit_dirs() -> List[Path]:
+    return [Path('/etc/systemd/system'), Path('/usr/lib/systemd/system'),
+            Path('/lib/systemd/system'), Path('/usr/local/lib/systemd/system'),
+            Path('/run/systemd/system'),
+            get_real_user_home() / '.config' / 'systemd' / 'user']
 
 
 class WizardServiceState(Enum):
@@ -532,7 +563,7 @@ class SetupWizard:
                 choice = self._ask("\nrnsd (Reticulum) is not installed. Install now?", ['y', 'n'], 'n')
                 self._record_decision("rnsd", "Install?", choice, "")
                 if choice == 'y':
-                    self._install_package('rns', 'rnsd')
+                    self._install_rns()
             elif rns_status.state == WizardServiceState.STOPPED:
                 choice = self._ask("\nrnsd is installed but not running. Start it?", ['y', 'n'], 'y')
                 self._record_decision("rnsd", "Start service?", choice, "")
@@ -587,29 +618,54 @@ class SetupWizard:
             self._record_decision(name, "Start service", "attempted", f"failed: {e}")
             return False
 
-    def _install_package(self, package: str, name: str):
-        """Install a pip package"""
-        self._print(f"Installing {package}...", "dim")
-        # Route through the hardened helper: ensure_pip first, single PEP 668
-        # decision, return code checked — no silent success on a failed install.
+    def _install_rns(self) -> bool:
+        """The RNS and LXMF this app pins, never the stock ones (2026-12-26)."""
+        # The hardened helper: ensure_pip first, one PEP 668 decision, return code checked
         from utils.pip_install import pip_install
-        r = pip_install([package], python=sys.executable, ignore_installed=True, timeout=120)
+        self._print("Installing RNS and LXMF...", "dim")
+        r = pip_install([], python=sys.executable, ignore_installed=True, timeout=600,
+                        requirements_file=PINNED_RNS)
         if r.ok:
-            self._print(f"  {package} installed successfully", "success")
-            self._record_decision(name, "Install package", package, "success")
+            self._print("  RNS and LXMF installed successfully", "success")
+            self._record_decision("rnsd", "Install package", "requirements/rns.txt", "success")
             return True
         self._print(f"  Install failed: {r.detail[:120]}", "error")
-        self._record_decision(name, "Install package", package, f"failed: {r.detail[:50]}")
+        self._record_decision("rnsd", "Install package", "requirements/rns.txt", f"failed: {r.detail[:50]}")
         return False
 
     def _check_systemd_exists(self, name: str) -> bool:
-        """Check if a systemd service file exists"""
-        return Path(f'/etc/systemd/system/{name}.service').exists()
+        """Is there a service of this name anywhere systemd reads one?
+
+        A second rnsd service beside a packaged or a user one would fight it
+        for the shared instance (#69).
+        """
+        units = [d / f'{name}.service' for d in _unit_dirs()]
+        return any(u.exists() or u.is_symlink() for u in units)   # a link: masked
 
     def _create_rnsd_service(self):
-        """Create rnsd systemd service"""
+        """Create an rnsd systemd service that runs as the operator.
+
+        A unit with no User= runs as root (2026-12-26): another RNS identity,
+        and files the operator's own tools can no longer open.
+        """
         self._print("Creating rnsd systemd service...", "dim")
         try:
+            user = get_real_username()
+            if not user or user == "root" or not _is_login(user):
+                self._print("  NOT created: it would run as root, because no operator login "
+                            "was found. Start this app from your own login, with sudo.", "error")
+                self._record_decision("rnsd", "Create systemd service", "attempted", "no operator login")
+                return False
+            others = _rnsd_uids() - {pwd.getpwnam(user).pw_uid}
+            if others:
+                self._print(f"  NOT created: the rnsd running now is not {user}'s (user id "
+                            f"{', '.join(map(str, sorted(others)))}). Stop that one first.", "error")
+                self._record_decision("rnsd", "Create systemd service", "attempted", "rnsd is another user's")
+                return False
+            if SHARED_RNS_CONFIG.exists():
+                # rnsd reads this tree when it is there, and must be able to write in it
+                apply_logfile_perms(user)
+
             # Prefer venv rnsd — it has all dependencies (meshtastic, etc.)
             # System rnsd uses system Python which may lack required modules
             venv_rnsd = Path('/opt/meshforge/venv/bin/rnsd')
@@ -628,6 +684,7 @@ StartLimitBurst=5
 
 [Service]
 Type=simple
+User={user}
 ExecStart={rnsd_path}
 Restart=on-failure
 RestartSec=5
