@@ -5,11 +5,25 @@
        alt="Two meshes that can't hear each other, joined: a Meshtastic mesh and a Reticulum mesh, both linked to one Raspberry Pi running MeshForge"/>
 </p>
 
-<p align="center">
-  <strong>Mesh Network Operations Center</strong><br>
-  <em>Meshtastic + Reticulum, with AREDN monitoring — one interface over incompatible meshes,
-  and an honest answer when it can't see.</em>
-</p>
+## Networks that can't hear each other, joined.
+
+**A composable bridge for disparate networks.** Plug in the ones you have.
+Each piece tells you what it keeps, what it loses, and whether your message
+arrived, or that it can't tell.
+
+*LoRa is where we started. Reticulum is how we go anywhere.*
+
+| The road | Where it stands |
+|---|---|
+| Meshtastic ↔ Reticulum | Carrying real traffic since April 2026 |
+| Meshtastic ↔ Meshtastic, different presets | 1,436 of 1,436 in one 24-hour bench run; field setup not proven yet |
+| MeshCore | Experimental here; [MeshAnchor](https://github.com/Nursedude/meshanchor) is the MeshCore home |
+| AREDN | Monitored; Meshtastic bridge in pilot, through Raven |
+| Any radio Reticulum can ride: packet, HF, serial | On the road, not tested yet |
+
+It fits the box it runs on, works without AI, and tells you when it can't see.
+
+No license needed to start. If it makes you want one, welcome to a thousand hobbies.
 
 <p align="center"><a href="docs/roadmap.md"><strong>Roadmap</strong></a> — what we are building next, and where we need testers.</p>
 
