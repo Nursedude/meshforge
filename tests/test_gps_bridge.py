@@ -164,26 +164,50 @@ def load():
     return gb
 
 
-def test_the_read_count_step_by_step(monkeypatch):
-    from collections import deque
-    gb = load(); clock = [100.0]; monkeypatch.setattr(gb.time, "monotonic", lambda: clock[0])
-    p = gb.Pty.__new__(gb.Pty); p.written, p.recent, p.last_read = 0, deque(), None; unread = [0]; p.unread = lambda: unread[0]
+class LateKernel:
+    """The port as the kernel keeps it: written bytes reach the reader's side
+    late, as late as it likes, unless an EMPTY port is polled."""
+    def __init__(self, gb, monkeypatch):
+        from collections import deque
+        self.there = self.late = 0; self.clock = 100.0
+        monkeypatch.setattr(gb.time, "monotonic", lambda: self.clock)
+        p = self.p = gb.Pty.__new__(gb.Pty); p.written, p.recent, p.last_read, p.waiting_since = 0, deque(), None, 100.0
+        p.seen, p.wrote, p.slave, p.master = 0, False, -1, -1
+        p.unread = lambda: self.there
+        p.deliver = lambda: self.arrive() if not self.there else None
+        monkeypatch.setattr(gb.termios, "tcflush", lambda *_: setattr(self, "there", 0))
+        monkeypatch.setattr(gb.os, "write", self.write)
 
-    def step(t, wrote=0, there=None):
-        """Advance to t, set what is unread, look; then write. True = a read was seen."""
-        clock[0] = 100.0 + t; unread[0] = there; p.last_read = None; p.look()
-        if wrote: p.recent.append((clock[0], wrote))
-        return p.last_read is not None
+    def write(self, _fd, data): self.late += len(data); return len(data)
+    def arrive(self, n=None):
+        n = self.late if n is None else n; self.there += n; self.late -= n
+    def radio_reads(self): self.there = 0
 
-    assert not step(0, 70, there=0)
-    assert not step(.1, 70, there=0)          # still settling: not a read
-    assert not step(.25, there=140)           # both arrived, nobody read
-    assert not step(.4, there=140)            # two writes add up...
-    assert step(.5, 70, there=100)            # ...so 100 left of 140 IS a read
-    assert not step(.6, 70, there=170)        # then nobody reads again
-    assert step(.65, there=60)                # a read while bytes are settling
-    assert not step(1.0, there=60)            # those bytes are not counted twice
-    assert not step(2.0, there=60)
+    def saw_read(self, dt=1.0):
+        self.clock += dt; self.p.last_read = None; self.p.look(); return self.p.last_read is not None
+
+
+def test_bytes_that_arrive_late_are_never_a_read(monkeypatch):
+    """However late: seen on a loaded worker 2026-12-25 as WAITING, UNREAD, UP."""
+    k = LateKernel(load(), monkeypatch)
+    k.p.send(b"x" * 68); assert not k.saw_read()            # nothing there yet, long after the write
+    k.p.send(b"x" * 68); assert not k.saw_read()            # one there, one late
+    k.arrive(30); assert not k.saw_read()                   # half of it
+    k.arrive(); assert not k.saw_read() and not k.saw_read()
+    for _ in range(60):                                     # past our own flush, with bytes still late
+        k.p.send(b"x" * 68); assert not k.saw_read()
+        k.arrive(min(k.late, 50)); assert not k.saw_read()
+
+
+def test_a_real_read_is_seen_whatever_is_late(monkeypatch):
+    k = LateKernel(load(), monkeypatch)
+    k.p.send(b"x" * 68); k.arrive(); k.radio_reads(); assert k.saw_read()       # gone between two looks
+    assert not k.saw_read()                                                     # and only once
+    k.p.send(b"x" * 68); k.arrive(); assert not k.saw_read()
+    k.p.send(b"x" * 8); k.radio_reads(); k.arrive(); assert k.saw_read()        # fewer than before
+    k.p.send(b"x" * 68); assert not k.saw_read()
+    k.p.send(b"x" * 68); k.radio_reads(); assert k.saw_read()                   # read, with one still late
+    assert not k.saw_read()
 
 
 def test_shipped_limits_fit_the_firmware():
