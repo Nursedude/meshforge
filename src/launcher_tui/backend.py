@@ -217,6 +217,16 @@ def clear_screen() -> None:
     sys.stdout.flush()
 
 
+def _infobox_env(env):
+    """whiptail leaves the alternate screen as it exits, and an infobox exits at
+    once: on xterm/screen/tmux the notice was wiped as it was drawn, a blank
+    screen while the work ran. ``linux`` has no alternate screen (ncurses-base,
+    always installed). A terminal without one keeps its own type."""
+    if env.get('TERM', '').startswith(('linux', 'vt', 'ansi', 'dumb')):
+        return dict(env)
+    return dict(env, TERM='linux')
+
+
 class DialogBackend:
     """Backend for whiptail/dialog TUI dialogs."""
 
@@ -359,6 +369,8 @@ class DialogBackend:
             # A UTF-8 CTYPE for the child when the inherited one can't draw it
             # (LC_ALL=C, sudo's C, an ungenerated LANG) — None inherits as-is.
             child_env = _dialog_env(os.environ, _available_locales())
+            if '--infobox' in str_args and cmd_parts[0] == 'whiptail':
+                child_env = _infobox_env(child_env or os.environ)
             with open(tmp_path, 'w') as stderr_file:
                 result = subprocess.run(
                     cmd_parts, stderr=stderr_file, timeout=timeout,
