@@ -171,7 +171,7 @@ def message(msg: Any, source: Optional[str], planned: str = ""):
     return _ambient(tid)
 
 
-def announce() -> None:
+def say_tracing() -> None:
     """A gateway that traces has started. Its reader can be a newer process
     than the writer: with no announcement, no entries is not "no messages"."""
     _write("INSERT INTO counters(key, value) VALUES(?, ?) ON CONFLICT(key) "

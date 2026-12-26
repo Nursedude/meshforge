@@ -1336,17 +1336,21 @@ def test_dry_run_completes_and_performs_nothing(tmp_path):
         "the preview wrote to ~/.gitconfig — `git config` must be shadowed as a mutator"
 
 
-def test_dry_run_leaves_nothing_behind(tmp_path):
+def test_dry_run_leaves_nothing_behind(tmp_path, monkeypatch):
     """The sandbox is a mktemp dir under /tmp, which is TMPFS on the fleet's
     Pis — anything left there is unreclaimable RAM. Every preview used to build
     a real ~19 MB venv inside it and never remove it (there was no cleanup, and
     `rm` is shadowed anyway): 37 orphans totalling 636 MB were found on this
     box, one per preview PLUS one per suite run, on every box."""
-    import glob
-    before = set(glob.glob("/tmp/meshforge-dryrun-*"))
+    # Its OWN temp dir: in the shared /tmp another test's preview, running at
+    # the same time on a worker, read as this one's leftover (2026-12-25).
+    own = tmp_path / "tmp"
+    own.mkdir()
+    monkeypatch.setenv("TMPDIR", str(own))
     p = _run_installer_dry_run(tmp_path, "--client-only")
     assert p.returncode == 0, p.stdout[-500:]
-    leaked = sorted(set(glob.glob("/tmp/meshforge-dryrun-*")) - before)
+    assert str(own) in p.stdout, "the preview did not use this test's temp dir"
+    leaked = sorted(own.glob("meshforge-dryrun-*"))
     assert not leaked, f"dry-run left sandbox(es) behind: {leaked}"
 
 

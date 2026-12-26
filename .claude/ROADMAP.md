@@ -165,7 +165,7 @@ Operator's order. **Cut 12-16 until the v0.8.0 tag** (MAP-H back 12-21). Product
   Op 12-03 "go with your take in order"; absorbs SEC-2 + MQTT-SEC. Findings, order A→B→C: provenance 12-03.
   Bot chain DONE 12-24 (provenance 12-20). Security screen + radio off root DONE 12-25. Left: live screen drill, MA rnsd: `plans/off_root_2026_12_25.md`.
 - **BIC-2** [MF][MA] S+F twin→MA — per-leg delivery truth, shown per message, UNKNOWN first-class (= 1.0 gate 3)
-  Left: MA port of bridged legs (`plans/bic2_bridged_legs_design_2026_12_22.md`; MF drill passed 12-23), rc1 30-day soak. 11-10 scope: provenance § BIC-2.
+  Left: MA bridged legs built 12-25, deploy + live drill owed (`plans/bic2_bridged_legs_design_2026_12_22.md`), rc1 30-day soak. 11-10 scope: provenance § BIC-2.
   Observe before alarming: counters first, then a soak baseline (pass rule: gate 3).
   Counters, twin-fix list, INBOX-2 (folded 11-14, heard-by live 11-15), queue: provenance § BIC-2 / 11-16. Accept on the operator's phone, never on tests alone.
   12-20 folds: source label per field (Reported/Observed/Inferred/Unknown; heard by 0 = Unknown) + per-leg exporter counters (PROM-LEG). Provenance 12-20.

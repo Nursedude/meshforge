@@ -338,7 +338,7 @@ def test_a_hand_off_with_no_result_ends_as_unknown(monkeypatch, step):
 
 def test_a_gateway_that_traces_says_so():
     assert _traces()["since"] is None
-    bt.announce()
+    bt.say_tracing()
     assert _traces()["since"] > 0
 
 
