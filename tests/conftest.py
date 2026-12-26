@@ -28,6 +28,11 @@ from unittest.mock import MagicMock, patch
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'src', 'launcher_tui'))
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'src'))
 
+# Before any test fakes utils.paths.get_real_user_home: imported for the first
+# time under such a fake, this module keeps the fake for the whole run, and
+# test_kilo then failed or passed by file order (2026-12-25).
+import utils.db_inventory  # noqa: E402,F401
+
 # utils.live_store_guard: this suite isolates its own stores (the session
 # fixtures below), so the session-driver guard stands down — set at IMPORT so
 # collection-time constructions are covered too.
