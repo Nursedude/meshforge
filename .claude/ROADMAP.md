@@ -172,7 +172,7 @@ Operator's order. **Cut 12-16 until the v0.8.0 tag** (MAP-H back 12-21). Product
   public: For every message, MeshForge will say which network legs it crossed and whether each one delivered, failed, or cannot be seen.
   status: planned
 - **MAP-H** [MF][MA] S+F twin→MA — map never draws healthy when blind; MA + maps catch up to MF
-  Code shipped 12-22. Left: the exit drill on the MA box, `plans/maps_audit_2026_11_06.md` § 12-21 slice.
+  MA exit drill passed 12-26 (provenance). Left: rnsd stop not drilled (#69), the maps repo; `plans/maps_audit_2026_11_06.md` § 12-21.
 
 ### NEXT
 
