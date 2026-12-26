@@ -346,3 +346,46 @@ The 27 auto-listed entries stay as the script prints them.
 
 **KEEP (X carried it — `3da5b40b` is an ancestor of X; `3fb0ddb0:src/utils/_bounded_read.py:49` is the blocking `resp.read(chunk)`; 4 callers in `_map_collector_meshcore.py` + `_map_collector_public.py`):**
 - A public map source that sends data very slowly (but never stops) can hold one map refresh well past its 30 s limit — about 4 minutes at 1 KB/s — because the limit is only checked between 256 KB pieces. The map keeps serving its last data meanwhile; nothing crashes. A normal-speed source is unaffected. Fix written + reviewed (Fable r2 CLEAN), held for after the tag: `read1` (one network receive per check) — tracked as roadmap MA-BREAD, `plans/ma_bread_2026_12_08.md`, patch `~/.local/share/meshforge/held_patches/ma_bread_mf_2026_12_08.patch`.
+
+## RULINGS for X = `2956c6a6` (operator, 2026-12-26)
+
+**Operator (WH6GXZ), verbatim:** "yes to all nine, run the reviewer check first? do you agree?" (rulings 1 to 9), then,
+after the check changed 7 and 8 and added 10 to 12: "yes to all five, write the Repair RNS fix now - what say you?"
+(7, 8, 10, 11, 12). Proposed by Opus 5.6 from `release_known_issues.py 2956c6a6 --until 390f56b1`; texts checked against
+X's code by a non-author (Fable subagent). Page read by the operator: <https://claude.ai/artifact/U9Yhava2vCJtoAkxHzRahP>.
+Cut day judges only fixes after `390f56b1`, and reads each commit's body, not only its title.
+Exception, ruled here: ruling 7's second paragraph names `c95bec19`.
+
+**LEAVE OUT of the script's list** (X does not have the fault): `5f2dbfb7` (3), `39fde354` (4), `8328bdc1`, `bcdd7ea0`,
+`d3c60682` (5). **Do not repeat:** `22fabfc8` (2), named under "Security gaps" already.
+
+**KEEP, in these words instead of the script's title, under "Known issues":**
+
+- (1, `377cb691`) On many ssh terminals the "working, please wait" notice is wiped as it is drawn, so the screen is
+  blank until the work ends. A blank screen there does not by itself mean it has hung; give it a few minutes.
+- (6, `5711bc83`) For developers: a full test run writes about 1.1 GB to `/tmp`, which is memory on many systems. On a
+  small Pi, set `MF_SUITE_TMP_BASE=/var/tmp` before `scripts/run_suite.sh`.
+- (10, `9c0ba2d7`) **A second radio set up from the app can take the first radio's identity.** The mesh may then see two
+  radios as one node. Do not use Deploy Secondary on this release.
+- (11, `39a6faa7`) **With MeshCore turned on, a retried message can read "sent" before the MeshCore radio has sent it.**
+  If the gateway restarts at that moment, the message is lost and still reads "sent".
+- (12, `bd44393a`) **On a busy box, the GPS bridge can say the radio is reading the GPS when it is not.** If the bridge
+  says UP but the radio shows no position, believe the radio.
+
+**KEEP, under "Security gaps":**
+
+- (7, `e1cf441a`) **Updating can put rnsd back to root.** Before you run `update.sh`, run
+  `grep StartLimitBurst /etc/systemd/system/rnsd.service`. If the file exists and the command prints nothing, add the
+  line `StartLimitBurst=5` under `[Unit]` in it. The updater then leaves the file alone.
+  **"Repair RNS" in the app can do the same** (fixed on `main`: `c95bec19`). After an update or a repair, run
+  `systemctl show -p LoadState -p User rnsd`. If it says `LoadState=loaded` and `User=` is empty or `root`, rnsd is set
+  to run as root. `LoadState=not-found` means this box has no rnsd system service, so this does not apply.
+- (8, `b09914d5`) **A password on the MQTT broker may not protect it.** Another config file can still let everyone in,
+  and no screen warns you. Run `sudo grep -rn allow_anonymous /etc/mosquitto/`. If you gave this broker a password, and
+  a line that does not start with `#` says `true`, change it to `false` and run `sudo systemctl restart mosquitto`.
+  Anything that connects without the password is then refused, your radio included. If this broker has no password and
+  listens on this box only, `true` is correct: leave it.
+- (9, `d4214dc1`) **Do not trust the channel list to tell you a channel is private.** It can show the wrong name, role
+  or key state, and a radio that did not answer shows as eight disabled channels. Check the channel in the Meshtastic app.
+
+**As the script prints them:** `cf980cea`, `63c6ab14`, `6e9f3a4b`, `fc31cd2c`, `46051e5d`, `f38e8e1c`.
