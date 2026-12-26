@@ -10,7 +10,7 @@ Operator 2026-12-24 05:55 HST, verbatim: **"yes, make 2956c6a6 the release commi
 - **Soak ends:** 2026-12-31 00:49 HST. Earliest cut: **2026-12-31**, and only if every deploy from t0 has its own FULL exit 0 or an operator ruling.
 - **To name as security gaps in the release notes unless fixed and re-soaked** (measured 12-24 05:45): the TUI installs the mesh bot under
   the operator account, which usually has sudo (lehua itself moved to its own `meshbot` account 12-24 06:14); the MeshAnchor map listens on every interface (`0.0.0.0:5000`). Also name the MEASURED SD write rate (operator 12-20).
-- **On cut day** use the steps in "On cut day" below with X = `2956c6a6`; the changelog draft stops at the old X and must be extended to it.
+- **On cut day** use the steps in "On cut day" below with X = `2956c6a6`; the changelog draft was extended to it 2026-12-25; its 12-08 rulings are history (all four KEEP entries are fixed in X).
 
 The first X (`3fb0ddb0`) was retired 12-08. Its header, every row and every ruling stay below as history;
 the gate reads only the FIRST t0 in this file.

@@ -1,21 +1,47 @@
 # v0.8.0-beta — DRAFT (not tagged; X = `2956c6a6`, soak to 12-31 00:49 HST, cut ≥ 12-31 — `rel1_v080_soak.md`)
 
-⚠️ 2026-12-24: X is now `2956c6a6` (operator; soak to 12-31, `rel1_v080_soak.md`). Everything below still stops at the OLD X `3fb0ddb0`: extend it over `3fb0ddb0..2956c6a6`. "Security" and "Security gaps" were re-checked against it 12-24, and again 12-25 for the fixes made after it.
+2026-12-24: X is now `2956c6a6` (operator; soak to 12-31, `rel1_v080_soak.md`).
+2026-12-25: this draft was extended over `3fb0ddb0..2956c6a6` (300 commits, 139 feat/fix/security/perf
+on product paths; test-, harness- and fleet-only ones left out). "Security" and "Security gaps" were
+checked against X on 12-24, and again 12-25 for the fixes made after it.
 
-Source: `git log v0.7.0-beta..3fb0ddb0` feat/fix/security on product paths = 221 commits
-(10-15 → 11-16; extended 11-25 through `94ee48f2`, 11-16 → 11-24; extended 12-02 through
-X = `3fb0ddb0`, 11-25 → 12-01: 110 commits, 73 feat/fix/security, test/harness-only ones left out).
-Every line below names its commit so the release page can be re-derived.
+Source: `git log v0.7.0-beta..2956c6a6`. Every line names its commit so the release page can be re-derived.
+Every cited commit is an ancestor of X, except the ones marked "fixed on `main`" under "Security gaps"
+and the README numbers under "Known issues to add by hand".
+A post-X fix belongs ONLY under "Security gaps" / "Known issues", never as a shipped change.
 "Known issues in this release" is NOT hand-written: cut day runs
-`scripts/release_known_issues.py 3fb0ddb0` and pastes its output (5ecbd557).
-Every cited commit is an ancestor of X (84/84, `git merge-base --is-ancestor`, 12-08 01:1x);
-a post-X fix belongs ONLY under "Security gaps" / "Known issues", never as a shipped change
-(12-08: a SEC-3/A "no longer 0666" bullet from 414fd292 had been added here — v0.8.0 does not carry it).
-2026-12-24: that bullet is BACK, correctly: 414fd292 is an ancestor of the new X (`git merge-base --is-ancestor`).
-⚠️ Draft for the operator's edit — wording is mine, facts are from commit subjects only
-(BELIEVED until each is re-checked against the shipped behaviour).
+`scripts/release_known_issues.py 2956c6a6` and pastes its output (5ecbd557), then adds
+"Known issues to add by hand".
+⚠️ Draft for the operator's edit — wording is mine. Lines up to the old X are from commit
+subjects; the 12-25 lines are from the full commit messages (BELIEVED until each is
+re-checked against the shipped behaviour).
 
 ## What you'll notice
+
+- **See what happened to each bridged message.** Dashboard → Bridged messages has one
+  entry per message the gateway took in, and one state for each place it was for:
+  delivered (only on that receiver's own proof), failed, queued, sent but not
+  confirmed, not sent, or unknown, with the reason. A repeat the gateway holds back
+  is listed too. (f32d97f0, 92dcb02d)
+- **A private message from Reticulum stays private.** `@NAME text` goes to that one
+  Meshtastic node or to nobody. Before, an unknown name, a name two nodes share, or a
+  radio that was down could put the text on the public channel. Now it is refused, and
+  a sender whose identity is proven is told why. (1a5578b7, 1ae08230, 51612af6, 33ffb95b)
+- **Say which network you mean.** `@mt:NAME text` from Reticulum goes to one
+  Meshtastic node. `@mc:` and `@rns:` are refused with an explanation: this gateway
+  cannot address one person there. (7c9f4d07)
+- **The map shows a node online only if it was really heard.** Batteries say how old
+  the reading is, and a "101 %" battery reads "Powered or full". An unknown hop count
+  is never drawn as a direct link. The map says so when your own radio reports no
+  position. (2a094c5f, 03c8e9fc, 3c434d53, 60ef3e74)
+- **A map marker cannot borrow another node's id.** (153c2b44)
+- **Share the Pi's GPS with the radio.** `meshtasticd` 2.7 cannot read `gpsd`, so a box
+  with a GPS sent no position. The TUI's GPS Position screen offers a bridge; it is off
+  until you say yes. (baa464c9, 13c5d6cd)
+- **Traffic Inspector stores live Meshtastic packets.** It said ACTIVE and stored
+  none. Packets it cannot store are counted. (a0e63d9d, 93af2a97)
+- **A DM your own radio refused says so:** "failed — no public key", not "no ack
+  seen". A DM you send no longer opens a second conversation with yourself. (85d9d160)
 
 - **The inbox tells you who heard your message.** Send a broadcast from the web
   inbox (phone or laptop) and each send shows which of your own fleet radios
@@ -89,6 +115,28 @@ a post-X fix belongs ONLY under "Security gaps" / "Known issues", never as a shi
 
 ## Reliability
 
+- **Far fewer writes to the SD card.** The map's saved nodes, the gateway's node list,
+  the message queues, packet capture and Reticulum's packet list were rewritten again
+  and again. On boxes with enough memory, `update.sh` also keeps the system log in
+  memory (see "Changed"). Still not at our target: see "Known issues to add by hand".
+  (117aed9d, 9b480ea1, 372ad124, 4e453649, 15f3963b, 7cd5c9ae, 3075baef, 17d6f49b, 6e277a0e, f8b6ac0b)
+- **The radio's clock heals itself.** A radio service that starts before the Pi knows
+  the time can show every node offline, for days. It is now restarted once, after the
+  clock is right. (e0cf00b8)
+- **Saved radio settings are never skipped in silence.** If the file cannot be read,
+  the TUI warns instead of saying Success. (049f7aaf)
+- **Backups hold what the databases hold, and the radio's real identity.** Recent rows
+  and, on some boxes, the node's identity were missing from the archive.
+  (90035403, dec1c016, bb3c2dc5)
+- Received messages are stored once, not twice, on boxes that also use MQTT. (6ee522d2)
+- The latency screen no longer connects to the radio's app port, which could cut off
+  the gateway. (1ccbfaab)
+- A slow public map source can no longer hold a map refresh past its limit. (cbbf0c3b)
+- Installing the Mosquitto config no longer stops a working broker from starting.
+  (af636ef9, 5e9567f0)
+- A MeshCore DM goes only to an exact match; an unclear address is refused. (ee5b6b33)
+- TUI dialogs draw correctly when the terminal's language settings are wrong. (a31c9200)
+
 - Gateway queue: during an outage, messages wait (up to 24 h) instead of being
   counted as failed. (3c10f362)
 - Map: one overall collection deadline — a slow source is marked late, the rest
@@ -119,6 +167,15 @@ a post-X fix belongs ONLY under "Security gaps" / "Known issues", never as a shi
 
 ## Changed
 
+- **The system log moves to memory on boxes with room** (`/run` of 640 MB or more, for
+  example a 4 GB Pi) when `update.sh` runs. This saves the card, but **logs are lost at a
+  reboot**. Smaller boxes keep the log on the card. Update Readiness shows how far back
+  the log reaches. (f8b6ac0b, c9220cb6, 9f2d0b49, ce78c35a)
+- **A nightly backup is turned on by `update.sh`,** with a memory limit and old copies
+  removed. A backup timer you turned off stays off. (8da1371a, a6edec15, 3b3496b1)
+- **Reticulum is pinned to our fork at rns 1.3.9+mf.1 and lxmf 1.0.1+mf.15.** (4e453649)
+- **Restart the gateway, map and MQTT services together after updating.** Nodes read from
+  an old file show as offline until they are heard again. (2a094c5f)
 - **Background telemetry polling is retired.** It opened a second client on
   meshtasticd every 30 min. Telemetry is now a manual request that reports what
   came back: reply, no reply, or refused. `telemetry: true` in daemon.yaml logs a
@@ -178,11 +235,23 @@ Re-measured against `2956c6a6` on 2026-12-24:
 
 - `rnsd_ordered_restart.py` — the safe rnsd restart order as a tested command. (e8399b1d)
 - New `lab` role for a radio-less bench box. (85e712e3)
+- A monthly restore drill proves that backups can be restored; `meshforge-status` shows
+  its last verdict. (1b7a59d4, 7c9a592b)
+- Boxes that log to memory can be copied to one log box, with message text removed
+  first, and an alert if the copying stops. (af31fb6c, a0a2354f, ee519ea6)
+- "Reboot pending" names the package that asked for it. (e6c7a4d3, 924c705d)
+- Fleet → Compute Workers shows each test worker's last verdict. (239e2abb)
 
 ## Known limits (say them)
 
-- "Heard by" covers broadcasts heard by YOUR fleet's radios. DMs show one delivery
-  state (above); bridged legs (mesh ↔ RNS) do not yet show per-leg delivery.
+- "Heard by" covers broadcasts heard by YOUR fleet's radios. DMs and
+  bridged messages each show their own state (above).
+- "Bridged messages" covers the MeshForge gateway. MeshAnchor's release does not have it.
+- A repeat of the same text by the same sender within 120 s is not bridged. It is listed
+  as "not sent". (92dcb02d)
+- A private message by name needs a node this gateway knows. If only another gateway
+  knows the name, use the node's id. (1ae08230)
+- We have not yet seen the clock restart happen on a real boot, only in tests. (e0cf00b8)
 - A DM's "waiting" window (60 s) is an assumption, not a measured value; a late
   acknowledgement still flips it. (68e8c421)
 - The gateway's 30 s dead-link grace is assumed, not measured. (ba6caed2)
@@ -190,7 +259,31 @@ Re-measured against `2956c6a6` on 2026-12-24:
   fleet boxes listening.
 - "Heard by" says WHEN each box heard a send, not how well (no SNR or hops recorded).
 
-## Known issues — operator rulings on the "check" / "judge by hand" entries (through `36c3fe42`)
+## Known issues to add by hand (X = `2956c6a6`)
+
+- **MeshForge still writes a lot to the SD card.** Measured on our own boxes on
+  2026-12-24, as an average over about 13 days that include our frequent updates and some
+  older versions: 2.2 to 10.4 GB a day (Pi Zero 2 W 2.5, Pi 3B 6.7, two Pi 4s 2.2 and 6.6,
+  Pi 5 10.4). Our target is 1 to 2 GB a day, planned for v0.8.1. For a box that must last,
+  use an SSD or a high-endurance card.
+  (operator 12-20: ship with the measured rate; numbers: README on `main`, `fa266ddf`)
+
+### The 12-08 rulings below were for the OLD X. Do not paste them.
+
+Checked 2026-12-25 with `git merge-base --is-ancestor <fix> 2956c6a6`: all four KEEP
+entries are FIXED in the new X.
+
+| 12-08 KEEP entry | Fixed in X by |
+|---|---|
+| Broker setup can pick a port in use | `bb5fb087` |
+| A DM you send also opens a conversation with your own radio | `85d9d160` |
+| A DM your radio refused shows "no ack seen" | `85d9d160` |
+| A slow map source can hold a refresh for minutes | `cbbf0c3b` |
+
+The DROP list is moot too: it judged fixes made after the old X. On cut day, judge every
+"check" / "judge by hand" entry from the new run, not only those after `36c3fe42`.
+
+## HISTORY (old X) — operator rulings on the "check" / "judge by hand" entries (through `36c3fe42`)
 
 **2026-12-08 03:19 HST — operator (WH6GXZ), verbatim: "yes accepted go"** — on the proposed rulings below
 (proposed by Opus 5.5 from the `release_known_issues.py 3fb0ddb0` run at 01:0x). Cut day judges only
