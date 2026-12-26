@@ -295,12 +295,25 @@ def test_an_unrecognised_event_state_is_unknown():
 
 
 def test_a_hand_off_to_a_radio_worker_waits_for_its_own_event():
-    hand = _mk("queued", "^all", "meshcore", "", event_id="m1")
+    hand = _mk("handed", "^all", "meshcore", "", event_id="m1")
+    sent = lambda i: _ev(i, "sent", "^all", "meshcore")  # noqa: E731
     assert _judge([], [hand]) == [("^all", "queued")]
-    assert _judge([_ev("m1", "sent", "^all", "meshcore")], [hand]) == [
+    assert _judge([sent("m1")], [hand]) == [("^all", "sent_broadcast")]
+    assert _judge([sent("m2")], [hand]) == [("^all", "queued")]
+    assert _judge([], [{**hand, "stale": True}]) == [("^all", "unknown")]
+
+
+def test_a_queue_rows_sent_proves_nothing_until_the_radio_sent_it():
+    hand = _mk("handed", "^all", "meshcore", "", event_id="q")
+    row = [_ev("q", "queued", "^all", "meshcore"), _ev("q", "sent", "^all", "meshcore")]
+    assert _judge(row, [hand]) == [("^all", "queued")]
+    assert _judge(row, [{**hand, "stale": True}]) == [("^all", "unknown")]
+    assert _judge(row, [hand, _mk("aired", "^all", "meshcore", "", "q")]) == [
         ("^all", "sent_broadcast")]
-    assert _judge([_ev("m2", "sent", "^all", "meshcore")], [hand]) == [
-        ("^all", "queued")]
+    assert _judge(row, [hand, _mk("lost", "^all", "meshcore", "r", "q")]) == [
+        ("^all", "failed")]
+    assert _judge(row + [_ev("q", "dropped", "^all", "meshcore", "x")], [hand]) == [
+        ("^all", "failed")]
 
 
 def test_a_receipt_mark_proves_its_own_event_and_no_other():
@@ -312,14 +325,21 @@ def test_a_receipt_mark_proves_its_own_event_and_no_other():
         (bt.CONTACT, "sent_no_proof")]
 
 
-def test_a_hand_off_with_no_result_ends_as_unknown(monkeypatch):
+@pytest.mark.parametrize("step", [bt.HANDOFF_WAIT_S + 1, -3600])
+def test_a_hand_off_with_no_result_ends_as_unknown(monkeypatch, step):
     with bt.message(_msg(), "rns"):
         bt.plan("meshcore", [""])
-        bt.mark("queued", "meshcore", "^all", event_id="m1")
+        bt.mark("handed", "meshcore", "^all", event_id="m1")
     assert _legs() == {("meshcore", "^all"): "queued"}
     now = bt.time.time()
-    monkeypatch.setattr(bt.time, "time", lambda: now + bt.HANDOFF_WAIT_S + 1)
-    assert _legs() == {("meshcore", ""): "unknown"}
+    monkeypatch.setattr(bt.time, "time", lambda: now + step)
+    assert _legs() == {("meshcore", "^all"): "unknown"}
+
+
+def test_a_gateway_that_traces_says_so():
+    assert _traces()["since"] is None
+    bt.announce()
+    assert _traces()["since"] > 0
 
 
 # ── honesty of the reader ────────────────────────────────────────────

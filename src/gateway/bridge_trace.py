@@ -53,6 +53,8 @@ HANDOFF_WAIT_S = 600
 """How long a message handed to a radio worker in memory reads ``queued``. With
 no result by then (a restart loses it) it reads ``unknown``."""
 
+_SINCE = "trace.tracing_since"   # set by a gateway that traces, at its start
+
 TRACE_CAP = 200
 SHOW_LIMIT = 40
 
@@ -70,12 +72,15 @@ so it is ``delivered`` only when every part is."""
 
 _PLANNED = "planned"   # not a verdict: a place this message is owed one for
 _MARKS = {"failed": FAILED, "not_sent": NOT_SENT, "queued": QUEUED, "sent": None,
-          "lost": FAILED, "delivered": DELIVERED}
+          "lost": FAILED, "delivered": None, "handed": None, "aired": None}
 # "failed" = one live try failed; a queue row can still answer for it.
 # "lost" = one part that will never be retried; nothing answers for it.
 # "delivered" = a proof that is not a delivery event (a MeshCore receipt).
 # It names the event it proves and says nothing alone.
-# "queued" + an event id = with a radio worker, until that event is there.
+# "handed" = put in a radio worker's memory, "aired" = that worker sent it. Both
+# name an event. A queue row is recorded ``sent`` at the hand-off, before it
+# airs, so its ``sent`` proves nothing until "aired" (review r1 2026-12-25).
+# "lost" may name an event too: then it is that one's verdict.
 _XFORM = "rns_xform"   # a whole message waiting to re-run, not a transport
 _SHARED_ID = ("dedup-", "rejected-", "refused-")   # content-hash ids: never join by id
 
@@ -164,6 +169,13 @@ def message(msg: Any, source: Optional[str], planned: str = ""):
                (tid, time.time(), str(source or ""), str(origin), planned),
                prune=True)
     return _ambient(tid)
+
+
+def announce() -> None:
+    """A gateway that traces has started. Its reader can be a newer process
+    than the writer: with no announcement, no entries is not "no messages"."""
+    _write("INSERT INTO counters(key, value) VALUES(?, ?) ON CONFLICT(key) "
+           "DO UPDATE SET value = excluded.value", (_SINCE, int(time.time())))
 
 
 def plan(protocol: str, recipients: List[str]) -> None:
@@ -259,6 +271,12 @@ def judge(events: List[Dict[str, Any]], marks: List[Dict[str, Any]],
                if m["event_id"] and m["kind"] == "not_sent"}
     proved = {m["event_id"] for m in marks
               if m["event_id"] and m["kind"] == "delivered"}
+    lost = {m["event_id"]: m["reason"] for m in marks
+            if m["event_id"] and m["kind"] == "lost"}
+    aired = {m["event_id"] for m in marks if m["kind"] == "aired"}
+    waiting = {m["event_id"]: ((UNKNOWN, "no result came back from the radio")
+                               if m.get("stale") else (QUEUED, ""))
+               for m in marks if m["event_id"] and m["kind"] == "handed"}
 
     parts: Dict[tuple, List[tuple]] = {}
     requeues: Dict[tuple, int] = {}
@@ -271,6 +289,10 @@ def judge(events: List[Dict[str, Any]], marks: List[Dict[str, Any]],
             d = st["dropped"]
             verdict = (NOT_SENT if d["benign"] else FAILED,
                        d["drop_reason"] or "no reason recorded")
+        elif eid in lost:
+            verdict = (FAILED, lost[eid])
+        elif eid in waiting and eid not in aired and "queued" in st:
+            verdict = waiting[eid]
         elif eid in skipped:
             verdict = (NOT_SENT, skipped[eid])
         elif "sent" in st:
@@ -291,19 +313,28 @@ def judge(events: List[Dict[str, Any]], marks: List[Dict[str, Any]],
         parts.setdefault(key, []).append(verdict)
 
     for m in marks:
-        if m["kind"] == "lost":   # it speaks for its own failed try
+        if m["kind"] == "lost" and not m["event_id"]:   # it speaks for its own failed try
             key = (m["protocol"], m["recipient"])
             requeues[key] = requeues.get(key, 0) + 1
 
     planned = []
+    alone: set = set()   # events only a mark knows of
     for m in marks:
         if m["event_id"]:
-            if m["kind"] == "queued" and m["event_id"] not in by_id:
-                parts.setdefault((m["protocol"], m["recipient"]), []).append(
-                    (QUEUED, m["reason"]))
+            eid = m["event_id"]
+            if eid in by_id or eid in alone:
+                continue
+            if eid in lost:
+                verdict = (FAILED, lost[eid])
+            elif eid in waiting and eid not in aired:
+                verdict = waiting[eid]
+            else:
+                continue
+            alone.add(eid)
+            parts.setdefault((m["protocol"], m["recipient"]), []).append(verdict)
             continue
-        if m["kind"] == "delivered":
-            continue   # a proof of nothing named
+        if m["kind"] in ("delivered", "handed", "aired"):
+            continue   # says nothing without the event it names
         if m["kind"] == _PLANNED:
             planned.append((m["protocol"], m["recipient"]))
             continue
@@ -366,7 +397,10 @@ def read(conn: sqlite3.Connection, ring_cap: int, is_benign, other_pool,
         items = [_entry(conn, r[:5], is_benign) for r in kept[:SHOW_LIMIT]]
         errors = conn.execute("SELECT value FROM counters WHERE key = "
                               "'trace.write_errors'").fetchone()
-        return {"messages": items, "hidden": len(rows) - len(items),
+        since = conn.execute("SELECT value FROM counters WHERE key = ?",
+                             (_SINCE,)).fetchone()
+        return {"messages": items, "since": since[0] if since else None,
+                "hidden": len(rows) - len(items),
                 "write_errors": (int(errors[0]) if errors else 0) + _unsaved}
     except sqlite3.Error as e:
         logger.warning("bridge trace: read failed: %s", e)
@@ -386,11 +420,12 @@ def _entry(conn, row, is_benign) -> Dict[str, Any]:
     events = [{"id": r[0], "state": r[1], "protocol": r[2], "recipient": r[3],
                "drop_reason": r[4], "benign": is_benign(r[4])} for r in got]
     now = time.time()
-    marks = [dict(zip(("kind", "protocol", "recipient", "reason", "event_id"), m))
+    marks = [dict(zip(("kind", "protocol", "recipient", "reason", "event_id"), m),
+                  # a clock that stepped back is no reason to wait for ever
+                  stale=not -60 <= now - m[5] <= HANDOFF_WAIT_S)
              for m in conn.execute(
                  "SELECT kind, protocol, recipient, reason, event_id, ts FROM "
-                 "trace_marks WHERE trace_id = ? ORDER BY rowid", (tid,))
-             if not (m[0] == "queued" and m[4] and now - m[5] > HANDOFF_WAIT_S)]
+                 "trace_marks WHERE trace_id = ? ORDER BY rowid", (tid,))]
     if planned:
         marks.append({"kind": _PLANNED, "protocol": planned, "recipient": "",
                       "reason": "", "event_id": ""})
