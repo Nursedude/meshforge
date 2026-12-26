@@ -7,7 +7,9 @@
 # one desktop. The minimal CI leg stays: it proves the app runs WITHOUT these.
 #
 # TWO consumers, one list: the "all libraries" CI leg, and the venv of each
-# compute worker (after installing there: compute_job.py enroll).
+# compute worker (after installing there: compute_job.py enroll). A worker that
+# gained a library is not given back the files it used to skip while another
+# runs them whole; that costs balance, never coverage.
 # rns.txt is not included from here: manifest-resolve reads this file, and the
 # fork pins are git SHAs. cryptography and pyOpenSSL come from rns.txt.
 -r ci.txt

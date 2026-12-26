@@ -103,19 +103,19 @@ def feed_states(out):
     return [ln.split()[2].rstrip(":") for ln in out.splitlines() if ln.startswith("GPS feed")]
 
 
-def firmware_reader(link, every, halt):
+def firmware_reader(link, every, halt, size=4096):
     """Reads as LinuxSerial does: VMIN=0, take what is available, sleep."""
     fd = os.open(link, os.O_RDWR | os.O_NOCTTY); a = termios.tcgetattr(fd); a[6][termios.VMIN] = 0; a[6][termios.VTIME] = 0
     termios.tcsetattr(fd, termios.TCSANOW, a)
     while not halt.is_set():
-        os.read(fd, 4096); halt.wait(every)
+        os.read(fd, size); halt.wait(every)
     os.close(fd)
 
 
-def pattern(tmp, spacing, per_s, every, secs=5.0, unread="2"):
+def pattern(tmp, spacing, per_s, every, secs=5.0, unread="2", size=4096):
     """Feed per_s sentences a second, spacing apart; return the journal's states."""
     tmp.mkdir(); g = Gpsd(); link, _, p = start(tmp, g.port, "--unread-s", unread); g.accept(); halt = threading.Event()
-    th = threading.Thread(target=firmware_reader, args=(link, every, halt)) if every else None
+    th = threading.Thread(target=firmware_reader, args=(link, every, halt, size)) if every else None
     if th: th.start()
     end = time.time() + secs
     while time.time() < end:
@@ -208,6 +208,27 @@ def test_a_real_read_is_seen_whatever_is_late(monkeypatch):
     k.p.send(b"x" * 68); assert not k.saw_read()
     k.p.send(b"x" * 68); k.radio_reads(); assert k.saw_read()                   # read, with one still late
     assert not k.saw_read()
+
+
+def real_pty(tmp_path):
+    p = load().Pty(str(tmp_path / "nmea")); a = termios.tcgetattr(p.slave); a[6][termios.VMIN] = 0; a[6][termios.VTIME] = 0
+    termios.tcsetattr(p.slave, termios.TCSANOW, a); return p
+
+
+def test_an_unread_port_on_the_real_kernel(tmp_path):
+    """The kernel fact `deliver` rests on. Looks right after writes are often too early."""
+    p = real_pty(tmp_path); end = time.time() + 3; early = 0
+    while time.time() < end:
+        p.send(GGA.encode()); early += not p.unread(); p.look()
+        assert p.last_read is None
+        p.flush(); p.send(b"x"); p.look(); assert p.last_read is None
+    p.close()
+
+
+def test_a_slow_reader_of_a_dense_feed_is_seen(tmp_path):
+    """Takes less than a line at a time, so the port never empties (review 12-25)."""
+    s = pattern(tmp_path / "x", .1, 10, .05, secs=7.0, unread="3", size=24)
+    assert s in (["UP"], ["WAITING", "UP"]), s
 
 
 def test_shipped_limits_fit_the_firmware():

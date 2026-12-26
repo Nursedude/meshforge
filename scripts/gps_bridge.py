@@ -224,6 +224,7 @@ def run(link: str, host: str, port: int, stop, quiet_s: float = QUIET_S,
     sd_notify("READY=1")
     sock, buf, last, state, retry_at = None, b"", time.monotonic(), None, 0.0
     fed = False                         # data since the last DOWN/SILENT
+    sent = False                        # wrote to the radio in the last round
 
     def say(new: str, why: str) -> None:
         nonlocal state, fed
@@ -246,7 +247,11 @@ def run(link: str, host: str, port: int, stop, quiet_s: float = QUIET_S,
                 except OSError as e:
                     sock, retry_at = None, now + RETRY_S
                     say("DOWN", f"gpsd at {host}:{port} not reachable ({e})")
-            ready, _, _ = select.select([pty.master] + ([sock] if sock else []), [], [], 0.25)
+            # Soon after a write, look once more: a radio that takes less than a
+            # line at a time is seen only between two writes. How soon decides
+            # what is noticed, never what counts as a read.
+            ready, _, _ = select.select([pty.master] + ([sock] if sock else []), [], [], 0.02 if sent else 0.25)
+            sent = False
             pty.look()
             if pty.master in ready:
                 pty.discard()
@@ -267,6 +272,7 @@ def run(link: str, host: str, port: int, stop, quiet_s: float = QUIET_S,
                 for line in (x.strip() for x in lines):
                     if wanted(line):
                         pty.send(line)
+                        sent = True
                         last = time.monotonic()
                         if not fed:
                             fed = True

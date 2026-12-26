@@ -658,27 +658,22 @@ def run_suite(commit_rev, timeout_s, *, repo=None) -> int:
     alone = sorted({f.partition(":")[2] for f in r.stdout.decode().split("\0")} & set(files))
     _say("waiting for any other suite to end" if _busy() else f"suite {src.name} {commit[:12]}")
     with _suite_lock():
-        room, cores, envs = {}, {}, {}
+        room, cores = {}, {}
         for name, w in sorted(load_workers().items()):
             try:
                 cores[name] = _cores(check_host(w.get("ssh")))
                 room[name] = cs.slots(cores[name])
-                envs[name] = w.get("env_fingerprint", "")
             except Exception as e:  # noqa: BLE001 — said, and the others do the work
                 _say(f"  {name} left out: {type(e).__name__}: {str(e)[:200]}")
         if not room:
             raise ValueError("no enrolled worker answered")
         try:
-            last = _load_suite(src.name)
-            then = last.get("envs")
-            times = cs.known_times(last.get("times", {}), then if isinstance(then, dict) else {}, envs)
+            times = _load_suite(src.name).get("times", {})
         except ValueError as e:
             _say(f"  the measured times are gone ({e}): this split is a guess")
-            times, then = {}, {}
+            times = {}
         started = time.monotonic()
-        # a worker left out today keeps the env its times came from
-        rec = {"repo": src.name, "commit": commit, "times": times,
-               "envs": {**(then if isinstance(then, dict) else {}), **envs}}
+        rec = {"repo": src.name, "commit": commit, "times": times}
 
         def save(outcome, why, counts=None, failed=(), skips=(), nothing=()):
             _write_atomic(_suite_path(src.name), json.dumps({
