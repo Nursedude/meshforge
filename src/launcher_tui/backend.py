@@ -222,7 +222,7 @@ def _infobox_env(env):
     once: on xterm/screen/tmux the notice was wiped as it was drawn, a blank
     screen while the work ran. ``linux`` has no alternate screen (ncurses-base,
     always installed). A terminal without one keeps its own type."""
-    if env.get('TERM', '').startswith(('linux', 'vt', 'ansi', 'dumb')):
+    if re.match(r'linux|vt\d|ansi|dumb', env.get('TERM', '')):
         return dict(env)
     return dict(env, TERM='linux')
 

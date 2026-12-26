@@ -60,7 +60,7 @@ def _drawn(term):
 
 
 @pytest.mark.skipif(not shutil.which('whiptail'), reason='whiptail is not installed')
-@pytest.mark.parametrize('term', ['xterm-256color', 'screen-256color', 'linux'])
+@pytest.mark.parametrize('term', ['xterm-256color', 'screen-256color', 'vte-256color', 'linux'])
 def test_the_notice_stays_on_screen(term):
     out = _drawn(term)
     assert MARK.encode() in out, 'the notice was never drawn'
@@ -86,6 +86,7 @@ def test_only_the_wait_notice_changes_terminal():
 
 def test_a_terminal_without_an_alternate_screen_keeps_its_own():
     assert _env_for(['--infobox', 'x', '8', '60'], 'vt220') == 'vt220'
+    assert _env_for(['--infobox', 'x', '8', '60'], 'vte-256color') == 'linux'     # not a vt terminal
 
 
 def test_dialog_keeps_the_terminal():
