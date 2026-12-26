@@ -260,9 +260,9 @@ before anyone acts on it. Fixed rows moved to "Fixed and pinned" below.
   `TestMeshDmNeverFannedToDefaults` (MA).
 - **F2-note** stays a deliberate trade (see above).
 
-**Unpinned edges:** MF-5 (no test calls it), MA-4's double mark (F1),
-`CanonicalMessage.from_meshtastic`'s broadcast rule (F15), MA-5's MeshCore
-fan-out (F16). Each is a contract nobody would notice breaking.
+**Unpinned edge:** MA-4's double mark (F1), a contract nobody would notice
+breaking. MF-5, F15 and F16 left this list with their 10-26 fixes: the blocks
+and the table above name their tests.
 
 ## How this file stays true
 

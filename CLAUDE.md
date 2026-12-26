@@ -194,7 +194,7 @@ UNKNOWN is never a pass. `--quick` skips the local suite; `--strict` fails on fl
 | File | Contents |
 |------|----------|
 | `foundations/harness_map.md` | **How a Claude session works here** — hooks→claim-gate→ledger→mini→probes→paging spine, truth sources, verification invariants, cold-start quickstart. Executable check: `scripts/harness_audit.sh` |
-| `foundations/meshforge_ecosystem.md` | All 5 repos, boundaries, APIs (canonical) |
+| `foundations/meshforge_ecosystem.md` | Every repo and fork, who owns what, how they connect (canonical) |
 | `foundations/domain_architecture.md` | Core vs Plugin model |
 | `foundations/ai_principles.md` | Human-centered design philosophy |
 | `foundations/in_domain_principle.md` | **Never quit the app to fix it** — in-app remediation (MF018) |
