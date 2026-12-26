@@ -163,7 +163,7 @@ Operator's order. **Cut 12-16 until the v0.8.0 tag** (MAP-H back 12-21). Product
   NEXT (op 12-17, after 3075baef re-trace): moc3 card-swap drill — clone→HE card, same-box check + runbook.
 - **SEC-3** [MF][MA] S+F twin→MA — security slice gating REL-1's v0.8.0 tag (= gate 10): every high finding fixed or named in known issues
   Op 12-03 "go with your take in order"; absorbs SEC-2 + MQTT-SEC. Findings, order A→B→C: provenance 12-03.
-  Bot chain DONE 12-24 (provenance 12-20). Security screen + radio off root DONE 12-25. Left: live screen drill, MA rnsd: `plans/off_root_2026_12_25.md`.
+  Bot chain DONE 12-24 (provenance 12-20). Security screen + radio off root DONE + drilled 12-25. Left: MA rnsd: `plans/off_root_2026_12_25.md`.
 - **BIC-2** [MF][MA] S+F twin→MA — per-leg delivery truth, shown per message, UNKNOWN first-class (= 1.0 gate 3)
   Left: MA bridged legs built 12-25, deploy + live drill owed (`plans/bic2_bridged_legs_design_2026_12_22.md`), rc1 30-day soak. 11-10 scope: provenance § BIC-2.
   Observe before alarming: counters first, then a soak baseline (pass rule: gate 3).
@@ -185,7 +185,7 @@ MOVED from NOW 12-16 (operator; back only by operator word):
 
 - **COMPUTE-1** [MF] S+F — distribute compute: VolcanoAI coordinates, radio-less workers compute, radios stay production; a result counts only for its tree + env (op 12-06)
   Phases 0-4, failover drill = END, evidence: provenance 12-06 COMPUTE-1.
-  Next (op 12-25): `compute_job.py suite`, both repos, on the TUI: same plan as SEC-3.
+  `compute_job.py suite`, both repos, on the TUI: built 12-25.
 - **EVAL-PF** [MF][MA] F — planted-fault benchmark per model, END-graded: the evidence for the harness's second purpose (README "How it's built")
   CAPPED at slice 1 (op 11-14). ACCEPT + grilling: provenance 12-16 EVAL-PF (moved verbatim, MF012).
 - **DOC-SHOW** [MF][MA] S twin→MA — README shows the product `plans/doc_show_grilling_2026_12_08.md`
@@ -265,7 +265,7 @@ PARKED 11-04, revisit 12-04:
 - **CI-2** [MF] S — shard the suite ONLY if `Test Suite` > 30 min again (26.7 after CI-1); add the missing 3.13 leg; never a cap raise. `plans/ci_suite_cost_2026_11_18.md`
 - **FENCE-1** [MF] S — /tmp held 917 `mf-host-fence-*` dirs (910 > 24 h): unconfigure cleanup misses killed/timed-out runs (BELIEVED); prune at start
 - **CLK-1** [MF] S+F — meshtasticd re-rates its clock after a fail-open boot, no human (4 hits in 47 d)
-  Op 11-18. Trigger = gate's authenticated TIMEOUT, never mesh-writable telemetry; ONE restart/invocation. `plans/clk1_ntp_rerate_2026_11_18.md`
+  Shipped `e0cf00b8`, armed on 9/9 radios 12-25. Left: one real late-clock boot seen cured. `plans/clk1_ntp_rerate_2026_11_18.md`
   public: After a boot without network time, MeshForge restarts the radio service once the clock syncs, so the node list never freezes.
   status: planned
 

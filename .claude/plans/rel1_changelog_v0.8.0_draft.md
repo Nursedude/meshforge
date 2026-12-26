@@ -1,6 +1,6 @@
 # v0.8.0-beta — DRAFT (not tagged; X = `2956c6a6`, soak to 12-31 00:49 HST, cut ≥ 12-31 — `rel1_v080_soak.md`)
 
-⚠️ 2026-12-24: X is now `2956c6a6` (operator; soak to 12-31, `rel1_v080_soak.md`). Everything below still stops at the OLD X `3fb0ddb0`: extend it over `3fb0ddb0..2956c6a6`. "Security" and "Security gaps" were re-checked against it 12-24.
+⚠️ 2026-12-24: X is now `2956c6a6` (operator; soak to 12-31, `rel1_v080_soak.md`). Everything below still stops at the OLD X `3fb0ddb0`: extend it over `3fb0ddb0..2956c6a6`. "Security" and "Security gaps" were re-checked against it 12-24, and again 12-25 for the fixes made after it.
 
 Source: `git log v0.7.0-beta..3fb0ddb0` feat/fix/security on product paths = 221 commits
 (10-15 → 11-16; extended 11-25 through `94ee48f2`, 11-16 → 11-24; extended 12-02 through
@@ -148,6 +148,17 @@ Re-measured against `2956c6a6` on 2026-12-24:
   sudo, so a flaw in the bot could reach the whole box. Leave the bot out, or use `main`,
   where new installs get a locked-down `meshbot` account and an installed bot can be
   moved with "Secure the Bot". (fixed on `main`: cc3a0789, cf980cea)
+- **The radio service can run as root.** On a new install this release may write a
+  `meshtasticd` service that runs as root, and that service listens on the network. Check
+  with `systemctl show meshtasticd -p User`: empty or `root` means root. On `main`, new
+  installs use the `meshtasticd` account, and System > Radio Off Root moves an older radio
+  without losing its node. (fixed on `main`: 22fabfc8, 9c0ba2d7)
+- **Radio Info shows the radio's private key.** Anyone who has it can read that radio's
+  direct messages. Do not share a screenshot or a copy of that screen.
+  (fixed on `main`: 6e9f3a4b)
+- **View Channel can show the wifi password.** It prints the first part of the radio's
+  whole info output, not only the channel. Do not share that screen either.
+  (fixed on `main`: fc31cd2c)
 - **The map listens on every interface, and part of it answers without a login**
   (port 5000, and its live-message socket on 5001). Transmit and settings are limited
   to this box and its own /24. Kept by design for a LAN map: run it on a LAN you trust,
@@ -157,8 +168,8 @@ Re-measured against `2956c6a6` on 2026-12-24:
 
 - **Passwords are typed masked and never shown.** Every MQTT password, broker
   setup and custom channel key prompt shows stars; MeshForge keeps no stored copy
-  of a secret; Radio Info and backup restore never print a password or channel
-  URL. Each menu that must pass a key to a command says so once, in one line.
+  of a secret; backup restore never prints a password or channel URL. Radio Info
+  hides passwords, but not the radio's private key (see "Security gaps"). Each menu that must pass a key to a command says so once, in one line.
   (52847ae5, d0f0b490, 31016d35, 4d0cb1ec, 94ee48f2)
 - Login: wrong-code limits count per code, under one lock — racing clients can't
   burn or stretch a pairing code. (ceb5bc6b, 1cd92808)
