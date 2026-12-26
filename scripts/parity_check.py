@@ -175,6 +175,9 @@ BYTE_IDENTICAL = (
     # Both twins' counters write it and both TUIs read it; a drift would make
     # one leg mean two things across a fleet that runs both. Dependency-free.
     "src/gateway/delivery_legs.py",
+    # BIC-2 bridged legs (2026-12-25): one judge, so the two Delivery screens
+    # can never call the same record by different words.
+    "src/gateway/bridge_trace.py",
     # The RNS-tree permission foundation SSOT (configdir/logfile/storage layout
     # for a non-root rnsd — the mf.4/#73 perms class). App-agnostic, stdlib-only,
     # delegated to by both rns_alignment (MeshForge) and fleet_foundation (both

@@ -294,6 +294,34 @@ def test_an_unrecognised_event_state_is_unknown():
     assert _judge([_ev("1", "teleported")]) == [(UP, "unknown")]
 
 
+def test_a_hand_off_to_a_radio_worker_waits_for_its_own_event():
+    hand = _mk("queued", "^all", "meshcore", "", event_id="m1")
+    assert _judge([], [hand]) == [("^all", "queued")]
+    assert _judge([_ev("m1", "sent", "^all", "meshcore")], [hand]) == [
+        ("^all", "sent_broadcast")]
+    assert _judge([_ev("m2", "sent", "^all", "meshcore")], [hand]) == [
+        ("^all", "queued")]
+
+
+def test_a_receipt_mark_proves_its_own_event_and_no_other():
+    proof = _mk("delivered", bt.CONTACT, "meshcore", "", event_id="m1")
+    ev = lambda i: _ev(i, "sent", bt.CONTACT, "meshcore")  # noqa: E731
+    assert _judge([ev("m1")], [proof]) == [(bt.CONTACT, "delivered")]
+    assert _judge([ev("m2")], [proof]) == [(bt.CONTACT, "sent_no_proof")]
+    assert _judge([ev("m2")], [{**proof, "event_id": ""}]) == [
+        (bt.CONTACT, "sent_no_proof")]
+
+
+def test_a_hand_off_with_no_result_ends_as_unknown(monkeypatch):
+    with bt.message(_msg(), "rns"):
+        bt.plan("meshcore", [""])
+        bt.mark("queued", "meshcore", "^all", event_id="m1")
+    assert _legs() == {("meshcore", "^all"): "queued"}
+    now = bt.time.time()
+    monkeypatch.setattr(bt.time, "time", lambda: now + bt.HANDOFF_WAIT_S + 1)
+    assert _legs() == {("meshcore", ""): "unknown"}
+
+
 # ── honesty of the reader ────────────────────────────────────────────
 
 def test_a_message_older_than_the_ring_is_hidden_and_counted(monkeypatch):

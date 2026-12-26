@@ -45,6 +45,14 @@ TRACE_KEY = "_trace_id"
 BROADCAST = "^all"
 """Recipient of a mesh broadcast: nobody acks it. '' = not recorded."""
 
+CONTACT = "contact"
+"""Recipient of a private MeshCore message. Its address is a NAME, so the
+record says only that it was one contact."""
+
+HANDOFF_WAIT_S = 600
+"""How long a message handed to a radio worker in memory reads ``queued``. With
+no result by then (a restart loses it) it reads ``unknown``."""
+
 TRACE_CAP = 200
 SHOW_LIMIT = 40
 
@@ -62,11 +70,14 @@ so it is ``delivered`` only when every part is."""
 
 _PLANNED = "planned"   # not a verdict: a place this message is owed one for
 _MARKS = {"failed": FAILED, "not_sent": NOT_SENT, "queued": QUEUED, "sent": None,
-          "lost": FAILED}
+          "lost": FAILED, "delivered": DELIVERED}
 # "failed" = one live try failed; a queue row can still answer for it.
 # "lost" = one part that will never be retried; nothing answers for it.
+# "delivered" = a proof that is not a delivery event (a MeshCore receipt).
+# It names the event it proves and says nothing alone.
+# "queued" + an event id = with a radio worker, until that event is there.
 _XFORM = "rns_xform"   # a whole message waiting to re-run, not a transport
-_SHARED_ID = ("dedup-", "rejected-")   # content-hash ids: never join by id
+_SHARED_ID = ("dedup-", "rejected-", "refused-")   # content-hash ids: never join by id
 
 _current: "contextvars.ContextVar[str]" = contextvars.ContextVar(
     "meshforge_bridge_trace", default="")
@@ -246,13 +257,15 @@ def judge(events: List[Dict[str, Any]], marks: List[Dict[str, Any]],
         it["states"][e["state"]] = e
     skipped = {m["event_id"]: m["reason"] for m in marks
                if m["event_id"] and m["kind"] == "not_sent"}
+    proved = {m["event_id"] for m in marks
+              if m["event_id"] and m["kind"] == "delivered"}
 
     parts: Dict[tuple, List[tuple]] = {}
     requeues: Dict[tuple, int] = {}
     replay = None
     for eid, it in by_id.items():
         st, key = it["states"], (it["protocol"], it["recipient"])
-        if "confirmed" in st:
+        if "confirmed" in st or eid in proved:
             verdict = (DELIVERED, "")
         elif "dropped" in st:
             d = st["dropped"]
@@ -285,7 +298,12 @@ def judge(events: List[Dict[str, Any]], marks: List[Dict[str, Any]],
     planned = []
     for m in marks:
         if m["event_id"]:
+            if m["kind"] == "queued" and m["event_id"] not in by_id:
+                parts.setdefault((m["protocol"], m["recipient"]), []).append(
+                    (QUEUED, m["reason"]))
             continue
+        if m["kind"] == "delivered":
+            continue   # a proof of nothing named
         if m["kind"] == _PLANNED:
             planned.append((m["protocol"], m["recipient"]))
             continue
@@ -367,10 +385,12 @@ def _entry(conn, row, is_benign) -> Dict[str, Any]:
                             "trace_id = '' ORDER BY rowid", (i,)).fetchall()
     events = [{"id": r[0], "state": r[1], "protocol": r[2], "recipient": r[3],
                "drop_reason": r[4], "benign": is_benign(r[4])} for r in got]
+    now = time.time()
     marks = [dict(zip(("kind", "protocol", "recipient", "reason", "event_id"), m))
              for m in conn.execute(
-                 "SELECT kind, protocol, recipient, reason, event_id FROM "
-                 "trace_marks WHERE trace_id = ? ORDER BY rowid", (tid,))]
+                 "SELECT kind, protocol, recipient, reason, event_id, ts FROM "
+                 "trace_marks WHERE trace_id = ? ORDER BY rowid", (tid,))
+             if not (m[0] == "queued" and m[4] and now - m[5] > HANDOFF_WAIT_S)]
     if planned:
         marks.append({"kind": _PLANNED, "protocol": planned, "recipient": "",
                       "reason": "", "event_id": ""})
