@@ -13,20 +13,24 @@ A post-X fix belongs ONLY under "Security gaps" / "Known issues", never as a shi
 `scripts/release_known_issues.py 2956c6a6` and pastes its output (5ecbd557), then adds
 "Known issues to add by hand".
 ⚠️ Draft for the operator's edit — wording is mine. Lines up to the old X are from commit
-subjects; the 12-25 lines are from the full commit messages (BELIEVED until each is
-re-checked against the shipped behaviour).
+subjects; the 12-25 lines are from the full commit messages, then checked against X's
+code by a non-author reviewer (Fable subagent, 12-25: r1 6 important, r2 3 more in the fixes,
+all folded; the r2 folds use the reviewer's wording or less, no r3).
+⚠️ OWED before publishing: drill the Reticulum move under "Changed" on one box still at the
+v0.7.0-beta pin. Until then the notes say it is untested for a one-box install.
 
 ## What you'll notice
 
 - **See what happened to each bridged message.** Dashboard → Bridged messages has one
   entry per message the gateway took in, and one state for each place it was for:
   delivered (only on that receiver's own proof), failed, queued, sent but not
-  confirmed, not sent, or unknown, with the reason. A repeat the gateway holds back
-  is listed too. (f32d97f0, 92dcb02d)
+  confirmed, not sent, or unknown, with the reason. It shows the newest 40.
+  (f32d97f0)
 - **A private message from Reticulum stays private.** `@NAME text` goes to that one
   Meshtastic node or to nobody. Before, an unknown name, a name two nodes share, or a
   radio that was down could put the text on the public channel. Now it is refused, and
-  a sender whose identity is proven is told why. (1a5578b7, 1ae08230, 51612af6, 33ffb95b)
+  a sender whose identity is proven is told why. To mention someone in public, put a word
+  before the `@`. (1a5578b7, 1ae08230, 51612af6, 33ffb95b)
 - **Say which network you mean.** `@mt:NAME text` from Reticulum goes to one
   Meshtastic node. `@mc:` and `@rns:` are refused with an explanation: this gateway
   cannot address one person there. (7c9f4d07)
@@ -35,13 +39,13 @@ re-checked against the shipped behaviour).
   is never drawn as a direct link. The map says so when your own radio reports no
   position. (2a094c5f, 03c8e9fc, 3c434d53, 60ef3e74)
 - **A map marker cannot borrow another node's id.** (153c2b44)
-- **Share the Pi's GPS with the radio.** `meshtasticd` 2.7 cannot read `gpsd`, so a box
-  with a GPS sent no position. The TUI's GPS Position screen offers a bridge; it is off
-  until you say yes. (baa464c9, 13c5d6cd)
+- **Share the Pi's GPS with the radio.** `meshtasticd` before 2.8.3 cannot read `gpsd`, so
+  a box with a GPS sent no position. With `gpsd` running, Quick Actions → GPS position
+  offers a bridge. It is off until you say yes, and then your radio broadcasts where the
+  box is. (baa464c9, 13c5d6cd)
 - **Traffic Inspector stores live Meshtastic packets.** It said ACTIVE and stored
   none. Packets it cannot store are counted. (a0e63d9d, 93af2a97)
-- **A DM your own radio refused says so:** "failed — no public key", not "no ack
-  seen". A DM you send no longer opens a second conversation with yourself. (85d9d160)
+- **A DM your own radio refused says so:** "failed — no public key". (85d9d160)
 
 - **The inbox tells you who heard your message.** Send a broadcast from the web
   inbox (phone or laptop) and each send shows which of your own fleet radios
@@ -125,8 +129,8 @@ re-checked against the shipped behaviour).
   clock is right. (e0cf00b8)
 - **Saved radio settings are never skipped in silence.** If the file cannot be read,
   the TUI warns instead of saying Success. (049f7aaf)
-- **Backups hold what the databases hold, and the radio's real identity.** Recent rows
-  and, on some boxes, the node's identity were missing from the archive.
+- **Backups hold the radio's real identity, and all of each database.** On some boxes the
+  node's identity was missing or old in the archive, and the newest rows could be too.
   (90035403, dec1c016, bb3c2dc5)
 - Received messages are stored once, not twice, on boxes that also use MQTT. (6ee522d2)
 - The latency screen no longer connects to the radio's app port, which could cut off
@@ -171,11 +175,24 @@ re-checked against the shipped behaviour).
   example a 4 GB Pi) when `update.sh` runs. This saves the card, but **logs are lost at a
   reboot**. Smaller boxes keep the log on the card. Update Readiness shows how far back
   the log reaches. (f8b6ac0b, c9220cb6, 9f2d0b49, ce78c35a)
-- **A nightly backup is turned on by `update.sh`,** with a memory limit and old copies
-  removed. A backup timer you turned off stays off. (8da1371a, a6edec15, 3b3496b1)
-- **Reticulum is pinned to our fork at rns 1.3.9+mf.1 and lxmf 1.0.1+mf.15.** (4e453649)
-- **Restart the gateway, map and MQTT services together after updating.** Nodes read from
-  an old file show as offline until they are heard again. (2a094c5f)
+- **`update.sh` turns on a nightly backup** at 03:00, in `~/.meshforge-fleet-backups`. It
+  holds this box's radio and Reticulum identities, so treat it like a key. Old copies are
+  removed. The first update turns the timer on **even if you had disabled it**. To keep it
+  off, update first, then run `sudo systemctl disable --now meshforge-backup.timer`. Later
+  updates keep that choice. (8da1371a, a6edec15, 3b3496b1)
+- **Reticulum moves to our fork's rns 1.3.9+mf.1 and lxmf 1.0.1+mf.15.** A fresh install
+  gets them. `update.sh` does **not** change a Reticulum you already have, so an updated
+  box also misses that part of the SD card savings. To see what you have, run
+  `cd /opt/meshforge && python3 scripts/rns_version_check.py`. Do not paste the `pip` line
+  it prints: it needs root and can replace other packages. The tool for the move is
+  `scripts/fork_roll_install.py`, which only shows its plan until you add `--apply`. We
+  have used it on our own fleet, not on a one-box install. (4e453649)
+- **Restart MeshForge's services yourself after updating.** `update.sh` does not restart
+  the gateway or the map. Run `sudo systemctl try-restart 'meshforge-*.service'`, then
+  close and reopen the TUI. Keep the hyphen: that restarts only MeshForge services that
+  are running, and leaves the radio and `rnsd` alone. If you run the `meshforge` service
+  itself, reboot instead. Nodes read from an old file show as offline until they are heard
+  again. (2a094c5f)
 - **Background telemetry polling is retired.** It opened a second client on
   meshtasticd every 30 min. Telemetry is now a manual request that reports what
   came back: reply, no reply, or refused. `telemetry: true` in daemon.yaml logs a
@@ -192,6 +209,11 @@ re-checked against the shipped behaviour).
   the steps in SECURITY.md "Known gaps". (414fd292)
 - **A generated Mosquitto config listens on this box only**, unless you choose LAN, which
   needs a username and password. Install refuses a port another config already uses.
+  **An older install keeps its old file, which listens on every interface.** Check with
+  `grep -n '^listener' /etc/mosquitto/conf.d/meshforge.conf`; a line with only a port
+  means every interface. Fix: run Install Mosquitto Config again, then restart mosquitto.
+  If other boxes use this broker, choose the LAN listener and set a username and password,
+  or they will be cut off.
   (7ee1201c, bb5fb087)
 - **Every in-app apt install goes through one hardened installer.** (756429e9)
 
@@ -205,14 +227,14 @@ Re-measured against `2956c6a6` on 2026-12-24:
   sudo, so a flaw in the bot could reach the whole box. Leave the bot out, or use `main`,
   where new installs get a locked-down `meshbot` account and an installed bot can be
   moved with "Secure the Bot". (fixed on `main`: cc3a0789, cf980cea)
-- **The radio service can run as root.** On a new install this release may write a
-  `meshtasticd` service that runs as root, and that service listens on the network. Check
+- **The radio service can run as root.** The installer, and the TUI's radio install or
+  repair, can write a `meshtasticd` service that runs as root and listens on the network. Check
   with `systemctl show meshtasticd -p User`: empty or `root` means root. On `main`, new
   installs use the `meshtasticd` account, and System > Radio Off Root moves an older radio
   without losing its node. (fixed on `main`: 22fabfc8, 9c0ba2d7)
 - **Radio Info shows the radio's private key.** Anyone who has it can read that radio's
-  direct messages. Do not share a screenshot or a copy of that screen.
-  (fixed on `main`: 6e9f3a4b)
+  direct messages. The screen also shows your channel keys. Do not share a screenshot or a
+  copy of it. (the private key is hidden on `main`: 6e9f3a4b; channel keys still show)
 - **View Channel can show the wifi password.** It prints the first part of the radio's
   whole info output, not only the channel. Do not share that screen either.
   (fixed on `main`: fc31cd2c)
@@ -235,8 +257,9 @@ Re-measured against `2956c6a6` on 2026-12-24:
 
 - `rnsd_ordered_restart.py` — the safe rnsd restart order as a tested command. (e8399b1d)
 - New `lab` role for a radio-less bench box. (85e712e3)
-- A monthly restore drill proves that backups can be restored; `meshforge-status` shows
-  its last verdict. (1b7a59d4, 7c9a592b)
+- `scripts/restore_drill.py` proves that backups can be restored. Nothing runs it for you:
+  `--cron-line` prints a monthly cron line to add. `meshforge-status` shows the last
+  verdict. (1b7a59d4, 7c9a592b)
 - Boxes that log to memory can be copied to one log box, with message text removed
   first, and an alert if the copying stops. (af31fb6c, a0a2354f, ee519ea6)
 - "Reboot pending" names the package that asked for it. (e6c7a4d3, 924c705d)
@@ -247,8 +270,9 @@ Re-measured against `2956c6a6` on 2026-12-24:
 - "Heard by" covers broadcasts heard by YOUR fleet's radios. DMs and
   bridged messages each show their own state (above).
 - "Bridged messages" covers the MeshForge gateway. MeshAnchor's release does not have it.
-- A repeat of the same text by the same sender within 120 s is not bridged. It is listed
-  as "not sent". (92dcb02d)
+- Only if you turned on `rns.true_origin_downlink_enabled` in `gateway.json` (off by
+  default): a repeat of the same text by the same sender within 120 s is not bridged, and
+  is listed as "not sent". (92dcb02d)
 - A private message by name needs a node this gateway knows. If only another gateway
   knows the name, use the node's id. (1ae08230)
 - We have not yet seen the clock restart happen on a real boot, only in tests. (e0cf00b8)
