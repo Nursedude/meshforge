@@ -1,0 +1,19 @@
+# Every optional library the tests can use, pinned. Install it WITH the forks:
+#   pip install -r requirements/rns.txt -r requirements/ci_full.txt
+#
+# WHY (2026-12-25): CI and the test workers had only requirements/ci.txt, so
+# CI run 51890687315 skipped 1,077 tests: the message encryption, own-key and
+# RNS config tests, and tests/test_mqtt_downlink_inject.py whole. They ran on
+# one desktop. The minimal CI leg stays: it proves the app runs WITHOUT these.
+#
+# TWO consumers, one list: the "all libraries" CI leg, and the venv of each
+# compute worker (after installing there: compute_job.py enroll).
+# rns.txt is not included from here: manifest-resolve reads this file, and the
+# fork pins are git SHAs. cryptography and pyOpenSSL come from rns.txt.
+-r ci.txt
+meshtastic==2.7.11
+folium==0.20.0
+paho-mqtt==2.1.0
+websockets==17.4
+prometheus_client==0.27.0
+msgpack==1.2.4

@@ -132,7 +132,7 @@ python3 -m pytest tests/test_rns_bridge.py -v  # Gateway bridge tests only
 
 ### What CI runs
 
-Every push and PR runs five jobs (`.github/workflows/ci.yml`). All five must be
+Every push and PR runs six jobs (`.github/workflows/ci.yml`). All six must be
 green before a change is considered landed — and the check of record for a claim
 is CI's conclusion **for that exact HEAD**, not a local run:
 
@@ -141,6 +141,7 @@ is CI's conclusion **for that exact HEAD**, not a local run:
 | **Lint & Security Check** | `scripts/lint.py --all` (the blocking gate) + an advisory secret scan |
 | **Syntax Check** | every file compiles |
 | **Test Suite (3.11)** | the full suite on the oldest SUPPORTED interpreter (bookworm's), minimal-deps profile. The 3.9 leg retired 2026-09-20 with the support floor; nine of ten boxes run 3.13 and CI does not yet test it — the local suite does. |
+| **Test Suite (3.11, all libraries)** | the full suite again with every optional library installed (`requirements/ci_full.txt` + the RNS forks). The minimal leg skips the tests that need them. |
 | **Virtual Fleet (smoke + chaos)** | see below |
 
 #### Virtual fleet — a real RNS fabric in CI

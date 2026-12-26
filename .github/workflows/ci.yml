@@ -127,14 +127,17 @@ jobs:
             -r requirements/monitoring.txt \
             -r requirements/dev.txt \
             -r requirements/ai.txt \
-            -r requirements/ci.txt
+            -r requirements/ci.txt \
+            -r requirements/ci_full.txt
 
   test:
     # Explicit name: the bare "Test Suite" auto-name appends ALL matrix
     # axes — adding the os axis renamed the context to
     # "Test Suite (3.11, ubuntu-latest)" and broke the required check
     # "Test Suite (3.11)". Pin the context to python-version only.
-    name: Test Suite (${{ matrix.python-version }})
+    # The second leg adds a label AFTER the version, so the required
+    # "Test Suite (3.11)" keeps its exact name.
+    name: Test Suite (${{ matrix.python-version }}${{ matrix.label }})
     runs-on: ${{ matrix.os }}
     # 15, not 10 (raised 2026-09-01). The cap exists to kill a HANG, and a
     # hang blows past 15 as readily as 10 — but 10 sat inside the suite's
@@ -212,6 +215,15 @@ jobs:
           # red on its own merits.
           - python-version: '3.11'
             os: ubuntu-latest
+          # Every optional library installed (2026-12-25). The leg above is
+          # minimal on purpose: it proves the app runs without them. But it
+          # SKIPS what needs them, 1,077 tests on run 51890687315: message
+          # encryption, own keys, RNS config, MQTT downlink. They ran in no
+          # CI at all. requirements/ci_full.txt is the list.
+          - python-version: '3.11'
+            os: ubuntu-latest
+            label: ', all libraries'
+            full: true
 
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
@@ -245,6 +257,23 @@ jobs:
           echo "::group::resolved environment (pip freeze)"
           pip freeze
           echo "::endgroup::"
+
+      - name: Install every optional library (all-libraries leg)
+        # No "|| echo optional" here: a library missing from THIS leg turns
+        # its tests back into silent skips, so the imports are proved too.
+        if: matrix.full
+        run: |
+          pip install -r requirements/rns.txt -r requirements/ci_full.txt
+          python - <<'PY'
+          import cryptography, folium, LXMF, meshtastic.protobuf.mqtt_pb2
+          import msgpack, OpenSSL, paho.mqtt.client, prometheus_client
+          import RNS.vendor.configobj, websockets
+          PY
+          pip freeze
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq mosquitto age
+          # the package starts a broker on 1883; the tests start their own
+          sudo systemctl disable --now mosquitto
 
       - name: Install whiptail (screen tests draw on the real textbox)
         # tests/test_compute_handler.py renders panes through the REAL

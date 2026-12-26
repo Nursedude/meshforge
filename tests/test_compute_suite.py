@@ -132,6 +132,21 @@ def test_new_skips_are_named():
     assert "the WHOLE file" in cs.more_skips([res([A], n=1, skipped=1)], before)[0]
 
 
+def test_a_changed_env_forgets_only_what_that_worker_skipped():
+    times = {"pro": {A: (1, 0, 5), B: (1, 2, 5)}, "pilina": {A: (0, 1, 1), B: (2, 0, 5)}}
+    assert cs.known_times(times, {"pro": "e1", "pilina": "old"}, {"pro": "e1", "pilina": "new"}) == {
+        "pro": times["pro"], "pilina": {B: (2, 0, 5)}}
+    # a record from before the envs were kept: nothing it skipped is trusted
+    assert cs.known_times(times, {}, {"pro": "e1", "pilina": "new"}) == {
+        "pro": {A: (1, 0, 5)}, "pilina": {B: (2, 0, 5)}}
+    # a worker that is not enrolled now has no env to disagree with
+    assert cs.known_times(times, {}, {}) == times
+
+
+def test_files_that_ran_no_test_are_named():
+    assert cs.ran_nothing([res([B], n=5, skipped=4), res([C], n=1, skipped=1), res([A], n=3, skipped=3)]) == [A, C]
+
+
 # --- the command -------------------------------------------------------------
 
 @pytest.fixture
@@ -363,6 +378,37 @@ def test_more_skips_are_on_the_status_screen(rig):
     p = cli._suite_path("meshthing"); d = json.loads(p.read_text())
     d["more_skips"] = [f"{A} on pro: the WHOLE file skipped, 0 before"]; p.write_text(json.dumps(d))
     assert "the WHOLE file" in cli.status(200)
+
+
+def test_a_file_that_ran_no_test_is_said_and_on_the_status_screen(rig, capsys, monkeypatch):
+    real = cli.run_job
+    def run_job(*a, **k):
+        j, v, rec = real(*a, **k)
+        d = json.loads(rec.read_text())
+        d["files"] = {f: [0.0, 1, 1] if f == B else t for f, t in d["files"].items()}
+        rec.write_text(json.dumps(d)); return j, v, rec
+    monkeypatch.setattr(cli, "run_job", run_job)
+    assert suite(rig) == 0
+    assert f"ran no test: {B}" in capsys.readouterr().out
+    assert "ran no test" in cli.status(200) and B in cli.status(200)
+
+
+def test_a_reenrolled_worker_gets_its_files_back(rig, monkeypatch):
+    env = {"pro": "p1", "pilina": "old"}
+    monkeypatch.setattr(cli, "load_workers", lambda path=None: {
+        n: {"ssh": n, "env_fingerprint": e} for n, e in env.items()})
+    suite(rig)
+    p = cli._suite_path("meshthing"); d = json.loads(p.read_text())
+    assert d["envs"] == env
+    d["times"] = {"pro": {f: [50.0, 0, 2] for f in (A, B, C)}, "pilina": {f: [0.0, 1, 1] for f in (A, B, C)}}
+    p.write_text(json.dumps(d))
+    def on_pilina():
+        rig.ran.clear(); suite(rig)
+        return [t for w, t in rig.ran if w == "pilina"]
+    assert not on_pilina()                  # same env: the known skip still rules
+    d["envs"] = dict(env); p.write_text(json.dumps(d))
+    env["pilina"] = "new"
+    assert on_pilina()
 
 
 def test_a_workers_test_name_cannot_draw_a_verdict(rig):

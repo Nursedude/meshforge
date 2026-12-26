@@ -658,28 +658,34 @@ def run_suite(commit_rev, timeout_s, *, repo=None) -> int:
     alone = sorted({f.partition(":")[2] for f in r.stdout.decode().split("\0")} & set(files))
     _say("waiting for any other suite to end" if _busy() else f"suite {src.name} {commit[:12]}")
     with _suite_lock():
-        room, cores = {}, {}
+        room, cores, envs = {}, {}, {}
         for name, w in sorted(load_workers().items()):
             try:
                 cores[name] = _cores(check_host(w.get("ssh")))
                 room[name] = cs.slots(cores[name])
+                envs[name] = w.get("env_fingerprint", "")
             except Exception as e:  # noqa: BLE001 — said, and the others do the work
                 _say(f"  {name} left out: {type(e).__name__}: {str(e)[:200]}")
         if not room:
             raise ValueError("no enrolled worker answered")
         try:
-            times = _load_suite(src.name).get("times", {})
+            last = _load_suite(src.name)
+            then = last.get("envs")
+            times = cs.known_times(last.get("times", {}), then if isinstance(then, dict) else {}, envs)
         except ValueError as e:
             _say(f"  the measured times are gone ({e}): this split is a guess")
-            times = {}
+            times, then = {}, {}
         started = time.monotonic()
-        rec = {"repo": src.name, "commit": commit, "times": times}
+        # a worker left out today keeps the env its times came from
+        rec = {"repo": src.name, "commit": commit, "times": times,
+               "envs": {**(then if isinstance(then, dict) else {}), **envs}}
 
-        def save(outcome, why, counts=None, failed=(), skips=()):
+        def save(outcome, why, counts=None, failed=(), skips=(), nothing=()):
             _write_atomic(_suite_path(src.name), json.dumps({
                 **rec, "outcome": outcome, "reasons": why, "counts": counts,
                 "failed": list(failed)[:cs.MAX_FAILED_NAMES],
                 "failed_why": dict(failed) if failed else {}, "more_skips": list(skips)[:20],
+                "ran_nothing": list(nothing)[:50],
                 "took_s": round(time.monotonic() - started), "judged_at": int(time.time())}))
         save("unjudged", ["running now, or it died before a verdict"])
         stop, results = threading.Event(), []
@@ -695,13 +701,13 @@ def run_suite(commit_rev, timeout_s, *, repo=None) -> int:
             save("refused", [f"stopped: {type(e).__name__}: {e}"[:300]])
             raise
         outcome, why, counts = cs.judge(files, results)
-        skips = cs.more_skips(results, times)
+        skips, nothing = cs.more_skips(results, times), cs.ran_nothing(results)
         failed = {n: t for x in results for n, t in x.texts.items()}
         new = {w: dict(t) for w, t in times.items()}
         for x in results:
             new.setdefault(x.part.worker, {}).update(x.files)
         rec["times"] = {w: {f: t for f, t in fs.items() if f in set(files)} for w, fs in new.items()}
-        save(outcome, why, counts, failed, skips)
+        save(outcome, why, counts, failed, skips, nothing)
     v = cj.Verdict(outcome, why, counts)
     for n, text in failed.items():
         _say(f"  FAILED {_safe(n)}")
@@ -709,6 +715,8 @@ def run_suite(commit_rev, timeout_s, *, repo=None) -> int:
             _say(f"    | {_safe(ln)}")
     for n in skips:
         _say(f"  more skipped than before: {_safe(n)}")
+    for n in nothing:
+        _say(f"  ran no test: {_safe(n)}")
     if outcome == "fail":
         for n in why:
             _say(f"  also UNKNOWN: {_safe(n)}")
@@ -755,6 +763,10 @@ def _suite_lines(width: int) -> list:
                 rows.append(f"    ! {len(rec['failed']) - 10} more failed")
             for f in rec.get("more_skips", [])[:5]:
                 rows += _field("more skipped", f, width, 3)
+            for f in rec.get("ran_nothing", [])[:5]:
+                rows += _field("ran no test", f, width, 3)
+            if len(rec.get("ran_nothing", [])) > 5:
+                rows.append(f"    ! {len(rec['ran_nothing']) - 5} more ran no test")
             if rec["reasons"]:
                 rows += _field("why", _why(rec), width, 4)
             rows += _field("commit", f"{str(rec['commit'])[:12]} - "

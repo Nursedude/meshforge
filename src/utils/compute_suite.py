@@ -145,6 +145,18 @@ def judge(files: Iterable[str], results: List[Result]) -> Tuple[str, List[str], 
     return "pass", [], counts
 
 
+def known_times(times: Dict[str, Files], then: Dict[str, str], now: Dict[str, str]) -> Dict[str, Files]:
+    """What still holds of the measured times. A worker whose env changed since
+    may skip nothing it skipped then, so those files are untried there again."""
+    return {w: {f: t for f, t in fs.items() if not t[1] or w not in now or then.get(w) == now[w]}
+            for w, fs in times.items()}
+
+
+def ran_nothing(results: List[Result]) -> List[str]:
+    """Files whose every test was skipped: the pass says nothing about them."""
+    return sorted({f for r in results for f, t in r.files.items() if skip_rank(t) == math.inf})
+
+
 def more_skips(results: List[Result], times: Dict[str, Files]) -> List[str]:
     """Files that skipped more tests here than the best earlier run anywhere."""
     out = []
