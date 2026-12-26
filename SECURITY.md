@@ -18,7 +18,7 @@ details of the problem. The maintainer will reply with a private channel.
 This is a one-maintainer project: we aim to answer within a few days, and a
 confirmed issue is fixed on `main` as soon as complexity allows.
 
-Please include:
+Once you have the private channel, and only there, please include:
 - Description of the vulnerability
 - Steps to reproduce
 - Potential impact
