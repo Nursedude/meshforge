@@ -10,7 +10,7 @@ import shutil
 import subprocess
 import time
 from pathlib import Path
-from typing import Dict
+from typing import Dict, List, Optional, Tuple
 
 from utils.paths import get_real_user_home, ReticulumPaths
 from utils.service_check import (
@@ -103,136 +103,160 @@ def _offer_evict_squatters(ctx, name: str) -> None:
             print("  Proceeding with the squatter in place (rnsd may fail)...")
 
 
+_START_LIMITS = ("StartLimitIntervalSec", "StartLimitBurst")
+# prefix characters, then the binary, quoted or not: only the binary changes
+_EXEC_START = re.compile(
+    r'^\s*ExecStart\s*=\s*[-@:+!|]*(?:"(?P<q>/[^"%\\]+)"|(?P<p>/[^\s"\'%\\]+))(?=\s|$)')
+
+
+def _binary_missing(path: str) -> Optional[bool]:
+    """None = we may not look there, which is not the same as absent."""
+    try:
+        return not Path(path).exists()
+    except OSError:
+        return None
+
+
+def _mend_rnsd_unit(content: str, rnsd_path: Optional[str], *,
+                    order_after_radio: bool) -> Tuple[str, List[str], List[str]]:
+    """The unit with its broken lines mended, what was mended, and what could
+    not be judged or mended.
+
+    Every other line stays as it was: who rnsd runs as, its options and its
+    environment are the operator's (2026-12-26: a rewrite made it root).
+    """
+    kept: List[str] = []
+    moved: List[str] = []
+    in_unit: List[str] = []
+    found: List[str] = []
+    left: List[str] = []
+    ordered = has_exec = False
+    section = None
+    for line in content.splitlines(keepends=True):
+        text = line.strip()
+        key, _, value = (part.strip() for part in text.partition("="))
+        if text.startswith("[") and text.endswith("]"):
+            section = text
+        elif section == "[Unit]":
+            if key in _START_LIMITS:
+                in_unit.append(key)
+            elif key == "After" and "meshtasticd.service" in value.split():
+                ordered = True
+        elif section == "[Service]" and key in _START_LIMITS:
+            moved.append(text)
+            continue
+        elif section == "[Service]" and key == "ExecStart":
+            has_exec = has_exec or bool(value)
+            m = _EXEC_START.match(line)
+            where = m.lastgroup if m else None
+            missing = _binary_missing(m.group(where)) if m else None
+            if value and missing is None:
+                left.append("ExecStart was not checked: its path could not be read")
+            elif missing and Path(m.group(where)).name != "rnsd":
+                left.append(f"ExecStart names {m.group(where)}, which is missing")
+            elif missing and not rnsd_path:
+                left.append(f"ExecStart names {m.group(where)}, which is missing. "
+                            "No rnsd binary found to use instead")
+            elif missing:
+                line = line[:m.start(where)] + rnsd_path + line[m.end(where):]
+                found.append(f"ExecStart binary missing: {m.group(where)} -> {rnsd_path}")
+        kept.append(line)
+
+    if not has_exec:
+        left.append("there is no ExecStart")
+    add = [ln for ln in moved if ln.partition("=")[0].strip() not in in_unit]
+    if moved:
+        found.append("start limits in [Service]: they belong in [Unit]")
+    if order_after_radio and not ordered:
+        add.append("After=meshtasticd.service")
+        found.append("no After=meshtasticd.service: rnsd can crash if meshtasticd isn't ready")
+    if add:
+        at = next((n for n, ln in enumerate(kept) if ln.strip() == "[Unit]"), None)
+        if at is None:
+            kept[:0] = ["[Unit]\n", *(ln + "\n" for ln in add), "\n"]
+        else:
+            kept[at] = kept[at].rstrip("\r\n") + "\n"
+            kept[at + 1:at + 1] = [ln + "\n" for ln in add]
+    return "".join(kept), found, left
+
+
+def _rns_config_uses_meshtastic() -> Optional[bool]:
+    """None = the config could not be read."""
+    try:
+        rns_config = ReticulumPaths.get_config_file()
+        if rns_config.exists():
+            from utils.rns_config_reader import read_config_text  # lazy: imports RNS
+            return bool(re.search(r'^\s*\[\[.*Meshtastic',
+                                  read_config_text(rns_config), re.MULTILINE))
+    except Exception as e:
+        print(f"  Warning: Could not check RNS config: {e}")
+        return None
+    return False
+
+
 def validate_rnsd_service_file() -> bool:
-    """Validate and fix the rnsd systemd service file.
+    """Mend the rnsd systemd unit, one broken line at a time, and say the result.
 
-    Detects and fixes:
-    - StartLimitIntervalSec in [Service] instead of [Unit]
-    - ExecStart pointing to system rnsd instead of venv rnsd
-      (venv has all dependencies like meshtastic)
-    - Missing After=meshtasticd.service when MeshtasticInterface is
-      configured (rnsd crashes if meshtasticd isn't ready yet)
+    Mends: start limits in [Service] instead of [Unit]; an ExecStart binary that
+    is not there; no After=meshtasticd.service when a Meshtastic interface is
+    configured. A binary that exists is not broken, whichever env it is in: the
+    dependency check that follows judges the env rnsd really runs from.
 
-    Returns True if the service file was fixed (daemon-reload needed).
+    Returns True if the unit was changed. False is "not changed", never "OK":
+    this function prints which, so a caller must not.
     """
     service_path = Path('/etc/systemd/system/rnsd.service')
     if not service_path.exists():
+        print("  Service file: none (rnsd is not installed as a system service)")
         return False
-
     try:
         content = service_path.read_text()
-    except (OSError, PermissionError):
+    except (OSError, UnicodeDecodeError) as e:
+        print(f"  Service file: could not be read, NOT checked ({e})")
         return False
-
-    # Check for StartLimitIntervalSec in [Service] section (should be in [Unit])
-    misplaced_directives = False
-    current_section = None
-    for line in content.splitlines():
-        stripped = line.strip()
-        if stripped.startswith('[') and stripped.endswith(']'):
-            current_section = stripped
-        elif current_section == '[Service]' and (
-            'StartLimitIntervalSec' in stripped
-            or 'StartLimitBurst' in stripped
-        ):
-            misplaced_directives = True
-            break
-
-    # Check ExecStart — two problems to detect:
-    # 1. ExecStart points to a binary that doesn't exist on disk (critical)
-    # 2. ExecStart uses system rnsd when venv rnsd is available (venv has deps)
-    wrong_rnsd_path = False
-    current_rnsd_binary = None
-    exec_match = re.search(r'ExecStart\s*=\s*(.+)', content)
-    if exec_match:
-        current_rnsd = exec_match.group(1).strip()
-        current_rnsd_binary = current_rnsd.split()[0]
+    if not content.strip():
+        # `systemctl mask` makes it a link to /dev/null: someone's decision
+        print("  Service file: empty or masked, left as it is, NOT checked")
+        return False
 
     venv_rnsd = Path('/opt/meshforge/venv/bin/rnsd')
-
-    if current_rnsd_binary:
-        if not Path(current_rnsd_binary).exists():
-            wrong_rnsd_path = True
-        elif venv_rnsd.exists() and current_rnsd_binary != str(venv_rnsd):
-            wrong_rnsd_path = True
-
-    # Check for missing meshtasticd ordering dependency
-    missing_ordering = False
-    if 'meshtasticd.service' not in content:
-        try:
-            rns_config = ReticulumPaths.get_config_file()
-            if rns_config.exists():
-                from utils.rns_config_reader import read_config_text  # lazy: imports RNS
-                rns_content = read_config_text(rns_config)
-                if re.search(r'^\s*\[\[.*Meshtastic', rns_content, re.MULTILINE):
-                    missing_ordering = True
-        except Exception as e:
-            print(f"  Warning: Could not check RNS config: {e}")
-
-    if not misplaced_directives and not wrong_rnsd_path and not missing_ordering:
-        return False
-
-    # Report what we're fixing
-    if misplaced_directives:
-        print("  Found: StartLimitIntervalSec in [Service] (should be [Unit])")
-    if wrong_rnsd_path and current_rnsd_binary:
-        if not Path(current_rnsd_binary).exists():
-            print(f"  Found: ExecStart binary missing: {current_rnsd_binary}")
-        elif venv_rnsd.exists():
-            print(f"  Found: ExecStart uses {current_rnsd_binary}")
-            print(f"         Should use venv: {venv_rnsd}")
-    if missing_ordering:
-        print("  Found: Missing After=meshtasticd.service")
-        print("         rnsd can crash if meshtasticd isn't ready")
-    print("  Regenerating rnsd.service...")
-
-    # Prefer venv rnsd — it has all dependencies
     rnsd_path = str(venv_rnsd) if venv_rnsd.exists() else (
         shutil.which('rnsd') or '/usr/local/bin/rnsd'
     )
-
-    if not Path(rnsd_path).exists():
-        print(f"  ERROR: No rnsd binary found on this system.")
-        print(f"  Checked: /opt/meshforge/venv/bin/rnsd, PATH, /usr/local/bin/rnsd")
-        print(f"  Reinstall MeshForge to restore RNS (Settings > Updates).")
+    order = _rns_config_uses_meshtastic()
+    mended, found, left = _mend_rnsd_unit(
+        content, rnsd_path if _binary_missing(rnsd_path) is False else None,
+        order_after_radio=bool(order))
+    if order is None:
+        left.append("the order after meshtasticd was not checked")
+    for what in left:
+        print(f"  NOT fixed: {what}")
+    if any("No rnsd binary" in what for what in left):
+        print("  Checked: /opt/meshforge/venv/bin/rnsd, PATH, /usr/local/bin/rnsd")
+        print("  Reinstall MeshForge to restore RNS (Settings > Updates).")
+    if not found:
+        if not left:
+            print("  Service file: OK")
         return False
 
-    service_content = f'''[Unit]
-Description=Reticulum Network Stack Daemon
-After=network-online.target meshtasticd.service
-Wants=network-online.target
-
-# Stop crash-looping after 5 failures in 60 seconds
-# (e.g., NomadNet holding port 37428)
-StartLimitIntervalSec=60
-StartLimitBurst=5
-
-[Service]
-Type=simple
-ExecStart={rnsd_path} --service
-Restart=on-failure
-RestartSec=5
-
-[Install]
-WantedBy=multi-user.target
-'''
-    write_ok, write_msg = _sudo_write(str(service_path), service_content)
-    if write_ok:
-        print("  Fixed: rnsd.service regenerated")
-        ok, msg = daemon_reload()
-        if ok:
-            print("  Reloaded: systemd daemon-reload complete")
-        else:
-            print(f"  Warning: daemon-reload failed: {msg}")
-        ok, msg = enable_service('rnsd')
-        if ok:
-            print("  Enabled: rnsd will start on boot")
-        else:
-            print(f"  Warning: could not enable rnsd: {msg}")
-        return True
+    for what in found:
+        print(f"  Found: {what}")
+    write_ok, write_msg = _sudo_write(str(service_path), mended)
+    if not write_ok:
+        print(f"  Warning: Could not write service file, NOT fixed: {write_msg}")
+        return False
+    print("  Fixed: those lines only; the rest of rnsd.service is unchanged")
+    ok, msg = daemon_reload()
+    if ok:
+        print("  Reloaded: systemd daemon-reload complete")
     else:
-        print(f"  Warning: Could not write service file: {write_msg}")
-        return False
+        print(f"  Warning: daemon-reload failed: {msg}")
+    ok, msg = enable_service('rnsd')
+    if ok:
+        print("  Enabled: rnsd will start on boot")
+    else:
+        print(f"  Warning: could not enable rnsd: {msg}")
+    return True
 
 
 def _clear_stale_auth_files() -> int:
@@ -326,13 +350,7 @@ def repair_rns_shared_instance(handler) -> bool:
 
     # Step 2: Validate rnsd.service file
     print(f"\n[2/5] Validating rnsd systemd service file...")
-    service_path = Path('/etc/systemd/system/rnsd.service')
-    if service_path.exists():
-        service_fixed = validate_rnsd_service_file()
-        if not service_fixed:
-            print("  Service file: OK")
-    else:
-        print("  Service file: not found (rnsd may not be installed as service)")
+    validate_rnsd_service_file()   # prints its own result
 
     # Step 3: Check rnsd Python dependencies
     print(f"\n[3/5] Checking rnsd Python dependencies...")

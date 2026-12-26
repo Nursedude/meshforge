@@ -244,9 +244,7 @@ class RNSDiagnosticsHandler(BaseHandler):
 
         # Step 4: Validate rnsd.service file (ExecStart path, directives)
         print("\n[4/7] Validating rnsd.service...")
-        service_fixed = self._validate_rnsd_service_file()
-        if not service_fixed:
-            print("  Service file: OK")
+        self._validate_rnsd_service_file()   # prints its own result
 
         # Step 5: Verify rnsd Python dependencies
         print("\n[5/7] Checking rnsd Python dependencies...")
