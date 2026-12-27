@@ -4,23 +4,33 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
     <title>Network Map - MeshForge</title>
-    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
-        integrity="sha384-sHL9NAb7lN7rfvG5lfHpm643Xkcjzp4jFvuavGOndn6pjVqS6ny56CAt3nsEVT4H" crossorigin="anonymous" />
-    <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css"
-        integrity="sha384-pmjIAcz2bAn0xukfxADbZIb3t8oRT9Sv0rvO+BR5Csr6Dhqq+nZs59P0pPKQJkEV" crossorigin="anonymous" />
-    <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.Default.css"
-        integrity="sha384-wgw+aLYNQ7dlhK47ZPK7FRACiq7ROZwgFNg0m04avm4CaXS+Z9Y7nMu8yNjBKYC+" crossorigin="anonymous" />
-    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
-        integrity="sha384-cxOPjt7s7Iz04uaHJceBmS+qpjv2JkIHNVcuOrM+YHwZOmJGBXI00mdUXEq65HTH" crossorigin="anonymous"></script>
-    <script src="https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js"
-        integrity="sha384-eXVCORTRlv4FUUgS/xmOyr66XBVraen8ATNLMESp92FKXLAMiKkerixTiBvXriZr" crossorigin="anonymous"></script>
-    <script src="https://unpkg.com/leaflet.heat@0.2.0/dist/leaflet-heat.js"
-        integrity="sha384-mFKkGiGvT5vo1fEyGCD3hshDdKmW3wzXW/x+fWriYJArD0R3gawT6lMvLboM22c0" crossorigin="anonymous"></script>
-    <script src="https://unpkg.com/d3@7.8.5/dist/d3.min.js"
-        integrity="sha384-su5kReKyYlIFrI62mbQRKXHzFobMa7BHp1cK6julLPbnYcCW9NIZKJiTODjLPeDh" crossorigin="anonymous"></script>
+    <!-- Libraries come from this box (web/vendor/), never a CDN: the map must
+         draw with no internet. Pinned by tests/test_map_offline.py. -->
+    <link rel="stylesheet" href="vendor/leaflet-1.9.4/leaflet.css" />
+    <link rel="stylesheet" href="vendor/leaflet.markercluster-1.5.3/MarkerCluster.css" />
+    <link rel="stylesheet" href="vendor/leaflet.markercluster-1.5.3/MarkerCluster.Default.css" />
+    <script src="vendor/leaflet-1.9.4/leaflet.js"></script>
+    <script src="vendor/leaflet.markercluster-1.5.3/leaflet.markercluster.js"></script>
+    <script src="vendor/leaflet.heat-0.2.0/leaflet-heat.js"></script>
+    <script src="vendor/d3-7.8.5/d3.min.js"></script>
     <!-- LXMFace deterministic identicons (vendored, MIT). Same RNS address ->
          same face here and in Ratspeak. Served from web/js/ (CSP script-src 'self'). -->
     <script src="js/lxmface.js"></script>
+    <script>
+        // Without Leaflet the page script stops at its first line and the
+        // user gets a blank page with no reason. Say it here instead.
+        if (!window.L) {
+            document.addEventListener('DOMContentLoaded', () => {
+                const p = document.createElement('p');
+                p.id = 'map-library-missing';
+                p.setAttribute('role', 'alert');
+                p.style.cssText = 'padding:24px;font-size:16px';
+                p.textContent = 'The map cannot draw: this box did not send its map library '
+                    + '(web/vendor). Reload the page. If this stays, update MeshForge on the box.';
+                document.body.prepend(p);
+            });
+        }
+    </script>
     <style>
         * {
             margin: 0;
@@ -541,7 +551,8 @@
         /* Offline indicator */
         .offline-indicator {
             position: absolute;
-            top: 10px;
+            bottom: 44px;   /* the view tabs own the top centre */
+            max-width: calc(100% - 120px);
             left: 50%;
             transform: translateX(-50%);
             z-index: 1000;
@@ -555,6 +566,23 @@
             box-shadow: 0 2px 10px rgba(0,0,0,0.3);
         }
         .offline-indicator.visible { display: block; }
+        @media (max-width: 768px) {
+            /* phone: the panel owns the bottom left, the legend the top left */
+            .offline-indicator {
+                top: 110px; bottom: auto; left: 170px; right: 10px;
+                transform: none; max-width: none; border-radius: 8px;
+            }
+            .map-blind .offline-indicator { top: 150px; }   /* below the blind banner */
+        }
+        @media (min-width: 769px) and (max-width: 1000px) {
+            /* between the legend and the control panel */
+            .offline-indicator {
+                left: 170px; right: 310px;
+                transform: none; max-width: none; border-radius: 8px;
+            }
+        }
+        #topology-view.active ~ .offline-indicator.basemap { display: none; }   /* no background there */
+        .offline-indicator.basemap { background: #37474f; font-weight: 400; text-align: center; }
 
         /* Update indicator - positioned below Leaflet zoom controls */
         .update-indicator {
@@ -1537,9 +1565,7 @@
     </div>
 
     <!-- Offline mode indicator -->
-    <div class="offline-indicator" id="offline-indicator">
-        OFFLINE - Using Cached Tiles
-    </div>
+    <div class="offline-indicator" id="offline-indicator" role="status"></div>
 
     <!-- Live update indicator -->
     <div class="update-indicator" id="update-indicator">
@@ -2007,10 +2033,51 @@
         document.getElementById('cache-section').style.display = 'none';
     }
 
-    // Offline detection
+    // Two different things, never mixed: this DEVICE has no network, or the
+    // background pictures (the only part that needs the internet) are missing.
+    // navigator.onLine is true on a LAN with no internet, so the second is
+    // judged from the tiles themselves.
+    let basemapMissing = false;
     function updateOnlineStatus() {
         const indicator = document.getElementById('offline-indicator');
-        indicator.classList.toggle('visible', !navigator.onLine);
+        const offline = !navigator.onLine;
+        indicator.textContent = offline ? 'This device is offline'
+            : basemapMissing ? 'No background map: it needs the internet. Pins do not.' : '';
+        indicator.classList.toggle('basemap', !offline);
+        indicator.classList.toggle('visible', offline || basemapMissing);
+    }
+
+    // Leaflet asks for each tile once and never again, so without a retry the
+    // map stays blank (and the notice stays up) after the internet returns.
+    const BASEMAP_RETRY_MS = 30000;
+    function watchBasemap(layer) {
+        const shown = new Set();       // real pictures on screen now
+        const failed = new Set();      // tiles on screen with no picture
+        const urls = new WeakMap();    // each tile's own address; an error overwrites src
+        let timer = null;
+        const judge = (missing) => {
+            const next = shown.size === 0 && missing;
+            if (next !== basemapMissing) { basemapMissing = next; updateOnlineStatus(); }
+        };
+        const retry = () => failed.forEach(tile => { tile.src = urls.get(tile); });
+        layer.on('tileloadstart', (e) => urls.set(e.tile, e.tile.src));
+        layer.on('loading', () => {
+            // A dead uplink can hang for minutes before the browser gives up.
+            clearTimeout(timer);
+            timer = setTimeout(() => judge(true), 8000);
+        });
+        layer.on('tileload', (e) => {
+            // After an error Leaflet loads errorTileUrl into the same tile and
+            // fires tileload for it: that is not a picture of the map.
+            if (e.tile.src.startsWith('data:')) return;
+            failed.delete(e.tile);
+            shown.add(e.tile);
+            judge(false);
+        });
+        layer.on('tileunload', (e) => { shown.delete(e.tile); failed.delete(e.tile); });
+        layer.on('tileerror', (e) => { failed.add(e.tile); judge(true); });
+        setInterval(retry, BASEMAP_RETRY_MS);
+        window.addEventListener('online', retry);
     }
     window.addEventListener('online', updateOnlineStatus);
     window.addEventListener('offline', updateOnlineStatus);
@@ -2026,11 +2093,14 @@
 
     // Dark tile layer — Esri Dark Gray (Carto revoked anonymous basemap
     // access 2026-08: every tile ships an "API KEY REQUIRED" watermark)
-    L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}', {
+    const basemap = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}', {
         attribution: '&copy; Esri &mdash; Esri, HERE, Garmin, &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
         maxZoom: 16,
-        errorTileUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPj/HwADBwIAMCbHYQAAAABJRU5ErkJggg=='
-    }).addTo(map);
+        // Transparent. The 1x1 PNG here before was meant to be, and was bright blue.
+        errorTileUrl: 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7'
+    });
+    watchBasemap(basemap);   // before addTo: the first tiles count too
+    basemap.addTo(map);
 
     // Track user interaction
     map.on('movestart', () => { state.userHasPanned = true; });

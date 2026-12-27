@@ -164,7 +164,7 @@ and how proven it is — never plans.
 ### Testing Reality Check
 
 MeshForge's automated tests (run `python3 -m pytest tests/ --co -q` for the
-live count — never a hand-typed number here) span <!--STAT:testfiles-->831<!--/STAT--> test files. However, automated tests
+live count — never a hand-typed number here) span <!--STAT:testfiles-->832<!--/STAT--> test files. However, automated tests
 validate code paths with mocks — they do not replace field testing. The following
 features have strong unit test coverage but have **not been run with real services
 and radios** in a live deployment:
@@ -272,20 +272,19 @@ gen.add_nodes_from_geojson(node_data)
 gen.generate("field_coverage.html")  # Opens in any browser
 ```
 
-> ⚠️ **Maps do NOT work without internet yet — measured 2026-09-15.**
-> This is the honest state, recorded because the previous text advertised the
-> opposite and a field operator would have trusted it:
+> **The live map works without internet, except for its background picture.**
+> The map, topology and line-of-sight pages load all their code from the box
+> (`web/vendor/`), so pins, links and charts draw on a LAN with no uplink. The
+> background tiles still come from `server.arcgisonline.com`; when none load,
+> the map page says so and draws the pins on a plain dark map, and it tries the
+> missing tiles again every 30 seconds. The line-of-sight map just stays dark.
 >
-> * `web/node_map.html` loads Leaflet, MarkerCluster, leaflet.heat and D3 from
->   **`unpkg.com`**, and its basemap from **`server.arcgisonline.com`**. With no
->   WAN the page is served by the local daemon and renders nothing.
-> * The downloaded tiles are never read back: `tile_cache.get_tile_path()` has
->   **no caller**, there is **no `/tiles/` route** in `map_http_handler.py`, and
->   a second, independent cache in `coverage_map.py` is instantiated only in its
->   own docstring.
-> * `CoverageMapGenerator(offline=...)` was accepted and **never read** — the
->   parameter is gone rather than left as a lie. Vendoring the JS and serving
->   the tile cache is planned; until it lands, assume a map needs the network.
+> Still needs the internet:
+>
+> * the background tiles. There is no `/tiles/` route, and tiles saved by
+>   `tile_cache.py` are never read back;
+> * the map files the TUI exports (coverage, topology, path trace): they load
+>   their libraries from a CDN when you open them.
 >
 > What DOES work with no WAN: the TUI, messaging, the gateway bridge, RNS over
 > RNode, the oracle, RF math and tactical export. Terrain/SRTM works offline if

@@ -27,6 +27,7 @@ from pathlib import Path
 
 APPROVED = {
     "85.0511287798",                              # the edge of a web map (Mercator)
+    "3.2808399",                                  # feet in a metre (Leaflet)
     "35.123456", "35.1234561",                    # made up: a rounding test
     "21.30694567", "157.85834567",                # Honolulu with invented digits
     "19.500001", "155.500001",                    # made up: two marks a step apart

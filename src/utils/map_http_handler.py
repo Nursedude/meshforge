@@ -274,11 +274,10 @@ class MapRequestHandler(
     # Scope B (no `'unsafe-inline'`) is a post-May-17 UI refactor —
     # see project_npm_security_posture.md.
     #
-    # Origins allowed for script-src match the SRI-pinned CDN refs
-    # already in the repo (audited 94398db, 2026-05-14):
-    #   unpkg.com           leaflet, leaflet.markercluster, leaflet.heat, d3
-    #   cdn.jsdelivr.net    chart.js
-    #   d3js.org            d3.v7.min (path_visualizer, topology_visualizer)
+    # Code and style load from this box only (web/vendor/, MAP-OFF 2026-12-27):
+    # no outside script origin is allowed, and the pages need no internet.
+    # The exported HTML files (coverage_map, path_visualizer,
+    # topology_visualizer) open from file:// and carry their own CSP.
     #
     # img-src https: is permissive intentionally — tile servers
     # (OpenStreetMap, CartoDB, ESRI, etc.) are operator-configurable
@@ -286,9 +285,8 @@ class MapRequestHandler(
     # rebuilding the CSP on every tile-source change.
     _CSP_POLICY = (
         "default-src 'self'; "
-        "script-src 'self' 'unsafe-inline' "
-            "https://unpkg.com https://cdn.jsdelivr.net https://d3js.org; "
-        "style-src 'self' 'unsafe-inline' https://unpkg.com; "
+        "script-src 'self' 'unsafe-inline'; "
+        "style-src 'self' 'unsafe-inline'; "
         "img-src 'self' data: https:; "
         "font-src 'self' data:; "
         "connect-src 'self'; "

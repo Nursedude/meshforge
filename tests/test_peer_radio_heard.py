@@ -1356,7 +1356,7 @@ def _run_page_js(engine, funcs, expr, tmp_path):
     return json.loads(text)
 
 
-def _dump_dom(browser, uri, profile_dir, attempt_timeout=10.0, attempts=2):
+def _dump_dom(browser, uri, profile_dir, attempt_timeout=10.0, attempts=2, extra=()):
     """(stdout, stderr) of `browser --dump-dom uri`, bounded at
     attempts × attempt_timeout (+ a 2 s drain each) — under CI's 30 s cap.
 
@@ -1374,7 +1374,7 @@ def _dump_dom(browser, uri, profile_dir, attempt_timeout=10.0, attempts=2):
              "--disable-dev-shm-usage", "--no-first-run",
              "--no-default-browser-check",
              f"--user-data-dir={profile_dir / f'chromium-profile-{n}'}",
-             "--dump-dom", uri],
+             *extra, "--dump-dom", uri],
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
             start_new_session=True)
         try:
