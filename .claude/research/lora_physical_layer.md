@@ -756,8 +756,8 @@ Realistic range (Okumura-Hata suburban, 30m antenna):
 ### 11.2 Airtime and Channel Capacity
 
 Each step up in SF roughly doubles the airtime. At LongFast (SF11/250):
-- A typical 32-byte Meshtastic message takes ~2 seconds on air
-- At VeryLongSlow (SF12/62.5): the same message takes ~30+ seconds
+- A typical 32-byte Meshtastic message takes about 0.6 seconds on air (computed, Semtech formula, with the 16-byte header; this line said ~2 until 2026-12-26)
+- At VeryLongSlow (SF12/62.5): the same message takes about 7 seconds
 
 ### 11.3 Deployment Guidance
 

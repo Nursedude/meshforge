@@ -47,7 +47,7 @@ Tags: VERIFIED (checked tonight, source named) · CORRECTED · REFUTED · UNKNOW
 | meshing-around 538★ | VERIFIED (544 now) | one stable release since 09-10 (2.0.0.1) |
 | MeshSat pre-release, "never deployed to a real user" | VERIFIED | its README lines 38-39; no stable release |
 | The comparable preset bridge (IceNet) dormant since Dec 2025 | VERIFIED | last push 2025-12-13, 6 stars. Its README says it dedups by packet ID; ours does not (§B #3) |
-| **Firmware 2.8's Long Turbo default will make the preset bridge a common need** | **REFUTED at source** | `meshtastic/firmware` `v2.8.2.d5f1619` `src/mesh/NodeDB.cpp:1192` still sets `ModemPreset_LONG_FAST`; every 2.8 tag is a pre-release (stable = 2.7.26). The need is real on OUR fleet (two presets by design); "common soon" has no basis |
+| **Firmware 2.8's Long Turbo default will make the preset bridge a common need** | **REFUTED at source** | `meshtastic/firmware` `v2.8.2.d5f1619` `src/mesh/NodeDB.cpp:1192` still sets `ModemPreset_LONG_FAST`; every 2.8 tag is a pre-release (stable = 2.7.26). The need is real on OUR fleet (two presets by design); "common soon" has no basis. **Corrected 11-16:** the compiled default is LongFast, but choosing the US region on a 2.8 alpha device's own SCREEN sets LongTurbo (`hawaii_mesh_channels_rf_2026_11_16.md`) |
 | mesh-api, AMMB | not re-checked | see `landscape_2026_11_04.md` |
 
 ### The roadmap page
