@@ -13,12 +13,15 @@ MeshForge is beta software run from `main`; fixes land on `main`, not on old tag
 
 **Please do NOT report security vulnerabilities through public GitHub issues.**
 
-Instead, open a GitHub issue titled **"Security contact request"** with no
-details of the problem. The maintainer will reply with a private channel.
+Instead, use GitHub's private form: this repository's **Security** tab, then
+**Report a vulnerability**. Only the maintainer sees it. If you cannot use the
+form, open a GitHub issue titled **"Security contact request"** with no details
+of the problem, and the maintainer will reply with a private channel.
+
 This is a one-maintainer project: we aim to answer within a few days, and a
 confirmed issue is fixed on `main` as soon as complexity allows.
 
-Once you have the private channel, and only there, please include:
+In the form or the private channel, and only there, please include:
 - Description of the vulnerability
 - Steps to reproduce
 - Potential impact
@@ -224,7 +227,7 @@ send_message(node_id, message)  # No validation!
 
 ## Security Contact
 
-Open a GitHub issue titled "Security contact request" with no details; the maintainer will reply with a private channel.
+Use **Report a vulnerability** on the Security tab. The backup is a GitHub issue titled "Security contact request" with no details; the maintainer will reply with a private channel.
 
 ## Acknowledgments
 

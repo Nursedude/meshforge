@@ -93,7 +93,7 @@ kit) is the lab that produces the evidence; it gets its own milestone later.
 **Why the gates look like this (measured 2026-10-04):** 22 stars, 0 forks, 21
 unique human viewers in 14 days, **0 issues ever opened by anyone but the
 operator**. Clone counts (5,071 / 985 unique in 14 d) are mostly our own CI and
-cannot be separated. Strangers install and copy MeshForge and never speak. The
+cannot be separated. That is this repo: 3 people opened 6 on MeshAnchor. The
 fleet and the lab are the only physical reality we have, and they are full of
 our own config. So the gates make the lab stand in for the silent stranger.
 
