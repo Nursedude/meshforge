@@ -103,6 +103,13 @@ def test_stylesheet_images_are_vendored_too():
 
 
 # --------------------------------------------------------------- real browser
+# The browser is a 300 MB program: 0.7 s to start from memory, 4-5 s from an idle
+# disk, over 10 s from a busy one. CI's first browser test was killed twice at
+# 10 s while still starting (2026-12-27). Slow is not hung: 45 s an attempt, two
+# attempts, and room for both above CI's 30 s per-test cap.
+_browser_test = pytest.mark.timeout(120)
+
+
 class _OfflineHandler(MapRequestHandler):
     web_dir = str(WEB)
     collector = None
@@ -151,13 +158,14 @@ def _dom_without_internet(url, tmp_path, budget_ms=6000):
     browser = shutil.which("chromium") or shutil.which("chromium-browser")
     if not browser:
         pytest.skip("no headless chromium on this box — the page was NOT executed")
-    out, err = _dump_dom(browser, url, tmp_path, extra=(
+    out, err = _dump_dom(browser, url, tmp_path, attempt_timeout=45.0, extra=(
         "--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1",
         "--window-size=1280,900", f"--virtual-time-budget={budget_ms}"))
     assert "<html" in out, err[-800:]
     return out
 
 
+@_browser_test
 def test_map_draws_pins_with_no_internet(box, tmp_path):
     dom = _dom_without_internet(box + "/", tmp_path)
     assert len(re.findall(r'class="[^"]*\bleaflet-marker-icon\b', dom)) >= 2, \
@@ -180,6 +188,7 @@ def test_the_failed_tile_picture_is_transparent():
     assert lzw[:3] == b"\x02\x01\x44"             # ... and it is the one pixel drawn
 
 
+@_browser_test
 def test_no_background_notice_when_the_pictures_load(box, tmp_path, monkeypatch):
     """The control: same page, tiles answer — the notice must stay away."""
     html = (WEB / "node_map.html").read_text(encoding="utf-8")
@@ -196,6 +205,7 @@ def test_no_background_notice_when_the_pictures_load(box, tmp_path, monkeypatch)
     assert len(re.findall(r'class="[^"]*\bleaflet-marker-icon\b', dom)) >= 2, "the page script died"
 
 
+@_browser_test
 def test_the_background_comes_back_by_itself(box, tmp_path, monkeypatch):
     """Every tile fails once, then answers: no pan, no reload, notice gone."""
     html = (WEB / "node_map.html").read_text(encoding="utf-8")
@@ -231,6 +241,7 @@ def test_the_background_comes_back_by_itself(box, tmp_path, monkeypatch):
     assert len(re.findall(r'class="[^"]*\bleaflet-marker-icon\b', dom)) >= 2, "the page script died"
 
 
+@_browser_test
 def test_a_missing_library_is_said_not_a_blank_page(box, tmp_path, monkeypatch):
     web = tmp_path / "web"
     shutil.copytree(WEB, web, ignore=shutil.ignore_patterns("moc_analyses", "cloud"))
@@ -247,6 +258,7 @@ def test_live_pages_allow_no_outside_script():
             assert "http" not in part, part
 
 
+@_browser_test
 def test_los_page_builds_its_map_with_no_internet(box, tmp_path):
     dom = _dom_without_internet(
         box + "/los_visualization.html?latA=19.5&lonA=-155.9&latB=19.6&lonB=-155.8", tmp_path)
