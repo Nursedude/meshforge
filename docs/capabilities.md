@@ -272,16 +272,19 @@ gen.add_nodes_from_geojson(node_data)
 gen.generate("field_coverage.html")  # Opens in any browser
 ```
 
-> **The live map works without internet, except for its background picture.**
+> **The live map works without internet, on a plain outline map.**
 > The map, topology and line-of-sight pages load all their code from the box
 > (`web/vendor/`), so pins, links and charts draw on a LAN with no uplink. The
-> background tiles still come from `server.arcgisonline.com`; when none load,
-> the map page says so and draws the pins on a plain dark map, and it tries the
-> missing tiles again every 30 seconds. The line-of-sight map just stays dark.
+> detailed background still comes from `server.arcgisonline.com`; when it does not
+> load, the map page says so and draws the pins on a coastline kept on the box
+> (Natural Earth, public domain, the whole world). It is only an outline: a shore
+> can be 1 km off, and there are no roads, borders, lakes or names, so inland it
+> is plain grey. The page tries the missing tiles again every 30 seconds. The
+> line-of-sight map just stays dark.
 >
 > Still needs the internet:
 >
-> * the background tiles. There is no `/tiles/` route, and tiles saved by
+> * the detailed background. There is no `/tiles/` route, and tiles saved by
 >   `tile_cache.py` are never read back;
 > * the map files the TUI exports (coverage, topology, path trace): they load
 >   their libraries from a CDN when you open them.

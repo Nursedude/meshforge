@@ -214,6 +214,10 @@ BYTE_IDENTICAL = (
     # MeshForge is the lead repo for this port; mirror any change to MeshAnchor.
     "src/utils/lxmface.py",
     "web/js/lxmface.js",
+    # The map's own coastline (MAP-OFF 2, 2026-12-27): data, reader, builder.
+    "web/vendor/natural-earth-5.1.2/land.json",
+    "web/js/coastline.js",
+    "scripts/build_coastline.py",
     "tests/fixtures/lxmface_vectors.json",
     # Honest fleet-truth builder (Phase 4 of the fleet-truth arc, 2026-07-19):
     # the pure tri-state schema/classifier under both NOCs' /api/fleet/truth.

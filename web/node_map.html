@@ -13,6 +13,7 @@
     <script src="vendor/leaflet.markercluster-1.5.3/leaflet.markercluster.js"></script>
     <script src="vendor/leaflet.heat-0.2.0/leaflet-heat.js"></script>
     <script src="vendor/d3-7.8.5/d3.min.js"></script>
+    <script src="js/coastline.js"></script>
     <!-- LXMFace deterministic identicons (vendored, MIT). Same RNS address ->
          same face here and in Ratspeak. Served from web/js/ (CSP script-src 'self'). -->
     <script src="js/lxmface.js"></script>
@@ -2037,26 +2038,33 @@
     // background pictures (the only part that needs the internet) are missing.
     // navigator.onLine is true on a LAN with no internet, so the second is
     // judged from the tiles themselves.
-    let basemapMissing = false;
+    let basemapMissing = '';       // '', 'part' or 'all'
+    let outlineDrawn = false;      // our own coastline is behind the pins
     function updateOnlineStatus() {
         const indicator = document.getElementById('offline-indicator');
         const offline = !navigator.onLine;
         indicator.textContent = offline ? 'This device is offline'
-            : basemapMissing ? 'No background map: it needs the internet. Pins do not.' : '';
+            : !basemapMissing ? ''
+            : basemapMissing === 'part' ? 'Part of the background did not load.'
+            : outlineDrawn ? 'Outline map only: the full background needs the internet. Shores are rough.'
+            : 'No background map: it needs the internet. Pins do not.';
         indicator.classList.toggle('basemap', !offline);
-        indicator.classList.toggle('visible', offline || basemapMissing);
+        indicator.classList.toggle('visible', offline || basemapMissing !== '');
     }
 
     // Leaflet asks for each tile once and never again, so without a retry the
     // map stays blank (and the notice stays up) after the internet returns.
     const BASEMAP_RETRY_MS = 30000;
-    function watchBasemap(layer) {
+    function watchBasemap(layer, showOutline) {
         const shown = new Set();       // real pictures on screen now
         const failed = new Set();      // tiles on screen with no picture
         const urls = new WeakMap();    // each tile's own address; an error overwrites src
         let timer = null;
-        const judge = (missing) => {
-            const next = shown.size === 0 && missing;
+        let bad = false;               // the last thing heard: no picture came
+        const judge = () => {
+            const next = shown.size === 0 ? (bad || failed.size ? 'all' : '')
+                : failed.size ? 'part' : '';
+            if (next) showOutline();   // it also fills the gaps between pictures
             if (next !== basemapMissing) { basemapMissing = next; updateOnlineStatus(); }
         };
         const retry = () => failed.forEach(tile => { tile.src = urls.get(tile); });
@@ -2064,18 +2072,21 @@
         layer.on('loading', () => {
             // A dead uplink can hang for minutes before the browser gives up.
             clearTimeout(timer);
-            timer = setTimeout(() => judge(true), 8000);
+            timer = setTimeout(() => { bad = true; judge(); }, 8000);
         });
+        layer.on('load', () => clearTimeout(timer));   // every tile has answered
         layer.on('tileload', (e) => {
             // After an error Leaflet loads errorTileUrl into the same tile and
             // fires tileload for it: that is not a picture of the map.
             if (e.tile.src.startsWith('data:')) return;
             failed.delete(e.tile);
             shown.add(e.tile);
-            judge(false);
+            bad = false;
+            judge();
         });
-        layer.on('tileunload', (e) => { shown.delete(e.tile); failed.delete(e.tile); });
-        layer.on('tileerror', (e) => { failed.add(e.tile); judge(true); });
+        // An animated zoom cancels waiting tiles: tileabort, and no tileunload.
+        layer.on('tileunload tileabort', (e) => { shown.delete(e.tile); failed.delete(e.tile); judge(); });
+        layer.on('tileerror', (e) => { failed.add(e.tile); bad = true; judge(); });
         setInterval(retry, BASEMAP_RETRY_MS);
         window.addEventListener('online', retry);
     }
@@ -2099,7 +2110,10 @@
         // Transparent. The 1x1 PNG here before was meant to be, and was bright blue.
         errorTileUrl: 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7'
     });
-    watchBasemap(basemap);   // before addTo: the first tiles count too
+    // before addTo: the first tiles count too
+    watchBasemap(basemap, typeof coastline === 'function'
+        ? coastline(map, () => { outlineDrawn = true; updateOnlineStatus(); })
+        : () => {});             // js/coastline.js did not come: the pins still do
     basemap.addTo(map);
 
     // Track user interaction

@@ -10,6 +10,7 @@ with every outside name unresolvable; only the node data is a stub.
 """
 import base64
 import hashlib
+import json
 import re
 import shutil
 import threading
@@ -62,7 +63,7 @@ def test_vendored_bytes_are_the_pinned_bytes(rel, sha):
 
 def test_every_vendored_library_carries_its_licence():
     dirs = [d for d in VENDOR.iterdir() if d.is_dir()]
-    assert len(dirs) == 5, dirs
+    assert len(dirs) == 6, dirs
     for d in dirs:
         assert [f for f in d.iterdir() if "licen" in f.name.lower()], f"{d.name}: no licence file"
 
@@ -172,7 +173,216 @@ def test_map_draws_pins_with_no_internet(box, tmp_path):
         "no pins: the page needs the internet to draw"
     # and it says why there is no picture behind them
     m = re.search(r'<div class="([^"]*)" id="offline-indicator"[^>]*>([^<]*)<', dom)
-    assert m and "visible" in m.group(1) and "No background map" in m.group(2), m
+    assert m and "visible" in m.group(1) and "Outline map only" in m.group(2), m
+
+
+# --------------------------------------------------------------- the coastline
+LAND = VENDOR / "natural-earth-5.1.2/land.json"
+# Public places, two decimals, well inside or well outside a shore.
+ON_LAND = {"Mauna Kea": (19.82, -155.47), "Haleakala": (20.71, -156.25), "Oahu": (21.48, -158.00),
+           "Kauai": (22.05, -159.50), "Molokai": (21.13, -157.00), "Lanai": (20.82, -156.92),
+           "Denver": (39.74, -104.99), "Tasmania": (-42.00, 146.60), "Iceland": (64.90, -18.50),
+           "East Antarctica": (-80.00, 0.00), "Marie Byrd Land": (-80.00, -120.00),
+           "near the pole": (-85.00, -150.00)}
+AT_SEA = {"Alenuihaha": (20.35, -156.00), "west of Kona": (19.60, -156.80),
+          "Kauai channel": (21.80, -158.80), "Atlantic": (35.00, -45.00), "Caspian": (41.80, 50.50),
+          "Weddell Sea": (-72.00, -45.00)}
+
+
+def _land_polygons():
+    for polygon in json.loads(LAND.read_text(encoding="utf-8")):
+        rings = []
+        for flat in polygon:
+            x = y = 0
+            ring = []
+            for dx, dy in zip(flat[::2], flat[1::2]):
+                x, y = x + dx, y + dy
+                ring.append((x / 1000, y / 1000))
+            rings.append(ring)
+        yield rings
+
+
+def _inside(rings, lat, lon):
+    odd = False
+    for ring in rings:
+        for (x1, y1), (x2, y2) in zip(ring, ring[1:] + ring[:1]):
+            if (y1 > lat) != (y2 > lat) and lon < (x2 - x1) * (lat - y1) / (y2 - y1) + x1:
+                odd = not odd
+    return odd
+
+
+def test_the_coastline_file_has_land_where_land_is():
+    polygons = list(_land_polygons())
+    assert len(polygons) > 9000
+    for rings in polygons:
+        for ring in rings:
+            assert len(ring) >= 3
+            assert all(-180 <= x <= 180 and -90 <= y <= 90 for x, y in ring)
+    for name, (lat, lon) in ON_LAND.items():
+        assert any(_inside(r, lat, lon) for r in polygons), f"{name} is in the sea"
+    for name, (lat, lon) in AT_SEA.items():
+        assert not any(_inside(r, lat, lon) for r in polygons), f"{name} is on land"
+
+
+_PROBE = """<script>
+setTimeout(() => {
+    const said = {};
+    map.setView([20.6, -157.3], 7, { animate: false });
+    setTimeout(() => {
+        const alpha = (lat, lon) => {
+            const c = document.querySelector('.leaflet-coastline-pane canvas');
+            if (!c) return 'no canvas';
+            const box = c.getBoundingClientRect(), at = map.latLngToContainerPoint([lat, lon]);
+            const home = map.getContainer().getBoundingClientRect();
+            const x = at.x + home.left - box.left, y = at.y + home.top - box.top;
+            return c.getContext('2d').getImageData(
+                x * c.width / box.width, y * c.height / box.height, 1, 1).data[3];
+        };
+        for (const [name, lat, lon] of POINTS) said[name] = alpha(lat, lon);
+        const z = (el) => el ? Number(getComputedStyle(el).zIndex) : null;
+        said.pane = z(document.querySelector('.leaflet-coastline-pane'));
+        said.tiles = z(map.getPane('tilePane'));
+        // a click on land must reach the map, not the outline
+        const at = map.latLngToContainerPoint([19.82, -155.47]);
+        said.hit = document.elementFromPoint(at.x, at.y).id;
+        // a sea inside a land, and the world's next copy to the west
+        map.setView([41.8, 50.5], 5, { animate: false });
+        said.caspian = alpha(41.8, 50.5); said.kazakhstan = alpha(44.0, 56.0);
+        map.setView([36.0, 138.5 - 360], 6, { animate: false });
+        said.japan_west = alpha(36.0, 138.5 - 360);
+        const el = document.createElement('pre');
+        el.id = 'probe'; el.textContent = JSON.stringify(said);
+        document.body.append(el);
+    }, 1500);
+}, 3000);
+</script></body>"""
+
+
+def _web_copy(tmp_path, monkeypatch, edit=lambda html: html):
+    web = tmp_path / "web"
+    shutil.copytree(WEB, web, ignore=shutil.ignore_patterns("moc_analyses", "cloud"))
+    page = web / "node_map.html"
+    page.write_text(edit(page.read_text(encoding="utf-8")), encoding="utf-8")
+    monkeypatch.setattr(_OfflineHandler, "web_dir", str(web))
+    return web
+
+
+@_browser_test
+def test_the_islands_are_drawn_with_no_internet(box, tmp_path, monkeypatch):
+    """Reads the drawn picture itself: land has colour, sea has none."""
+    points = [[n, *at] for n, at in (ON_LAND | AT_SEA).items() if -161 < at[1] < -154]
+    assert len(points) == 9
+    probe = _PROBE.replace("POINTS", json.dumps(points))
+
+    def edit(html):
+        assert html.count("</body>") == 1
+        return html.replace("</body>", probe)
+
+    _web_copy(tmp_path, monkeypatch, edit)
+    dom = _dom_without_internet(box + "/", tmp_path, budget_ms=9000)
+    m = re.search(r'<pre id="probe">([^<]*)<', dom)
+    assert m, "the page script died"
+    said = json.loads(m.group(1))
+    for name, *_ in points:
+        want_land = name in ON_LAND
+        assert isinstance(said[name], int) and (said[name] > 0) == want_land, (name, said)
+    assert said["pane"] < said["tiles"], "the outline would cover real pictures"
+    assert said["hit"] == "map", said
+    assert said["caspian"] == 0 and said["kazakhstan"] > 0 and said["japan_west"] > 0, said
+
+
+_NOTICE = re.compile(r'<div class="([^"]*)" id="offline-indicator"[^>]*>([^<]*)<')
+
+
+@_browser_test
+def test_the_notice_follows_what_is_on_screen(box, tmp_path, monkeypatch):
+    """Review r1: the last error was judged while old pictures were still up;
+    they went, nothing judged again, and the outline stood there unexplained."""
+    probe = """<script>setTimeout(() => {
+        const said = [], note = () => said.push(document.getElementById('offline-indicator').textContent);
+        const picture = { src: 'x' };
+        note();
+        basemap.fire('tileload', { tile: picture }); note();
+        basemap.fire('tileunload', { tile: picture }); note();
+        const el = document.createElement('pre');
+        el.id = 'probe'; el.textContent = JSON.stringify(said); document.body.append(el);
+    }, 4000);</script></body>"""
+    _web_copy(tmp_path, monkeypatch, lambda html: html.replace("</body>", probe))
+    dom = _dom_without_internet(box + "/", tmp_path)
+    m = re.search(r'<pre id="probe">([^<]*)<', dom)
+    assert m, "the page script died"
+    nothing, some, nothing_again = json.loads(m.group(1))
+    assert "Outline map only" in nothing and nothing_again == nothing, m.group(1)
+    assert "Part of the background" in some, m.group(1)
+
+
+@_browser_test
+def test_a_cancelled_tile_does_not_keep_the_notice_up(box, tmp_path, monkeypatch):
+    """Review r2: an animated zoom cancels waiting tiles. Leaflet says so with
+    `tileabort` and never `tileunload`, so the notice stayed up for good."""
+    url = "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}"
+    probe = """<script>setTimeout(() => {
+        const said = [], note = () => said.push(document.getElementById('offline-indicator').textContent);
+        const tile = { src: 'x' };
+        note();
+        basemap.fire('tileerror', { tile }); note();
+        basemap.fire('tileabort', { tile }); note();
+        const el = document.createElement('pre');
+        el.id = 'probe'; el.textContent = JSON.stringify(said); document.body.append(el);
+    }, 4000);</script></body>"""
+    _web_copy(tmp_path, monkeypatch, lambda html: html.replace(
+        url, "vendor/leaflet-1.9.4/images/layers.png?{z}/{y}/{x}").replace("</body>", probe))
+    dom = _dom_without_internet(box + "/", tmp_path)
+    m = re.search(r'<pre id="probe">([^<]*)<', dom)
+    assert m, "the page script died"
+    assert json.loads(m.group(1)) == ["", "Part of the background did not load.", ""]
+
+
+@_browser_test
+def test_a_missing_coastline_script_does_not_take_the_pins(box, tmp_path, monkeypatch):
+    web = _web_copy(tmp_path, monkeypatch)
+    (web / "js/coastline.js").unlink()
+    dom = _dom_without_internet(box + "/", tmp_path)
+    assert len(re.findall(r'class="[^"]*\bleaflet-marker-icon\b', dom)) >= 2, "the page script died"
+    m = _NOTICE.search(dom)
+    assert m and "visible" in m.group(1) and "No background map" in m.group(2), m and m.groups()
+
+
+@_browser_test
+def test_a_failed_coastline_is_asked_for_again_but_not_at_once(box, tmp_path, monkeypatch):
+    asked = []
+    real = _OfflineHandler._dispatch_get
+
+    def dispatch(self, *args):
+        if self.path.endswith("/land.json"):
+            asked.append(self.path)
+            if len(asked) == 1:
+                return self.send_error(503)
+        return real(self, *args)
+
+    # a jump at 5 s brings a new burst of failed tiles; look again at 15 s
+    probe = """<script>setTimeout(() => map.setView([45, 10], 6, { animate: false }), 5000);
+    setTimeout(() => {
+        const el = document.createElement('pre');
+        el.id = 'probe'; el.textContent = document.getElementById('offline-indicator').textContent;
+        document.body.append(el);
+    }, 15000);</script></body>"""
+    _web_copy(tmp_path, monkeypatch, lambda html: html.replace("</body>", probe))
+    monkeypatch.setattr(_OfflineHandler, "_dispatch_get", dispatch)
+    dom = _dom_without_internet(box + "/", tmp_path, budget_ms=70000)
+    assert "No background map" in re.search(r'<pre id="probe">([^<]*)<', dom).group(1), "asked again at once"
+    assert len(asked) == 2, asked
+    assert "Outline map only" in _NOTICE.search(dom).group(2)
+
+
+@_browser_test
+def test_without_the_coastline_file_the_pins_stay_and_the_notice_is_true(box, tmp_path, monkeypatch):
+    web = _web_copy(tmp_path, monkeypatch)
+    (web / "vendor/natural-earth-5.1.2/land.json").unlink()
+    dom = _dom_without_internet(box + "/", tmp_path)
+    m = re.search(r'<div class="([^"]*)" id="offline-indicator"[^>]*>([^<]*)<', dom)
+    assert m and "visible" in m.group(1) and "No background map" in m.group(2), m and m.groups()
+    assert len(re.findall(r'class="[^"]*\bleaflet-marker-icon\b', dom)) >= 2
 
 
 def test_the_failed_tile_picture_is_transparent():
@@ -197,11 +407,20 @@ def test_no_background_notice_when_the_pictures_load(box, tmp_path, monkeypatch)
     web = tmp_path / "web"
     shutil.copytree(WEB, web, ignore=shutil.ignore_patterns("moc_analyses", "cloud"))
     (web / "node_map.html").write_text(
-        html.replace(url, "vendor/leaflet-1.9.4/images/layers.png?{z}/{y}/{x}"), encoding="utf-8")
+        html.replace(url, "vendor/leaflet-1.9.4/images/layers.png?{z}/{y}/{x}")
+        # after the 8 s slow-uplink timer, a jump that replaces every picture
+        .replace("</body>", "<script>setTimeout(() => map.setView([45, 10], 6, "
+                 "{ animate: false }), 9500);"
+                 "setTimeout(() => map.setView([20, -155.5], 8, { animate: false }), 11000)"
+                 "</script></body>"), encoding="utf-8")
     monkeypatch.setattr(_OfflineHandler, "web_dir", str(web))
-    dom = _dom_without_internet(box + "/", tmp_path)
+    asked = []
+    monkeypatch.setattr(_OfflineHandler, "log_message", lambda self, *a: asked.append(self.path))
+    dom = _dom_without_internet(box + "/", tmp_path, budget_ms=13000)
     m = re.search(r'<div class="([^"]*)" id="offline-indicator"[^>]*>([^<]*)<', dom)
     assert m and "visible" not in m.group(1) and not m.group(2).strip(), m and m.groups()
+    assert any("leaflet.js" in p for p in asked), "the log saw nothing"
+    assert not any("land.json" in p for p in asked), "1.5 MB sent to a page that has its pictures"
     assert len(re.findall(r'class="[^"]*\bleaflet-marker-icon\b', dom)) >= 2, "the page script died"
 
 
