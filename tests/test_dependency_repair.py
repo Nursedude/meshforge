@@ -6,6 +6,7 @@ any dependency step, so following the screen did nothing (UPD-RNS).
 
 No test here runs pip or an RNS command: every probe is a stub.
 """
+import os
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -49,8 +50,8 @@ class Box:
             return "", self.command_version
         return "the rnstatus command is not installed", ""
 
-    def link(self, folder):
-        self.calls.append(("link", str(folder)))
+    def place(self, folder):
+        self.calls.append(("place", str(folder)))
         self.tools = True
         return GOOD
 
@@ -67,7 +68,7 @@ class Box:
         if not self.pip_works:
             return PipResult(False, detail="pip install failed: no route to host")
         if kw.get("requirements_file"):
-            self.missing.discard("LXMF")
+            self.missing -= {"LXMF", "RNS", ("RNS", str(kw["python"]))}
         for p in packages:
             mod = dr.MODULES[dr.requirement_name(p)]
             self.missing -= {mod, (mod, str(kw.get("python")))}
@@ -80,7 +81,8 @@ class Box:
         self._p = [
             patch.object(dr, "check_import", self.check_import),
             patch.object(dr, "_rns_command_fault", self.tool_fault),
-            patch.object(dr, "_link_commands", self.link),
+            patch.object(dr, "_clear_dead_links", lambda: None),
+            patch.object(dr, "_place_commands", self.place),
             patch.object(dr, "_only_for_the_operator", lambda m: ""),
             patch.object(dr, "install_pinned_rns", self.install_rns),
             patch.object(dr, "pip_install", self.pip_install),
@@ -205,12 +207,12 @@ def test_lxmf_alone_is_added_beside_the_pinned_rns():
         assert done[0].state == dr.OK
 
 
-def test_the_venv_install_gets_its_commands_linked_not_a_second_rns():
+def test_the_venv_install_gets_its_commands_placed_not_a_second_rns():
     """install.sh's default: Reticulum lives in the venv, on nobody's PATH."""
     for version in (None, "1.2.0"):
         with Box(no_tools=True, venv_tools=True, rns_version=version) as box:
             done = dr.repair(dr.survey())
-            assert box.calls == [("link", "/x/venv/bin")]
+            assert box.calls == [("place", "/x/venv/bin")]
             assert [p.state for p in done] == [dr.OK]
 
 
@@ -258,24 +260,89 @@ def test_the_commands_of_one_folder_and_their_version(tmp_path):
         f.write_text("#!/bin/sh\necho rnstatus 1.2.3\n")
         f.chmod(0o755)
     assert dr._rns_command_fault(tmp_path) == ("", "1.2.3")
-    assert dr._linkable(str(tmp_path / "python")) == tmp_path
-    assert dr._linkable("python3") is None
+    assert dr._venv_commands(str(tmp_path / "python")) == tmp_path
+    assert dr._venv_commands("python3") is None
 
 
-def test_links_are_made_but_never_over_a_file(tmp_path):
+def test_commands_are_placed_as_files_never_over_one_that_runs(tmp_path):
     src, dst = tmp_path / "venv", tmp_path / "bin"
     src.mkdir(), dst.mkdir()
-    for name in ("rnsd", "rnstatus", "rnpath"):
-        (src / name).write_text("venv")
-    (dst / "rnpath").write_text("mine")
+    works, broken = "#!/bin/sh\nexit 0\n", "#!/no/such/python\n"
+
+    def put(path, text):
+        path.write_text(text)
+        path.chmod(0o755)
+
+    for name in ("rnsd", "rnstatus", "rnpath", "rnprobe"):
+        put(src / name, "#!/bin/sh\necho venv\n")
+    put(dst / "rnpath", works)
+    put(dst / "rnprobe", broken)
     (dst / "rnsd").symlink_to(tmp_path / "gone")
     with patch.object(dr, "COMMAND_DIR", dst):
-        assert dr._link_commands(src).ok
-    assert (dst / "rnpath").read_text() == "mine"
-    assert (dst / "rnstatus").resolve() == src / "rnstatus"
-    assert (dst / "rnsd").read_text() == "venv"
+        assert dr._place_commands(src).ok
+    assert (dst / "rnpath").read_text() == works
+    for name in ("rnsd", "rnstatus", "rnprobe"):
+        assert "venv" in (dst / name).read_text() and not (dst / name).is_symlink()
+        assert os.access(dst / name, os.X_OK)
+    assert not (tmp_path / "gone").exists()
+    assert sorted(p.name for p in dst.iterdir()) == ["rnpath", "rnprobe", "rnsd", "rnstatus"]
     with patch.object(dr, "COMMAND_DIR", tmp_path / "no-such-folder"):
-        assert not dr._link_commands(src).ok
+        assert not dr._place_commands(src).ok
+
+
+def test_a_reticulum_whose_scripts_are_gone_is_put_back_where_it_lives():
+    with Box(no_tools=True, missing={("RNS", "python3")}) as box:
+        done = dr.repair(dr.survey())
+        assert box.calls[0][1]["python"] == "/x/venv/bin/python"
+        assert box.calls[1] == ("place", "/x/venv/bin") and done[0].state == dr.OK
+
+
+def test_a_venv_that_cannot_see_system_packages_gets_its_own():
+    app = "/x/venv/bin/python"
+    with Box(missing={("RNS", app)}) as box:          # the system one works
+        done = dr.repair(dr.survey())
+        assert [c[1].get("python") for c in box.calls] == [app]
+        assert done[0].state == dr.OK
+    with Box(missing={("RNS", app), "RNS"}, no_tools=True) as box:   # none at all
+        done = dr.repair(dr.survey())
+        assert box.calls[0][0] == "rns" and box.calls[1][1]["python"] == app
+        assert done[0].state == dr.OK
+
+
+def test_lxmf_never_moves_a_system_reticulum_of_another_version():
+    real = Box.check_import
+
+    def two_versions(self, module, *, python="python3", **kw):
+        if module == "RNS" and python == "python3":
+            return PipResult(True, stdout="1.2.0\n", returncode=0)
+        return real(self, module, python=python, **kw)
+
+    with patch.object(Box, "check_import", two_versions), Box(missing={"LXMF"}) as box:
+        dr.repair(dr.survey())
+        assert box.calls[0][1]["python"] == "/x/venv/bin/python"
+
+
+def test_a_repair_that_changed_nothing_does_not_repeat_its_promise():
+    with Box(no_tools=True, venv_tools=True):
+        with patch.object(dr, "_place_commands", lambda f: GOOD):
+            done = dr.repair(dr.survey())
+        assert done[0].state == dr.MISSING and "did not fix this" in done[0].detail
+
+
+def test_dead_links_are_gone_before_reticulum_is_installed(tmp_path):
+    (tmp_path / "rnsd").symlink_to(tmp_path / "gone" / "rnsd")
+    (tmp_path / "rncp").write_text("mine")
+    with patch.object(dr, "COMMAND_DIR", tmp_path):
+        dr._clear_dead_links()
+    assert [p.name for p in tmp_path.iterdir()] == ["rncp"]
+
+
+def test_a_command_whose_python_is_gone_is_a_fault_not_unknown(tmp_path):
+    """A system upgrade removed the old python: these users need the repair."""
+    for name in ("rnsd", "rnstatus"):
+        (tmp_path / name).write_text("#!/no/such/python3.9\n")
+        (tmp_path / name).chmod(0o755)
+    assert "does not run" in dr._rns_command_fault(tmp_path)[0]
 
 
 def test_a_copy_only_the_operator_can_load_is_named(tmp_path):

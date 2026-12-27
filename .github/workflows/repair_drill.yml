@@ -61,14 +61,14 @@ jobs:
             fi
             if [ "$KIND" = venv ]; then venv/bin/rnstatus --version; else rnstatus --version; fi'
 
-      - name: The venv install as it comes — the commands get linked, no second copy
+      - name: The venv install as it comes — the commands get placed, no second Reticulum
         if: matrix.python == 'venv'
         run: |
           docker exec -u ham -w /home/ham/meshforge box bash -c '
             set -euo pipefail
             if command -v rnstatus; then echo "already on the PATH: nothing to prove"; exit 1; fi
             sudo MF_THROWAWAY_BOX=1 venv/bin/python scripts/repair_drill.py
-            [ "$(readlink -f "$(command -v rnstatus)")" = "$PWD/venv/bin/rnstatus" ]
+            [ ! -L "$(command -v rnstatus)" ]
             rnstatus --version
             if python3 -c "import RNS" 2>/dev/null; then echo "a second RNS in the system python"; exit 1; fi'
 
@@ -80,7 +80,8 @@ jobs:
             else sudo python3 -m pip uninstall --break-system-packages -y -q rns lxmf; fi
             if [ "$KIND" != system ]; then venv/bin/pip uninstall -y -q folium qrcode
             else sudo python3 -m pip uninstall --break-system-packages -y -q folium qrcode; fi
-            if command -v rnstatus; then echo "rnstatus is still here: nothing to prove"; exit 1; fi'
+            # the venv layout keeps the script the last step placed: it must be dead
+            if rnstatus --version; then echo "rnstatus still runs: nothing to prove"; exit 1; fi'
 
       - name: Follow the screen (Software Updates > Update MeshForge)
         run: |

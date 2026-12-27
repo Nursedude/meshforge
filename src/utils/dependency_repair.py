@@ -11,7 +11,9 @@ Rules:
     rnsd reads it; the app's venv sees system packages, so it gets no copy.
   * A working Reticulum is never replaced and rnsd is never restarted here.
     install.sh's default puts it in the app's venv, whose commands are on no
-    PATH: there the repair links the commands, it does not add a second copy.
+    PATH: there the repair copies those small scripts to where the screens
+    look and adds no second Reticulum. Copies, not links: a dead link makes
+    every later install of Reticulum fail or write through it.
   * Success is a second check after the install, never pip's exit code.
 """
 from __future__ import annotations
@@ -51,12 +53,13 @@ MODULES = {
     "qrcode": "qrcode",
 }
 
-#: Where a venv's Reticulum commands are linked so every screen finds them.
+#: Where a venv's Reticulum commands are put so every screen finds them.
 COMMAND_DIR = Path("/usr/local/bin")
 _COMMANDS = ("rnsd", "rnstatus", "rnpath", "rnprobe", "rnid", "rncp", "rnx", "rnodeconf", "lxmd")
 
 _PROBE_TIMEOUT = 30       # a cold import on a small Pi
 _INSTALL_TIMEOUT = 600
+_RNS_TIMEOUT = 900
 
 
 @dataclass(frozen=True)
@@ -119,8 +122,7 @@ def _only_for_the_operator(module: str) -> str:
         if any(os.path.exists(os.path.join(site, name))
                for site in glob.glob(pattern.replace("{home}", str(home)))
                for name in (top, f"{top}.py")):
-            return (" A copy in ~/.local works for your own user only, not for this app; "
-                    "it stays as it is.")
+            return " (A copy in ~/.local works for your own user only; the app needs its own.)"
     return ""
 
 
@@ -138,7 +140,9 @@ def _rns_command_fault(folder: Optional[Path] = None) -> Tuple[Optional[str], st
     try:
         r = subprocess.run([_command("rnstatus", folder), "--version"],
                            capture_output=True, text=True, timeout=_PROBE_TIMEOUT)
-    except (subprocess.SubprocessError, OSError):
+    except OSError as e:       # its python is gone, say after a system upgrade
+        return f"rnstatus does not run: {e}", ""
+    except subprocess.SubprocessError:
         return None, ""
     if r.returncode == 0:
         words = (r.stdout or "").split()
@@ -150,7 +154,7 @@ def _command(name: str, folder: Optional[Path]) -> Optional[str]:
     return shutil.which(name, path=str(folder)) if folder else shutil.which(name)
 
 
-def _linkable(python: str) -> Optional[Path]:
+def _venv_commands(python: str) -> Optional[Path]:
     """The venv's command folder, if Reticulum's commands run from there."""
     folder = Path(python).parent
     if not folder.is_absolute() or _rns_command_fault(folder)[0] != "":
@@ -179,9 +183,9 @@ def _judge_rns(python: str) -> Tuple[str, str]:
     if command:
         if not rns.ok:
             return MISSING, command + "." + _only_for_the_operator("RNS")
-        if _linkable(python):
+        if _venv_commands(python):
             return MISSING, (f"Reticulum {loads} works inside this app, but its commands are not "
-                             f"where the screens look. They will be linked into {COMMAND_DIR}.")
+                             f"where the screens look. The repair puts them in {COMMAND_DIR}.")
         # the module loads and its commands are gone: the same version may be
         # laid down again, another version is somebody's working Reticulum
         return (MISSING, command) if pin and loads == pin else _blocked(loads, command + ".")
@@ -244,34 +248,73 @@ def survey() -> List[Part]:
     return parts
 
 
-def _link_commands(folder: Path) -> PipResult:
-    """Link a venv's Reticulum commands into COMMAND_DIR; never over a file."""
+def _runs(command: Path) -> bool:
+    """False only when the command certainly does not run."""
+    try:
+        return subprocess.run([str(command), "--version"], capture_output=True, text=True,
+                              timeout=_PROBE_TIMEOUT).returncode == 0
+    except OSError:
+        return False
+    except subprocess.SubprocessError:
+        return True
+
+
+def _clear_dead_links() -> None:
+    for name in _COMMANDS:
+        link = COMMAND_DIR / name
+        if link.is_symlink() and not link.exists():
+            link.unlink()
+
+
+def _place_commands(folder: Path) -> PipResult:
+    """Copy a venv's Reticulum commands into COMMAND_DIR, never over one that runs."""
     try:
         for name in _COMMANDS:
-            target, link = folder / name, COMMAND_DIR / name
-            if target.exists() and not link.exists():
-                if link.is_symlink():      # a dead link, to a venv that is gone
-                    link.unlink()
-                os.symlink(target, link)
+            source, target = folder / name, COMMAND_DIR / name
+            if source.exists() and not (target.exists() and _runs(target)):
+                # beside it, then moved over: never written through a link
+                fresh = COMMAND_DIR / f".{name}.meshforge"
+                shutil.copyfile(source, fresh)
+                fresh.chmod(0o755)
+                os.replace(fresh, target)
     except OSError as e:
-        return PipResult(False, detail=f"could not link the Reticulum commands: {e}")
-    return PipResult(True, detail=f"linked from {folder}")
+        return PipResult(False, detail=f"could not place the Reticulum commands: {e}")
+    return PipResult(True, detail=f"commands placed from {folder}")
 
 
 def _install_rns(part: Part) -> PipResult:
+    app = part.python
+
+    def into_app() -> PipResult:
+        return pip_install([], python=app, requirements_file=PINNED_RNS, ignore_installed=True,
+                           timeout=_RNS_TIMEOUT, verify_import="RNS")
+
+    try:
+        _clear_dead_links()
+    except OSError as e:
+        return PipResult(False, detail=f"could not clear a dead Reticulum link: {e}")
     command = _rns_command_fault()[0]
-    if _import("RNS", part.python).ok:
-        folder = _linkable(part.python) if command else None
+    loads, system = _import("RNS", app).ok, _import("RNS", "python3")
+    if loads and command:
+        folder = _venv_commands(app)
         if folder:
-            return _link_commands(folder)
-        if command == "":
-            # only LXMF is gone: add it where this Reticulum is, and leave
-            # Reticulum's own files alone
-            home = "python3" if _import("RNS", "python3").ok else part.python
-            return pip_install([], python=home, requirements_file=PINNED_RNS,
-                               sudo=home == "python3", retry_on_conflict=False,
-                               timeout=_INSTALL_TIMEOUT)
-    return install_pinned_rns()
+            return _place_commands(folder)
+        if not system.ok:
+            # it lives in the app's venv and its scripts are gone: put it back there
+            result = into_app()
+            return _place_commands(Path(app).parent) if result.ok else result
+    elif loads:
+        # only LXMF is gone: add it beside the pinned Reticulum, whose own
+        # files are left alone
+        home = "python3" if system.ok and system.stdout.strip() == pinned_rns_version() else app
+        return pip_install([], python=home, requirements_file=PINNED_RNS, sudo=home == "python3",
+                           retry_on_conflict=False, timeout=_INSTALL_TIMEOUT)
+    if command or not system.ok:
+        result = install_pinned_rns(timeout=_RNS_TIMEOUT)
+        if not result.ok:
+            return result
+    # a venv that cannot see system packages needs its own
+    return PipResult(True) if _import("RNS", app).ok else into_app()
 
 
 def _install(part: Part) -> Part:
@@ -289,6 +332,8 @@ def _install(part: Part) -> Part:
             now = _check(part)
     if now.state != OK and not result.ok:
         return replace(now, detail=(result.detail or now.detail)[-400:])
+    if now.state != OK:
+        return replace(now, detail=f"The repair ran and did not fix this. {now.detail}")
     return now
 
 
