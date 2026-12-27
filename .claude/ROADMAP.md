@@ -178,6 +178,7 @@ Operator's order. **Cut 12-16 until the v0.8.0 tag** (MAP-H back 12-21). Product
 
 GS Mesh Link audit (operator 12-21 "then yes please"); detail + links: provenance 12-21 GS-AUDIT. Ideas only, no licence.
 
+- **UPD-RNS** [MF] S — Settings > Updates must restore a missing RNS: about ten screens name it as the fix, and it skips dependencies when no requirements file changed (read 12-26). Session-added
 - **MAP-OFF** [MF][MA][maps] S+F twin→MA maps:both — the live map draws pins with no internet
 
 MOVED from NOW 12-16 (operator; back only by operator word):

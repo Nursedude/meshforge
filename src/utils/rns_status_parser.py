@@ -21,7 +21,6 @@ from enum import Enum
 from typing import List, Optional
 
 from utils.paths import get_real_user_home
-from utils.pip_install import RNS_INSTALL_CMD
 
 logger = logging.getLogger(__name__)
 
@@ -482,10 +481,10 @@ def _read_field(iface: RNSInterface, fname: str, value: str) -> bool:
 
 # The ONE missing-binary text (hfm #5: tests and the TUI import it; three
 # fixtures still carried the retired stock-rns text after r4).
-# One remedy, the app's one RNS command (Fable r4 nit 3: the leg printed two
-# contradictory fixes). It said "Settings > Updates" until 2026-12-26, and an
-# update skips the dependencies when no requirements file changed.
-RNSTATUS_MISSING = f"rnstatus binary not found. Install RNS: {RNS_INSTALL_CMD}"
+# One remedy, the in-app one: never pip over an apt/fork install (Fable r4
+# nit 3 — the leg printed two contradictory fixes).
+RNSTATUS_MISSING = ("rnstatus binary not found — reinstall MeshForge to "
+                    "restore RNS (Settings > Updates)")
 
 
 def _find_rnstatus_binary() -> Optional[str]:
