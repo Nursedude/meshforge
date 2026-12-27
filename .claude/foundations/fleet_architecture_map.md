@@ -62,19 +62,28 @@ effective gateway config**, never raw role names (the moc2 collector lesson, §7
 
 ---
 
-## 3. The live fleet (current snapshot — instances, not the model — audited 2026-07-01)
+## 3. The live fleet (instances, not the model; measured over ssh 2026-12-26)
 
-| Box | HW | Radio(s) | Role / gateway | Notes |
-|---|---|---|---|---|
-| VolcanoAI | Pi | — | `primary` (manager) | hub: federation, canonical memory, map, mini — no RF bridge |
-| moc | Pi 4B | HAT (LF) + CP210x USB (ST) | `full-gateway` **enabled** | dual-radio cross-preset; **TRUE-ORIGIN CANARY LIVE** since 06-30 (inject=downlink, flag on) |
-| moc1 | **Pi 5B** | dudeclaw (ESP32) USB | dudeclaw-dev-host + collector; gw **disabled** | beefiest box; **designated FUTURE GATEWAY** (recognition flag pre-set 07-01) |
-| moc2 | Pi 4B | HAT + RAK4631 USB + POE | collector; gw **disabled** | RF-equipped; **being PULLED for Axiometa Genesis work** (role in flux) — NOT the "RF-sparse" the old map claimed |
-| moc3 | Pi 3B (1GB) | HAT + CP210x USB | `gateway-only` **enabled** (map disabled) | recognition (flag on, no downlink) — the canary's peer |
-| moc5 | Pi 4B **Ubuntu** | MeshToad | `collector` + AREDN; no gateway | AREDN-site collector; only non-Debian box. **Formalized + hardened 2026-07-01**: external community-broker MQTT uplink RETIRED (`mqtt.enabled=false` — was publishing off-fleet + hourly map-report; data flow now local RF+AREDN only, fleet's own MQTT handles bridging); meshtasticd leak-guard (`MemoryMax=768M`) + 2G swap + 300M journal cap; Docker grab-bag retired (EMQX/postgres/registries), apache2 dropped; kept wg-easy VPN + portainer |
-| bench | OpenWrt | USB meshtoad + meshtasticd | (not deployed) | future gateway candidate |
-| meshanchor-server | — | — | external (sister NOC) | RNS↔MQTT |
-| .32 bot | — | — | external | autoresponder→AREDN |
+Units = which of these were active: gateway, meshtasticd, rnsd, map. A box's role:
+`python3 scripts/provision_role.py --print-role` on it. Radios and antennas are not
+measured here; ask the operator.
+
+| Box | Board | RAM | OS | Active | Notes |
+|---|---|---|---|---|---|
+| VolcanoAI | Pi 5B | 16 GB | trixie | meshtasticd, rnsd, map | `primary`: manager, canonical memory, no gateway |
+| moc | Pi 4B | 4 GB | trixie | gateway, meshtasticd, rnsd, map | `full-gateway`: bridges the two radio presets |
+| moc1 | Pi 5B | 4 GB | trixie | meshtasticd, rnsd, map | `cloud-publisher`; behind an AREDN hAP, no wifi |
+| moc2 | Pi 4B | 4 GB | trixie | meshtasticd, rnsd, map | `collector`; hosts the ESP32 bench |
+| moc3 | Pi 3B | 1 GB | trixie | gateway, meshtasticd, rnsd | `gateway-only`: no map, by design |
+| moc4 | Pi 4B | 4 GB | bookworm | meshtasticd, rnsd, map | `collector`; the only box still on bookworm |
+| moc5 | Pi 4B | 4 GB | trixie | meshtasticd, rnsd, map | `collector`; Airspy SDR |
+| kiai | Pi 4B | 4 GB | trixie | meshtasticd, rnsd, map | `collector`; GPS; stays put until it has a case and power |
+| lehua | Pi Zero 2 W | 512 MB | trixie | meshtasticd | `field-node`: the routing bot, no RNS |
+| meshforge-lab | Pi 4B | 4 GB | trixie | none of these | `lab` |
+| meshanchor-server | Pi 4B | 4 GB | trixie | rnsd, MeshAnchor daemon | MeshAnchor's box, its own installer |
+
+Not in this list: the `malihini` stranger box and the two compute workers (`pilina`,
+`meshforge-pro`), which are not fleet boxes.
 
 > **Transport-truth invariant (2026-07-01):** any active gateway on a segment where
 > a peer delivers true-origin (untagged) content MUST have `rns.true_origin_downlink_enabled`

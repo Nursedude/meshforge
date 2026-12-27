@@ -13,6 +13,7 @@ from typing import Optional, Dict, Any
 
 from .base import CommandResult
 from utils.safe_import import safe_import
+from utils.pip_install import RNS_INSTALL_CMD
 
 # gateway.rns_bridge is imported inside the functions that
 # use them: at module level they pull the full RNS/LXMF/meshtastic stack
@@ -595,7 +596,7 @@ def check_prerequisites() -> CommandResult:
         if _HAS_RNS:
             checks['rns_package'] = True
         else:
-            issues.append("RNS package not installed (pipx install rns)")
+            issues.append(f"RNS package not installed ({RNS_INSTALL_CMD})")
     except (SystemExit, KeyboardInterrupt, GeneratorExit):
         raise
     except BaseException as e:
@@ -606,7 +607,7 @@ def check_prerequisites() -> CommandResult:
         if _HAS_LXMF:
             checks['lxmf_package'] = True
         else:
-            issues.append("LXMF package not installed (pip install lxmf)")
+            issues.append(f"LXMF package not installed ({RNS_INSTALL_CMD})")
     except (SystemExit, KeyboardInterrupt, GeneratorExit):
         raise
     except BaseException as e:

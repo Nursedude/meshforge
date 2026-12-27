@@ -178,7 +178,6 @@ Operator's order. **Cut 12-16 until the v0.8.0 tag** (MAP-H back 12-21). Product
 
 GS Mesh Link audit (operator 12-21 "then yes please"); detail + links: provenance 12-21 GS-AUDIT. Ideas only, no licence.
 
-- **SEND-1** [MF][MA] S+F twin→MA — a send with no destination is refused, never a broadcast
 - **MAP-OFF** [MF][MA][maps] S+F twin→MA maps:both — the live map draws pins with no internet
 
 MOVED from NOW 12-16 (operator; back only by operator word):
@@ -199,7 +198,7 @@ PARKED 11-04, revisit 12-04:
 - **BOT-PLUGIN** [MF] S — bot plugin clones upstream, not our fork
 - **MA-DIAG** [MA] S+F — MA meshcore public collect: failed ≠ empty `plans/ma_bread_2026_12_08.md`
 - **BR-T2** [MF][MA] S+F twin→MA — `mesh_bridge` residuals after BR-T: provenance 12-21 BR-T2 (moved verbatim, MF012)
-- **FW28-0** [MF] S — 2 m / fw 2.8 / sensors Phase 0, no new edge (artifact S3q4BVaULGGQbRFYvsaWAV): MQTT JSON decoder reads nested `device_metrics`, firmware sends flat (0 MQTT rows); amateur band view hides 2 m; slot formula lacks ham padding. Each red-first. ⚠️ Never roll 2.8.2 without upstream #12337 (DMShell ON). +Per-release upstream diff into the topic doc §11 (operator footwork; model BIC-4; MeshCore MA-first). HW-SYNC after BIC-2 slices: presets from upstream + drift test (femtofox.yaml = Pi pins).
+- **FW28-0** [MF] S — 2 m / fw 2.8 / sensors Phase 0, no new edge (artifact S3q4BVaULGGQbRFYvsaWAV): (flat MQTT telemetry DONE `bb14b40e`); amateur band view hides 2 m; slot formula lacks ham padding. Each red-first. ⚠️ Never roll 2.8.2 without upstream #12337 (DMShell ON). +Per-release upstream diff into the topic doc §11 (operator footwork; model BIC-4; MeshCore MA-first). HW-SYNC after BIC-2 slices: presets from upstream + drift test (femtofox.yaml = Pi pins).
 - **MIG-1** [MF][MA] S+F — node identity on the PUBLIC KEY, not the node number (fw 2.8): census of stores keyed on node num. Op order 3, 12-03
 - **CATCHUP-1** [MF][MA] S+F — store-and-forward per box, set in the TUI: Meshtastic S&F (meshtasticd builds it, fw 2.8.3), MeshCore room server, LXMF propagation; digest for a returning node. OPEN operator call vs shelved propagation; BR-T2 #3 first. Provenance 12-08
 - **CFG-VERIFY** [MF] S — config saves: send, read back, resend only what did not take; never "Success" unread (`049f7aaf` class; MeshMonitor). Provenance 12-20
@@ -234,11 +233,9 @@ PARKED 11-04, revisit 12-04:
   #4 SDR, #6 RNS ingress pane (highest value) … #13: `plans/tui_owes_open_rows.md`. Read-only, local-box-only, 2 reviewers before first deploy.
 - **INST-1** [MF] S — installer is not role-aware (gate 7): `install_noc.sh --client-only` starts meshforge-map + installs mosquitto (absent for `lab`), installs no watchdog; map's stop hook needs `sqlite3`. Read the role, or document `provision_role --apply` as the step.
   + journald drop-in only via `update.sh` (10-22): provenance 12-08 (moved verbatim).
-- **FREQ-MA** [MA] S+F — delete MA's dead `utils/frequency.py` (FREQ-1 twin)
 - **ECOMM** [MF] F — ECOMM kit (OpenWrt One + USB MeshToad + Starlink Mini) hot-swap made real (operator 09-15: in and out of the fleet). Reminder `ecomm-kit-hotswap-posture`.
 - **REV-SEC** [MF][MA] S+F — non-author reads owed (security-relevant): BIC-3 N1–N3 (MF `security(web): BIC-3 non-author N1-N3` + MA); the 10-07 identity arc fixes (MF `fix(identity)` + MA); the :4403 LISTEN fix (MF `fix(radio)`; MA port decision open)
   Provenance § QUEUED 2026-10-15 ×3. `code-review medium <range>` from the main session.
-- **MCX-PIN** [MF][MA] S+F — pin MeshChatX's version: `install_meshchatx.sh` takes `releases/latest` from a third-party repo; pin a known-good tag, canary new releases (operator 10-21 "queue 3")
 - **DET-DCS** [MF] F — `delivery_confirmation_stall` goes blind for DAYS after every gateway restart on a low-traffic box: the `recent_terminal` ring (`delivery_counters.py`) is in-memory and needs 20 confirmable terminals (10-22, moc3); cure: `research/landscape_2026_11_09.md` appendix.
 - **DET-WEDGE** [MF] F — `probe_lxmf_process_wedge` (`watchdog_probes_rns.py`) calls a lab load-run's own transient `unix_wait_for_peer` an rnsd wedge, and its cure text says "restart rnsd" (the #69 race; 10-22, moc); cure: same appendix.
   OWED: no `main_thread_wedge` fire at moc :08 / moc3 :x0 through 10-30; the unit leg `probe_main_thread_wedge` still judges one snapshot.

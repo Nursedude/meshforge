@@ -60,12 +60,12 @@
     "rns": {
       "min_version": "1.1.1",
       "severity": "fail",
-      "install": "pip3 install --user --break-system-packages rns"
+      "install": "sudo python3 -m pip install --break-system-packages --ignore-installed -r /opt/meshforge/requirements/rns.txt"
     },
     "lxmf": {
       "min_version": "0.9.0",
       "severity": "fail",
-      "install": "pip3 install --user --break-system-packages lxmf"
+      "install": "sudo python3 -m pip install --break-system-packages --ignore-installed -r /opt/meshforge/requirements/rns.txt"
     }
   },
   "services": {

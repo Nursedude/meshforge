@@ -37,7 +37,7 @@ def _no_gateway():
     return gw
 
 
-def _send(text, ids, destination=None):
+def _send(text, ids, destination="^all"):
     """Run the TUI send with the HTTP direct path answering ``ids`` in turn.
 
     Both senders are patched — the pre-fix code calls the bool wrapper, and
@@ -132,7 +132,7 @@ def test_a_refused_direct_send_records_no_id():
          patch("gateway.meshtastic_protobuf_client.send_text_direct",
                return_value=False), \
          patch("commands.meshtastic._run_command", cli):
-        res = messaging.send_message("Aloha", network="meshtastic")
+        res = messaging.send_message("Aloha", destination="^all", network="meshtastic")
     assert res.data["delivered"] is False
     assert _rows() == [("Aloha", 1, 0, None)]   # aimed at index 1; nothing invented
 
@@ -148,7 +148,7 @@ def test_a_partial_send_keeps_the_chunks_that_left():
          patch("gateway.meshtastic_protobuf_client.send_text_direct",
                side_effect=lambda text, **kw: next(ids) is not None), \
          patch("commands.meshtastic._run_command", cli):
-        res = messaging.send_message("word " * 120, network="meshtastic")
+        res = messaging.send_message("word " * 120, destination="^all", network="meshtastic")
     rows = _rows()
     assert len(rows) >= 3 and res.data["delivered"] is False
     assert [(r[2], r[3]) for r in rows[:3]] == [(1, 0x101), (1, 0x102), (0, None)]
@@ -176,7 +176,7 @@ def test_a_gateway_send_marks_every_chunk_on_the_callers_channel():
                side_effect=AssertionError("direct path reached")), \
          patch("commands.meshtastic._run_command",
                MagicMock(side_effect=AssertionError("CLI fallback reached"))):
-        res = messaging.send_message("word " * 120, network="meshtastic", channel=0)
+        res = messaging.send_message("word " * 120, destination="^all", network="meshtastic", channel=0)
     rows = _rows()
     assert res.data["delivered"] is True and len(rows) > 1
     assert all((r[1], r[2], r[3]) == (0, 1, None) for r in rows)

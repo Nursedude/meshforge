@@ -30,6 +30,7 @@ from utils.service_check import check_service as _check_service, check_port as _
 SERVICE_CHECK_AVAILABLE = True
 
 from utils.cli import find_meshtastic_cli
+from utils.pip_install import RNS_INSTALL_CMD
 
 _GatewayDiagnostic, _HAS_GATEWAY_DIAG = safe_import(
     'utils.gateway_diagnostic', 'GatewayDiagnostic'
@@ -324,7 +325,7 @@ def check_rns_interfaces():
 
     if not rnstatus_path:
         print_status("rnstatus", False,
-                     "not found (install RNS: pipx install rns)")
+                     f"not found (install RNS: {RNS_INSTALL_CMD})")
         return
 
     try:

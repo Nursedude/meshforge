@@ -236,6 +236,10 @@ class MQTTMeshInterface:
         dest_num = None
         if destinationId:
             dest_num = self._node_id_to_num(destinationId)
+            if dest_num is None and destinationId != "^all":
+                logger.error(f"[{self._name}] REFUSED: a destination that cannot be "
+                             "read must not become everyone")
+                return False
 
         # Primary: stateless direct send — zero fromradio contention
         try:

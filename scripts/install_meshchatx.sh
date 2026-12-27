@@ -11,7 +11,7 @@
 # own LXMF identity. The canonical NomadNet installer is the model for
 # this script (scripts/install_nomadnet.sh); the structural deltas are:
 #
-#   - Wheel fetch from gitea releases API (MeshChatX is not on PyPI).
+#   - Wheel fetch from a pinned GitHub release (MeshChatX is not on PyPI).
 #   - Shell wrapper, not Python wrapper (MeshChatX is a web daemon, not
 #     a TUI that imports RNS in-process).
 #   - systemd-user unit is Type=simple, no tmux wrapping (the daemon
@@ -113,7 +113,15 @@ STORAGE_DIR="${REAL_HOME}/.local/share/meshchatx"
 # gitea remains canonical until that switchover is field-validated.
 # Moved 2026-10 from git.quad4.io (no DNS records since) to GitHub; the
 # GitHub releases API carries the same assets[].browser_download_url field.
-RELEASES_API="https://api.github.com/repos/Quad4-Software/MeshChatX/releases/latest"
+#
+# PINNED (2026-12-26): a third-party wheel is installed only at a release we
+# have run, and only when its bytes match. "latest" let one bad upstream
+# release into every new install. To move the pin: read the release, install
+# it on ONE box, use it, then change both lines.
+#   digest: gh api repos/Quad4-Software/MeshChatX/releases/tags/<tag>
+MCX_TAG="v4.10.7"
+MCX_SHA256="d4b35aff08bdac3efbe5be1869863fddbc91fdb021b75d48aedb4d1ab467f5f3"
+RELEASES_API="https://api.github.com/repos/Quad4-Software/MeshChatX/releases/tags/${MCX_TAG}"
 
 # --------------------------------------------------------------------
 # Argument parsing
@@ -214,16 +222,16 @@ ensure_pipx() {
 }
 
 # --------------------------------------------------------------------
-# Step 4: fetch latest wheel URL from gitea releases API.
+# Step 4: the pinned release's wheel URL (GitHub releases API).
 # Echoes "<tag>|<wheel_url>", or empty + non-zero on failure.
 # --------------------------------------------------------------------
-fetch_latest_wheel() {
+fetch_pinned_wheel() {
     if ! command -v curl >/dev/null 2>&1; then
         echo "ERROR: curl is required to fetch the MeshChatX wheel" >&2
         return 1
     fi
     if ! command -v python3 >/dev/null 2>&1; then
-        echo "ERROR: python3 is required to parse the gitea API response" >&2
+        echo "ERROR: python3 is required to parse the release data" >&2
         return 1
     fi
 
@@ -240,7 +248,7 @@ import json, sys
 try:
     data = json.load(sys.stdin)
 except Exception as exc:
-    sys.stderr.write(f"ERROR: failed to parse gitea response: {exc}\n")
+    sys.stderr.write(f"ERROR: failed to parse the release data: {exc}\n")
     sys.exit(1)
 tag = data.get("tag_name") or ""
 url = ""
@@ -250,16 +258,16 @@ for asset in data.get("assets") or []:
         url = asset.get("browser_download_url") or ""
         break
 if not tag or not url:
-    sys.stderr.write("ERROR: no wheel asset found in latest release\n")
+    sys.stderr.write("ERROR: no wheel asset found in the pinned release\n")
     sys.exit(1)
 print(f"{tag}|{url}")
 '
 }
 
 pipx_install_meshchatx() {
-    echo "Resolving latest MeshChatX wheel from gitea..."
+    echo "Resolving the MeshChatX ${MCX_TAG} wheel..."
     local meta tag url wheel_path
-    meta="$(fetch_latest_wheel)"
+    meta="$(fetch_pinned_wheel)"
     if [[ -z "${meta}" ]]; then
         echo "ERROR: cannot resolve a wheel URL — aborting install." >&2
         return 1
@@ -281,6 +289,12 @@ pipx_install_meshchatx() {
         fi
     else
         echo "  cached at ${wheel_path}"
+    fi
+    # /tmp is shared: a cached wheel is checked exactly like a fresh one.
+    if ! echo "${MCX_SHA256}  ${wheel_path}" | sha256sum --check --status; then
+        echo "ERROR: ${wheel_path} is not the pinned ${MCX_TAG} wheel (sha256 differs) — NOT installed." >&2
+        rm -f "${wheel_path}"
+        return 1
     fi
     chown "${REAL_USER}:${REAL_USER}" "${wheel_path}" 2>/dev/null || true
 

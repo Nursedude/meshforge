@@ -66,7 +66,7 @@ class TestOnePartnerSpelling:
         db = tmp_path / "messages.db"
         monkeypatch.setattr(messaging_mod, "_get_db_path", lambda: db)
         params, _ = inbox_api.validate_send({"network": "meshtastic", "text": "x",
-                                             "destination": "!a1b2c3d"})
+                                             "destination": "!0A1B2C3D"})
         with patch("gateway.meshtastic_protobuf_client.send_text_direct_with_id",
                    return_value=PID):
             code, body = inbox_api.send(params)
@@ -81,7 +81,7 @@ class TestThePage:
             return f.read()
 
     def test_the_new_dm_id_is_padded_like_the_server(self):
-        assert 'padStart(8, "0")' in self._html()
+        assert '/^![0-9a-f]{8}$/.test(id)' in self._html()
 
     def test_the_draft_is_re_keyed_from_the_sends_to_id(self):
         html = self._html()

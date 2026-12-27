@@ -1,0 +1,93 @@
+# Drill: move a one-box v0.7.0-beta install to today's pinned Reticulum.
+#
+# WHY (2026-12-26): the v0.8.0 notes send an updated box to
+# scripts/fork_roll_install.py, and it had only ever run on our own fleet. It
+# surveys the WHOLE root filesystem and installs into every env it finds, so
+# no folder or venv on a real box isolates it: it needs a machine to throw
+# away. This is that machine.
+#
+# Fails when the tool does not do what the notes say. Manual only:
+#   gh workflow run fork_roll_drill.yml
+
+name: Fork roll drill (from v0.7.0-beta)
+
+on:
+  workflow_dispatch:
+    inputs:
+      from_ref:
+        description: "The release the box starts on"
+        required: false
+        default: "v0.7.0-beta"
+
+permissions:
+  contents: read
+
+jobs:
+  drill:
+    name: roll on debian ${{ matrix.release }} arm64
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        release: [bookworm, trixie]
+    env:
+      FROM_REF: ${{ inputs.from_ref }}
+    steps:
+      - name: Build a fresh box (user 'ham', no dotfiles)
+        run: |
+          mkdir box && cat > box/Dockerfile <<'EOF'
+          ARG RELEASE
+          FROM debian:${RELEASE}
+          RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y \
+                sudo git python3 python3-pip python3-venv ca-certificates procps \
+              && useradd -m -s /bin/bash ham \
+              && echo 'ham ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/ham
+          CMD ["sleep", "infinity"]
+          EOF
+          docker build -q --build-arg RELEASE=${{ matrix.release }} -t rollbox box
+          docker run -d --init --name box rollbox
+          docker exec -u ham -w /home/ham box git clone -q \
+            "https://github.com/${{ github.repository }}.git" meshforge
+
+      - name: The old release's Reticulum, installed the way its installer did
+        run: |
+          docker exec -u ham -w /home/ham/meshforge -e FROM_REF box bash -c '
+            set -euo pipefail
+            git checkout -q "$FROM_REF"
+            sudo python3 -m pip install --break-system-packages --ignore-installed -q -r requirements/rns.txt
+            python3 -c "import RNS, LXMF; print(\"before: rns\", RNS.__version__, \"lxmf\", LXMF.__version__)"'
+
+      - name: The plan, then the move
+        run: |
+          docker exec -u ham -w /home/ham/meshforge -e SHA=${{ github.sha }} box bash -c '
+            set -euo pipefail
+            git checkout -q "$SHA"
+            for d in rns lxmf; do
+              sudo python3 scripts/fork_roll_install.py $d | tee /tmp/plan-$d.log
+              # "nothing to do" also exits 0: an env must have been found, off the pin
+              grep -E "plan +system .*-> pin" /tmp/plan-$d.log
+            done
+            for d in rns lxmf; do sudo python3 scripts/fork_roll_install.py $d --apply; done
+            for d in rns lxmf; do
+              sudo python3 scripts/fork_roll_install.py $d | tee /tmp/after-$d.log
+              # not `! grep`: bash lets a negated command fail without stopping
+              grep -qE "plan +system " /tmp/after-$d.log
+              if grep -- "-> pin" /tmp/after-$d.log; then echo "an env is still off the pin"; exit 1; fi
+            done
+            python3 scripts/rns_version_check.py
+            python3 -m pip check'
+
+      - name: The END — rnsd starts on it and answers its own tools
+        run: |
+          docker exec -u ham -w /home/ham box bash -c '
+            set -euo pipefail
+            mkdir -p rns && printf "[reticulum]\n  enable_transport = No\n  share_instance = Yes\n[interfaces]\n" > rns/config
+            rnsd --config rns > rnsd.log 2>&1 &
+            for i in $(seq 1 30); do
+              if timeout 10 rnstatus --config rns > status.log 2>&1 && grep -q "Shared Instance" status.log; then
+                cat status.log; rnsd --version; exit 0
+              fi
+              sleep 1
+            done
+            echo "rnsd never answered"; cat status.log rnsd.log; exit 1'

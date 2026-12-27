@@ -25,6 +25,7 @@ import sys
 import time
 import socket
 import logging
+import shlex
 import subprocess
 import threading
 from dataclasses import dataclass, field
@@ -45,6 +46,7 @@ from utils.service_check import (
     ServiceState as _CheckState,
     unit_boot_history,
 )
+from utils.pip_install import RNS_INSTALL_CMD
 
 from core.startup_hold import hold_decision, hold_summary
 
@@ -90,6 +92,10 @@ def routable_apt_packages(cmd: List[str]) -> Optional[List[str]]:
     return names
 
 
+#: rnsd is installed from requirements/rns.txt, never as stock `rns`.
+PINNED_RNS_INSTALL = shlex.split(RNS_INSTALL_CMD)
+
+
 @dataclass
 class ServiceConfig:
     """Configuration for a managed service."""
@@ -133,8 +139,7 @@ class ServiceOrchestrator:
             required=True,
             # pipx, not pip3: meshtastic is a CLI, raw `pip3 install`
             # fails outright on a PEP 668 box, and this repo's canonical
-            # form (updates/version_checker.py) and the rnsd entry below
-            # both already use pipx.
+            # form (updates/version_checker.py) already uses pipx.
             install_command=['pipx', 'install', 'meshtastic'],
         ),
         'rnsd': ServiceConfig(
@@ -145,7 +150,7 @@ class ServiceOrchestrator:
             # rnstatus -s fails on fresh installs before interfaces are configured.
             startup_delay=3,
             required=True,
-            install_command=['pipx', 'install', 'rns'],
+            install_command=PINNED_RNS_INSTALL,
             dependencies=['meshtasticd'],  # Start after meshtasticd
         ),
         'mosquitto': ServiceConfig(
@@ -321,8 +326,7 @@ class ServiceOrchestrator:
                 required=True,
                 # pipx, not pip3: meshtastic is a CLI, raw `pip3 install`
             # fails outright on a PEP 668 box, and this repo's canonical
-            # form (updates/version_checker.py) and the rnsd entry below
-            # both already use pipx.
+            # form (updates/version_checker.py) already uses pipx.
             install_command=['pipx', 'install', 'meshtastic'],
             )
             logger.info("Configured for Python meshtastic CLI (USB radio)")
@@ -1079,7 +1083,7 @@ class ServiceOrchestrator:
         """Get actionable install command for a missing service."""
         hints = {
             'meshtasticd': 'sudo apt install meshtasticd (add repo first: see meshforge docs)',
-            'rnsd': 'pipx install rns && sudo systemctl enable rnsd',
+            'rnsd': f'{RNS_INSTALL_CMD} && sudo systemctl enable rnsd',
             'mosquitto': 'sudo apt install mosquitto',
         }
         return hints.get(service_name, f'Install {service_name}')
@@ -1260,6 +1264,14 @@ class ServiceOrchestrator:
                             if not apt_ok:
                                 logger.error(
                                     f"Failed to install {name}: {apt_out[-500:]}")
+                                success = False
+                            continue
+
+                        if cmd is PINNED_RNS_INSTALL:
+                            from utils.pip_install import install_pinned_rns
+                            pip_result = install_pinned_rns()
+                            if not pip_result.ok:
+                                logger.error(f"Failed to install {name}: {pip_result.detail}")
                                 success = False
                             continue
 

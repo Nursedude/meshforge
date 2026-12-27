@@ -21,6 +21,7 @@ from typing import Optional, List, Dict, Any
 from pathlib import Path
 
 from utils.safe_import import safe_import
+from utils.pip_install import RNS_INSTALL_CMD
 
 logger = logging.getLogger(__name__)
 
@@ -170,7 +171,7 @@ def check_rnsd() -> ServiceHealth:
             running=False,
             status_text="check failed",
             optional=True,
-            fix_hint="Install Reticulum: pipx install rns"
+            fix_hint=f"Install Reticulum: {RNS_INSTALL_CMD}"
         )
 
 

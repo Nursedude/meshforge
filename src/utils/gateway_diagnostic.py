@@ -21,6 +21,7 @@ from utils.config_drift import detect_rnsd_config_drift
 
 # Optional external dependencies
 from utils.safe_import import safe_import
+from utils.pip_install import RNS_INSTALL_CMD
 _meshtastic_mod, _HAS_MESHTASTIC = safe_import('meshtastic')
 
 
@@ -244,7 +245,7 @@ class GatewayDiagnostic:
                 name="RNS Installation",
                 status=CheckStatus.FAIL,
                 message="RNS not installed",
-                fix_hint="pipx install rns"
+                fix_hint=RNS_INSTALL_CMD
             )
         except (SystemExit, KeyboardInterrupt, GeneratorExit):
             raise
@@ -254,7 +255,7 @@ class GatewayDiagnostic:
                 name="RNS Installation",
                 status=CheckStatus.WARN,
                 message=f"RNS installed but error: {e}",
-                fix_hint="Try: pipx install rns  (or pipx upgrade rns)"
+                fix_hint=f"Try: {RNS_INSTALL_CMD}"
             )
 
     def check_rns_config(self) -> CheckResult:

@@ -20,6 +20,7 @@ from dataclasses import dataclass, field
 from .base import CommandResult, ResultStatus
 from utils.backup_paths import reserve_backup_path
 from utils.boundary_timing import call_boundary
+from utils.pip_install import RNS_INSTALL_CMD
 from utils.safe_import import safe_import
 from utils.rns_config_reader import (
     RNSConfigError, config_lines, config_text, read_interfaces,
@@ -730,7 +731,7 @@ def start_rnsd() -> CommandResult:
     except FileNotFoundError:
         return CommandResult.not_available(
             "rnsd not installed",
-            fix_hint="Install with: pipx install rns"
+            fix_hint=f"Install with: {RNS_INSTALL_CMD}"
         )
     except Exception as e:
         return CommandResult.fail(f"Start failed: {e}")
@@ -910,7 +911,7 @@ def test_path(destination_hash: str, timeout: int = 10) -> CommandResult:
     if not _HAS_RNS:
         return CommandResult.not_available(
             "RNS not installed",
-            fix_hint="pipx install rns"
+            fix_hint=RNS_INSTALL_CMD
         )
 
     try:
@@ -987,7 +988,7 @@ def get_path_info(destination_hash: str) -> CommandResult:
     if not _HAS_RNS:
         return CommandResult.not_available(
             "RNS not installed",
-            fix_hint="pipx install rns"
+            fix_hint=RNS_INSTALL_CMD
         )
 
     try:
@@ -1147,7 +1148,7 @@ def list_known_destinations() -> CommandResult:
     if not _HAS_RNS:
         return CommandResult.not_available(
             "RNS not installed",
-            fix_hint="pipx install rns"
+            fix_hint=RNS_INSTALL_CMD
         )
 
     try:
@@ -1254,7 +1255,7 @@ def discover_nodes(timeout: int = 30) -> CommandResult:
     if not _HAS_RNS:
         return CommandResult.not_available(
             "RNS not installed",
-            fix_hint="pipx install rns"
+            fix_hint=RNS_INSTALL_CMD
         )
 
     try:

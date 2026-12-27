@@ -217,7 +217,7 @@ class TestUnitTemplate:
 
 
 class TestWheelFetchParser:
-    """The inline python3 -c parser inside fetch_latest_wheel().
+    """The inline python3 -c parser inside fetch_pinned_wheel().
 
     We extract its logic into a parametrizable shell invocation so the
     fixture runs without curl. Drift in the parser silently breaks the

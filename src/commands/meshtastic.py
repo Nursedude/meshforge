@@ -677,21 +677,6 @@ HOP_LIMIT_BROADCAST = 3        # Public channel broadcasts
 HOP_LIMIT_EMERGENCY = 7        # Emergency/SAR messages
 
 
-def _parse_dest_num(dest: Optional[str]) -> Optional[int]:
-    """The node number ``send_message`` sends to — hex first, then decimal,
-    else None (= broadcast). ONE parse, shared by the byte-limit check and the
-    send, so both judge the same destination (F18 review)."""
-    if not dest:
-        return None
-    try:
-        return int(dest.lstrip('!'), 16)
-    except ValueError:
-        try:
-            return int(dest)
-        except ValueError:
-            return None
-
-
 def send_message(
     text: str,
     dest: Optional[str] = None,
@@ -725,7 +710,13 @@ def send_message(
     # Byte budget before EITHER send path (bridge matrix F18): when the direct
     # send refuses an oversize text, the CLI fallback below would air it.
     from gateway.base_handler import mesh_onair_limit
-    dest_num = _parse_dest_num(dest)
+    # Only an omitted dest or a named "everyone" is a broadcast (SEND-1).
+    if dest is not None:
+        from gateway.wire_ids import send_target
+        dest, problem = send_target(dest)
+        if problem:
+            return CommandResult.fail(problem)
+    dest_num = int(dest[1:], 16) if dest else None
     budget = mesh_onair_limit(dest_num)
     size = len(text.encode('utf-8'))
     if size > budget:
@@ -843,8 +834,10 @@ def send_dm(
     Returns:
         CommandResult with send status
     """
-    if not dest or dest == '!ffffffff':
-        return CommandResult.fail("DM requires a specific destination")
+    from gateway.wire_ids import send_target
+    dest, problem = send_target(dest)
+    if not dest:
+        return CommandResult.fail(problem or "DM requires a specific destination")
 
     hop_limit = HOP_LIMIT_EMERGENCY if high_reliability else HOP_LIMIT_DM_INITIAL
 

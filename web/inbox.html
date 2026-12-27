@@ -360,9 +360,7 @@ header button{border:1px solid var(--accent);background:none;color:var(--accent)
     var v = $("to").value, t;
     if (v === "dm") {
       var id = ($("node").value || "").trim().toLowerCase();
-      if (!/^![0-9a-f]{1,8}$/.test(id)) { $("newerr").textContent = "A node id looks like !a1b2c3d4."; return; }
-      // one spelling with the server (!%08x) -- Fable r8 #1
-      id = "!" + id.slice(1).padStart(8, "0");
+      if (!/^![0-9a-f]{8}$/.test(id)) { $("newerr").textContent = "A node id is ! and 8 digits, like !a1b2c3d4."; return; }
       t = { key: "meshtastic:" + id, network: "meshtastic", kind: "dm", partner: id, channel: null };
     } else {
       var ch = Number(v.slice(3));

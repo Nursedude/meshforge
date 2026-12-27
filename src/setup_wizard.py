@@ -38,6 +38,7 @@ from utils.service_check import (
 from utils.paths import get_real_user_home, get_real_username, ReticulumPaths
 from utils.rns_tree_perms import apply_logfile_perms
 from utils.safe_import import safe_import
+from utils.pip_install import RNS_INSTALL_CMD
 
 # Deployment profiles (optional)
 _list_profiles, _save_profile, _detect_profile, _get_profile_by_name, _HAS_PROFILES = safe_import(
@@ -125,7 +126,7 @@ class SetupWizard:
             'display': 'Reticulum Network Stack',
             'check_cmd': ['rnsd', '--version'],
             'systemd': 'rnsd.service',
-            'install_hint': 'pipx install rns',
+            'install_hint': RNS_INSTALL_CMD,
         },
         {
             'name': 'nomadnet',
@@ -139,7 +140,7 @@ class SetupWizard:
             'display': 'LXMF (messaging)',
             'check_cmd': ['lxmd', '--version'],
             'systemd': None,
-            'install_hint': 'pipx install lxmf',
+            'install_hint': RNS_INSTALL_CMD,
         },
     ]
 

@@ -1293,11 +1293,17 @@ def validate_send(data: Any) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
     channel = data.get("channel", 0)
     if isinstance(channel, bool) or not isinstance(channel, int) or not 0 <= channel <= MAX_CHANNEL:
         return None, f"channel must be an integer 0-{MAX_CHANNEL}"
-    destination = data.get("destination", "^all")
+    # Everyone only when asked for by name: missing, null and blank are in
+    # BROADCAST_IDS for the READERS, and are refused here (SEND-1).
+    destination = data.get("destination")
+    if destination in (None, ""):
+        return None, "destination is required: '^all' for everyone, or a node id like !a1b2c3d4"
     if destination in BROADCAST_IDS:
         return {"text": text, "channel": channel, "dest_num": None, "to_id": None}, None
     if not isinstance(destination, str) or not _NODE_ID.fullmatch(destination):
         return None, "destination must be '^all' or a node id like !a1b2c3d4"
+    if len(destination) != 9:      # a dropped digit is another node's id
+        return None, "a node id has 8 digits after the '!', like !a1b2c3d4"
     num = int(destination[1:], 16)
     if num == 0xFFFFFFFF:          # any spelling of broadcast is a broadcast
         return {"text": text, "channel": channel, "dest_num": None, "to_id": None}, None

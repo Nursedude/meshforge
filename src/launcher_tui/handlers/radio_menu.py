@@ -11,6 +11,7 @@ import subprocess
 from pathlib import Path
 
 from backend import clear_screen
+from ._send_target_prompt import ask_send_target
 from handler_protocol import BaseHandler
 from utils.paths import get_real_user_home
 from utils.tx_guard import DEFAULT_MESH_TCP_PORT, assert_tx_allowed
@@ -360,26 +361,21 @@ class RadioMenuHandler(BaseHandler):
         """Send a mesh message via meshtastic CLI."""
         msg = self.ctx.dialog.inputbox(
             "Send Message",
-            "Message text (broadcast to default channel):",
+            "Message text:",
             ""
         )
         if not msg:
             return
 
-        dest = self.ctx.dialog.inputbox(
-            "Destination",
-            "Node ID (e.g. !abc12345)\nLeave empty for broadcast:",
-            ""
-        )
+        target = ask_send_target(self.ctx.dialog)
+        if target is None:
+            return
+        dest, slot = target
 
         assert_tx_allowed('localhost', DEFAULT_MESH_TCP_PORT,
                           kind="meshtastic_cli", detail="radio_menu send message")
         cmd = [self.ctx.get_meshtastic_cli(), '--host', 'localhost', '--sendtext', msg]
-        if dest and dest.strip():
-            dest = dest.strip()
-            if not dest.startswith('!'):
-                dest = '!' + dest
-            cmd.extend(['--dest', dest])
+        cmd += ['--dest', dest] if slot is None else ['--ch-index', str(slot)]
 
         self._radio_run(cmd, "Sending Message")
 

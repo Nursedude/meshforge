@@ -19,6 +19,7 @@ from .knowledge_base import (
     TroubleshootingGuide,
     TroubleshootingStep,
 )
+from utils.pip_install import RNS_INSTALL_CMD
 
 
 def load_rf_knowledge(kb: "KnowledgeBase") -> None:
@@ -1001,7 +1002,7 @@ Common Issues:
                 instruction="Verify Python RNS package is installed",
                 command="python3 -c 'import RNS; print(RNS.__version__)'",
                 expected_result="Version number printed (e.g., 0.7.3)",
-                if_fail="Install: pipx install rns",
+                if_fail=f"Install: {RNS_INSTALL_CMD}",
             ),
             TroubleshootingStep(
                 instruction="Check for port conflicts on AutoInterface",

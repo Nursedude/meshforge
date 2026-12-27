@@ -40,7 +40,8 @@ It reaches the same mesh; it just never touches the pinned substrate.
 ## 1. Install (isolated)
 
 ```bash
-# Build in an isolated pipx venv from source (no PyPI wheel published):
+# Build in an isolated pipx venv from source, at the release you choose
+# (scripts/install_meshchatx.sh pins the one we have run):
 pipx install "git+https://github.com/Quad4-Software/MeshChatX.git@<tag>"
 
 # Fetch + unpack the frontend assets (the source build ships UI-less):

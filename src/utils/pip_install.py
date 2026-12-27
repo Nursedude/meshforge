@@ -49,6 +49,14 @@ _log = logging.getLogger(__name__)
 
 PathLike = Union[str, "os.PathLike[str]"]
 
+#: The RNS and LXMF this app pins (our fork), and the ONE command that puts
+#: them where rnsd and the app both find them: the same install the installer
+#: does. Stock `rns` is another version, and pipx hides it from
+#: the app, so neither is ever offered (2026-12-26).
+PINNED_RNS = Path(__file__).resolve().parents[2] / "requirements" / "rns.txt"
+RNS_INSTALL_CMD = ("sudo python3 -m pip install --break-system-packages "
+                   f"--ignore-installed -r {PINNED_RNS}")
+
 # pip stderr/stdout fragments that mean "an apt/distutils-owned package is in the
 # way" — the cue to retry once with --ignore-installed. Lower-cased match.
 _CONFLICT_SIGNATURES = (
@@ -445,3 +453,10 @@ def pipx_install(
     if not ok:
         log.warning(detail)
     return PipResult(ok, stdout=r.stdout, stderr=r.stderr, returncode=r.returncode, detail=detail)
+
+
+def install_pinned_rns(timeout: int = 900) -> PipResult:
+    """``RNS_INSTALL_CMD``, run and checked: RNS must import afterwards."""
+    return pip_install([], python="python3", requirements_file=PINNED_RNS,
+                       ignore_installed=True, sudo=True, timeout=timeout,
+                       verify_import="RNS")

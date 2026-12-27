@@ -19,6 +19,7 @@ from ._signal_guard import suppress_signal_off_main
 from utils.boundary_timing import timed_boundary
 from gateway.bounded_rpc import bounded_call
 from utils.safe_import import safe_import
+from utils.pip_install import RNS_INSTALL_CMD
 
 # Same logger name as node_tracker.py so journal greps keep working.
 logger = logging.getLogger("gateway.node_tracker")
@@ -114,7 +115,7 @@ class NodeTrackerRNSMixin:
         RNS, _has_rns = safe_import('RNS')
         if not _has_rns:
             logger.info("RNS module not installed. To enable RNS node discovery:")
-            logger.info("  1. Install RNS: pipx install rns")
+            logger.info(f"  1. Install RNS: {RNS_INSTALL_CMD}")
             logger.info("  2. Start rnsd: sudo systemctl start rnsd")
             logger.info("  3. Restart MeshForge")
             return

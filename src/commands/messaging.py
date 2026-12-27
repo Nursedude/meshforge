@@ -380,7 +380,7 @@ def send_message(
     content: str,
     destination: Optional[str] = None,
     network: str = "auto",
-    channel: int = 0,
+    channel: Optional[int] = None,
     high_reliability: bool = False
 ) -> CommandResult:
     """
@@ -388,9 +388,10 @@ def send_message(
 
     Args:
         content: Message text
-        destination: Node ID (!abcd1234) or RNS hash, None for broadcast
+        destination: Node ID (!abcd1234), RNS hash, or ^all for everyone. Required.
         network: "meshtastic", "rns", or "auto"
-        channel: Channel number (0 = DM, 1+ = public channels)
+        channel: Channel slot for ^all, used as given. Omitted: slot 0 through
+            the gateway, slot 1 sent directly.
         high_reliability: Use max hops (7) for difficult paths or emergency
 
     Returns:
@@ -408,6 +409,15 @@ def send_message(
     if not content.strip():
         return CommandResult.fail("Message cannot be only whitespace")
 
+    from gateway.wire_ids import send_target
+    node, problem = send_target(destination)
+    if isinstance(destination, str):
+        destination = destination.strip()
+    if not destination or not isinstance(destination, str):
+        return CommandResult.fail(problem)
+    if node is None and problem is None:
+        destination = None              # everyone, asked for by name
+
     # Determine network if auto
     if network == "auto":
         if destination and destination.startswith('!'):
@@ -416,6 +426,13 @@ def send_message(
             network = "rns"
         else:
             network = "meshtastic"  # Default to Meshtastic for broadcast
+
+    if network == "meshtastic" and destination is not None:
+        if problem:
+            return CommandResult.fail(problem)
+        destination = node
+    direct_slot = 1 if channel is None else channel
+    channel = channel or 0
 
     # Chunk message if needed. Meshtastic by BYTES, to the destination's
     # single-packet budget (bridge matrix F18; a DM's is smaller, F17) — the
@@ -442,11 +459,11 @@ def send_message(
         cursor = conn.cursor()
 
         # The index the DIRECT path transmits on (send_dm: 0; send_broadcast:
-        # ``channel if channel > 0 else 1``, below). A row says where its
+        # ``direct_slot``). A row says where its
         # packet left, so the echo — which carries the wire index — can pair
         # with it; a gateway send overwrites it with its own on success.
-        is_dm_dest = bool(destination and destination != '!ffffffff')
-        direct_channel = (0 if is_dm_dest else (channel if channel > 0 else 1)) \
+        is_dm_dest = bool(destination)
+        direct_channel = (0 if is_dm_dest else direct_slot) \
             if network == "meshtastic" else channel
         row_ids = []
         for chunk in chunks:

@@ -792,8 +792,6 @@ class MapRequestHandler(
 
     # Max body size for radio message POST (10 KB)
     _MAX_MESSAGE_BODY = 10240
-    # Valid Meshtastic destination pattern: node IDs, channel prefixes, broadcast
-    _VALID_DESTINATION = re.compile(r'^[!~^]?[a-zA-Z0-9]+$')
 
     def _handle_send_message(self):
         """Handle POST /api/radio/message - send a message via radio.
@@ -818,33 +816,20 @@ class MapRequestHandler(
             data = json.loads(body)
 
             text = data.get('text', '')
-            destination = data.get('destination', '^all')
+            destination = data.get('destination')
 
             if not text or len(text) > 500:
                 self._serve_json({"error": "text is required (max 500 chars)"}, status=400)
                 return
 
-            if not self._VALID_DESTINATION.match(destination):
-                self._serve_json({"error": "Invalid destination format"}, status=400)
+            # Everyone only when asked for by name, never by default (SEND-1)
+            from gateway.wire_ids import send_target
+            node, problem = send_target(destination)
+            if problem:
+                self._serve_json({"error": problem}, status=400)
                 return
-
-            # Convert string destination to int for send_text_direct
-            dest_num = None  # None = broadcast (0xFFFFFFFF)
-            if destination and destination != '^all':
-                try:
-                    if destination.startswith('!'):
-                        dest_num = int(destination[1:], 16)
-                    else:
-                        dest_num = int(destination)
-                except (ValueError, IndexError):
-                    self._serve_json({"error": "Invalid destination format"}, status=400)
-                    return
-                # Meshtastic node numbers are unsigned 32-bit; reject anything
-                # outside that range before it reaches send_text_direct (the
-                # _VALID_DESTINATION regex allows arbitrarily long digit runs).
-                if not (0 <= dest_num <= 0xFFFFFFFF):
-                    self._serve_json({"error": "destination out of range"}, status=400)
-                    return
+            destination = node or '^all'
+            dest_num = int(node[1:], 16) if node else None
 
             # Byte budget before ANY send path, the TCP fallback included
             # (bridge matrix F18): bytes, not characters, and a DM's budget is

@@ -36,8 +36,8 @@ NomadNet TUI; the install path mirrors NomadNet's canonical pattern.
 
 Key facts:
 
-* MeshChatX = `reticulum_meshchatx` PyPI-style wheel from
-  `https://git.quad4.io/RNS-Things/MeshChatX/releases/latest`. Pure-Python
+* MeshChatX = the `reticulum_meshchatx` wheel from its GitHub releases
+  (`Quad4-Software/MeshChatX`), at the release the installer pins. Pure-Python
   (`*-py3-none-any.whl`), JS frontend pre-bundled.
 * Storage: `~/.local/share/meshchatx/` (separate from NomadNet's
   `~/.nomadnetwork/`).
@@ -92,7 +92,8 @@ sudo bash /opt/meshforge/scripts/install_meshchatx.sh --reinstall --wipe-identit
 
 What the installer does:
 
-1. `pipx install` of the latest wheel from `git.quad4.io/api/v1/repos/RNS-Things/MeshChatX/releases/latest`.
+1. `pipx install` of one pinned release (`MCX_TAG` in the script), and only if its
+   sha256 matches `MCX_SHA256`. It does not follow new releases by itself.
 2. Writes `~/.config/meshforge/meshchatx_wrapper.sh` (refuses-loud on rpc_key
    mismatch — exit 87).
 3. Renders `~/.config/systemd/user/meshchatx.service` from
@@ -197,9 +198,9 @@ systemctl --user restart meshchatx
 
 ### "No wheel asset found in latest release"
 
-The installer's gitea API parse failed. Either:
+The installer could not read the pinned release. Either:
 
-1. Network is down — the installer hits `git.quad4.io` directly.
+1. Network is down — the installer needs `api.github.com` and `github.com`.
 2. Upstream changed asset naming (e.g. arch-specific wheels). Run with
    `bash -x` to see the API response, then file an issue with the JSON.
 

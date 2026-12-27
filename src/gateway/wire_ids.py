@@ -23,7 +23,7 @@ both MQTT readers and the Mesh→RNS handler's ``toId``; ``oracle_phoneapi_tap``
 ``canonical_message.from_meshtastic`` (MeshAnchor byte-identical twin).
 """
 import re
-from typing import Optional
+from typing import Optional, Tuple
 
 _NODE_ID_RE = re.compile(r"![0-9a-fA-F]{8}")
 _BROADCAST = 0xFFFFFFFF
@@ -47,6 +47,32 @@ def node_dest(dest) -> Optional[str]:
     if not isinstance(dest, str) or not _NODE_ID_RE.fullmatch(dest):
         return None
     return wire_node_num(int(dest[1:], 16))
+
+
+#: What an OPERATOR may type for a node: 8 hex digits, ``!`` optional. Never
+#: fewer: a dropped digit was zero-padded into ANOTHER node's id.
+_TYPED_NODE_RE = re.compile(r"!?([0-9a-fA-F]{8})")
+
+
+def send_target(dest) -> Tuple[Optional[str], Optional[str]]:
+    """Who a send is for: ``(node id, None)``, ``(None, None)`` = everyone,
+    or ``(None, reason)`` = REFUSE. Everyone is only ever asked for by name
+    (``^all`` or ``!ffffffff``): a blank, a missing or a misspelled destination
+    used to become a broadcast, so a private message went to the whole channel
+    (SEND-1, 2026-12-26)."""
+    text = dest.strip() if isinstance(dest, str) else dest
+    if text is None or text == "":
+        return None, ("No destination. Use ^all for everyone on a channel, "
+                      "or a node id like !a1b2c3d4.")
+    m = _TYPED_NODE_RE.fullmatch(text) if isinstance(text, str) else None
+    num = int(m[1], 16) if m else None
+    if text == "^all" or num == _BROADCAST:
+        return None, None
+    node = wire_node_num(num)
+    if node is None:
+        return None, (f"Not a destination: {str(text)[:40]!r}. Use a node id like "
+                      "!a1b2c3d4, or ^all for everyone on a channel.")
+    return node, None
 
 
 def _wire_node(packet: dict, num_key: str, id_key: str) -> Optional[str]:

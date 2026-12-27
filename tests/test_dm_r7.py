@@ -77,7 +77,7 @@ def _reader(mid, tx_from=None, witness=None, counts=None, channels=None, decrypt
 
 class TestOneIdFormat:
 
-    @pytest.mark.parametrize("typed", ["!a1b2c3d", "!A1B2C3D", "!0a1b2c3d", "!0A1B2C3D"])
+    @pytest.mark.parametrize("typed", ["!0a1b2c3d", "!0A1B2C3D"])
     def test_send_stores_the_canonical_id(self, typed):
         params, err = inbox_api.validate_send({"network": "meshtastic", "text": "x",
                                                "destination": typed})

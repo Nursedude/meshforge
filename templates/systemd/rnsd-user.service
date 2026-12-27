@@ -10,7 +10,7 @@
 # Start order: rnsd -> nomadnet -> meshforge
 #
 # Install:
-#   pip install --user rns
+#   python3 -m pip install --user --break-system-packages -r /opt/meshforge/requirements/rns.txt
 #   mkdir -p ~/.config/systemd/user
 #   cp rnsd-user.service ~/.config/systemd/user/rnsd.service
 #

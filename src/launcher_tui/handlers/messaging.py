@@ -7,6 +7,7 @@ Converted from messaging_mixin.py as part of the mixin-to-registry migration.
 import logging
 
 from backend import clear_screen
+from ._send_target_prompt import ask_send_target
 from handler_protocol import BaseHandler
 from utils.event_bus import event_bus
 
@@ -161,13 +162,10 @@ class MessagingHandler(BaseHandler):
             self.ctx.dialog.msgbox("Unavailable", "Messaging module not available.\nFile: src/commands/messaging.py")
             return
 
-        dest = self.ctx.dialog.inputbox(
-            "Destination",
-            "Node ID (e.g. !abcd1234) or leave blank for broadcast:"
-        )
-        if dest is None:
+        target = ask_send_target(self.ctx.dialog, node_only=False)
+        if target is None:
             return
-        dest = dest.strip() if dest else None
+        dest, slot = target
 
         text = self.ctx.dialog.inputbox("Message", "Enter message text:")
         if not text:
@@ -178,6 +176,8 @@ class MessagingHandler(BaseHandler):
             ("meshtastic", "Meshtastic          Direct LoRa radio"),
             ("rns", "RNS / Reticulum     Via RNS transport"),
         ]
+        if slot is not None:       # a channel slot is a radio's; RNS has none
+            net_choices = [c for c in net_choices if c[0] != "rns"]
         network = self.ctx.dialog.menu(
             "Network",
             "Send via which network?",
@@ -188,7 +188,7 @@ class MessagingHandler(BaseHandler):
 
         clear_screen()
         print("=== Sending Message ===\n")
-        dest_display = dest if dest else "broadcast"
+        dest_display = dest if slot is None else f"everyone on channel slot {slot}"
         print(f"  To:      {dest_display}")
         print(f"  Network: {network}")
         print(f"  Text:    {text[:60]}{'...' if len(text) > 60 else ''}")
@@ -198,10 +198,14 @@ class MessagingHandler(BaseHandler):
             content=text,
             destination=dest,
             network=network,
+            channel=slot,
         )
 
-        if result.success:
+        unsent = isinstance(result.data, dict) and result.data.get("delivered") is False
+        if result.success and not unsent:
             print(f"  \033[0;32mSent\033[0m: {result.message}")
+        elif result.success:       # saved, but no radio or gateway took it
+            print(f"  \033[0;31mNOT sent\033[0m: {result.message}")
         else:
             print(f"  \033[0;31mFailed\033[0m: {result.message}")
             if result.error:
