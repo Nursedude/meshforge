@@ -17,7 +17,7 @@ arrived, or that it can't tell.
 |---|---|
 | Meshtastic ↔ Reticulum | Carrying real traffic since April 2026 |
 | Meshtastic ↔ Meshtastic, different presets | 1,436 of 1,436 in one 24-hour bench run; field setup not proven yet |
-| MeshCore | Experimental here; [MeshAnchor](https://github.com/Nursedude/meshanchor) is the MeshCore home |
+| MeshCore | Experimental here; [MeshAnchor](https://github.com/Nursedude/meshanchor) is the MeshCore home, and a listening post on Hawaii's community CoreScope map since 2026-12-26 |
 | AREDN | Monitored; Meshtastic bridge in pilot, through Raven |
 | Any radio Reticulum can ride: packet, HF, serial | On the road, not tested yet |
 
