@@ -84,6 +84,9 @@ jobs:
             set -euo pipefail
             mkdir -p rns && printf "[reticulum]\n  enable_transport = No\n  share_instance = Yes\n[interfaces]\n" > rns/config
             rnsd --config rns > rnsd.log 2>&1 &
+            # let rnsd make its folders alone: on a first start, rnstatus makes the
+            # same ones, and the slower of the two dies (run 52055491418, trixie)
+            for i in $(seq 1 30); do [ -s rns/storage/transport_identity ] && break; sleep 1; done
             for i in $(seq 1 30); do
               if timeout 10 rnstatus --config rns > status.log 2>&1 && grep -q "Shared Instance" status.log; then
                 cat status.log; rnsd --version; exit 0
