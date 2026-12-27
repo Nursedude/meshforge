@@ -125,6 +125,7 @@ jobs:
             -r requirements/maps.txt \
             -r requirements/mqtt.txt \
             -r requirements/monitoring.txt \
+            -r requirements/tactical.txt \
             -r requirements/dev.txt \
             -r requirements/ai.txt \
             -r requirements/ci.txt \

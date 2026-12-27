@@ -1,0 +1,91 @@
+# Drill: a box that lost Reticulum gets it back by following the screen.
+#
+# WHY (2026-12-26): eight screens say "Reinstall MeshForge to restore RNS
+# (Settings > Updates)", and that did nothing on an up-to-date box. This takes
+# Reticulum and two packages away on a machine to throw away, drives the real
+# Updates screen, and ends at rnsd answering. Manual only:
+#   gh workflow run repair_drill.yml
+
+name: Repair drill (Reticulum removed)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  drill:
+    name: repair on debian ${{ matrix.release }} arm64, ${{ matrix.python }} python
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        release: [bookworm, trixie]
+        python: [venv, system]
+    steps:
+      - name: Build a fresh box (user 'ham', no dotfiles)
+        run: |
+          mkdir box && cat > box/Dockerfile <<'EOF'
+          ARG RELEASE
+          FROM debian:${RELEASE}
+          RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y \
+                sudo git python3 python3-pip python3-venv ca-certificates procps \
+              && useradd -m -s /bin/bash ham \
+              && echo 'ham ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/ham
+          CMD ["sleep", "infinity"]
+          EOF
+          docker build -q --build-arg RELEASE=${{ matrix.release }} -t repairbox box
+          docker run -d --init --name box repairbox
+          docker exec -u ham -w /home/ham box git clone -q \
+            "https://github.com/${{ github.repository }}.git" meshforge
+
+      - name: Install the way the installer does
+        run: |
+          docker exec -u ham -w /home/ham/meshforge -e KIND=${{ matrix.python }} box bash -c '
+            set -euo pipefail
+            sudo python3 -m pip install --break-system-packages --ignore-installed -q -r requirements/rns.txt
+            if [ "$KIND" = venv ]; then
+              python3 -m venv venv --system-site-packages
+              venv/bin/pip install -q -r requirements.txt
+            else
+              sudo python3 -m pip install --break-system-packages --ignore-installed -q -r requirements.txt
+            fi
+            rnstatus --version'
+
+      - name: Take Reticulum, folium and qrcode away
+        run: |
+          docker exec -u ham -w /home/ham/meshforge -e KIND=${{ matrix.python }} box bash -c '
+            set -euo pipefail
+            sudo python3 -m pip uninstall --break-system-packages -y -q rns lxmf
+            if [ "$KIND" = venv ]; then venv/bin/pip uninstall -y -q folium qrcode
+            else sudo python3 -m pip uninstall --break-system-packages -y -q folium qrcode; fi
+            if command -v rnstatus; then echo "rnstatus is still here: nothing to prove"; exit 1; fi'
+
+      - name: Follow the screen (Software Updates > Update MeshForge)
+        run: |
+          docker exec -u ham -w /home/ham/meshforge -e KIND=${{ matrix.python }} box bash -c '
+            set -euo pipefail
+            py=python3; [ "$KIND" = venv ] && py=venv/bin/python
+            sudo MF_THROWAWAY_BOX=1 "$py" scripts/repair_drill.py | tee /tmp/screen.log
+            grep -q "Up To Date" /tmp/screen.log
+            "$py" -c "import RNS, LXMF, folium, qrcode; print(\"app has rns\", RNS.__version__, RNS.__file__)"
+            # one Reticulum, in the system python: no second copy in the venv
+            if ls -d venv/lib/python3*/site-packages/RNS 2>/dev/null; then echo "a second RNS in the venv"; exit 1; fi
+            python3 scripts/rns_version_check.py'
+
+      - name: The END — rnsd starts and answers rnstatus
+        run: |
+          docker exec -u ham -w /home/ham box bash -c '
+            set -euo pipefail
+            mkdir -p rns && printf "[reticulum]\n  enable_transport = No\n  share_instance = Yes\n[interfaces]\n" > rns/config
+            rnsd --config rns > rnsd.log 2>&1 &
+            for i in $(seq 1 30); do [ -s rns/storage/transport_identity ] && break; sleep 1; done
+            for i in $(seq 1 30); do
+              if timeout 10 rnstatus --config rns > status.log 2>&1 && grep -q "Shared Instance" status.log; then
+                cat status.log; exit 0
+              fi
+              sleep 1
+            done
+            echo "rnsd never answered"; cat status.log rnsd.log; exit 1'

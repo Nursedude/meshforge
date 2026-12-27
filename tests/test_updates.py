@@ -690,6 +690,13 @@ class TestUpdateMeshforgeGitFlow:
     """The 2026-07-10 self-update redesign: git truth, --ff-only, per-step
     honest report, and the running services actually restarted."""
 
+    @pytest.fixture(autouse=True)
+    def _whole_box(self):
+        """The repair offer that follows is pinned in test_dependency_repair;
+        here it must never look at the machine running the suite."""
+        with patch('handlers.updates.dependency_repair.survey', return_value=[]):
+            yield
+
     def _state(self, **kw):
         from updates.meshforge_git import MeshForgeGitState
         defaults = dict(is_git_repo=True, repo_dir='/opt/x', head='a' * 40,

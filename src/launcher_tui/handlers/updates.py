@@ -10,6 +10,7 @@ from typing import Dict, Any, Optional, Tuple
 
 from handler_protocol import BaseHandler
 from utils.safe_import import safe_import
+from utils import dependency_repair
 from utils.pip_install import pip_install
 from utils.requirements_floor import read_floor
 from updates.meshtasticd_apt import (
@@ -70,6 +71,7 @@ class UpdatesHandler(BaseHandler):
                 ("meshtasticd", "Update meshtasticd"),
                 ("cli", "Update Meshtastic CLI"),
                 ("meshtastic-lib", "Update Meshtastic Library"),
+                ("repair", "Repair / Reinstall      missing packages, Reticulum"),
                 ("user-units", "User Unit Templates   installed / raw / stale"),
                 ("firmware", "Update Node Firmware (Info)"),
                 ("back", "Back"),
@@ -91,6 +93,7 @@ class UpdatesHandler(BaseHandler):
                 "meshtasticd": ("Update meshtasticd", self._update_meshtasticd),
                 "cli": ("Update CLI", self._update_cli),
                 "meshtastic-lib": ("Update Meshtastic Lib", self._update_meshtastic_lib),
+                "repair": ("Repair / Reinstall", self._repair_dependencies),
                 "firmware": ("Firmware Info", self._firmware_info),
                 "user-units": ("User Unit Templates", self._user_unit_audit),
             }
@@ -784,7 +787,67 @@ class UpdatesHandler(BaseHandler):
         )
 
     def _update_meshforge(self):
-        """Update MeshForge itself — git truth, verified, per-step honest.
+        """Update MeshForge, then offer what the update could not fix.
+
+        Screens that miss a package send the user here. The git update returns
+        early when there is nothing new, so the offer follows every ending of
+        it except a "No".
+        """
+        if self._run_meshforge_update():
+            self._repair_dependencies(only_if_needed=True)
+
+    def _repair_dependencies(self, only_if_needed: bool = False):
+        """Software Updates > Repair / Reinstall: needs no git and no update."""
+        dr = dependency_repair
+        self.ctx.dialog.infobox("Repair / Reinstall",
+                                "Checking the packages MeshForge needs.\n"
+                                "This can take a minute on a small Pi...")
+        parts = dr.survey()
+        missing = [p for p in parts if p.state == dr.MISSING]
+        others = [p for p in parts if p.state in (dr.BLOCKED, dr.UNKNOWN)
+                  or (p.state == dr.OFF and not only_if_needed)]
+        notes = "\n".join(f"{p.name}: {p.state}\n  {p.detail}" for p in others)
+
+        if not missing:
+            if others:
+                self.ctx.dialog.msgbox(
+                    "Nothing Reinstalled", "No package was found that can be reinstalled here.\n\n"
+                    + notes, width=74)
+            elif not only_if_needed:
+                self.ctx.dialog.msgbox(
+                    "Nothing To Repair", f"All {len(parts)} parts MeshForge needs are installed\n"
+                    "and load.")
+            return
+
+        listed = "\n".join(f"  {p.name}\n    {p.detail}" for p in missing)
+        if not self.ctx.dialog.yesno(
+            "Repair / Reinstall",
+            f"Missing on this box:\n\n{listed}\n\n"
+            + (f"Not touched:\n{notes}\n\n" if notes else "")
+            + "Install them now? This needs the internet and can take\n"
+              "several minutes. No service is restarted.",
+            width=74,
+        ):
+            return
+
+        done = dr.repair(missing, progress=lambda name: self.ctx.dialog.infobox(
+            "Repair / Reinstall", f"Installing {name}...\n\nPlease wait."))
+        fixed = [p for p in done if p.state == dr.OK]
+        failed = [p for p in done if p.state != dr.OK]
+        lines = [f"[OK  ] {p.name}" for p in fixed]
+        lines += [f"[FAIL] {p.name} ({p.state})\n       {p.detail}" for p in failed]
+        lines.append("")
+        if fixed:
+            lines.append("Restart this TUI to use what was installed.")
+        if any(p.name == dr.RNS or p.name.endswith("(for rnsd)") for p in fixed):
+            lines.append("rnsd was NOT restarted. Start or restart it in Service Control.")
+        self.ctx.dialog.msgbox("Repair Incomplete" if failed else "Repaired",
+                               "\n".join(lines), width=74)
+
+    def _run_meshforge_update(self) -> bool:
+        """The git update itself. False only when the user said No.
+
+        Update MeshForge itself — git truth, verified, per-step honest.
 
         2026-07-10 redesign ("I have not successfully updated MeshForge"):
         the old flow compared release version strings (which only move on
@@ -807,7 +870,7 @@ class UpdatesHandler(BaseHandler):
                 "To update, re-run the installer:\n\n"
                 "curl -sSL https://raw.githubusercontent.com/Nursedude/meshforge/main/install.sh | sudo bash"
             )
-            return
+            return True
         if state.fetch_ok is False:
             self.ctx.dialog.msgbox(
                 "Cannot Verify Remote",
@@ -815,7 +878,7 @@ class UpdatesHandler(BaseHandler):
                 "to claim either 'up to date' or 'update available'.\n\n"
                 f"{state.error or ''}"
             )
-            return
+            return True
         if state.dirty:
             self.ctx.dialog.msgbox(
                 "Local Changes Present",
@@ -823,7 +886,7 @@ class UpdatesHandler(BaseHandler):
                 "refusing to update over them.\n\n"
                 "Review with: git -C " + (state.repo_dir or '') + " status"
             )
-            return
+            return True
         if state.ahead:
             self.ctx.dialog.msgbox(
                 "Local Branch Ahead",
@@ -832,7 +895,7 @@ class UpdatesHandler(BaseHandler):
                 "Push the local commits (git push origin main) or reset\n"
                 "deliberately; the updater will not merge for you."
             )
-            return
+            return True
         if not state.update_available:
             self.ctx.dialog.msgbox(
                 "Up To Date",
@@ -840,7 +903,7 @@ class UpdatesHandler(BaseHandler):
                 f"HEAD: {(state.head or 'unknown')[:12]}\n"
                 "(verified against a live fetch)"
             )
-            return
+            return True
 
         services = meshforge_services_to_restart()
         svc_note = (", ".join(services) if services
@@ -856,7 +919,7 @@ class UpdatesHandler(BaseHandler):
             f"4. Restart the active MeshForge services ({svc_note})\n\n"
             "Continue?"
         ):
-            return
+            return False
 
         steps = []  # (step, ok/None=skipped, detail)
 
@@ -867,7 +930,7 @@ class UpdatesHandler(BaseHandler):
         steps.append(("git", ok, detail))
         if not ok:
             self._show_update_report(steps, aborted=True)
-            return
+            return True
 
         # Step 2: deps — only when a requirements file changed old..new
         # (unknown diff = run the step; skipping on unknown is the
@@ -911,6 +974,7 @@ class UpdatesHandler(BaseHandler):
             steps.append(("restarts", None, "no active MeshForge services"))
 
         self._show_update_report(steps)
+        return True
 
     def _refresh_service_files(self) -> Tuple[bool, str]:
         """Copy updated systemd unit files into place (system + user)."""
