@@ -237,8 +237,10 @@ class RNSConfigHandler(BaseHandler):
                 self.ctx.dialog.msgbox(
                     "No Config",
                     "No Reticulum config found and template missing.\n\n"
-                    "Reinstall MeshForge to restore RNS (Settings > Updates),\n"
-                    "then run rnsd once to generate the default config."
+                    "The template ships with MeshForge. Restore the file:\n"
+                    f"  {template}\n"
+                    "or start rnsd once in Service Control: it writes its own\n"
+                    "default config."
                 )
                 return
 

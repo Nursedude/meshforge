@@ -23,7 +23,10 @@ jobs:
       fail-fast: false
       matrix:
         release: [bookworm, trixie]
-        python: [venv, system]
+        # noc: Reticulum in the system python, the app in a venv (install_noc.sh)
+        # venv: both in the venv, on nobody's PATH (install.sh, its default)
+        # system: no venv at all
+        python: [noc, venv, system]
     steps:
       - name: Build a fresh box (user 'ham', no dotfiles)
         run: |
@@ -40,26 +43,42 @@ jobs:
           docker run -d --init --name box repairbox
           docker exec -u ham -w /home/ham box git clone -q \
             "https://github.com/${{ github.repository }}.git" meshforge
+          # the code under test is this commit, and it must be origin/main's
+          [ "$(docker exec -u ham -w /home/ham/meshforge box git rev-parse HEAD)" = "${{ github.sha }}" ]
 
       - name: Install the way the installer does
         run: |
           docker exec -u ham -w /home/ham/meshforge -e KIND=${{ matrix.python }} box bash -c '
             set -euo pipefail
-            sudo python3 -m pip install --break-system-packages --ignore-installed -q -r requirements/rns.txt
-            if [ "$KIND" = venv ]; then
+            if [ "$KIND" = noc ]; then
+              sudo python3 -m pip install --break-system-packages --ignore-installed -q -r requirements/rns.txt
+            fi
+            if [ "$KIND" != system ]; then
               python3 -m venv venv --system-site-packages
               venv/bin/pip install -q -r requirements.txt
             else
               sudo python3 -m pip install --break-system-packages --ignore-installed -q -r requirements.txt
             fi
-            rnstatus --version'
+            if [ "$KIND" = venv ]; then venv/bin/rnstatus --version; else rnstatus --version; fi'
+
+      - name: The venv install as it comes — the commands get linked, no second copy
+        if: matrix.python == 'venv'
+        run: |
+          docker exec -u ham -w /home/ham/meshforge box bash -c '
+            set -euo pipefail
+            if command -v rnstatus; then echo "already on the PATH: nothing to prove"; exit 1; fi
+            sudo MF_THROWAWAY_BOX=1 venv/bin/python scripts/repair_drill.py
+            [ "$(readlink -f "$(command -v rnstatus)")" = "$PWD/venv/bin/rnstatus" ]
+            rnstatus --version
+            if python3 -c "import RNS" 2>/dev/null; then echo "a second RNS in the system python"; exit 1; fi'
 
       - name: Take Reticulum, folium and qrcode away
         run: |
           docker exec -u ham -w /home/ham/meshforge -e KIND=${{ matrix.python }} box bash -c '
             set -euo pipefail
-            sudo python3 -m pip uninstall --break-system-packages -y -q rns lxmf
-            if [ "$KIND" = venv ]; then venv/bin/pip uninstall -y -q folium qrcode
+            if [ "$KIND" = venv ]; then venv/bin/pip uninstall -y -q rns lxmf
+            else sudo python3 -m pip uninstall --break-system-packages -y -q rns lxmf; fi
+            if [ "$KIND" != system ]; then venv/bin/pip uninstall -y -q folium qrcode
             else sudo python3 -m pip uninstall --break-system-packages -y -q folium qrcode; fi
             if command -v rnstatus; then echo "rnstatus is still here: nothing to prove"; exit 1; fi'
 
@@ -67,7 +86,7 @@ jobs:
         run: |
           docker exec -u ham -w /home/ham/meshforge -e KIND=${{ matrix.python }} box bash -c '
             set -euo pipefail
-            py=python3; [ "$KIND" = venv ] && py=venv/bin/python
+            py=python3; if [ "$KIND" != system ]; then py=venv/bin/python; fi
             sudo MF_THROWAWAY_BOX=1 "$py" scripts/repair_drill.py | tee /tmp/screen.log
             grep -q "Up To Date" /tmp/screen.log
             "$py" -c "import RNS, LXMF, folium, qrcode; print(\"app has rns\", RNS.__version__, RNS.__file__)"

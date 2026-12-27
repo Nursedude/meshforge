@@ -24,12 +24,15 @@ class Box:
     """A box whose missing modules and commands are named, and which `pip` mends."""
 
     def __init__(self, missing=(), slow=(), no_tools=False, rns_version=None,
-                 pip_works=True, venv=True, profile_rns=None, plugin=False):
+                 pip_works=True, venv=True, profile_rns=None, plugin=False,
+                 command_version=None, venv_tools=False):
         self.missing, self.slow = set(missing), set(slow)
         self.tools = not no_tools
         self.rns_version = rns_version or dr.pinned_rns_version()
         self.pip_works, self.venv = pip_works, venv
         self.profile_rns, self.plugin = profile_rns, plugin
+        self.command_version = command_version or self.rns_version
+        self.venv_tools = venv_tools
         self.calls = []
 
     def check_import(self, module, *, python="python3", **kw):
@@ -41,8 +44,15 @@ class Box:
             return PipResult(True, stdout=self.rns_version + "\n", returncode=0)
         return GOOD
 
-    def tool_fault(self):
-        return "" if self.tools else "the rnstatus command is not installed"
+    def tool_fault(self, folder=None):
+        if self.tools if folder is None else self.venv_tools:
+            return "", self.command_version
+        return "the rnstatus command is not installed", ""
+
+    def link(self, folder):
+        self.calls.append(("link", str(folder)))
+        self.tools = True
+        return GOOD
 
     def install_rns(self, **kw):
         self.calls.append(("rns", kw))
@@ -70,6 +80,8 @@ class Box:
         self._p = [
             patch.object(dr, "check_import", self.check_import),
             patch.object(dr, "_rns_command_fault", self.tool_fault),
+            patch.object(dr, "_link_commands", self.link),
+            patch.object(dr, "_only_for_the_operator", lambda m: ""),
             patch.object(dr, "install_pinned_rns", self.install_rns),
             patch.object(dr, "pip_install", self.pip_install),
             patch.object(dr, "resolve_target_python",
@@ -121,6 +133,11 @@ def test_a_box_without_rns_by_role_stays_silent():
         assert _not_ok(parts) == {dr.RNS: dr.OFF}
         dr.repair(parts)
         assert box.calls == []
+
+
+def test_an_unfinished_check_is_silent_too_on_a_box_without_rns_by_role():
+    with Box(slow={"RNS"}, profile_rns=False):
+        assert _not_ok(dr.survey()) == {dr.RNS: dr.OFF}
 
 
 def test_the_role_does_not_hide_a_working_rns():
@@ -188,8 +205,27 @@ def test_lxmf_alone_is_added_beside_the_pinned_rns():
         assert done[0].state == dr.OK
 
 
-def test_a_working_rns_at_another_version_is_never_replaced():
-    with Box(missing={"LXMF"}, rns_version="1.2.0") as box:
+def test_the_venv_install_gets_its_commands_linked_not_a_second_rns():
+    """install.sh's default: Reticulum lives in the venv, on nobody's PATH."""
+    for version in (None, "1.2.0"):
+        with Box(no_tools=True, venv_tools=True, rns_version=version) as box:
+            done = dr.repair(dr.survey())
+            assert box.calls == [("link", "/x/venv/bin")]
+            assert [p.state for p in done] == [dr.OK]
+
+
+def test_lxmf_goes_where_the_venvs_reticulum_is():
+    with Box(missing={"LXMF", ("RNS", "python3")}) as box:
+        dr.repair(dr.survey())
+        assert box.calls[0][1]["python"] == "/x/venv/bin/python"
+
+
+@pytest.mark.parametrize("kw", [
+    dict(missing={"LXMF"}, rns_version="1.2.0"),
+    dict(no_tools=True, rns_version="1.2.0"),
+    dict(missing={"RNS"}, command_version="1.2.0")])
+def test_a_working_rns_at_another_version_is_never_replaced(kw):
+    with Box(**kw) as box:
         parts = dr.survey()
         assert _not_ok(parts) == {dr.RNS: dr.BLOCKED}
         dr.repair(parts)
@@ -204,16 +240,49 @@ def test_a_script_left_behind_without_its_package_is_a_fault(tmp_path):
         f.write_text("#!/bin/sh\necho \"ModuleNotFoundError: No module named 'RNS'\" >&2\nexit 1\n")
         f.chmod(0o755)
     with patch.object(dr.shutil, "which", lambda n: str(tmp_path / n)):
-        assert "ModuleNotFoundError" in dr._rns_command_fault()
+        assert "ModuleNotFoundError" in dr._rns_command_fault()[0]
     with patch.object(dr.shutil, "which", lambda n: None):
-        assert "rnsd" in dr._rns_command_fault()
+        assert "rnsd" in dr._rns_command_fault()[0]
 
 
 def test_a_command_that_does_not_answer_is_unknown(tmp_path):
     with patch.object(dr.shutil, "which", lambda n: "/x/" + n), \
             patch.object(dr.subprocess, "run",
                          side_effect=dr.subprocess.TimeoutExpired("rnstatus", 30)):
-        assert dr._rns_command_fault() is None
+        assert dr._rns_command_fault()[0] is None
+
+
+def test_the_commands_of_one_folder_and_their_version(tmp_path):
+    for name in ("rnsd", "rnstatus"):
+        f = tmp_path / name
+        f.write_text("#!/bin/sh\necho rnstatus 1.2.3\n")
+        f.chmod(0o755)
+    assert dr._rns_command_fault(tmp_path) == ("", "1.2.3")
+    assert dr._linkable(str(tmp_path / "python")) == tmp_path
+    assert dr._linkable("python3") is None
+
+
+def test_links_are_made_but_never_over_a_file(tmp_path):
+    src, dst = tmp_path / "venv", tmp_path / "bin"
+    src.mkdir(), dst.mkdir()
+    for name in ("rnsd", "rnstatus", "rnpath"):
+        (src / name).write_text("venv")
+    (dst / "rnpath").write_text("mine")
+    (dst / "rnsd").symlink_to(tmp_path / "gone")
+    with patch.object(dr, "COMMAND_DIR", dst):
+        assert dr._link_commands(src).ok
+    assert (dst / "rnpath").read_text() == "mine"
+    assert (dst / "rnstatus").resolve() == src / "rnstatus"
+    assert (dst / "rnsd").read_text() == "venv"
+    with patch.object(dr, "COMMAND_DIR", tmp_path / "no-such-folder"):
+        assert not dr._link_commands(src).ok
+
+
+def test_a_copy_only_the_operator_can_load_is_named(tmp_path):
+    (tmp_path / ".local/lib/python3.13/site-packages/qrcode").mkdir(parents=True)
+    with patch.object(dr, "get_real_user_home", lambda: tmp_path):
+        assert "your own user only" in dr._only_for_the_operator("qrcode")
+        assert dr._only_for_the_operator("folium") == ""
 
 
 # ── Settings > Updates ───────────────────────────────────────────────

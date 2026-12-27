@@ -2,7 +2,8 @@
 """Drive the real Software Updates screen on a THROWAWAY box, answering Yes.
 
 Used by .github/workflows/repair_drill.yml. It installs packages for real, so
-it refuses to run unless MF_THROWAWAY_BOX=1. Exit 0 = the screen said Repaired.
+it refuses to run unless MF_THROWAWAY_BOX=1. Exit 0 = the screen said
+Repaired and named Reticulum.
 """
 import os
 import sys
@@ -18,13 +19,14 @@ class Dialog:
 
     def __init__(self):
         self.picks = ["meshforge", "back"]
-        self.titles = []
+        self.repaired = ""
 
     def menu(self, title, text, choices, **kw):
         return self.picks.pop(0)
 
     def _show(self, title, text, **kw):
-        self.titles.append(title)
+        if title == "Repaired":
+            self.repaired = text
         print(f"--- {title}\n{text}\n", flush=True)
 
     msgbox = infobox = textbox = _show
@@ -44,7 +46,7 @@ def main() -> int:
     handler = UpdatesHandler()
     handler.ctx = SimpleNamespace(dialog=dialog, safe_call=lambda label, fn: fn())
     handler.execute("updates")
-    return 0 if "Repaired" in dialog.titles else 1
+    return 0 if "[OK  ] Reticulum" in dialog.repaired else 1
 
 
 if __name__ == "__main__":

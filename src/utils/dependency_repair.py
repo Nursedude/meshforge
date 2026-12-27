@@ -10,20 +10,25 @@ Rules:
   * Reticulum comes first and only from the pin, into the system python where
     rnsd reads it; the app's venv sees system packages, so it gets no copy.
   * A working Reticulum is never replaced and rnsd is never restarted here.
+    install.sh's default puts it in the app's venv, whose commands are on no
+    PATH: there the repair links the commands, it does not add a second copy.
   * Success is a second check after the install, never pip's exit code.
 """
 from __future__ import annotations
 
+import glob
+import os
 import re
 import shutil
 import subprocess
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Callable, List, Optional
+from typing import Callable, List, Optional, Tuple
 
 from utils.deployment_profiles import load_profile
 from utils.pip_install import (
     PINNED_RNS, PipResult, check_import, install_pinned_rns, pip_install, resolve_target_python)
+from utils.paths import ReticulumPaths, get_real_user_home
 from utils.requirements_floor import read_floor
 
 OK = "ok"
@@ -45,6 +50,10 @@ MODULES = {
     "psutil": "psutil", "websockets": "websockets", "prometheus_client": "prometheus_client",
     "qrcode": "qrcode",
 }
+
+#: Where a venv's Reticulum commands are linked so every screen finds them.
+COMMAND_DIR = Path("/usr/local/bin")
+_COMMANDS = ("rnsd", "rnstatus", "rnpath", "rnprobe", "rnid", "rncp", "rnx", "rnodeconf", "lxmd")
 
 _PROBE_TIMEOUT = 30       # a cold import on a small Pi
 _INSTALL_TIMEOUT = 600
@@ -99,61 +108,104 @@ def _last_line(text: str) -> str:
 
 
 def _rnsd_uses_meshtastic() -> bool:
-    return Path("/etc/reticulum/interfaces/Meshtastic_Interface.py").exists()
+    return (ReticulumPaths.get_interfaces_dir() / "Meshtastic_Interface.py").exists()
 
 
-def _rns_command_fault() -> Optional[str]:
-    """Why the Reticulum commands do not run; '' if they do, None if unknown.
+def _only_for_the_operator(module: str) -> str:
+    """A note when the operator's own ~/.local has the module this user cannot load."""
+    from utils.watchdog_probe_core import env_site_globs
+    top, home = module.split(".")[0], get_real_user_home()
+    for pattern in env_site_globs(labels=("user-site",))["user-site"]:
+        if any(os.path.exists(os.path.join(site, name))
+               for site in glob.glob(pattern.replace("{home}", str(home)))
+               for name in (top, f"{top}.py")):
+            return (" A copy in ~/.local works for your own user only, not for this app; "
+                    "it stays as it is.")
+    return ""
 
+
+def _rns_command_fault(folder: Optional[Path] = None) -> Tuple[Optional[str], str]:
+    """(why the Reticulum commands do not run, their version).
+
+    The reason is '' if they run and None if unknown. ``folder`` looks there
+    instead of on the PATH.
     ``--version`` runs the script in its own python, so one left behind without
     its package is seen. It opens no connection to rnsd.
     """
     for name in ("rnsd", "rnstatus"):
-        if not shutil.which(name):
-            return f"the {name} command is not installed"
+        if not _command(name, folder):
+            return f"the {name} command is not installed", ""
     try:
-        r = subprocess.run([shutil.which("rnstatus"), "--version"],
+        r = subprocess.run([_command("rnstatus", folder), "--version"],
                            capture_output=True, text=True, timeout=_PROBE_TIMEOUT)
     except (subprocess.SubprocessError, OSError):
-        return None
+        return None, ""
     if r.returncode == 0:
-        return ""
-    return "rnstatus does not run: " + (_last_line(r.stderr) or f"exit code {r.returncode}")
+        words = (r.stdout or "").split()
+        return "", words[-1] if words else ""
+    return "rnstatus does not run: " + (_last_line(r.stderr) or f"exit code {r.returncode}"), ""
+
+
+def _command(name: str, folder: Optional[Path]) -> Optional[str]:
+    return shutil.which(name, path=str(folder)) if folder else shutil.which(name)
+
+
+def _linkable(python: str) -> Optional[Path]:
+    """The venv's command folder, if Reticulum's commands run from there."""
+    folder = Path(python).parent
+    if not folder.is_absolute() or _rns_command_fault(folder)[0] != "":
+        return None
+    return folder
 
 
 def _import(module: str, python: str) -> PipResult:
     return check_import(module, python=python, timeout=_PROBE_TIMEOUT)
 
 
-def _check_rns(python: str) -> Part:
-    command = _rns_command_fault()
+def _blocked(have: str, what: str) -> Tuple[str, str]:
+    return BLOCKED, (
+        f"{what} Reticulum {have or '(unknown version)'} works and is not the version this app "
+        f"pins ({pinned_rns_version() or 'unreadable'}), so it was left alone. Move Reticulum "
+        "first (scripts/fork_roll_install.py), then repair again.")
+
+
+def _judge_rns(python: str) -> Tuple[str, str]:
+    command, command_version = _rns_command_fault()
     rns, lxmf = _import("RNS", python), _import("LXMF", python)
+    pin = pinned_rns_version()
+    loads = rns.stdout.strip() if rns.ok else ""
+    if command is None or (not rns.ok and rns.returncode is None):
+        return UNKNOWN, "the check did not finish"
     if command:
-        state, why = MISSING, command
-    elif not rns.ok and rns.returncode is not None:
-        state, why = MISSING, _last_line(rns.detail)
-    elif command is None or not rns.ok:
-        return Part(RNS, UNKNOWN, "the check did not finish", python=python)
-    elif lxmf.ok:
-        return Part(RNS, OK, rns.stdout.strip(), python=python)
-    elif lxmf.returncode is None:
-        return Part(RNS, UNKNOWN, "the LXMF check did not finish", python=python)
-    else:
-        # Reticulum works and only LXMF is gone. The two are pinned together,
-        # so LXMF can be added only beside the pinned Reticulum.
-        system = _import("RNS", "python3")
-        have, pin = system.stdout.strip(), pinned_rns_version()
-        if system.ok and pin and have == pin:
-            state, why = MISSING, "LXMF is not installed"
-        else:
-            state, why = BLOCKED, (
-                f"LXMF is not installed. Reticulum {have or '(unknown version)'} works and is not "
-                f"the version this app pins ({pin or 'unreadable'}), so it was left alone. Move "
-                "Reticulum first (scripts/fork_roll_install.py), then repair again.")
-    profile = load_profile()
-    if profile is not None and profile.feature_flags.get("rns") is False:
-        return Part(RNS, OFF, f"not used by this box's profile ({profile.display_name})",
-                    python=python)
+        if not rns.ok:
+            return MISSING, command + "." + _only_for_the_operator("RNS")
+        if _linkable(python):
+            return MISSING, (f"Reticulum {loads} works inside this app, but its commands are not "
+                             f"where the screens look. They will be linked into {COMMAND_DIR}.")
+        # the module loads and its commands are gone: the same version may be
+        # laid down again, another version is somebody's working Reticulum
+        return (MISSING, command) if pin and loads == pin else _blocked(loads, command + ".")
+    if not rns.ok:
+        if pin and command_version == pin:
+            return MISSING, "the app cannot load it: " + _last_line(rns.detail)
+        return _blocked(command_version, "This app cannot load it.")
+    if lxmf.ok:
+        return OK, loads
+    if lxmf.returncode is None:
+        return UNKNOWN, "the LXMF check did not finish"
+    # Only LXMF is gone. The two are pinned together, so it can be added only
+    # beside the pinned Reticulum.
+    if pin and loads == pin:
+        return MISSING, "LXMF is not installed." + _only_for_the_operator("LXMF")
+    return _blocked(loads, "LXMF is not installed.")
+
+
+def _check_rns(python: str) -> Part:
+    state, why = _judge_rns(python)
+    if state != OK:
+        profile = load_profile()
+        if profile is not None and profile.feature_flags.get("rns") is False:
+            state, why = OFF, f"not used by this box's profile ({profile.display_name})"
     return Part(RNS, state, why, python=python)
 
 
@@ -166,7 +218,8 @@ def _check(part: Part) -> Part:
         return replace(part, state=OK, detail="")
     if r.returncode is None:
         return replace(part, state=UNKNOWN, detail=_last_line(r.detail))
-    return replace(part, state=MISSING, detail=_last_line(r.detail))
+    return replace(part, state=MISSING,
+                   detail=_last_line(r.detail) + _only_for_the_operator(part.module))
 
 
 def survey() -> List[Part]:
@@ -191,11 +244,33 @@ def survey() -> List[Part]:
     return parts
 
 
+def _link_commands(folder: Path) -> PipResult:
+    """Link a venv's Reticulum commands into COMMAND_DIR; never over a file."""
+    try:
+        for name in _COMMANDS:
+            target, link = folder / name, COMMAND_DIR / name
+            if target.exists() and not link.exists():
+                if link.is_symlink():      # a dead link, to a venv that is gone
+                    link.unlink()
+                os.symlink(target, link)
+    except OSError as e:
+        return PipResult(False, detail=f"could not link the Reticulum commands: {e}")
+    return PipResult(True, detail=f"linked from {folder}")
+
+
 def _install_rns(part: Part) -> PipResult:
-    if _rns_command_fault() == "" and _import("RNS", part.python).ok:
-        # only LXMF is gone: add it, leave the pinned Reticulum's files alone
-        return pip_install([], python="python3", requirements_file=PINNED_RNS, sudo=True,
-                           retry_on_conflict=False, timeout=_INSTALL_TIMEOUT)
+    command = _rns_command_fault()[0]
+    if _import("RNS", part.python).ok:
+        folder = _linkable(part.python) if command else None
+        if folder:
+            return _link_commands(folder)
+        if command == "":
+            # only LXMF is gone: add it where this Reticulum is, and leave
+            # Reticulum's own files alone
+            home = "python3" if _import("RNS", "python3").ok else part.python
+            return pip_install([], python=home, requirements_file=PINNED_RNS,
+                               sudo=home == "python3", retry_on_conflict=False,
+                               timeout=_INSTALL_TIMEOUT)
     return install_pinned_rns()
 
 
