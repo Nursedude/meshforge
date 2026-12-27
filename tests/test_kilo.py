@@ -419,7 +419,7 @@ from kilo.edges import (  # noqa: E402
 LIVE_TOPIC = "msh/2/json/LongFast/!32962f10"
 LIVE_DATA = {
     "channel": 1, "from": 3792937512, "hop_start": 7, "hops_away": 6,
-    "id": 3202878515, "payload": {"latitude_i": 214171648},
+    "id": 3202878515, "payload": {"latitude_i": 213069000},
     "rssi": -34, "sender": "!32962f10", "snr": 5.75,
     "timestamp": 1783198573, "to": 4294967295, "type": "position",
 }

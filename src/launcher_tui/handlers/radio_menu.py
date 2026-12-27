@@ -535,7 +535,7 @@ class RadioMenuHandler(BaseHandler):
             lat = self.ctx.dialog.inputbox(
                 "Latitude",
                 "Enter latitude (decimal degrees):\n\n"
-                "Example: 19.435175",
+                "Example: 21.3069",
                 ""
             )
             if not lat:
@@ -544,7 +544,7 @@ class RadioMenuHandler(BaseHandler):
             lon = self.ctx.dialog.inputbox(
                 "Longitude",
                 "Enter longitude (decimal degrees):\n\n"
-                "Example: -155.213842",
+                "Example: -157.8583",
                 ""
             )
             if not lon:

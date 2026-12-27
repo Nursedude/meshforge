@@ -1107,7 +1107,7 @@ Logging:
         console.print("[dim]Find your coordinates:[/dim]")
         console.print("[dim]  - Google Maps: right-click → 'What's here?'[/dim]")
         console.print("[dim]  - GPS app on phone[/dim]")
-        console.print("[dim]Example: Hawaii Big Island: 19.435175, -155.213842[/dim]\n")
+        console.print("[dim]Example: Honolulu: 21.3069, -157.8583[/dim]\n")
 
         # Latitude
         while True:
@@ -1121,7 +1121,7 @@ Logging:
                     break
                 console.print("[red]Latitude must be between -90 and 90[/red]")
             except ValueError:
-                console.print("[red]Enter a valid number (e.g., 19.435175)[/red]")
+                console.print("[red]Enter a valid number (e.g., 21.3069)[/red]")
 
         # Longitude
         while True:
@@ -1135,7 +1135,7 @@ Logging:
                     break
                 console.print("[red]Longitude must be between -180 and 180[/red]")
             except ValueError:
-                console.print("[red]Enter a valid number (e.g., -155.213842)[/red]")
+                console.print("[red]Enter a valid number (e.g., -157.8583)[/red]")
 
         # Altitude (optional)
         altitude = None

@@ -95,6 +95,9 @@ BYTE_IDENTICAL = (
     "templates/systemd/meshtasticd-native.service",
     "templates/systemd/meshtasticd-alt.service",
     "tests/test_update_rnsd_unit.py",
+    "scripts/position_check.py",
+    "tests/test_position_check.py",
+    ".github/workflows/private_details.yml",
     "tests/test_broker_exposure.py",
     "src/gateway/canonical_message.py",
     # Private messages from RNS (2026-12-23): the @mt:/@mc:/@rns: rule and its

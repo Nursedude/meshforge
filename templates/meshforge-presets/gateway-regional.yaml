@@ -50,19 +50,21 @@ Radio:
 # === Device Identity ===
 Device:
   # Long name (up to 40 characters)
-  LongName: "wh6gxz-ecom"
+  # LongName: "YOURCALL-gateway"
 
   # Short name (4 characters for mesh display)
-  ShortName: "ecom"
+  # ShortName: "GATE"
 
   # Role: Router for gateway operations
   Role: ROUTER
 
-# === Position (Big Island, Hawaii) ===
+# === Position ===
+# Your own, or none. Everyone on the mesh can see it: two decimals (about 1 km)
+# is enough to be found on a map.
 Position:
-  Latitude: 19.435175
-  Longitude: -155.213842
-  Altitude: 0
+  # Latitude: 21.31
+  # Longitude: -157.86
+  # Altitude: 0
   PositionBroadcastSecs: 900  # 15 minutes
 
 # === MQTT Configuration ===

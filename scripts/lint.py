@@ -30,6 +30,7 @@ Checks:
 - MF026: config/state torn-write guard — os.O_TRUNC banned + non-atomic config `open("w")` ratcheted vs a frozen baseline (route through utils.paths.atomic_write_text; ported from the client repo's MED3 config-atomicity rule)
 - MF027: probe fail-dark guard — in probe_* functions, an except-handler returning None without note_disposition (THE #80 class: degraded state reads as 'all is well' forever; build:fix doctrine 2026-07-29)
 - MF030: domain roadmap rules (scripts/roadmap.py — item format, unique IDs, provenance pointers resolve, public text MF014/MF015-clean, docs/roadmap.md current; roadmap cohesion 2026-10-22)
+- MF031: exact map position (5+ decimals of a degree) in a tracked file, .claude/ included (scripts/position_check.py, byte-locked in both apps; also run on every branch by private_details.yml)
 - MF029: RNode radio MODE changed outside the session chokepoint (CMD_PROMISC / RADIO_STATE written raw; must use utils.rnode_session.rnode_session — a mode outlives the process that set it, and a stranded promiscuous RNode stops receiving; self-inflicted 2026-09-08)
 - MF028: state-saver swallow guard — in watchdog `_save_*`/`_write_*`/`_persist_*` helpers, an except-handler that leaves NO witness (no call, no assignment, no non-None return). Ten savers swallowed with a bare `pass` on 2026-09-02; route through probe_core.note_state_write_failure
 
@@ -883,6 +884,29 @@ def check_roadmap_rules() -> List[LintIssue]:
                           f"roadmap check unavailable: {e}")]
     sev = Severity.ERROR if rc == 1 else Severity.WARNING
     return [LintIssue(".claude/ROADMAP.md", 0, sev, "MF030", m) for m in msgs]
+
+
+def check_exact_positions() -> List[LintIssue]:
+    """MF031: no exact map position in any tracked file, .claude/ included
+    (2026-12-26: a home, to the metre, was the example in two screens for a
+    year). The whole index in every mode; delegates to position_check.py.
+    Could not look = an ERROR: the hook shows errors only, and a leak cannot
+    be called back."""
+    script_dir = os.path.dirname(os.path.abspath(__file__))
+    try:
+        import importlib.util
+        from pathlib import Path
+        spec = importlib.util.spec_from_file_location(
+            "mf_position_check", os.path.join(script_dir, "position_check.py"))
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        hits = mod.check(Path(script_dir).parent)
+    except Exception as e:  # noqa: BLE001
+        return [LintIssue("scripts/position_check.py", 0, Severity.ERROR, "MF031",
+                          f"position check could not look: {type(e).__name__}")]
+    return [LintIssue(f, n, Severity.ERROR, "MF031",
+                      "exact map position (5+ decimals): use a public place, 4 decimals "
+                      "at most; a home or a site, 2") for f, n in hits]
 
 
 def check_version_consistency(repo_root: Optional[str] = None) -> List[LintIssue]:
@@ -1995,6 +2019,7 @@ WHOLE_TREE_CHECKS = (
     check_context_doc_sizes,             # MF012
     check_version_consistency,           # MF024
     check_roadmap_rules,                 # MF030
+    check_exact_positions,               # MF031
     check_operator_values_full_tree,     # MF014 whole tree
     check_pip_invocations_full_tree,     # MF022 whole tree
     check_systemd_sandbox_paths,         # MF017

@@ -335,7 +335,7 @@ class TestMergeFederationBlock:
         self._stub_federation(collector, {
             ("meshcore", "812e3c8e"): {
                 "id": "812e3c8e", "network": "meshcore", "name": "MA-LOCAL-HEARD",
-                "lat": 19.435274, "lon": -155.213797, "altitude": None,
+                "lat": 21.3072, "lon": -157.8585, "altitude": None,
                 "last_seen": 200, "source_origin": "local_radio",
                 "federated_from": "meshanchor-server", "seen_by_peers": ["meshanchor-server"],
             },
@@ -343,7 +343,7 @@ class TestMergeFederationBlock:
         features = {
             "812e3c8e": {
                 "type": "Feature",
-                "geometry": {"type": "Point", "coordinates": [-155.213, 19.435]},
+                "geometry": {"type": "Point", "coordinates": [-157.858, 21.307]},
                 "properties": {
                     "id": "812e3c8e", "network": "meshcore", "name": "PUBLIC-STALE",
                     "source_origin": "meshcore_public",

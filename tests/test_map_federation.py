@@ -558,11 +558,11 @@ class TestPollOnce:
         """
         fc = FederationCollector(["a", "b"], poll_interval=10)
         firehose_a = {"network": "meshcore", "id": "812e3c8e",
-                      "name": "FROM-A-PUBLIC", "lat": 19.435, "lon": -155.213,
+                      "name": "FROM-A-PUBLIC", "lat": 21.307, "lon": -157.858,
                       "last_seen": 999,  # newer
                       "source_origin": "meshcore_public", "federated_from": "a"}
         local_b = {"network": "meshcore", "id": "812e3c8e",
-                   "name": "FROM-B-LOCAL", "lat": 19.435274, "lon": -155.213797,
+                   "name": "FROM-B-LOCAL", "lat": 21.3072, "lon": -157.8585,
                    "last_seen": 100,  # older but high-trust
                    "source_origin": "local_radio", "federated_from": "b"}
         responses = {
@@ -579,7 +579,7 @@ class TestPollOnce:
         assert merged["source_origin"] == "local_radio"
         assert merged["name"] == "FROM-B-LOCAL"
         # Coords from the local_radio observation, not the firehose entry
-        assert merged["lat"] == pytest.approx(19.435274)
+        assert merged["lat"] == pytest.approx(21.3072)
         # Both peers' provenance preserved
         assert set(merged["seen_by_peers"]) == {"a", "b"}
 

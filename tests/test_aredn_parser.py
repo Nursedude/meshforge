@@ -33,8 +33,8 @@ class TestTopLevelLocation:
         payload = {
             "api_version": "2.0",
             "node": "WH6GXZ-6-BI-ECOM",
-            "lat": 19.43517,
-            "lon": -155.21384,
+            "lat": 21.3069,
+            "lon": -157.8583,
             "gridsquare": None,
             "node_details": {
                 "model": "MikroTik hAP ac lite",
@@ -48,8 +48,8 @@ class TestTopLevelLocation:
             patcher.stop()
 
         assert node is not None
-        assert node.latitude == 19.43517
-        assert node.longitude == -155.21384
+        assert node.latitude == 21.3069
+        assert node.longitude == -157.8583
         assert node.has_location() is True
 
     def test_null_gridsquare_doesnt_break(self):
@@ -157,7 +157,7 @@ class TestTopLevelLocation:
         payload = {
             "api_version": "2.0",
             "node": "WH6GXZ-6-BI-ECOM",
-            "lat": 19.43517, "lon": -155.21384,
+            "lat": 21.3069, "lon": -157.8583,
             "node_details": {"description": "Ecomm Big Island"},
         }
         client, patcher = _client_with_response(payload)

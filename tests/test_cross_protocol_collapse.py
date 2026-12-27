@@ -215,7 +215,7 @@ class TestLastSeenMax:
 
 def _fresh(fid, name, *, last_seen, last_heard=None, is_online=None,
            source_origin="local_radio"):
-    f = _f(fid, name, "meshtastic", 19.43142, -155.20891,
+    f = _f(fid, name, "meshtastic", 21.3031, -157.8534,
            source_origin=source_origin, last_seen=last_seen)
     if last_heard is not None:
         f["properties"]["last_heard"] = last_heard
