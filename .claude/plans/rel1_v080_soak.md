@@ -1,4 +1,19 @@
-# REL-1 v0.8.0-beta — soak record for X = `2956c6a6`
+# REL-1 v0.8.0-beta — soak record for X = `c5655659`
+
+Rule: `docs/compatibility.md` § "How a release is cut", steps 1–2.
+Operator 2026-12-28, verbatim: **"yes, make c5655659 the release commit, restart the soak - do you agree?"** (the session agreed).
+
+- **Why X moved:** `2956c6a6` lacks `325cd657`: Cancel or a mistyped id at Destination sends a private message to the whole channel.
+  It lacks 28 other later fix/security commits too. `c5655659` had none after it when this was written.
+- **X** = `c5655659cae123512a398ca987474c6872660a60`
+- **CI for X's full SHA:** run 52282290793 `CI` completed **success**
+- **X reached the fleet:** `fleet_sync` started, t0 2026-12-28 07:05:00 HST; `fleet_pull` rc 0, 10/10 @ `c5655659` by 07:07:02
+- **X's own deploy row:** FULL honest_status 07:07:29→07:48:36, 11/11 PASS (last row of the table on 12-28)
+- **Soak ends:** 2027-01-04 07:07 HST. Earliest cut: **2027-01-04**, and only if every deploy from t0 has its own FULL exit 0 or an operator ruling.
+- **Until the tag:** fixes only on `main`, no new features. X moves again only for a fault as serious as `325cd657`.
+- **Owed before the cut:** the changelog draft re-cut for this X; the fresh-install drill read, not only green; the MEASURED SD write rate (operator 12-20).
+
+## History — the second X, `2956c6a6` (retired 12-28)
 
 Rule: `docs/compatibility.md` § "How a release is cut", steps 1–2.
 Operator 2026-12-24 05:55 HST, verbatim: **"yes, make 2956c6a6 the release commit, start the soak"**.

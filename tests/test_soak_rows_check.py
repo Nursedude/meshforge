@@ -26,7 +26,7 @@ def _no_live_verdict_history(tmp_path, monkeypatch):
 
 T0 = 1796204110        # 2026-12-01 23:35:10 HST (date -d … +%s)
 NOW = T0 + 86400       # a day later: well past the newest-deploy grace
-LIVE_T0 = 1798109242   # 2026-12-24 00:47:22 HST: X moved to 2956c6a6 (operator 12-24)
+LIVE_T0 = 1798477500   # 2026-12-28 07:05:00 HST: X moved to c5655659 (operator 12-28)
 
 SOAK = """# REL-1 v0.8.0-beta — soak record for X = `3fb0ddb0`
 
