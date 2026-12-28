@@ -5579,92 +5579,55 @@
         }
     }
 
+    // Every refresh writes EVERY cell: a reading that stops arriving must not
+    // leave its old value on screen as if it were current.
+    function showWeather(data) {
+        const GOOD = '#66bb6a', WARN = '#ffa726', BAD = '#ef5350', UNKNOWN = '#9e9e9e';
+        const has = v => v !== null && v !== undefined && v !== '';
+        const cell = (id, value, color) => {
+            const el = document.getElementById(id);
+            el.textContent = has(value) ? value : '--';
+            el.style.color = has(value) && color ? color : '';
+        };
+        const sfi = data.solar_flux, kp = data.k_index;
+        cell('wx-sfi', has(sfi) ? Math.round(sfi) : null, sfi >= 120 ? GOOD : sfi >= 80 ? WARN : BAD);
+        cell('wx-kp', kp, kp <= 3 ? GOOD : kp <= 5 ? WARN : BAD);
+        cell('wx-a', data.a_index);
+        const flare = String(data.xray_class || '').charAt(0);
+        cell('wx-xray', data.xray_class, flare === 'A' || flare === 'B' ? GOOD : flare === 'C' ? WARN : BAD);
+        const storm = String(data.geomag_storm || '').toLowerCase();
+        cell('wx-geomag', data.geomag_storm, storm === 'quiet' ? GOOD : storm === 'unsettled' ? WARN :
+            storm.startsWith('unknown') ? UNKNOWN : BAD);
+        const impact = String(data.mesh_impact || 'unknown');
+        cell('wx-mesh-impact', impact.charAt(0).toUpperCase() + impact.slice(1),
+            impact === 'nominal' ? GOOD : impact === 'elevated' ? WARN : impact === 'unknown' ? UNKNOWN : BAD);
+
+        const grid = document.getElementById('wx-band-grid');
+        const bands = Object.entries(data.band_conditions || {});
+        grid.textContent = bands.length ? '' : 'unavailable (needs solar flux and Kp)';
+        for (const [band, condition] of bands) {
+            const word = String(condition).toLowerCase();
+            const span = document.createElement('span');
+            span.style.color = word === 'good' || word === 'excellent' ? GOOD : word === 'fair' ? WARN : BAD;
+            span.textContent = `${band}: ${condition}`;
+            grid.appendChild(span);
+        }
+        document.getElementById('wx-bands').style.display = 'block';
+
+        document.getElementById('wx-note').textContent = data.mesh_impact_note || '';
+        document.getElementById('wx-updated').textContent =
+            data.updated ? 'Updated: ' + new Date(data.updated).toLocaleTimeString() : '';
+    }
+
     async function refreshWeather() {
+        let data;
         try {
             const resp = await fetch('/api/weather');
-            if (!resp.ok) return;
-            const data = await resp.json();
-
-            if (data.error && !data.solar_flux) {
-                document.getElementById('wx-sfi').textContent = 'N/A';
-                document.getElementById('wx-note').textContent = data.error;
-                return;
-            }
-
-            // SFI with color coding
-            const sfiEl = document.getElementById('wx-sfi');
-            const sfi = data.solar_flux;
-            if (sfi !== null && sfi !== undefined) {
-                sfiEl.textContent = Math.round(sfi);
-                sfiEl.style.color = sfi >= 120 ? '#66bb6a' : sfi >= 80 ? '#ffa726' : '#ef5350';
-            }
-
-            // Kp with color coding
-            const kpEl = document.getElementById('wx-kp');
-            const kp = data.k_index;
-            if (kp !== null && kp !== undefined) {
-                kpEl.textContent = kp;
-                kpEl.style.color = kp <= 3 ? '#66bb6a' : kp <= 5 ? '#ffa726' : '#ef5350';
-            }
-
-            // A index
-            const aEl = document.getElementById('wx-a');
-            if (data.a_index !== null && data.a_index !== undefined) {
-                aEl.textContent = data.a_index;
-            }
-
-            // X-ray class
-            const xrayEl = document.getElementById('wx-xray');
-            if (data.xray_class) {
-                xrayEl.textContent = data.xray_class;
-                const cls = data.xray_class.charAt(0);
-                xrayEl.style.color = (cls === 'A' || cls === 'B') ? '#66bb6a' :
-                    cls === 'C' ? '#ffa726' : '#ef5350';
-            }
-
-            // Geomagnetic storm
-            const geoEl = document.getElementById('wx-geomag');
-            if (data.geomag_storm) {
-                geoEl.textContent = data.geomag_storm;
-                const storm = data.geomag_storm.toLowerCase();
-                geoEl.style.color = storm === 'quiet' ? '#66bb6a' :
-                    storm === 'active' ? '#ffa726' : '#ef5350';
-            }
-
-            // Mesh impact
-            const impactEl = document.getElementById('wx-mesh-impact');
-            const impact = data.mesh_impact;
-            if (impact) {
-                impactEl.textContent = impact.charAt(0).toUpperCase() + impact.slice(1);
-                impactEl.style.color = impact === 'nominal' ? '#66bb6a' :
-                    impact === 'elevated' ? '#ffa726' : '#ef5350';
-            }
-
-            // Band conditions grid
-            const bands = data.band_conditions;
-            if (bands && typeof bands === 'object') {
-                const grid = document.getElementById('wx-band-grid');
-                grid.innerHTML = '';
-                for (const [band, condition] of Object.entries(bands)) {
-                    const color = condition === 'good' || condition === 'excellent' ? '#66bb6a' :
-                        condition === 'fair' ? '#ffa726' : '#ef5350';
-                    grid.innerHTML += `<span style="color: ${color};">${band}: ${condition}</span>`;
-                }
-                document.getElementById('wx-bands').style.display = 'block';
-            }
-
-            // Notes and timestamp
-            if (data.mesh_impact_note) {
-                document.getElementById('wx-note').textContent = data.mesh_impact_note;
-            }
-            if (data.updated) {
-                const updated = new Date(data.updated);
-                document.getElementById('wx-updated').textContent = 'Updated: ' + updated.toLocaleTimeString();
-            }
+            data = resp.ok ? await resp.json() : { error: `the map service answered ${resp.status}` };
         } catch (e) {
-            // Silent fail — weather is supplementary
-            console.debug('Weather fetch failed:', e);
+            data = { error: 'the map service did not answer' };
         }
+        showWeather(data.error ? { mesh_impact_note: `No space weather: ${data.error}` } : data);
     }
 
     // ============================================

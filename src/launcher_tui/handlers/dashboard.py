@@ -333,6 +333,8 @@ class DashboardHandler(BaseHandler):
             for band, cond in bands.items():
                 lines.append(f"  {band:<12s} {cond}")
             lines.append("")
+        else:
+            lines += ["HF band conditions: unavailable", "(needs solar flux and Kp)", ""]
 
         lines.append("-" * 40)
         lines.append("Full propagation tools: RF & SDR > Space Weather")

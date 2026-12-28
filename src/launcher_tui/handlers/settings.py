@@ -359,20 +359,24 @@ class SettingsHandler(BaseHandler):
         if result.success:
             wx = propagation.get_space_weather()
             if wx.success:
+                from .propagation import _or_unavailable, _sfu, noaa_time
                 d = wx.data
                 lines = [
                     "NOAA SWPC - Connected",
                     "",
-                    f"Solar Flux (SFI): {d.get('solar_flux', 'N/A')}",
-                    f"Kp Index: {d.get('k_index', 'N/A')}",
-                    f"A Index: {d.get('a_index', 'N/A')}",
-                    f"X-ray: {d.get('xray_flux', 'N/A')}",
-                    f"Geomagnetic: {d.get('geomag_storm', 'N/A')}",
+                    f"Solar Flux (SFI): {_sfu(d.get('solar_flux'))}",
+                    f"  measured: {noaa_time(d.get('solar_flux_time'))}",
+                    f"Kp Index: {_or_unavailable(d.get('k_index'))}",
+                    f"A Index: {_or_unavailable(d.get('a_index'))}",
+                    f"X-ray: {_or_unavailable(d.get('xray_flux'))}",
+                    f"Geomagnetic: {d.get('geomag_storm', 'UNKNOWN')}",
                     "",
                     "Band Conditions:",
                 ]
                 for band, cond in d.get('band_conditions', {}).items():
                     lines.append(f"  {band}: {cond}")
+                if not d.get('band_conditions'):
+                    lines.append("  unavailable (needs solar flux and Kp)")
                 self.ctx.dialog.msgbox("NOAA Space Weather", "\n".join(lines))
             else:
                 self.ctx.dialog.msgbox("NOAA SWPC", "Connected but no data available.")

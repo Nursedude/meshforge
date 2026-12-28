@@ -393,7 +393,7 @@ class MQTTConfigFormMixin:
 
             elif choice == "auth":
                 username = self.ctx.dialog.inputbox(
-                    "Username", "Enter MQTT username (blank for anonymous):",
+                    "Username", "Enter MQTT username (blank = anonymous, or the\npublic guest login on the public broker):",
                     init=config['username'])
                 if username is None:
                     continue
@@ -502,7 +502,7 @@ class MQTTConfigFormMixin:
             return REFUSED
 
         username = self.ctx.dialog.inputbox(
-            "Username", "MQTT username (blank for anonymous):",
+            "Username", "MQTT username (blank = anonymous, or the\npublic guest login on the public broker):",
             init=config.get('username', ''))
         if username is None:
             return REFUSED

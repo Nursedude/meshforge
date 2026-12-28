@@ -278,7 +278,10 @@ class VisualizationEndpointsMixin:
                 # Add mesh-relevant assessment
                 kp = data.get("k_index")
                 sfi = data.get("solar_flux")
-                if kp is not None and kp >= 5:
+                if kp is None:   # no reading is not a calm one
+                    data["mesh_impact"] = "unknown"
+                    data["mesh_impact_note"] = "NOAA did not report Kp, so the effect on the mesh is unknown"
+                elif kp >= 5:
                     data["mesh_impact"] = "degraded"
                     data["mesh_impact_note"] = (
                         f"Kp={kp} — Geomagnetic storm may cause "
@@ -290,6 +293,9 @@ class VisualizationEndpointsMixin:
                         f"SFI={int(sfi)} — High solar activity, "
                         "monitor for interference"
                     )
+                elif sfi is None:
+                    data["mesh_impact"] = "unknown"
+                    data["mesh_impact_note"] = "NOAA did not report solar flux, so the effect on the mesh is unknown"
                 else:
                     data["mesh_impact"] = "nominal"
                     data["mesh_impact_note"] = "Conditions favorable for mesh operations"

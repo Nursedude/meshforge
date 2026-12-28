@@ -279,7 +279,7 @@ def get_space_weather() -> CommandResult:
         - a_index: A index (daily average)
         - xray_flux: X-ray flux class (A/B/C/M/X)
         - geomag_storm: Geomagnetic storm level
-        - band_conditions: Per-band HF condition assessment
+        - band_conditions: Per-band HF condition assessment; empty without SFI or Kp
         - source: Data source used
     """
     if not _HAS_SPACE_WEATHER:
@@ -302,6 +302,10 @@ def get_space_weather() -> CommandResult:
             error="No space weather source answered (sources_answered=0)",
         )
 
+    # The estimate needs both; a missing one would score as a real reading
+    # (same rule as get_band_conditions).
+    bands = {} if data.solar_flux is None or data.k_index is None else {
+        k: v.value for k, v in data.band_conditions.items()}
     result_data = {
         'solar_flux': data.solar_flux,
         'solar_flux_time': data.solar_flux_time,
@@ -312,7 +316,7 @@ def get_space_weather() -> CommandResult:
         'xray_flux': data.xray_flux,
         'xray_class': data.xray_class,
         'geomag_storm': data.geomag_storm.value,
-        'band_conditions': {k: v.value for k, v in data.band_conditions.items()},
+        'band_conditions': bands,
         'source': 'NOAA SWPC',
         'updated': data.updated.isoformat() if data.updated else None,
     }

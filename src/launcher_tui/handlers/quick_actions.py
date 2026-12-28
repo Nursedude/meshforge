@@ -500,6 +500,7 @@ class QuickActionsHandler(BaseHandler):
 
         try:
             from commands import propagation as prop_mod
+            from .propagation import _or_unavailable, _sfu, noaa_time
 
             result = prop_mod.get_space_weather()
             if not result.success:
@@ -508,10 +509,11 @@ class QuickActionsHandler(BaseHandler):
                 return
 
             d = result.data
-            print(f"  Solar Flux (SFI):  {d.get('solar_flux', 'N/A')} SFU")
-            print(f"  Kp Index:          {d.get('k_index', 'N/A')}")
-            print(f"  A Index:           {d.get('a_index', 'N/A')}")
-            print(f"  X-ray:             {d.get('xray_flux', 'N/A')}")
+            print(f"  Solar Flux (SFI):  {_sfu(d.get('solar_flux'))}")
+            print(f"    measured:        {noaa_time(d.get('solar_flux_time'))}")
+            print(f"  Kp Index:          {_or_unavailable(d.get('k_index'))}")
+            print(f"  A Index:           {_or_unavailable(d.get('a_index'))}")
+            print(f"  X-ray:             {_or_unavailable(d.get('xray_flux'))}")
             print(f"  Geomagnetic:       {d.get('geomag_storm', 'UNKNOWN')}")
 
             bands = d.get('band_conditions', {})
@@ -519,6 +521,8 @@ class QuickActionsHandler(BaseHandler):
                 print(f"\n  HF Band Conditions:")
                 for band, cond in bands.items():
                     print(f"    {band:<12s} {cond}")
+            else:
+                print("\n  HF Band Conditions: unavailable (needs solar flux and Kp)")
 
             print(f"\n  Source: {d.get('source', 'NOAA SWPC')}")
 

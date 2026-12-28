@@ -119,6 +119,43 @@ def test_dashboard_weather_never_prints_none():
     assert "None" not in h.ctx.dialog.text
 
 
+def test_the_other_weather_screens_never_print_none(capsys):
+    from handlers.quick_actions import QuickActionsHandler
+    from handlers.settings import SettingsHandler
+    a, b = _handler(QuickActionsHandler), _handler(SettingsHandler)
+    with patch.object(propagation, "get_space_weather",
+                      return_value=_weather(solar_flux=None, solar_flux_time=None, a_index=None)), \
+            patch.object(propagation, "check_source", return_value=SimpleNamespace(success=True)), \
+            patch("handlers.quick_actions.clear_screen"):
+        a._qa_space_weather()
+        b._test_noaa_source()
+    for text in (capsys.readouterr().out, b.ctx.dialog.text):
+        assert "None" not in text and "unavailable" in text and "time unknown" in text
+
+
+@pytest.mark.parametrize("sfi, kp", [(None, 2), (102.0, None), (102.0, 2)])
+def test_no_band_table_without_both_inputs(capsys, sfi, kp):
+    from handlers.dashboard import DashboardHandler
+    from handlers.quick_actions import QuickActionsHandler
+    from handlers.settings import SettingsHandler
+    api = SpaceWeatherAPI()
+    now = SimpleNamespace(
+        sources_answered=1, solar_flux=sfi, solar_flux_time=None, sunspot_number=None, k_index=kp,
+        k_index_time=None, a_index=5, xray_flux=None, xray_class=None, updated=None,
+        geomag_storm=api.k_to_storm_level(kp or 0), band_conditions=api.assess_band_conditions(sfi, kp))
+    a, b, c = _handler(QuickActionsHandler), _handler(SettingsHandler), _handler(DashboardHandler)
+    with patch.object(propagation.SpaceWeatherAPI, "get_current_conditions", return_value=now), \
+            patch.object(propagation, "check_source", return_value=SimpleNamespace(success=True)), \
+            patch("handlers.quick_actions.clear_screen"):
+        a._qa_space_weather()
+        b._test_noaa_source()
+        c._dashboard_space_weather()
+    full = sfi is not None and kp is not None
+    for text in (capsys.readouterr().out, b.ctx.dialog.text, c.ctx.dialog.text):
+        assert ("20m" in text) is full
+        assert ("needs solar flux and Kp" in text) is not full
+
+
 def test_noaa_messages_are_not_called_active():
     # the feed is a log of what was ISSUED; on 12-28 it led with 12-24 warnings
     from handlers.propagation import PropagationHandler
