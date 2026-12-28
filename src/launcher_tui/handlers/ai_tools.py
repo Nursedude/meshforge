@@ -4,7 +4,7 @@ AI Tools Handler — Maps, coverage, diagnostics, knowledge base, Claude assista
 Converted from ai_tools_mixin.py as part of the mixin-to-registry migration (Batch 8).
 
 Provides:
-- Live NOC Map (browser snapshot + HTTP server + auto-start)
+- Live NOC Map (open in browser + HTTP server + auto-start)
 - Coverage Map generation (all sources, meshtasticd, MQTT, file)
 - Node density heatmap
 - Offline tile caching
@@ -54,25 +54,6 @@ MAP_SERVER_SERVICE = "meshforge-map"
 logger = logging.getLogger(__name__)
 
 
-def _snapshot_source_lines(geojson: dict) -> str:
-    """Every source that yielded nodes, plus the federated share.
-
-    The snapshot used to name exactly three (meshtasticd / MQTT /
-    node_tracker) — on the dev box that read "MQTT: 0, node_tracker: 0" beside
-    49,812 features, 49,425 of them FEDERATED from peers and counted by no
-    source at all (2026-09-26). Non-numeric entries (``meshtasticd_via``) are
-    transport notes, not counts.
-    """
-    sources = (geojson.get("properties") or {}).get("sources") or {}
-    lines = [f"  {k}: {v}" for k, v in sorted(sources.items())
-             if isinstance(v, int) and not isinstance(v, bool) and v > 0]
-    fed = sum(1 for f in geojson.get("features", [])
-              if (f.get("properties") or {}).get("source") == "federation")
-    if fed:
-        lines.append(f"  federated from peers: {fed}")
-    return "Sources:\n" + ("\n".join(lines) if lines else "  (no source reported a count)")
-
-
 class AIToolsHandler(
     MeshForgeMapsExtensionMixin,
     DiagnosticsAndAssistantMixin,
@@ -84,6 +65,7 @@ class AIToolsHandler(
 
     handler_id = "ai_tools"
     menu_section = "maps_viz"
+    _map_start_refused = ""   # why systemd refused the last start, if it did
 
     def menu_items(self):
         # The five map producers carry the "maps" flag; "ai" does not — a
@@ -255,7 +237,10 @@ class AIToolsHandler(
             if not service_enabled_here('meshforge-map'):
                 return False  # absent or intentionally disabled on this box
 
-            start_service('meshforge-map')
+            ok, why = start_service('meshforge-map')
+            if not ok:
+                self._map_start_refused = why
+                return False
 
             for _ in range(polls):
                 time.sleep(0.5)
@@ -294,7 +279,7 @@ class AIToolsHandler(
             running = self._is_map_server_running()
             status_label = "RUNNING" if running else "STOPPED"
             choices = [
-                ("browser", "Open map in browser (snapshot)"),
+                ("browser", "Open map in browser"),
                 ("start", "Start map server"),
                 ("stop", "Stop map server"),
                 ("restart", "Restart map server"),
@@ -313,7 +298,7 @@ class AIToolsHandler(
                 break
 
             dispatch = {
-                "browser": ("Browser Map Snapshot", self._open_live_map_browser),
+                "browser": ("Open Map in Browser", self._open_live_map_browser),
                 "start": ("Start Map Server", self._start_map_server),
                 "stop": ("Stop Map Server", self._stop_map_server),
                 "restart": ("Restart Map Server", self._restart_map_server),
@@ -326,66 +311,49 @@ class AIToolsHandler(
             else:
                 self.ctx.notify_unwired(choice, "AIToolsHandler._open_live_map")
 
+    def _map_lan_urls(self) -> list:
+        """Map addresses that ANSWER on this box's network addresses.
+
+        Probed, not listed: a server bound to loopback answers on none of
+        them, and an address that does not open is worse than no address.
+        """
+        from utils.map_data_service import get_all_ips
+        from utils.service_check import check_port
+        return [f"http://{ip}:5000" for ip in get_all_ips()
+                if ":" not in ip and not ip.startswith("127.")
+                and check_port(5000, host=ip, timeout=1)]
+
+    def _map_access_text(self) -> str:
+        """Where the map can be opened from, in words."""
+        urls = self._map_lan_urls()
+        if urls:
+            return ("From a phone, tablet or another computer on this network:\n"
+                    + "\n".join(f"  {u}" for u in urls))
+        return ("The map server answers only on this box itself,\n"
+                "not to other devices on the network.")
+
     def _open_live_map_browser(self):
-        """Generate browser snapshot of the live map with current node data."""
-        # Browser mode: collect data, inject into HTML, open
-        self.ctx.dialog.infobox("Loading", "Collecting node data from all sources...")
+        """Open the map server's own page; offer to start a stopped server."""
+        from utils.service_check import check_port
 
-        try:
-            from ._ai_tools_coverage import _collect_geojson
-
-            geojson, via = _collect_geojson()
-            if geojson is None:
-                self.ctx.dialog.msgbox("Error", f"No node data: {via}.")
+        if not check_port(5000, host='127.0.0.1', timeout=1):
+            if not self.ctx.dialog.yesno(
+                "Map Server Stopped",
+                "The map is served by this box, and its server is not running.\n\n"
+                "Start it now?"
+            ):
                 return
-            node_count = len(geojson.get("features", []))
-            sources = geojson.get("properties", {}).get("sources", {})
-
-            # Find the map template
-            src_dir = Path(__file__).parent.parent.parent
-            map_template = src_dir / "web" / "node_map.html"
-
-            if not map_template.exists():
-                self.ctx.dialog.msgbox(
-                    "Map Not Found",
-                    f"Map template not found at:\n{map_template}"
-                )
+            self._start_map_server()      # says itself how it went
+            if not check_port(5000, host='127.0.0.1', timeout=1):
                 return
 
-            # Read template and inject data
-            with open(map_template, 'r') as f:
-                html_content = f.read()
-
-            if node_count > 0:
-                geojson_str = json.dumps(geojson)
-                inject_script = (
-                    f'\n<script>\n'
-                    f'// MeshForge: {node_count} nodes via {via}\n'
-                    f'window.meshforgeData = {geojson_str};\n'
-                    f'</script>\n</body>'
-                )
-                html_content = html_content.replace('</body>', inject_script)
-
-            # Write to user-accessible location
-            from utils.paths import get_real_user_home
-            output_dir = get_real_user_home() / ".local" / "share" / "meshforge"
-            output_dir.mkdir(parents=True, exist_ok=True)
-            output_file = output_dir / "live_map.html"
-
-            with open(output_file, 'w') as f:
-                f.write(html_content)
-
-            msg = (
-                f"Map saved: {output_file}\n\n"
-                f"Total features: {node_count}  (via {via})\n"
-                + _snapshot_source_lines(geojson) + "\n\n"
-                "Opening in browser..."
-            )
-            self.ctx.dialog.msgbox("Live Map", msg)
-            self._open_in_browser(f"file://{output_file}")
-
-        except Exception as e:
-            self.ctx.dialog.msgbox("Error", f"Failed to generate live map: {e}")
+        others = self._map_access_text()
+        if self._is_headless():
+            self.ctx.dialog.msgbox(
+                "Live Map", f"This session has no screen to show a map on.\n\n{others}")
+            return
+        self.ctx.dialog.msgbox("Live Map", f"Opening the map in your browser.\n\n{others}")
+        self._open_in_browser("http://127.0.0.1:5000/")
 
     def _is_headless(self) -> bool:
         """Check if running without a display (headless/SSH)."""
@@ -402,54 +370,60 @@ class AIToolsHandler(
         """
         port = 5000
 
-        # Get all available IPs for display
-        from utils.map_data_service import get_all_ips
-        all_ips = get_all_ips()
-
-        # Check if port is already in use
-        from utils.service_check import check_port
+        from utils.service_check import check_port, check_systemd_service, enable_service
         if check_port(port, host='127.0.0.1', timeout=1):
-            urls = "\n".join(f"  http://{ip}:{port}" for ip in all_ips)
-            service_status = self._get_map_service_status()
             self.ctx.dialog.msgbox(
                 "Map Server",
                 f"Map server already running!\n\n"
-                f"Access via:\n{urls}\n\n"
-                f"Service: {service_status}\n\n"
-                "Open any URL in your browser.\n"
-                "The map auto-refreshes every 30 seconds."
+                f"{self._map_access_text()}\n\n"
+                f"Service: {self._get_map_service_status()}\n\n"
+                "The map refreshes itself every minute."
             )
             return
 
-        # If the systemd unit is installed, IT owns :5000 — try systemd and
-        # do NOT fall back to in-process. An in-process bind would collide
-        # with systemd's Restart=always loop and leave the service stuck.
-        # If systemd fails, surface it so the operator can fix the unit.
+        # If the systemd unit is installed, IT owns :5000 — never fall back to
+        # an in-process server: its bind would collide with systemd's
+        # Restart=always loop, or stand in for a service switched off on purpose.
         if is_service_unit_installed(MAP_SERVER_SERVICE):
-            if self._try_start_map_service():
-                urls = "\n".join(f"  http://{ip}:{port}" for ip in all_ips)
+            now_on = ""
+            if not check_systemd_service(MAP_SERVER_SERVICE)[1]:
+                if not self.ctx.dialog.yesno(
+                    "Map Service Is Switched Off",
+                    "The map service is installed on this box but switched off,\n"
+                    "perhaps on purpose. Nothing has been started.\n\n"
+                    "Switch it on, now and at every boot?",
+                    default_no=True,
+                ):
+                    return
+                ok, why = enable_service(MAP_SERVER_SERVICE)
+                if not ok:
+                    self.ctx.dialog.msgbox(
+                        "Map Service", f"It could not be switched on:\n\n{why}")
+                    return
+                now_on = "\n\nIt is now switched on and will start at every boot."
+            self._map_start_refused = ""
+            self.ctx.dialog.infobox("Starting", "Starting the map server...")
+            if self._try_start_map_service(polls=20):
                 self.ctx.dialog.msgbox(
                     "Map Server Started",
                     f"Map server running as system service!\n\n"
-                    f"Access via:\n{urls}\n\n"
-                    "Open any URL in your browser.\n"
-                    "The map pulls fresh data every 30 seconds.\n\n"
-                    "Service persists after TUI exits.\n"
-                    "Manage with: meshforge-map start|stop|status"
+                    f"{self._map_access_text()}\n\n"
+                    "It keeps running after you leave this app." + now_on
+                )
+                return
+            if self._map_start_refused:
+                self.ctx.dialog.msgbox(
+                    "Map Server Not Started",
+                    f"{MAP_SERVER_SERVICE} could not be started:\n\n"
+                    f"{self._map_start_refused}{now_on}"
                 )
                 return
             self.ctx.dialog.msgbox(
-                "Map Server Failed to Start",
-                "meshforge-map.service is installed but failed to start.\n\n"
-                "Diagnose: use 'View Map Server Logs' in this menu to see\n"
-                "the captured logs in-app.\n\n"
-                "Common causes:\n"
-                "  - Port 5000 already bound by another process\n"
-                "  - Python import error (check dependencies)\n"
-                "  - Bad config in ~/.config/meshforge/\n\n"
-                "The TUI will not start an in-process server while the\n"
-                "systemd unit is installed (avoids port conflicts that\n"
-                "trap the service in a restart loop)."
+                "Map Server Not Answering",
+                f"{MAP_SERVER_SERVICE} was asked to start, but the map does not\n"
+                "answer yet. A slow box can need a minute or two: try again\n"
+                "shortly.\n\n"
+                "'View map server logs' in this menu shows its log." + now_on
             )
             return
 
@@ -472,7 +446,7 @@ class AIToolsHandler(
                 with redirect_stdout(captured_out), redirect_stderr(captured_err):
                     from utils.map_data_service import MapServer
 
-                    server = MapServer(port=port)  # Binds to 0.0.0.0
+                    server = MapServer(port=port)  # loopback only
                     server.start_background()
 
                     time.sleep(0.1)
@@ -482,12 +456,10 @@ class AIToolsHandler(
 
             self._map_server = server
 
-            urls = "\n".join(f"  http://{ip}:{port}" for ip in all_ips)
             msg = (
                 f"Live map server running (in-process)!\n\n"
-                f"Access via:\n{urls}\n\n"
-                "Open any URL in your browser.\n"
-                "The map pulls fresh data every 30 seconds.\n"
+                f"{self._map_access_text()}\n\n"
+                "The map refreshes itself every minute.\n"
                 "Server runs until MeshForge exits.\n\n"
                 "Tip: Install meshforge-map service for\n"
                 "persistent operation."
@@ -506,7 +478,7 @@ class AIToolsHandler(
             status = _check_service(MAP_SERVER_SERVICE)
             if status.available:
                 return "systemd service (active)"
-            if status.state.name == "NOT_RUNNING":
+            if status.state.name in ("NOT_RUNNING", "NOT_INSTALLED"):
                 return "in-process (TUI)"
             return f"systemd ({status.state.name.lower()})"
         except (subprocess.SubprocessError, OSError) as e:

@@ -117,16 +117,3 @@ def test_neither_available_is_none_with_a_reason():
          patch.object(cov, "_load_map_data_collector", return_value=None):
         gj, via = cov._collect_geojson()
     assert gj is None and "not installed" in via
-
-
-def test_snapshot_lists_every_source_and_the_federated_share():
-    from launcher_tui.handlers.ai_tools import _snapshot_source_lines
-    gj = {"properties": {"sources": {"meshtasticd": 196, "unified_tracker": 236,
-                                     "mqtt": 0, "meshtasticd_via": "tcp",
-                                     "meshcore_public": 48}},
-          "features": [{"properties": {"source": "federation"}}] * 3
-          + [{"properties": {}}]}
-    text = _snapshot_source_lines(gj)
-    assert "unified_tracker: 236" in text and "meshcore_public: 48" in text
-    assert "federated from peers: 3" in text
-    assert "mqtt" not in text and "tcp" not in text   # zero counts / transport notes

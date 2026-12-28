@@ -689,11 +689,6 @@
   "class": "other",
   "count": 1
  },
- "src/launcher_tui/handlers/ai_tools.py::AIToolsHandler._open_live_map_browser::open": {
-  "audited": "r12 2026-11-22 module never names the RNS config (marker scan) \u2014 not line-audited",
-  "class": "other",
-  "count": 2
- },
  "src/launcher_tui/handlers/ai_tools.py::AIToolsHandler._toggle_auto_map::open": {
   "audited": "r12 2026-11-22 module never names the RNS config (marker scan) \u2014 not line-audited",
   "class": "other",
