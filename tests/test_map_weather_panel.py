@@ -2,6 +2,7 @@
 import html
 import json
 import re
+import urllib.request
 from unittest.mock import patch
 
 import pytest
@@ -96,6 +97,8 @@ def test_a_refresh_never_leaves_an_old_reading_on_screen(box, tmp_path, monkeypa
     real, asked = _OfflineHandler._dispatch_get, []
 
     def get(self, path):
+        if path in ("", "/"):   # a browser that had to be started twice begins again
+            asked.clear()
         if path != "/api/weather":
             return real(self, path)
         asked.append(1)
@@ -116,6 +119,9 @@ setTimeout(async () => {
     document.body.appendChild(pre);
 }, 1500);
 </script></body>""" % len(answers)))
+    for _ in range(3):     # what a first, killed browser would have used up
+        with urllib.request.urlopen(box + "/api/weather", timeout=10) as r:
+            r.read()
     dom = _dom_without_internet(box + "/", tmp_path)
     said = json.loads(html.unescape(re.search(r'<pre id="probe">([^<]*)<', dom).group(1)))
     assert len(said) == len(answers)
