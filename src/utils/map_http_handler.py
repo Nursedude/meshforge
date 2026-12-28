@@ -96,6 +96,7 @@ mimetypes.add_type('image/avif', '.avif')
 
 
 from utils._map_auth_endpoints import AuthEndpointsMixin
+from utils._map_page_policy import PagePolicyMixin
 from utils._map_fleet_endpoints import FleetEndpointsMixin
 from utils._map_inbox_endpoints import InboxEndpointsMixin
 from utils._map_meshtastic_proxy import MeshtasticProxyMixin
@@ -232,6 +233,7 @@ def read_gate_self_coverage(allowed: Optional[List[str]]) -> Dict[str, Any]:
 
 
 class MapRequestHandler(
+    PagePolicyMixin,   # first: its end_headers sees every answer
     AuthEndpointsMixin,
     InboxEndpointsMixin,
     RadioEndpointsMixin,
@@ -266,78 +268,6 @@ class MapRequestHandler(
 
     # Default allowed origins when none explicitly configured
     _DEFAULT_ORIGINS = DEFAULT_ORIGINS
-
-    # Content-Security-Policy applied to all HTML responses. Scope A
-    # ("loose CSP") — allows `'unsafe-inline'` because node_map.html
-    # carries ~30 inline event handlers (`onclick=`) and the
-    # Python-emitted HTML has inline <script> blocks for map init.
-    # Scope B (no `'unsafe-inline'`) is a post-May-17 UI refactor —
-    # see project_npm_security_posture.md.
-    #
-    # Code and style load from this box only (web/vendor/, MAP-OFF 2026-12-27):
-    # no outside script origin is allowed, and the pages need no internet.
-    # The exported HTML files (coverage_map, path_visualizer,
-    # topology_visualizer) open from file:// and carry their own CSP.
-    #
-    # img-src https: is permissive intentionally — tile servers
-    # (OpenStreetMap, CartoDB, ESRI, etc.) are operator-configurable
-    # at runtime, and pinning each one in the policy would require
-    # rebuilding the CSP on every tile-source change.
-    _CSP_POLICY = (
-        "default-src 'self'; "
-        "script-src 'self' 'unsafe-inline'; "
-        "style-src 'self' 'unsafe-inline'; "
-        "img-src 'self' data: https:; "
-        "font-src 'self' data:; "
-        "connect-src 'self'; "
-        "object-src 'none'; "
-        "base-uri 'self'; "
-        "frame-ancestors 'none'; "
-        "form-action 'self'"
-    )
-
-    _HOSTNAME_RE = re.compile(r"^[A-Za-z0-9.-]{1,253}$")
-
-    def _ws_connect_source(self) -> str:
-        """The live-updates WebSocket as a CSP source — exactly the URL
-        _serve_websocket_status hands the page (Host header's hostname +
-        the running server's port) — or '' when it is not running.
-
-        connect-src 'self' covers only :5000, so the page's ws://…:5001
-        connection was REFUSED by our own CSP from 2026-05-14 (6c832b23) on:
-        the map never went live and fell back to its 60 s poll (found
-        2026-09-25). The hostname comes from a client header, so it must
-        match a plain hostname/IPv4 before it is placed in a response header."""
-        try:
-            if not (_HAS_WS_SERVER and _is_websocket_available()):
-                return ""
-            ws_server = _get_websocket_server()
-            if not ws_server._running:
-                return ""
-            hostname = self.headers.get('Host', 'localhost:5000').split(':')[0]
-            if not self._HOSTNAME_RE.match(hostname):
-                return ""
-            return f"ws://{hostname}:{int(ws_server.port)}"
-        except Exception:  # never let the header path fail the page
-            return ""
-
-    def _csp_policy(self) -> str:
-        ws = self._ws_connect_source()
-        if not ws:
-            return self._CSP_POLICY
-        return self._CSP_POLICY.replace("connect-src 'self'; ", f"connect-src 'self' {ws}; ", 1)
-
-    def _send_security_headers(self):
-        """Send CSP + companion hardening headers for HTML responses.
-
-        Called from HTML-emitting handlers only (not JSON / metrics —
-        those don't render in a script context). CSP is the load-bearing
-        line; the other three are zero-cost defense-in-depth.
-        """
-        self.send_header('Content-Security-Policy', self._csp_policy())
-        self.send_header('X-Content-Type-Options', 'nosniff')
-        self.send_header('Referrer-Policy', 'no-referrer-when-downgrade')
-        self.send_header('X-Frame-Options', 'DENY')
 
     def _send_cors_header(self):
         """Send appropriate CORS header based on configuration.
@@ -703,7 +633,7 @@ class MapRequestHandler(
             if self.web_dir:
                 self.directory = self.web_dir
             # For HTML files, serve with no-cache headers
-            if self.path.endswith('.html'):
+            if path_only.endswith('.html'):
                 self._serve_static_html()
             else:
                 super().do_GET()
@@ -925,7 +855,6 @@ class MapRequestHandler(
             self.send_header('Cache-Control', 'no-cache, no-store, must-revalidate')
             self.send_header('Pragma', 'no-cache')
             self.send_header('Expires', '0')
-            self._send_security_headers()
             self.end_headers()
             self.wfile.write(data)
         else:
@@ -947,7 +876,6 @@ class MapRequestHandler(
             self.send_header('Cache-Control', 'no-cache, no-store, must-revalidate')
             self.send_header('Pragma', 'no-cache')
             self.send_header('Expires', '0')
-            self._send_security_headers()
             self.end_headers()
             self.wfile.write(data)
         else:

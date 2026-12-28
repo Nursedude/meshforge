@@ -159,6 +159,9 @@ class RadioEndpointsMixin:
                 html = self._rewrite_mesh_html(html)
                 data = html.encode('utf-8')
 
+            # meshtasticd's own web client, not our page: our page policy is
+            # not written for what it loads.
+            self._has_policy = True
             self.send_response(200)
             self.send_header('Content-Type', content_type)
             self.send_header('Content-Length', str(len(data)))
