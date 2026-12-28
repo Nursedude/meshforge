@@ -11,7 +11,7 @@ from handler_protocol import BaseHandler
 from utils.safe_import import safe_import
 
 # Direct import — first-party module, always available
-from amateur.callsign import CallsignManager
+from amateur.callsign import CALLOOK_HOST, CallsignLookupError, CallsignManager
 
 Part97Reference, ComplianceChecker, LicenseClass, _HAS_COMPLIANCE = safe_import(
     'amateur.compliance', 'Part97Reference', 'ComplianceChecker', 'LicenseClass'
@@ -40,7 +40,7 @@ class AmateurRadioHandler(BaseHandler):
         """Amateur radio tools submenu."""
         while True:
             choices = [
-                ("callsign", "Callsign Lookup     FCC database query"),
+                ("callsign", "Callsign Lookup     US licences, by callook.info"),
                 ("bands", "Band Plan           Part 97 frequencies"),
                 ("compliance", "Compliance Check    Verify operation legality"),
                 ("ares", "ARES/RACES          Emergency comms tools"),
@@ -73,7 +73,7 @@ class AmateurRadioHandler(BaseHandler):
                 self.ctx.notify_unwired(choice, "AmateurRadioHandler._amateur_radio_menu")
 
     def _callsign_lookup(self):
-        """Look up a callsign in the FCC database."""
+        """Look up a US callsign at callook.info; a failed lookup says so."""
         callsign = self.ctx.dialog.inputbox(
             "Callsign Lookup",
             "Enter callsign to look up (e.g., WH6GXZ):",
@@ -87,39 +87,51 @@ class AmateurRadioHandler(BaseHandler):
         clear_screen()
         print(f"=== Callsign Lookup: {callsign} ===\n")
 
-        print(f"Looking up {callsign}...\n")
+        print(f"Asking {CALLOOK_HOST} (free, shows the FCC database)...\n")
 
         try:
             mgr = CallsignManager()
-            info = mgr.lookup_callsign(callsign)
-
-            if info and info.is_valid():
-                print(f"  Callsign:  {info.callsign}")
-                print(f"  Name:      {info.name}")
-                if info.city:
-                    print(f"  Location:  {info.city}, {info.state} {info.zip_code}")
-                if info.grid_square:
-                    print(f"  Grid:      {info.grid_square}")
-                if info.license_class:
-                    print(f"  Class:     {info.license_class}")
-                if info.grant_date:
-                    print(f"  Granted:   {info.grant_date}")
-                if info.expiration_date:
-                    expired = " (EXPIRED)" if info.is_expired() else ""
-                    print(f"  Expires:   {info.expiration_date}{expired}")
-                if info.frn:
-                    print(f"  FRN:       {info.frn}")
-                if info.latitude and info.longitude:
-                    print(f"  Coords:    {info.latitude:.4f}, {info.longitude:.4f}")
+            try:
+                info = mgr.lookup_callsign(callsign, use_cache=False)
+            except CallsignLookupError as e:
+                print(f"  Lookup failed: {e}")
+                print("  This does not mean the callsign does not exist.")
+                info = mgr.saved_copy(callsign)
+                if info:
+                    print("\n  Saved from an earlier lookup, may be out of date:\n")
+                    self._print_callsign(info)
             else:
-                print(f"  No results found for {callsign}")
-                print(f"  Verify at: https://www.fcc.gov/uls/")
+                if info:
+                    self._print_callsign(info)
+                else:
+                    print(f"  No US license found for {callsign}.")
+                    print("  Only US callsigns are listed there.")
         except Exception as e:
             print(f"  Lookup failed: {e}")
-            print(f"\n  This may require internet access.")
 
         print()
         self.ctx.wait_for_enter()
+
+    @staticmethod
+    def _print_callsign(info):
+        """One callsign's details; a field the service did not send is left out."""
+        print(f"  Callsign:  {info.callsign}")
+        print(f"  Name:      {info.name}")
+        if info.city:
+            print(f"  Location:  {info.city}, {info.state} {info.zip_code}")
+        if info.grid_square:
+            print(f"  Grid:      {info.grid_square}")
+        if info.license_class:
+            print(f"  Class:     {info.license_class}")
+        if info.grant_date:
+            print(f"  Granted:   {info.grant_date}")
+        if info.expiration_date:
+            expired = " (EXPIRED)" if info.is_expired() else ""
+            print(f"  Expires:   {info.expiration_date}{expired}")
+        if info.frn:
+            print(f"  FRN:       {info.frn}")
+        if info.latitude and info.longitude:
+            print(f"  Coords:    {info.latitude:.4f}, {info.longitude:.4f}")
 
     def _band_plan_display(self):
         """Display Part 97 band plan reference."""

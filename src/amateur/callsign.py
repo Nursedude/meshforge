@@ -19,9 +19,19 @@ from pathlib import Path
 import json
 import math
 
+from utils._bounded_read import bounded_read
 from utils.paths import get_real_user_home
 
 logger = logging.getLogger(__name__)
+
+CALLOOK_HOST = "callook.info"
+_LOOKUP_SHAPE = re.compile(r"(?=.*[0-9])(?=.*[A-Z])[A-Z0-9]{3,8}")
+_LOOKUP_MAX_S = 15
+_LOOKUP_MAX_BYTES = 256 * 1024
+
+
+class CallsignLookupError(Exception):
+    """The lookup got no usable answer. Never the same thing as "no such call"."""
 
 
 @dataclass
@@ -92,7 +102,7 @@ class CallsignManager:
 
     Features:
     - Callsign validation
-    - FCC ULS database lookup
+    - US licence lookup (callook.info, which serves the FCC database)
     - QRZ.com integration (optional)
     - Local callsign cache
     - Station identification reminders
@@ -219,24 +229,30 @@ class CallsignManager:
 
     def lookup_callsign(self, callsign: str, use_cache: bool = True) -> Optional[CallsignInfo]:
         """
-        Look up callsign information.
+        Look up a US callsign.
 
         Args:
             callsign: The callsign to look up
-            use_cache: Whether to use cached data
+            use_cache: Whether to use cached data (saved answers never expire)
 
         Returns:
-            CallsignInfo if found, None otherwise
+            CallsignInfo if found, None if the service says there is no such
+            US licence.
+
+        Raises:
+            ValueError: the text is not a callsign (nothing was sent)
+            CallsignLookupError: no usable answer, so nothing is known
         """
         callsign = callsign.upper().strip()
+        if not _LOOKUP_SHAPE.fullmatch(callsign):
+            raise ValueError(f"{callsign[:20]!r} is not a callsign (nothing was sent)")
 
         # Check cache first
         if use_cache and callsign in self._cache:
             logger.debug(f"Callsign {callsign} found in cache")
             return self._cache[callsign]
 
-        # Try FCC ULS lookup (placeholder - would need actual API implementation)
-        info = self._lookup_fcc_uls(callsign)
+        info = self._lookup_callook(callsign)
 
         if info:
             self._cache[callsign] = info
@@ -244,109 +260,82 @@ class CallsignManager:
 
         return info
 
-    def _lookup_fcc_uls(self, callsign: str) -> Optional[CallsignInfo]:
+    def saved_copy(self, callsign: str) -> Optional[CallsignInfo]:
+        """The answer an earlier lookup saved, however old, or None."""
+        return self._cache.get(callsign.upper().strip())
+
+    def _lookup_callook(self, callsign: str) -> Optional[CallsignInfo]:
         """
-        Look up callsign in FCC ULS database.
+        Ask callook.info (free, no account), which serves the FCC database.
 
-        Uses the FCC License View API:
-        https://data.fcc.gov/api/license-view/basicSearch/getLicenses
-
-        Args:
-            callsign: The callsign to look up
-
-        Returns:
-            CallsignInfo if found
+        The FCC's own address refuses programs (403, measured 2026-12-28).
         """
+        request = urllib.request.Request(
+            f"https://{CALLOOK_HOST}/{callsign}/json",
+            headers={'User-Agent': 'MeshForge/1.0 (Amateur Radio NOC)'}
+        )
         try:
-            # FCC License View API endpoint
-            base_url = "https://data.fcc.gov/api/license-view/basicSearch/getLicenses"
-            params = urllib.parse.urlencode({
-                'searchValue': callsign,
-                'format': 'json'
-            })
-            url = f"{base_url}?{params}"
-
-            logger.info(f"FCC ULS lookup for {callsign}")
-
-            # Make request with timeout
-            request = urllib.request.Request(
-                url,
-                headers={'User-Agent': 'MeshForge/1.0 (Amateur Radio NOC)'}
-            )
             with urllib.request.urlopen(request, timeout=10) as response:
-                data = json.loads(response.read().decode('utf-8'))
-
-            # Parse response
-            licenses = data.get('Licenses', {}).get('License', [])
-            if not licenses:
-                logger.info(f"No FCC license found for {callsign}")
-                return None
-
-            # Handle single result (not in list) vs multiple results
-            if isinstance(licenses, dict):
-                licenses = [licenses]
-
-            # Find amateur license (serviceCode 'HA' = Amateur)
-            amateur_license = None
-            for lic in licenses:
-                if lic.get('serviceCode') == 'HA':
-                    amateur_license = lic
-                    break
-
-            if not amateur_license:
-                # Take first license if no amateur found
-                amateur_license = licenses[0]
-
-            # Map FCC license class codes to readable names
-            license_class_map = {
-                'E': 'Amateur Extra',
-                'A': 'Advanced',
-                'G': 'General',
-                'P': 'Technician Plus',
-                'T': 'Technician',
-                'N': 'Novice',
-            }
-
-            # Extract data from FCC response
-            fcc_class = amateur_license.get('categoryDesc', '')
-            # Try to map operator class if available
-            op_class = amateur_license.get('operatorClass', '')
-            readable_class = license_class_map.get(op_class, fcc_class)
-
-            # Parse dates
-            grant_date = amateur_license.get('grantDate', '')
-            expiration_date = amateur_license.get('expiredDate', '')
-
-            # Build CallsignInfo
-            info = CallsignInfo(
-                callsign=callsign.upper(),
-                name=amateur_license.get('licName', ''),
-                address=amateur_license.get('addressLine1', ''),
-                city=amateur_license.get('addressCity', ''),
-                state=amateur_license.get('addressState', ''),
-                zip_code=amateur_license.get('addressZIP', ''),
-                country='US',
-                license_class=readable_class,
-                grant_date=grant_date[:10] if grant_date else '',  # YYYY-MM-DD
-                expiration_date=expiration_date[:10] if expiration_date else '',
-                frn=amateur_license.get('frn', ''),
-            )
-
-            logger.info(f"FCC ULS found: {info.callsign} - {info.name} ({info.license_class})")
-            return info
-
+                raw = bounded_read(response, _LOOKUP_MAX_S, cap=_LOOKUP_MAX_BYTES)
         except urllib.error.HTTPError as e:
-            logger.warning(f"FCC ULS HTTP error for {callsign}: {e.code}")
-            return None
+            raise CallsignLookupError(f"{CALLOOK_HOST} answered with error {e.code}") from e
         except urllib.error.URLError as e:
-            logger.warning(f"FCC ULS network error for {callsign}: {e.reason}")
-            return None
-        except json.JSONDecodeError as e:
-            logger.warning(f"FCC ULS JSON parse error for {callsign}: {e}")
-            return None
-        except Exception as e:
-            logger.warning(f"FCC ULS lookup error for {callsign}: {e}")
-            return None
+            raise CallsignLookupError(f"{CALLOOK_HOST} could not be reached ({e.reason})") from e
+        except OSError as e:
+            raise CallsignLookupError(f"{CALLOOK_HOST} did not answer ({e})") from e
+
+        try:
+            data = json.loads(raw.decode('utf-8'))
+            status = data.get('status')
+            if status == 'INVALID':
+                return None
+            if status == 'UPDATING':
+                raise CallsignLookupError(
+                    f"{CALLOOK_HOST} is updating its database, try again later")
+            info = self._parse_callook(callsign, data) if status == 'VALID' else None
+        except (ValueError, AttributeError, TypeError) as e:
+            raise CallsignLookupError(
+                f"{CALLOOK_HOST} sent an answer MeshForge cannot read") from e
+        if info is None or not info.is_valid():
+            raise CallsignLookupError(f"{CALLOOK_HOST} sent an incomplete answer")
+        return info
+
+    @staticmethod
+    def _parse_callook(callsign: str, data: Dict[str, Any]) -> CallsignInfo:
+        """One VALID callook.info answer as CallsignInfo; absent fields stay empty."""
+        current = data.get('current') or {}
+        address = data.get('address') or {}
+        location = data.get('location') or {}
+        other = data.get('otherInfo') or {}
+
+        def text(value: Any) -> str:
+            return ''.join(c for c in str(value or '') if c.isprintable())
+
+        def iso(us_date: str) -> str:
+            if not us_date:
+                return ''
+            return datetime.strptime(us_date, '%m/%d/%Y').strftime('%Y-%m-%d')
+
+        line2 = text(address.get('line2'))
+        place = re.fullmatch(r'(.+), ([A-Z]{2}) ([0-9-]{5,10})', line2)
+        city, state, zip_code = place.groups() if place else (line2, '', '')
+        op_class = text(current.get('operClass'))
+        return CallsignInfo(
+            callsign=text(current.get('callsign')) or callsign,
+            name=text(data.get('name')),
+            address=text(address.get('line1')),
+            city=city,
+            state=state,
+            zip_code=zip_code,
+            country='US',
+            grid_square=text(location.get('gridsquare')),
+            license_class={'EXTRA': 'Amateur Extra'}.get(op_class, op_class.title()),
+            grant_date=iso(other.get('grantDate') or ''),
+            expiration_date=iso(other.get('expiryDate') or ''),
+            frn=text(other.get('frn')),
+            latitude=float(location.get('latitude') or 0),
+            longitude=float(location.get('longitude') or 0),
+        )
 
     def lookup_callsign_hamqth(self, callsign: str, session_id: Optional[str] = None) -> Optional[CallsignInfo]:
         """
@@ -521,53 +510,6 @@ class CallsignManager:
             lat += 0.5
 
         return (lat, lon)
-
-    def lookup_callsign_multi(
-        self,
-        callsign: str,
-        use_cache: bool = True,
-        sources: Optional[List[str]] = None
-    ) -> Optional[CallsignInfo]:
-        """
-        Look up callsign using multiple sources with fallback.
-
-        Tries sources in order until a result is found:
-        1. Local cache (if use_cache=True)
-        2. FCC ULS (authoritative for US callsigns)
-        3. HamQTH (free, includes international)
-
-        Args:
-            callsign: The callsign to look up
-            use_cache: Whether to check cache first
-            sources: List of sources to try ('fcc', 'hamqth')
-
-        Returns:
-            CallsignInfo if found from any source
-        """
-        callsign = callsign.upper().strip()
-        sources = sources or ['fcc', 'hamqth']
-
-        # Check cache first
-        if use_cache and callsign in self._cache:
-            cached = self._cache[callsign]
-            logger.debug(f"Callsign {callsign} found in cache")
-            return cached
-
-        info = None
-
-        for source in sources:
-            if source == 'fcc':
-                info = self._lookup_fcc_uls(callsign)
-            elif source == 'hamqth':
-                info = self.lookup_callsign_hamqth(callsign)
-
-            if info:
-                # Update cache
-                self._cache[callsign] = info
-                self._save_cache()
-                return info
-
-        return None
 
     def should_identify(self) -> bool:
         """

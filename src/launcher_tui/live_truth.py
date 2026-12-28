@@ -279,7 +279,8 @@ LIVE_VERIFIED: Dict[Action, Dict[str, str]] = {
                  "fetch time (now 'Fetched'); band table was MeshForge's rule of thumb labelled "
                  "'NOAA SWPC' and scored a missing SFI 'very poor' / missing Kp 'excellent' — "
                  "now attributed honestly and refused unless both are observed. DX spots, "
-                 "ionosonde, VOACAP, sources not checked",
+                 "sources not checked. Ionosonde 2026-12-28: read live, 23 of 101 stations "
+                 "current; it had shown no names, no MUF, and averages over stations silent for years",
         "partial": True,
         "evidence": "space_weather.parse_daily_sunspot + tests (planted column fails); "
                     "commands.propagation.get_band_conditions refusal test",

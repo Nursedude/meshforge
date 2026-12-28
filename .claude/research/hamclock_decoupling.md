@@ -85,7 +85,7 @@ Features:
 - [x] Docker OpenHamClock management in service menu (start/stop/status/logs)
   - Auto-configures MeshForge propagation source on first Docker start
 - [x] Direct DX cluster telnet: `get_dx_spots_telnet()` — connects to DX Spider nodes
-- [x] VOACAP online: `get_voacap_online()` — public VOACAP P2P predictions
+- [x] VOACAP online: `get_voacap_online()` — public VOACAP P2P predictions (removed 2026-12-28: the address answers 404)
 - [x] Ionosonde data: `get_ionosonde_data()` — real foF2/MUF from prop.kc2g.com
 - [ ] PSKReporter integration via MQTT (like OpenHamClock) — future
 
