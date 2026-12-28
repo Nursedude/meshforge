@@ -192,7 +192,7 @@ class DiagnosticsAndAssistantMixin:
             if results:
                 result_lines = [f"QUERY: {query}", ""]
 
-                for i, result in enumerate(results[:3], 1):
+                for i, (result, _score) in enumerate(results[:3], 1):
                     result_lines.append(f"--- Result {i}: {result.title} ---")
                     content = result.content.strip()
                     if len(content) > 800:

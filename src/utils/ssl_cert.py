@@ -18,7 +18,9 @@ import logging
 import os
 import subprocess
 from pathlib import Path
-from typing import Tuple
+from typing import Optional, Tuple
+
+from utils.paths import path_present
 
 logger = logging.getLogger(__name__)
 
@@ -36,14 +38,15 @@ CA_DAYS = 3650       # 10 years
 SERVER_DAYS = 3650   # 10 years
 
 
-def is_cert_installed() -> bool:
-    """Check if MeshForge localhost certificate is already installed and trusted."""
-    return (
-        SERVER_KEY.exists()
-        and SERVER_CERT.exists()
-        and CA_CERT.exists()
-        and SYSTEM_CA_LINK.exists()
-    )
+def is_cert_installed() -> Optional[bool]:
+    """Is the MeshForge localhost certificate installed and trusted?
+
+    None when this user may not look: SSL_DIR is root's, mode 0700.
+    """
+    try:
+        return all(path_present(p) for p in (SYSTEM_CA_LINK, SERVER_KEY, SERVER_CERT, CA_CERT))
+    except OSError:
+        return None
 
 
 def generate_localhost_cert() -> Tuple[bool, str]:

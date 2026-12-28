@@ -4,6 +4,7 @@ Extracted from rns_diagnostics.py for file size compliance (CLAUDE.md #6).
 Functions take handler or ctx for TUI interaction.
 """
 
+import os
 import logging
 import re
 import shutil
@@ -270,18 +271,30 @@ def _clear_stale_auth_files() -> int:
         user_home / '.reticulum' / 'storage',
         user_home / '.config' / 'reticulum' / 'storage',
     ]
-    files_cleared = 0
+    files_cleared = unread = 0
     for storage_dir in storage_dirs:
-        if storage_dir.exists():
-            for auth_file in storage_dir.glob('shared_instance_*'):
-                try:
-                    auth_file.unlink()
-                    files_cleared += 1
-                    print(f"    Removed: {auth_file}")
-                except (OSError, PermissionError) as e:
-                    print(f"    Warning: Could not remove {auth_file}: {e}")
+        # listdir, not exists(): without sudo, exists() RAISES for /root on
+        # Python 3.13, and this runs while rnsd and its clients are stopped.
+        try:
+            names = os.listdir(storage_dir)
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        except OSError as e:
+            unread += 1
+            print(f"    Could not look in {storage_dir}: {e.strerror}")
+            continue
+        for name in sorted(names):
+            if not name.startswith('shared_instance_'):
+                continue
+            auth_file = storage_dir / name
+            try:
+                auth_file.unlink()
+                files_cleared += 1
+                print(f"    Removed: {auth_file}")
+            except OSError as e:
+                print(f"    Warning: Could not remove {auth_file}: {e}")
     if files_cleared == 0:
-        print("    No stale auth files found")
+        print("    No stale auth files found" + (" in the folders that could be read" if unread else ""))
     return files_cleared
 
 

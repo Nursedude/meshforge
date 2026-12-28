@@ -294,7 +294,7 @@ of sight at the midpoint."""
 
             self.ctx.dialog.msgbox("Fresnel Zone", text)
 
-        except ValueError:
+        except (ValueError, ZeroDivisionError):
             self.ctx.dialog.msgbox("Error", "Invalid number entered")
         except Exception as e:
             self.ctx.dialog.msgbox("Error", str(e))
@@ -384,25 +384,31 @@ Note: Check local regulations."""
             elif choice == "specs":
                 self.ctx.safe_call("Antenna Specs", self._antenna_specs_display)
 
+    def _ask_number(self, title, prompt, default, positive=False):
+        """A number from the user, or None (cancelled, or told it is not one)."""
+        typed = self.ctx.dialog.inputbox(title, prompt, default)
+        if not typed:
+            return None
+        try:
+            value = float(typed)
+        except ValueError:
+            value = math.nan
+        if not math.isfinite(value) or (positive and value <= 0):
+            self.ctx.dialog.msgbox("Invalid number", f"{typed!r} cannot be used here.\n\n"
+                                   + ("Enter a number above 0." if positive else "Enter a number."))
+            return None
+        return value
+
     def _antenna_compare_all(self):
         """Show side-by-side antenna comparison table."""
-        az_str = self.ctx.dialog.inputbox(
-            "Target Azimuth",
-            "Target direction in degrees (0=North, 90=East):",
-            "0"
-        )
-        if not az_str:
+        azimuth = self._ask_number(
+            "Target Azimuth", "Target direction in degrees (0=North, 90=East):", "0")
+        if azimuth is None:
             return
-        azimuth = float(az_str)
-
-        range_str = self.ctx.dialog.inputbox(
-            "Base Range",
-            "Base range with stock antenna (km):",
-            "10"
-        )
-        if not range_str:
+        base_range = self._ask_number(
+            "Base Range", "Base range with stock antenna (km):", "10", positive=True)
+        if base_range is None:
             return
-        base_range = float(range_str)
 
         antennas = []
         for name in _ANTENNA_PRESETS:
@@ -438,23 +444,15 @@ Note: Check local regulations."""
         if not preset or preset == "back":
             return
 
-        az_str = self.ctx.dialog.inputbox(
+        azimuth = self._ask_number(
             "Antenna Pointing Direction",
-            "Aim azimuth in degrees (0=N, 90=E, 180=S, 270=W):",
-            "0"
-        )
-        if not az_str:
+            "Aim azimuth in degrees (0=N, 90=E, 180=S, 270=W):", "0")
+        if azimuth is None:
             return
-        azimuth = float(az_str)
-
-        range_str = self.ctx.dialog.inputbox(
-            "Base Range",
-            "Base range with stock antenna (km):",
-            "10"
-        )
-        if not range_str:
+        base_range = self._ask_number(
+            "Base Range", "Base range with stock antenna (km):", "10", positive=True)
+        if base_range is None:
             return
-        base_range = float(range_str)
 
         antenna = _get_antenna_preset(preset, aim_azimuth=azimuth)
         spec = antenna.spec()

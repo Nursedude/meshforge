@@ -302,12 +302,11 @@ class WebClientHandler(BaseHandler):
         except ImportError:
             cert_installed = False
 
-        if cert_installed:
-            status_line = "Trusted certificate: INSTALLED"
-        else:
-            status_line = "Trusted certificate: NOT installed (using meshtasticd default)"
-
         while True:
+            status_line = "Trusted certificate: " + {
+                True: "INSTALLED",
+                None: "cannot tell without sudo",
+            }.get(cert_installed, "NOT installed (using meshtasticd default)")
             choices = [
                 ("generate", "Generate Trusted Cert   Eliminate browser warnings"),
                 ("manual", "Manual Accept Help     Browser-specific instructions"),

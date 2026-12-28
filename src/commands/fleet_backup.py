@@ -31,6 +31,7 @@ import re
 import shlex
 import subprocess
 import tarfile
+import zlib
 from datetime import datetime
 from pathlib import Path
 from typing import Dict, Optional
@@ -292,7 +293,7 @@ def verify_backup(archive_path: str) -> CommandResult:
                 "incomplete": incomplete,
             },
         )
-    except (tarfile.TarError, OSError) as e:
+    except (tarfile.TarError, OSError, EOFError, zlib.error) as e:   # cut off, or damaged inside
         return CommandResult(
             success=False,
             status=ResultStatus.ERROR,
