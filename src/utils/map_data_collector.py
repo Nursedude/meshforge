@@ -917,6 +917,8 @@ class MapDataCollector(
             )
             for f in direct_radio_features:
                 self._place(features, f, replace=True)
+        else:
+            self._source_diagnostics.pop("direct_radio", None)   # not asked: no old answer
 
         # Source 2: MQTT subscriber (if running). Local subscriber → mqtt_local
         # tier; the MQTT region/global firehose lives behind the threshold-gated

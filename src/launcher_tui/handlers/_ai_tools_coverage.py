@@ -15,6 +15,8 @@ import subprocess
 import threading
 import webbrowser
 
+from utils.map_source_reasons import unread_sources
+
 logger = logging.getLogger(__name__)
 
 #: Coverage-map source choice -> the collector's `source_origin` tag
@@ -24,6 +26,13 @@ _ORIGIN_FOR_SOURCE = {
     "meshtasticd": "local_radio",
     "mqtt": "mqtt_local",
     "rns": "rns_path_table",
+}
+
+#: ... and the sources whose failure leaves nodes out of that choice.
+_REPORTS_FOR_SOURCE = {
+    "meshtasticd": ("meshtasticd", "direct_radio"),
+    "mqtt": ("mqtt",),
+    "rns": ("rns_direct",),
 }
 
 
@@ -45,6 +54,22 @@ def _load_map_data_collector():
 _SERVICE_GEOJSON_URL = "http://127.0.0.1:5000/api/nodes/geojson"
 
 
+def _service_refusal(error):
+    """Why a RUNNING map service has no nodes yet, or None: some other failure."""
+    try:
+        said = json.loads(error.read(65536))
+    except (OSError, ValueError):
+        return None
+    state = said.get("state") if isinstance(said, dict) else None
+    if state == "warming":
+        since = said.get("elapsed_s")
+        so_far = f" ({since:.0f} s so far)" if isinstance(since, (int, float)) else ""
+        return f"the map service is still starting{so_far}. Try again in a minute"
+    if state == "blind":
+        return f"the map service cannot read its sources: {said.get('reason') or 'no reason given'}"
+    return None
+
+
 def _collect_geojson():
     """(geojson, via) — the running map service's collection when :5000
     answers, else an in-process MapDataCollector; (None, reason) when neither.
@@ -55,6 +80,7 @@ def _collect_geojson():
     (the #17 single-consumer class). The service already holds the merged
     answer; reading it touches no radio.
     """
+    import urllib.error
     import urllib.request
     try:
         with urllib.request.urlopen(_SERVICE_GEOJSON_URL, timeout=30) as r:
@@ -62,6 +88,11 @@ def _collect_geojson():
         if isinstance(data, dict) and isinstance(data.get("features"), list):
             return data, "running map service (:5000)"
         logger.debug("map service geojson had no feature list; collecting in-process")
+    except urllib.error.HTTPError as e:
+        why = _service_refusal(e)
+        if why:   # it runs and holds the radio: collecting here would be a second client
+            return None, why
+        logger.debug("map service geojson refused (%s); collecting in-process", e)
     except (OSError, ValueError) as e:
         logger.debug("map service geojson unavailable (%s); collecting in-process", e)
     MapDataCollector = _load_map_data_collector()
@@ -72,6 +103,13 @@ def _collect_geojson():
 
 class CoverageMapAndHeatmapMixin:
     """Mixin: coverage map generation, source filtering, heatmap, browser opener."""
+
+    @staticmethod
+    def _unread_text(lines) -> str:
+        """For the dialog: what was not read, so nodes may be missing."""
+        if not lines:
+            return ""
+        return "\n\nNot everything was read, nodes may be missing:\n" + "\n".join(f"  {line}" for line in lines)
 
     def _generate_coverage_map(self):
         """Generate a coverage map and open in browser."""
@@ -117,11 +155,15 @@ class CoverageMapAndHeatmapMixin:
                         "No Nodes",
                         "No nodes found from any source.\n\n"
                         "Check meshtasticd, MQTT, or node cache."
+                        + self._unread_text(unread_sources(geojson.get("properties")))
                     )
                     return
 
             elif choice == "live":
                 geojson = self._get_nodes_geojson_by_source("meshtasticd")
+                if geojson.get("error"):
+                    self.ctx.dialog.msgbox("Error", f"No node data: {geojson['error']}.")
+                    return
                 features = geojson.get('features', [])
                 if features:
                     generator.add_nodes_from_geojson(geojson)
@@ -134,11 +176,15 @@ class CoverageMapAndHeatmapMixin:
                         "No Nodes",
                         "No nodes found from meshtasticd.\n\n"
                         "Ensure meshtasticd is running and has nodes with GPS."
+                        + self._unread_text(unread_sources(geojson.get("properties")))
                     )
                     return
 
             elif choice == "mqtt":
                 geojson = self._get_nodes_geojson_by_source("mqtt")
+                if geojson.get("error"):
+                    self.ctx.dialog.msgbox("Error", f"No node data: {geojson['error']}.")
+                    return
                 features = geojson.get('features', [])
                 if features:
                     generator.add_nodes_from_geojson(geojson)
@@ -151,6 +197,7 @@ class CoverageMapAndHeatmapMixin:
                         "No Nodes",
                         "No nodes found from MQTT cache.\n\n"
                         "MQTT nodes are cached when monitoring is running."
+                        + self._unread_text(unread_sources(geojson.get("properties")))
                     )
                     return
 
@@ -177,7 +224,7 @@ class CoverageMapAndHeatmapMixin:
 
             self.ctx.dialog.msgbox(
                 "Map Generated",
-                f"Coverage map saved to:\n{output_file}\n\n"
+                f"Coverage map saved to:\n{output_file}{self._unread_text(generator.unread)}\n\n"
                 "Opening in browser..."
             )
 
@@ -205,9 +252,9 @@ class CoverageMapAndHeatmapMixin:
             return {"type": "FeatureCollection", "features": []}
 
         try:
-            geojson, _via = _collect_geojson()
+            geojson, via = _collect_geojson()
             if geojson is None:
-                return {"type": "FeatureCollection", "features": []}
+                return {"type": "FeatureCollection", "features": [], "error": via}
 
             filtered_features = [
                 f for f in geojson.get('features', [])
@@ -215,17 +262,19 @@ class CoverageMapAndHeatmapMixin:
                 and f.get('properties', {}).get('source') != 'federation'
             ]
 
+            report = (geojson.get("properties") or {}).get("source_diagnostics") or {}
             return {
                 "type": "FeatureCollection",
                 "features": filtered_features,
                 "properties": {
+                    "source_diagnostics": {k: report[k] for k in _REPORTS_FOR_SOURCE[source] if k in report},
                     "source": source,
                     "count": len(filtered_features)
                 }
             }
         except Exception as e:
             logger.debug("GeoJSON collection failed: %s", e)
-            return {"type": "FeatureCollection", "features": []}
+            return {"type": "FeatureCollection", "features": [], "error": str(e) or type(e).__name__}
 
     def _open_in_browser(self, url: str):
         """Open URL in browser (in background thread).
@@ -286,6 +335,7 @@ class CoverageMapAndHeatmapMixin:
                     "No Nodes",
                     "No nodes found from any source.\n\n"
                     "Check meshtasticd, MQTT, or node cache."
+                    + self._unread_text(unread_sources(geojson.get("properties")))
                 )
                 return
 
@@ -297,7 +347,7 @@ class CoverageMapAndHeatmapMixin:
 
             self.ctx.dialog.msgbox(
                 "Heatmap Generated",
-                f"Node density heatmap saved to:\n{result_path}\n\n"
+                f"Node density heatmap saved to:\n{result_path}{self._unread_text(generator.unread)}\n\n"
                 "Opening in browser..."
             )
             self._open_in_browser(result_path)

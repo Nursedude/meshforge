@@ -117,3 +117,135 @@ def test_neither_available_is_none_with_a_reason():
          patch.object(cov, "_load_map_data_collector", return_value=None):
         gj, via = cov._collect_geojson()
     assert gj is None and "not installed" in via
+
+
+# --- a map service that is still starting, or cannot see ----------------------
+
+def _refusal(body, code=503):
+    import io
+    from urllib.error import HTTPError
+    return HTTPError("http://127.0.0.1:5000/api/nodes/geojson", code, "no", {}, io.BytesIO(body))
+
+
+@pytest.mark.parametrize("body,words", [
+    (b'{"state": "warming", "elapsed_s": 41.2}', ["still starting", "41 s", "minute"]),
+    (b'{"state": "warming", "elapsed_s": null}', ["still starting", "minute"]),
+    (b'{"state": "blind", "reason": "disk gone"}', ["cannot read its sources", "disk gone"]),
+])
+def test_a_starting_service_is_said_and_never_worked_around(body, words):
+    """It answered 503, so the TUI read the radio itself: a second client beside
+    the service's own (#17), and a map with a fraction of the nodes."""
+    with patch("urllib.request.urlopen", side_effect=_refusal(body)), \
+         patch.object(cov, "_load_map_data_collector", return_value=_ExplodingCollector):
+        gj, via = cov._collect_geojson()
+    assert gj is None and all(w in via for w in words), via
+
+
+@pytest.mark.parametrize("body,code", [(b"<html>", 503), (b"[1]", 503), (b'{"error": "x"}', 500), (b"no", 404)])
+def test_any_other_refusal_still_falls_back(body, code):
+    with patch("urllib.request.urlopen", side_effect=_refusal(body, code)), \
+         patch.object(cov, "_load_map_data_collector", return_value=_Collector):
+        gj, via = cov._collect_geojson()
+    assert gj["features"] and "in-process" in via
+
+
+class _Dialog:
+    def __init__(self, choice):
+        self.choice, self.said = choice, []
+
+    def menu(self, *a):
+        return self.choice
+
+    def infobox(self, *a):
+        pass
+
+    def msgbox(self, title, text):
+        self.said.append((title, text))
+
+
+def _run(choice, answer, tmp_path, heat=False):
+    from types import SimpleNamespace
+    host = _Host()
+    host.ctx = SimpleNamespace(dialog=_Dialog(choice))
+    host._open_in_browser = lambda url: None
+    with patch.object(cov, "_collect_geojson", return_value=answer), \
+         patch("utils.paths.get_real_user_home", return_value=tmp_path):
+        (host._generate_heatmap if heat else host._generate_coverage_map)()
+    return host.ctx.dialog.said, list(tmp_path.rglob("coverage_*.html"))
+
+
+@pytest.mark.parametrize("choice", ["all", "live", "mqtt", "heat"])
+def test_no_node_data_gives_the_real_reason_and_saves_nothing(choice, tmp_path):
+    """'live' and 'mqtt' said 'No nodes found. Ensure meshtasticd is running.'"""
+    said, files = _run(choice, (None, "the map service is still starting"), tmp_path, heat=choice == "heat")
+    assert len(said) == 1 and "still starting" in said[0][1] and not files, said
+
+
+_UNREAD = {"source_diagnostics": {"meshcore_public": {"reason_if_zero": "collect_timeout"},
+                                  "mqtt": {"reason_if_zero": "ok"}, "meshtasticd": {"reason_if_zero": "ok"}}}
+
+
+@pytest.mark.parametrize("choice,named", [("all", True), ("heat", True), ("live", False), ("mqtt", False)])
+def test_the_dialog_and_the_file_name_what_was_not_read(choice, named, tmp_path):
+    """Only what the chosen source needs: the public map is no gap in 'live'."""
+    said, files = _run(choice, ({"features": list(LIVE_SHAPES), "properties": _UNREAD}, "test"),
+                       tmp_path, heat=choice == "heat")
+    assert len(files) == 1 and len(said) == 1, said
+    for text in (said[0][1], files[0].read_text(encoding="utf-8")):
+        assert ("MeshCore public map: not read" in text) == named
+
+
+@pytest.mark.parametrize("choice,named", [("all", True), ("heat", True), ("live", True), ("mqtt", False)])
+def test_no_nodes_names_the_source_that_was_not_read(choice, named, tmp_path):
+    """'Ensure meshtasticd is running' was all it said beside a read that timed out."""
+    props = {"source_diagnostics": {"meshtasticd": {"reason_if_zero": "collect_timeout"}}}
+    said, files = _run(choice, ({"features": [], "properties": props}, "test"), tmp_path, heat=choice == "heat")
+    assert len(said) == 1 and not files and "No nodes found" in said[0][1]
+    assert ("Meshtastic radio here: not read" in said[0][1]) == named
+
+
+def _collect_local_radio(tmp_path, present, devices, connect):
+    """The two Meshtastic legs of a real collect; every transport is a stub."""
+    from unittest.mock import MagicMock
+    from utils.map_data_collector import MapDataCollector
+    c = MapDataCollector(cache_dir=tmp_path, enable_history=False, config_dir=tmp_path)
+    c._source_diagnostics["direct_radio"] = {"reason_if_zero": "ok", "yielded": 9}   # the last cycle's
+    manager = MagicMock()
+    manager._create_interface.side_effect = connect
+
+    def closed():
+        c._record_diagnostic("meshtasticd", attempted=0, yielded=0,
+                             reason_if_zero="unreachable", notes="localhost:4403 closed")
+        return []
+    others = [n for n in dir(c) if n.startswith("_collect_") and callable(getattr(c, n)) and n not in (
+        "_collect_locked", "_collect_direct_radio", "_collect_interface_bounded", "_collect_meshtasticd",
+        "_collect_deadline_s")]
+    base = "utils._map_collector_meshtastic."
+    with patch.multiple(c, **{n: lambda *a, **k: [] for n in others}), \
+         patch.object(c, "_collect_meshtasticd", closed), \
+         patch.object(c, "_meshtasticd_present", lambda: present), \
+         patch("glob.glob", lambda pattern: list(devices) if "ACM" in pattern else []), \
+         patch(base + "reset_connection_manager"), \
+         patch(base + "get_connection_manager", return_value=manager):
+        return c._collect_locked()["properties"]
+
+
+@pytest.mark.parametrize("present,devices,expected", [
+    (False, [], []),                                                    # no radio on this box
+    (False, ["/dev/ttyACM0"], ["Meshtastic radio here: not read"]),     # one that will not open
+    (True, [], ["Meshtastic radio here: not read"]),                    # meshtasticd is down
+])
+def test_a_box_with_no_radio_and_a_radio_that_fails_are_told_apart(present, devices, expected, tmp_path):
+    """Through the real collector: hand-made reports hid this in review r2."""
+    from utils.map_source_reasons import unread_sources
+    props = _collect_local_radio(tmp_path, present, devices, OSError("could not open port: busy"))
+    report = {"source_diagnostics": {k: v for k, v in props["source_diagnostics"].items()
+                                     if k in ("meshtasticd", "direct_radio")}}
+    assert unread_sources(report) == expected, report
+    assert ("direct_radio" in report["source_diagnostics"]) == (not present)
+
+
+def test_a_failed_radio_is_named_in_the_live_map_too(tmp_path):
+    props = {"source_diagnostics": {"meshtasticd": {"reason_if_zero": "collect_timeout"}}}
+    said, _ = _run("live", ({"features": list(LIVE_SHAPES), "properties": props}, "test"), tmp_path)
+    assert "Meshtastic radio here: not read" in said[0][1]

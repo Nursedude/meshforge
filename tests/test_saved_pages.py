@@ -368,3 +368,86 @@ def test_sample_paths_say_so_in_the_file_itself(tmp_path, monkeypatch):
     h._path_html_view()
     (page,) = tmp_path.rglob("path_visualization.html")
     assert "<title>SAMPLE DATA, not real traffic</title>" in page.read_text(encoding="utf-8")
+
+
+def _diag(**reasons):
+    return {"source_diagnostics": {k: {"reason_if_zero": v, "yielded": 0} for k, v in reasons.items()}}
+
+
+def _peers(*last_syncs, peers=None):
+    return {"federation": {"enabled": True, "peers": peers or [f"p{i}" for i in range(len(last_syncs))],
+                           "peer_status": [{"hostname": f"p{i}", "last_sync": t} for i, t in enumerate(last_syncs)]}}
+
+
+GAP_CASES = [
+    # all read, off by design, or a helper that never reports: nothing to say
+    (_diag(meshtasticd="ok", mqtt="no_data", aredn="not_configured", aredn_worldmap="source_disabled",
+           rns_direct="deferred_to_gateway", node_tracker=None, unified_tracker="unreachable"), []),
+    (_diag(meshcore_public="collect_timeout"), ["MeshCore public map: not read"]),
+    (_diag(meshcore_public="stale_cached"), ["MeshCore public map: not fresh, an older list"]),
+    (_diag(**{"<b>x</b>": "unreachable"}), ["<b>x</b>: not read"]),
+    (_diag(mqtt="a reason nobody knows"), ["MQTT: not known if it was read"]),
+    # the USB radio stands in for a meshtasticd that is not there ...
+    (_diag(meshtasticd="unreachable", direct_radio="ok"), []),
+    # ... and its own answer is an old one once meshtasticd is read
+    (_diag(meshtasticd="ok", direct_radio="unreachable"), []),
+    (_diag(meshtasticd="unreachable", direct_radio="unreachable"), ["Meshtastic radio here: not read"]),
+    # no meshtasticd installed and no USB radio: this box has no radio to read (review r1)
+    ({"source_diagnostics": {"meshtasticd": {"reason_if_zero": "unreachable", "notes": "localhost:4403 closed"},
+                             "direct_radio": {"reason_if_zero": "not_configured", "yielded": 0}}}, []),
+    # a USB radio that would not open leaves no reason: not the same (review r2)
+    ({"source_diagnostics": {"meshtasticd": {"reason_if_zero": "unreachable", "notes": "localhost:4403 closed"},
+                             "direct_radio": {"reason_if_zero": None, "yielded": 0}}},
+     ["Meshtastic radio here: not read"]),
+    # ... but one on another host that does not answer is a gap
+    ({"source_diagnostics": {"meshtasticd": {"reason_if_zero": "unreachable", "notes": "radio.example:4403 closed"},
+                             "direct_radio": {"reason_if_zero": "not_configured", "yielded": 0}}},
+     ["Meshtastic radio here: not read"]),
+    ({"source_diagnostics": {"aredn": {"reason_if_zero": "neighbors_unread", "yielded": 4}}},
+     ["AREDN nodes here: only partly read"]),
+    # other boxes: asked but silent, and not asked at all yet
+    (_peers(1.0, 2.0), []),
+    (_peers(1.0, None, None), ["Other boxes: 2 of 3 not read"]),
+    (_peers(peers=["a", "b"]), ["Other boxes: 2 of 2 not read"]),
+    ({"federation": {"enabled": False, "peers": ["a"]}}, []),
+    ({"source_diagnostics": ["odd"], "federation": "odd"}, []),
+    # a node file can hold anything; it must still load
+    ({"federation": {"enabled": True, "peers": 5, "peer_status": 7}}, []),
+    ({"source_diagnostics": {"mqtt": {"reason_if_zero": ["x"], "yielded": "x"}, 5: {"reason_if_zero": "unreachable"}}},
+     ["5: not read", "MQTT: not known if it was read"]),
+]
+
+
+# ------------------------------------------- a map saved before all was read
+def _saved(tmp_path, properties):
+    from utils.coverage_map import CoverageMapGenerator
+    g = CoverageMapGenerator()
+    g.add_nodes_from_geojson({"properties": properties, "features": [
+        {"geometry": {"type": "Point", "coordinates": [-155.1, 19.7]}, "properties": {"id": "!a"}}]})
+    return g, [Path(p).read_text(encoding="utf-8") for p in (
+        g.generate(str(tmp_path / "m.html")), g.generate_heatmap(str(tmp_path / "h.html")))]
+
+
+_GAP_HEAD = "Not everything was read when this was saved"
+
+
+@pytest.mark.parametrize("properties,expected", GAP_CASES)
+def test_a_saved_map_names_what_was_not_read_yet(properties, expected, tmp_path):
+    """A map saved while the service was still collecting held 310 of 49,909
+    nodes and looked finished (2026-12-27)."""
+    import html
+    g, pages = _saved(tmp_path, properties)
+    assert g.unread == expected
+    for page in pages:
+        text = html.unescape(page)
+        assert (_GAP_HEAD in text) == bool(expected)
+        assert all(line in text for line in expected)
+        assert "<b>x</b>" not in page
+
+
+def test_a_node_file_with_no_report_claims_nothing(tmp_path):
+    from utils.coverage_map import CoverageMapGenerator
+    for odd in ({}, {"properties": None}, {"properties": []}, {"properties": "x"}):
+        g = CoverageMapGenerator()
+        g.add_nodes_from_geojson({"features": [], **odd})
+        assert g.unread == []

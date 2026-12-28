@@ -20,7 +20,7 @@ States:
   unobservable -- the reason is not in this table: we do not know what it
                   means, so we never say healthy
 """
-from typing import Any, Dict, Iterable, Mapping, Optional
+from typing import Any, Dict, Iterable, List, Mapping, Optional
 
 STATES = ("ok", "inactive", "stale", "warn", "unobservable")
 
@@ -104,3 +104,64 @@ def all_dark_reason(diagnostics: Mapping[str, Mapping[str, Any]],
     if not dark:
         return None
     return "every map source dark: " + ", ".join(dark)
+
+
+#: What a person calls each source, for a map saved to a file.
+_SOURCE_NAMES = {
+    "meshtasticd": "Meshtastic radio here", "mqtt": "MQTT", "rns_direct": "RNS here",
+    "aredn": "AREDN nodes here", "aredn_worldmap": "AREDN world map",
+    "meshcore_public": "MeshCore public map",
+}
+_NOT_READ = {"warn": "not read", "stale": "not fresh, an older list",
+             "unobservable": "not known if it was read"}
+
+
+def unread_sources(properties: Any) -> List[str]:
+    """What was missing when these nodes were collected, one plain line each.
+
+    ``properties`` is the node collection's own report. [] = nothing was missing
+    as far as it says; a collection without a report (a node file) says nothing.
+    """
+    if not isinstance(properties, dict):
+        return []
+    diagnostics = properties.get("source_diagnostics")
+    diagnostics = {str(k): v for k, v in diagnostics.items() if isinstance(v, dict)} \
+        if isinstance(diagnostics, dict) else {}
+    lines = []
+    for source, diag in sorted(diagnostics.items()):
+        if source in NON_WITNESS_SOURCES or source == "direct_radio":
+            continue
+        reason = diag.get("reason_if_zero")
+        state = reason_state(reason if isinstance(reason, str) else None)
+        if source == "meshtasticd" and state == "warn" \
+                and _usb_radio_answers_for(diag, diagnostics.get("direct_radio")):
+            continue
+        yielded = diag.get("yielded")
+        words = _NOT_READ.get(state)
+        if state == "warn" and isinstance(yielded, int) and yielded > 0:
+            words = "only partly read"
+        if words:
+            lines.append(f"{_SOURCE_NAMES.get(source, source)}: {words}")
+    federation = properties.get("federation")
+    if isinstance(federation, dict) and federation.get("enabled"):
+        peers, rows = federation.get("peers"), federation.get("peer_status")
+        rows = [r for r in rows if isinstance(r, dict)] if isinstance(rows, list) else []
+        total = max(len(peers) if isinstance(peers, list) else 0, len(rows))
+        silent = total - sum(1 for r in rows if r.get("last_sync"))
+        if silent > 0:
+            lines.append(f"Other boxes: {silent} of {total} not read")
+    return lines
+
+
+def _usb_radio_answers_for(meshtasticd: Mapping[str, Any], usb: Any) -> bool:
+    """An unread meshtasticd leaves nothing out: the USB radio stood in for it,
+    or this box has no radio. The USB leg reports only where no meshtasticd is
+    installed, and says so when there is no USB radio either. Anything else it
+    says, or leaves blank, is a radio that was not read."""
+    if not isinstance(usb, dict):
+        return False
+    reason = usb.get("reason_if_zero")
+    if reason == "ok":
+        return True
+    here = str(meshtasticd.get("notes") or "").startswith(("localhost:", "127.0.0.1:"))
+    return here and reason == "not_configured"

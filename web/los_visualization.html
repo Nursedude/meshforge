@@ -7,6 +7,8 @@
     <script src="vendor/chart.js-4.5.1/chart.umd.min.js"></script>
     <link rel="stylesheet" href="vendor/leaflet-1.9.4/leaflet.css" />
     <script src="vendor/leaflet-1.9.4/leaflet.js"></script>
+    <script src="js/basemap.js"></script>
+    <script src="js/coastline.js"></script>
     <style>
         * {
             margin: 0;
@@ -315,6 +317,8 @@
             <div class="viz-row">
                 <div class="chart-container" style="margin-bottom: 0;">
                     <h4 style="color: #4fc3f7; margin-bottom: 10px;">RF Path Map</h4>
+                    <div id="map-notice" role="status" hidden
+                         style="margin-bottom: 8px; color: #ffd479; font-size: 13px;"></div>
                     <div id="rf-map"></div>
                 </div>
                 <div class="chart-container" style="margin-bottom: 0;">
@@ -667,14 +671,12 @@
         // destroy before reuse.
         let elevChart = null;
 
-        // The Leaflet map handle. Lives beside the chart handle because they
-        // are the page's two live render objects with the same lifecycle rule:
-        // destroy before rebuilding. Declared here after a 2026-09-14 slip —
-        // `let rfMap = null;` was the last line of the block that got replaced
-        // when the physics moved server-side, so initializeMap() referenced an
-        // identifier that no longer existed and every render threw
-        // "rfMap is not defined".
+        // The Leaflet map: ONE for the life of the page, and a layer that each
+        // calculation clears and fills. A new map per path would leave the old
+        // one's background watcher (retry timer, listeners) speaking for it.
         let rfMap = null;
+        let rfPath = null;      // what belongs to the path on screen
+        let rfLegend = null;
 
         function renderChart(labels, terrainData, losLine, fresnelUpper, fresnelLower) {
             const ctx = document.getElementById('elevationChart').getContext('2d');
@@ -761,27 +763,42 @@
             });
         }
 
-        function initializeMap(params, profile, losStatus, statusClass) {
-            // Destroy existing map if present
-            if (rfMap) {
-                rfMap.remove();
-                rfMap = null;
-            }
-
-            // Create map centered between the two points
-            const centerLat = (params.latA + params.latB) / 2;
-            const centerLon = (params.lonA + params.lonB) / 2;
-
-            rfMap = L.map('rf-map', {
-                center: [centerLat, centerLon],
-                zoom: 10
-            });
-
+        function createMap() {
+            rfMap = L.map('rf-map');
             // Dark theme tiles — Esri Dark Gray (Carto requires an API key since 2026-08)
-            L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}', {
+            const basemap = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}', {
                 attribution: '© Esri — Esri, HERE, Garmin, © OpenStreetMap contributors',
-                maxZoom: 16
-            }).addTo(rfMap);
+                maxZoom: 16,
+                errorTileUrl: 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7'
+            });
+            // No internet: our own outline behind the path, and a line that says so.
+            // (a js/ file that did not come must not take the path with it)
+            let missing = '';
+            let outlineDrawn = false;
+            const say = () => {
+                const el = document.getElementById('map-notice');
+                el.textContent = basemapNotice(missing, outlineDrawn);
+                el.hidden = !el.textContent;
+            };
+            if (typeof watchBasemap === 'function') {
+                const outline = typeof coastline === 'function'
+                    ? coastline(rfMap, () => { outlineDrawn = true; say(); }) : () => {};
+                watchBasemap(basemap, outline, (what) => { missing = what; say(); });
+            }
+            rfPath = L.layerGroup().addTo(rfMap);
+            return basemap;
+        }
+
+        function initializeMap(params, profile, losStatus, statusClass) {
+            const basemap = rfMap ? null : createMap();
+            // The box was hidden while the terrain was read; it may have changed size.
+            rfMap.invalidateSize({ animate: false });
+            rfPath.clearLayers();
+            if (rfLegend) rfLegend.remove();
+            rfMap.fitBounds([[params.latA, params.lonA], [params.latB, params.lonB]],
+                            { padding: [50, 50], animate: false });
+            // after the view is set: no tiles for a place nobody asked for
+            if (basemap) basemap.addTo(rfMap);
 
             // Point A marker (green)
             const markerA = L.circleMarker([params.latA, params.lonA], {
@@ -790,7 +807,7 @@
                 color: '#fff',
                 weight: 2,
                 fillOpacity: 0.9
-            }).addTo(rfMap);
+            }).addTo(rfPath);
             markerA.bindPopup(`<b>Point A</b><br>${params.latA.toFixed(5)}, ${params.lonA.toFixed(5)}<br>Antenna: ${params.heightA}m`);
 
             // Point B marker (blue)
@@ -800,7 +817,7 @@
                 color: '#fff',
                 weight: 2,
                 fillOpacity: 0.9
-            }).addTo(rfMap);
+            }).addTo(rfPath);
             markerB.bindPopup(`<b>Point B</b><br>${params.latB.toFixed(5)}, ${params.lonB.toFixed(5)}<br>Antenna: ${params.heightB}m`);
 
             // Draw RF path line with color based on LOS status
@@ -816,7 +833,7 @@
                 weight: 4,
                 opacity: 0.8,
                 dashArray: statusClass === 'status-good' ? null : '10, 10'
-            }).addTo(rfMap);
+            }).addTo(rfPath);
 
             // Add elevation sample points along the path. The server's
             // profile carries distance, not coordinates, so positions are
@@ -835,15 +852,8 @@
                     color: '#666',
                     weight: 1,
                     fillOpacity: 0.6
-                }).addTo(rfMap).bindPopup(`Sample ${i}<br>Elev: ${point.elevation_m.toFixed(0)}m`);
+                }).addTo(rfPath).bindPopup(`Sample ${i}<br>Elev: ${point.elevation_m.toFixed(0)}m`);
             });
-
-            // Fit map to show both points
-            const bounds = L.latLngBounds([
-                [params.latA, params.lonA],
-                [params.latB, params.lonB]
-            ]);
-            rfMap.fitBounds(bounds, { padding: [50, 50] });
 
             // Add legend
             const legend = L.control({ position: 'bottomright' });
@@ -858,6 +868,7 @@
                 return div;
             };
             legend.addTo(rfMap);
+            rfLegend = legend;
         }
 
         // Run visualization

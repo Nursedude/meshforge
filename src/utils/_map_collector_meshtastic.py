@@ -556,6 +556,9 @@ class MeshtasticDataCollectorMixin:
         usb_devices = glob.glob('/dev/ttyUSB*') + glob.glob('/dev/ttyACM*')
         if not usb_devices:
             logger.debug("No USB radio devices found")
+            # Said, not left blank: a radio that would not open leaves a blank too.
+            self._record_diagnostic("direct_radio", attempted=0, yielded=0,
+                                    reason_if_zero="not_configured", notes="no USB radio")
             return []
 
         # Reset manager to ensure SERIAL mode

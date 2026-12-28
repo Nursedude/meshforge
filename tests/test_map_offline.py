@@ -393,7 +393,7 @@ def test_without_the_coastline_file_the_pins_stay_and_the_notice_is_true(box, tm
     assert len(re.findall(r'class="[^"]*\bleaflet-marker-icon\b', dom)) >= 2
 
 
-@pytest.mark.parametrize("page", ["node_map.html", "js/saved_map.js"])
+@pytest.mark.parametrize("page", ["node_map.html", "los_visualization.html", "js/saved_map.js"])
 def test_the_failed_tile_picture_is_transparent(page):
     """It was an opaque blue pixel: with no internet the whole map was blue."""
     html = (WEB / page).read_text(encoding="utf-8")
@@ -493,3 +493,100 @@ def test_los_page_builds_its_map_with_no_internet(box, tmp_path):
     assert re.search(r'<div id="rf-map"[^>]*class="[^"]*\bleaflet-container\b', dom)
     # Chart.js sets the canvas size only when it really built the chart
     assert re.search(r'<canvas id="elevationChart"[^>]*\bwidth="[1-9]', dom)
+
+
+# ------------------------------------------------------- the line-of-sight page
+_LOS = "/los_visualization.html?latA=19.5&lonA=-155.9&latB=19.6&lonB=-155.3"
+_DARK = ("https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base"
+         "/MapServer/tile/{z}/{y}/{x}")
+
+
+def _los_said(box, tmp_path, monkeypatch, js, edit=lambda html: html, budget_ms=9000, drop=()):
+    """What `js` (a function body) returns 5 s after the line-of-sight page opened."""
+    web = _web_copy(tmp_path, monkeypatch)
+    for rel in drop:
+        (web / rel).unlink()
+    page = web / "los_visualization.html"
+    html = edit(page.read_text(encoding="utf-8"))
+    assert html.count("</body>") == 1
+    page.write_text(html.replace("</body>", """<script>setTimeout(async () => {
+        const wait = (ms) => new Promise(r => setTimeout(r, ms));
+        const notice = () => { const el = document.getElementById('map-notice');
+            return !el ? 'NO NOTICE' : el.hidden ? '' : el.textContent; };
+        let said; try { said = await (async () => {""" + js + """})(); } catch (e) { said = 'THREW ' + e; }
+        const el = document.createElement('pre');
+        el.id = 'probe'; el.textContent = JSON.stringify(said); document.body.append(el);
+    }, 5000);</script></body>"""), encoding="utf-8")
+    dom = _dom_without_internet(box + _LOS, tmp_path, budget_ms=budget_ms)
+    m = re.search(r'<pre id="probe">([^<]*)<', dom)
+    assert m, "the probe never ran"
+    return json.loads(m.group(1))
+
+
+@_browser_test
+def test_los_page_says_it_shows_an_outline_and_draws_one(box, tmp_path, monkeypatch):
+    said = _los_said(box, tmp_path, monkeypatch, """
+        const c = document.querySelector('.leaflet-coastline-pane canvas');
+        const px = c ? c.getContext('2d').getImageData(0, 0, c.width, c.height).data : [];
+        let land = 0; for (let i = 3; i < px.length; i += 4) land += px[i] > 0;
+        return { notice: notice(), land: land > 1000, status: document.getElementById('losStatus').textContent };""")
+    assert "Outline map only" in said["notice"], said
+    assert said["land"] and "Clear LOS" in said["status"], said
+
+
+@_browser_test
+def test_a_second_path_keeps_one_map_and_a_true_notice(box, tmp_path, monkeypatch):
+    """The page built a new map for each path. The old one's notice, retry timer
+    and listeners would have lived on and spoken for the new map."""
+    said = _los_said(box, tmp_path, monkeypatch, """
+        const marks = () => document.querySelectorAll('#rf-map path').length;
+        const before = [notice(), marks()];
+        document.getElementById('presetA').value = 'honolulu';
+        document.getElementById('presetB').value = 'diamond_head';
+        calculateFromInputs();
+        await wait(2500);
+        return { before, after: [notice(), marks()], maps: document.querySelectorAll('.leaflet-map-pane').length,
+                 legends: document.querySelectorAll('.map-legend').length,
+                 on_map: rfMap.getBounds().contains([21.2614, -157.8056]) };""")
+    assert "Outline map only" in said["before"][0] and said["after"] == said["before"], said
+    assert said["maps"] == 1 and said["legends"] == 1 and said["on_map"], said
+
+
+@_browser_test
+def test_los_page_has_no_notice_when_the_pictures_load(box, tmp_path, monkeypatch):
+    def edit(html):
+        assert html.count(_DARK) == 1
+        return html.replace(_DARK, "vendor/leaflet-1.9.4/images/layers.png?{z}/{y}/{x}")
+    said = _los_said(box, tmp_path, monkeypatch, """await wait(5000);
+        return { notice: notice(), pictures: document.querySelectorAll('img.leaflet-tile-loaded').length };""",
+                     edit, budget_ms=14000)
+    assert said["notice"] == "" and said["pictures"] > 0, said
+
+
+@_browser_test
+def test_los_page_without_the_background_scripts_still_draws_the_path(box, tmp_path, monkeypatch):
+    said = _los_said(box, tmp_path, monkeypatch, """return {
+        path: document.querySelectorAll('#rf-map path').length,
+        notice: document.getElementById('notice').textContent };""",
+                     drop=("js/basemap.js", "js/coastline.js"))
+    assert said["path"] >= 3 and said["notice"] == "", said
+
+
+@_browser_test
+def test_los_page_gives_no_verdict_when_the_terrain_does_not_answer(box, tmp_path, monkeypatch):
+    """Ground nobody measured is not flat ground: MeshAnchor's page asked an
+    outside site, and with no internet gave a verdict over 0 m everywhere."""
+    monkeypatch.setattr(_OfflineHandler, "_serve_los",
+                        lambda self, parts: self._serve_json({"error": "no terrain"}, status=503))
+    said = _los_said(box, tmp_path, monkeypatch, """return {
+        status: document.getElementById('losStatus').textContent,
+        shown: document.getElementById('content').style.display,
+        notice: (document.getElementById('notice') || {}).textContent };""")
+    assert said["status"] == "--" and said["shown"] == "none", said
+    assert "Could not render this path" in said["notice"], said
+
+
+def test_los_page_asks_no_outside_site_for_data():
+    html = (WEB / "los_visualization.html").read_text(encoding="utf-8")
+    outside = set(re.findall(r"""['"`](https?://[^/'"`]+)""", html))
+    assert outside == {"https://server.arcgisonline.com"}

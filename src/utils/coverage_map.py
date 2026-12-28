@@ -28,6 +28,7 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple, Any
 
 # Import centralized path utility for sudo compatibility
+from utils.map_source_reasons import unread_sources
 from utils.battery_level import battery_text
 from utils.paths import get_real_user_home
 from utils.saved_page import leaflet_page, on_earth
@@ -503,6 +504,8 @@ class CoverageMapGenerator:
         self._nodes: List[MapNode] = []
         self._links: List[Tuple[str, str, Dict]] = []  # (from_id, to_id, props)
         self._coverage_radius = self.PRESET_RANGES.get(lora_preset, 5000)
+        #: what was not read when the nodes were collected; the map says it
+        self.unread: List[str] = []
 
     def add_node(self, node: MapNode) -> None:
         """Add a single node to the map."""
@@ -513,7 +516,8 @@ class CoverageMapGenerator:
         self._nodes.extend(nodes)
 
     def add_nodes_from_geojson(self, geojson: Dict) -> None:
-        """Add nodes from GeoJSON FeatureCollection."""
+        """Add nodes from GeoJSON FeatureCollection, and what it says was not read."""
+        self.unread += unread_sources(geojson.get("properties"))
         for feature in geojson.get("features", []):
             props = feature.get("properties", {})
             coords = (feature.get("geometry") or {}).get("coordinates") or [None, None]
@@ -772,10 +776,19 @@ class CoverageMapGenerator:
             <div style="color: blue;">Via MQTT: {via_mqtt}</div>
             <div>Links: {total_links}</div>
             {link_legend}
+            {self._unread_html()}
             <div style="font-size: 11px; color: #888; margin-top: 5px;">
                 Generated: {datetime.now().strftime('%Y-%m-%d %H:%M')}
             </div>
         """
+
+    def _unread_html(self) -> str:
+        """A few nodes must not pass for all of them."""
+        if not self.unread:
+            return ""
+        return ('<div style="margin-top: 8px; max-width: 240px; color: #a04000;">'
+                "<b>Not everything was read when this was saved. Nodes may be missing.</b>"
+                + "".join(f"<div>{html_escape(line)}</div>" for line in self.unread) + "</div>")
 
     def generate_heatmap(self, output_path: str = None, radius: int = 25) -> str:
         """
@@ -792,7 +805,8 @@ class CoverageMapGenerator:
         path = self._output(output_path, "coverage_heatmap.html")
         path.write_text(leaflet_page(
             "MeshForge Node Density", groups=[],
-            about=f"<b>Node density</b><br>Mapped: {len(points)} of {len(self._nodes)} nodes",
+            about=f"<b>Node density</b><br>Mapped: {len(points)} of {len(self._nodes)} nodes"
+                  + self._unread_html(),
             heat={"name": "Node density", "points": points, "radius": radius}), encoding="utf-8")
         logger.info(f"Heatmap saved to: {path}")
         return str(path)
