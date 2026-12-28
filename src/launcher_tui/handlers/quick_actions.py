@@ -593,7 +593,6 @@ class QuickActionsHandler(BaseHandler):
                 if self.ctx.registry.dispatch("maps_viz", "coverage"):
                     return
             print("  Coverage map generation not available.")
-            print("  'folium' ships in requirements.txt — reinstall via Settings > Updates.")
         except Exception as e:
             logger.debug(f"Coverage map quick action failed: {e}")
             print(f"Error: {e}")

@@ -180,7 +180,7 @@ GS Mesh Link audit (operator 12-21 "then yes please"); detail + links: provenanc
 
 - **UPD-RNS-MA** [MA] S — MeshAnchor's missing-RNS texts show a pip command; check what its Updates screen does, then port the repair (MF done 12-27, provenance)
 - **MAP-OFF** [MF][MA][maps] S+F twin→MA maps:both — the live map draws pins with no internet
-  Slices 1 (libraries) + 2 (coastline) on the box, TUI "Open map in browser" fixed, MF + MA, 12-27. Left: TUI-exported maps, LOS notice, MA CSP, maps repo; provenance 12-27.
+  Slices 1 (libraries), 2 (coastline), 3 (maps saved to a file), TUI "Open map in browser" fixed, MF + MA, 12-27. Left: LOS notice, MA CSP, maps repo; provenance 12-27.
 
 MOVED from NOW 12-16 (operator; back only by operator word):
 

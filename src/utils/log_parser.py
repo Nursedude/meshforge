@@ -351,7 +351,7 @@ MESHFORGE_PATTERNS = [
         regex=re.compile(r'map.*(fail|error|generate|render)', re.IGNORECASE),
         severity=LogSeverity.WARNING,
         category='performance',
-        suggestion='Map generation failed — check folium/leaflet dependencies',
+        suggestion='Map generation failed — check the web/vendor folder of this install',
         source=LogSource.MESHFORGE,
     ),
     LogPattern(

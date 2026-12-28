@@ -669,7 +669,8 @@ class TrafficInspectorHandler(BaseHandler):
                 visualizer.add_path_trace("demo_path", demo_hops)
 
             # Generate HTML
-            output_path = visualizer.generate()
+            output_path = visualizer.generate(
+                **({"title": "SAMPLE DATA, not real traffic"} if used_demo else {}))
 
             # Provenance: when no real paths existed the graph is demo hops with
             # fabricated SNR/RSSI — the final dialog must say so, not just the

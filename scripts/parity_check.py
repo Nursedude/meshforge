@@ -217,6 +217,10 @@ BYTE_IDENTICAL = (
     # The map's own coastline (MAP-OFF 2, 2026-12-27): data, reader, builder.
     "web/vendor/natural-earth-5.1.2/land.json",
     "web/js/coastline.js",
+    # Maps saved to a file (MAP-OFF 3): builder, page script, the tile judge.
+    "src/utils/saved_page.py",
+    "web/js/saved_map.js",
+    "web/js/basemap.js",
     "scripts/build_coastline.py",
     "tests/fixtures/lxmface_vectors.json",
     # Honest fleet-truth builder (Phase 4 of the fleet-truth arc, 2026-07-19):

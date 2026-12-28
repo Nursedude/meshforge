@@ -339,6 +339,14 @@ def test_a_cancelled_tile_does_not_keep_the_notice_up(box, tmp_path, monkeypatch
 
 
 @_browser_test
+def test_a_missing_background_script_does_not_take_the_pins(box, tmp_path, monkeypatch):
+    web = _web_copy(tmp_path, monkeypatch)
+    (web / "js/basemap.js").unlink()
+    dom = _dom_without_internet(box + "/", tmp_path)
+    assert len(re.findall(r'class="[^"]*\bleaflet-marker-icon\b', dom)) >= 2, "the page script died"
+
+
+@_browser_test
 def test_a_missing_coastline_script_does_not_take_the_pins(box, tmp_path, monkeypatch):
     web = _web_copy(tmp_path, monkeypatch)
     (web / "js/coastline.js").unlink()
@@ -385,9 +393,10 @@ def test_without_the_coastline_file_the_pins_stay_and_the_notice_is_true(box, tm
     assert len(re.findall(r'class="[^"]*\bleaflet-marker-icon\b', dom)) >= 2
 
 
-def test_the_failed_tile_picture_is_transparent():
+@pytest.mark.parametrize("page", ["node_map.html", "js/saved_map.js"])
+def test_the_failed_tile_picture_is_transparent(page):
     """It was an opaque blue pixel: with no internet the whole map was blue."""
-    html = (WEB / "node_map.html").read_text(encoding="utf-8")
+    html = (WEB / page).read_text(encoding="utf-8")
     m = re.search(r"errorTileUrl: 'data:image/gif;base64,([^']+)'", html)
     assert m
     gif = base64.b64decode(m.group(1))

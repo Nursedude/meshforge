@@ -21,7 +21,6 @@ Usage:
 Reference: Inspired by Datadog Network Path and Wireshark flow graphs
 """
 
-import json
 import logging
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -31,6 +30,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from utils.paths import get_real_user_home
 from utils.safe_import import safe_import
+from utils.saved_page import D3_JS, build_page
 
 _HopInfo, _HopState, _MeshPacket, _HAS_TRAFFIC_INSPECTOR = safe_import(
     'monitoring.traffic_inspector', 'HopInfo', 'HopState', 'MeshPacket'
@@ -372,7 +372,7 @@ class PathVisualizer:
             nodes_data=nodes_data,
             paths_data=paths_data,
             stats=stats,
-            title=html_escape(title),
+            title=title,
         )
 
         with open(output_path, 'w', encoding='utf-8') as f:
@@ -384,138 +384,122 @@ class PathVisualizer:
     def _generate_html(self, nodes_data: List[dict], paths_data: List[dict],
                        stats: dict, title: str) -> str:
         """Generate the complete HTML visualization."""
-        nodes_json = json.dumps(nodes_data)
-        paths_json = json.dumps(paths_data)
-        stats_json = json.dumps(stats)
-        colors_json = json.dumps(self.NODE_COLORS)
-
-        return f'''<!DOCTYPE html>
-<html lang="en">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>{title}</title>
-    <!-- CSP for file:// rendering. Not the live map's policy: this file still loads its library from the internet. -->
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://unpkg.com https://cdn.jsdelivr.net https://d3js.org; style-src 'self' 'unsafe-inline' https://unpkg.com; img-src 'self' data: https:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" />
-    <script src="https://d3js.org/d3.v7.min.js"
-            integrity="sha384-CjloA8y00+1SDAUkjs099PVfnY2KmDC2BZnws9kh8D/lX1s46w6EPhpXdqMfjK6i"
-            crossorigin="anonymous"></script>
-    <style>
-        * {{
+        css = '''
+        * {
             margin: 0;
             padding: 0;
             box-sizing: border-box;
-        }}
-        body {{
+        }
+        body {
             font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
             background: #0f172a;
             color: #e2e8f0;
             overflow: hidden;
-        }}
-        #container {{
+        }
+        #container {
             display: flex;
             height: 100vh;
-        }}
-        #main-view {{
+        }
+        #main-view {
             flex: 1;
             display: flex;
             flex-direction: column;
-        }}
-        #graph {{
+        }
+        #graph {
             flex: 1;
             background: #1e293b;
             position: relative;
-        }}
-        #timeline {{
+        }
+        #timeline {
             height: 150px;
             background: #0f172a;
             border-top: 1px solid #334155;
             padding: 16px;
             overflow-x: auto;
-        }}
-        #sidebar {{
+        }
+        #sidebar {
             width: 350px;
             background: #0f172a;
             border-left: 1px solid #334155;
             overflow-y: auto;
             padding: 16px;
-        }}
-        .panel {{
+        }
+        .panel {
             background: #1e293b;
             border-radius: 8px;
             padding: 16px;
             margin-bottom: 16px;
-        }}
-        .panel h3 {{
+        }
+        .panel h3 {
             font-size: 14px;
             font-weight: 600;
             color: #94a3b8;
             margin-bottom: 12px;
             text-transform: uppercase;
             letter-spacing: 0.05em;
-        }}
-        .stat-row {{
+        }
+        .stat-row {
             display: flex;
             justify-content: space-between;
             margin-bottom: 8px;
-        }}
-        .stat-label {{
+        }
+        .stat-label {
             color: #64748b;
-        }}
-        .stat-value {{
+        }
+        .stat-value {
             color: #f8fafc;
             font-weight: 600;
-        }}
-        .path-list {{
+        }
+        .path-list {
             max-height: 300px;
             overflow-y: auto;
-        }}
-        .path-item {{
+        }
+        .path-item {
             padding: 12px;
             background: #0f172a;
             border-radius: 6px;
             margin-bottom: 8px;
             cursor: pointer;
             transition: all 0.2s;
-        }}
-        .path-item:hover {{
+        }
+        .path-item:hover {
             background: #1e3a5f;
-        }}
-        .path-item.active {{
+        }
+        .path-item.active {
             border: 2px solid #3b82f6;
-        }}
-        .path-header {{
+        }
+        .path-header {
             display: flex;
             justify-content: space-between;
             margin-bottom: 8px;
-        }}
-        .path-route {{
+        }
+        .path-route {
             font-size: 13px;
             color: #94a3b8;
-        }}
-        .path-status {{
+        }
+        .path-status {
             font-size: 12px;
             padding: 2px 8px;
             border-radius: 4px;
-        }}
-        .path-status.success {{
+        }
+        .path-status.success {
             background: #166534;
             color: #86efac;
-        }}
-        .path-status.failed {{
+        }
+        .path-status.failed {
             background: #7f1d1d;
             color: #fca5a5;
-        }}
-        .hop-detail {{
+        }
+        .hop-detail {
             display: flex;
             align-items: center;
             padding: 8px 0;
             border-bottom: 1px solid #334155;
-        }}
-        .hop-detail:last-child {{
+        }
+        .hop-detail:last-child {
             border-bottom: none;
-        }}
-        .hop-number {{
+        }
+        .hop-number {
             width: 30px;
             height: 30px;
             background: #334155;
@@ -525,68 +509,68 @@ class PathVisualizer:
             justify-content: center;
             font-weight: 600;
             margin-right: 12px;
-        }}
-        .hop-info {{
+        }
+        .hop-info {
             flex: 1;
-        }}
-        .hop-node {{
+        }
+        .hop-node {
             font-weight: 600;
             color: #f8fafc;
-        }}
-        .hop-metrics {{
+        }
+        .hop-metrics {
             font-size: 12px;
             color: #64748b;
-        }}
-        .hop-quality {{
+        }
+        .hop-quality {
             width: 60px;
             text-align: right;
-        }}
-        .quality-bar {{
+        }
+        .quality-bar {
             height: 4px;
             background: #334155;
             border-radius: 2px;
             margin-top: 4px;
-        }}
-        .quality-fill {{
+        }
+        .quality-fill {
             height: 100%;
             border-radius: 2px;
-        }}
-        svg {{
+        }
+        svg {
             width: 100%;
             height: 100%;
-        }}
-        .node {{
+        }
+        .node {
             cursor: pointer;
-        }}
-        .node-circle {{
+        }
+        .node-circle {
             stroke: #0f172a;
             stroke-width: 3;
-        }}
-        .node-label {{
+        }
+        .node-label {
             font-size: 11px;
             fill: #94a3b8;
             pointer-events: none;
             text-anchor: middle;
-        }}
-        .path-line {{
+        }
+        .path-line {
             fill: none;
             stroke-width: 3;
             opacity: 0.4;
-        }}
-        .path-line.active {{
+        }
+        .path-line.active {
             opacity: 1;
             stroke-width: 4;
-        }}
-        .packet-marker {{
+        }
+        .packet-marker {
             fill: #f8fafc;
             filter: drop-shadow(0 0 8px rgba(255,255,255,0.5));
-        }}
-        .hop-marker {{
+        }
+        .hop-marker {
             fill: none;
             stroke-width: 2;
             stroke-dasharray: 4,4;
-        }}
-        #title {{
+        }
+        #title {
             position: absolute;
             top: 16px;
             left: 50%;
@@ -595,16 +579,16 @@ class PathVisualizer:
             font-weight: 600;
             color: #f8fafc;
             z-index: 100;
-        }}
-        .controls {{
+        }
+        .controls {
             position: absolute;
             top: 16px;
             left: 16px;
             z-index: 100;
             display: flex;
             gap: 8px;
-        }}
-        .controls button {{
+        }
+        .controls button {
             background: #334155;
             border: none;
             color: #e2e8f0;
@@ -615,26 +599,26 @@ class PathVisualizer:
             display: flex;
             align-items: center;
             gap: 6px;
-        }}
-        .controls button:hover {{
+        }
+        .controls button:hover {
             background: #475569;
-        }}
-        .controls button.active {{
+        }
+        .controls button.active {
             background: #3b82f6;
-        }}
-        .timeline-title {{
+        }
+        .timeline-title {
             font-size: 12px;
             color: #64748b;
             margin-bottom: 12px;
-        }}
-        .timeline-track {{
+        }
+        .timeline-track {
             height: 80px;
             background: #1e293b;
             border-radius: 6px;
             position: relative;
             overflow: hidden;
-        }}
-        .timeline-event {{
+        }
+        .timeline-event {
             position: absolute;
             width: 12px;
             height: 12px;
@@ -642,8 +626,8 @@ class PathVisualizer:
             top: 50%;
             transform: translateY(-50%);
             cursor: pointer;
-        }}
-        .tooltip {{
+        }
+        .tooltip {
             position: absolute;
             background: #1e293b;
             border: 1px solid #334155;
@@ -655,37 +639,36 @@ class PathVisualizer:
             min-width: 200px;
             box-shadow: 0 4px 12px rgba(0,0,0,0.3);
             display: none;
-        }}
-        .legend {{
+        }
+        .legend {
             display: flex;
             gap: 16px;
             margin-top: 12px;
-        }}
-        .legend-item {{
+        }
+        .legend-item {
             display: flex;
             align-items: center;
             gap: 6px;
             font-size: 12px;
             color: #94a3b8;
-        }}
-        .legend-color {{
+        }
+        .legend-color {
             width: 12px;
             height: 12px;
             border-radius: 50%;
-        }}
-    </style>
-</head>
-<body>
+        }
+'''
+        body = f'''
     <div id="container">
         <div id="main-view">
             <div id="graph">
-                <div id="title">{title}</div>
+                <div id="title">{html_escape(title)}</div>
                 <div class="controls">
-                    <button onclick="toggleAnimation()" id="anim-btn">
+                    <button id="anim-btn">
                         <span>&#9654;</span> Animate
                     </button>
-                    <button onclick="resetView()">Reset View</button>
-                    <button onclick="showAllPaths()">Show All</button>
+                    <button id="btn-reset">Reset View</button>
+                    <button id="btn-all">Show All</button>
                 </div>
                 <svg></svg>
             </div>
@@ -747,12 +730,16 @@ class PathVisualizer:
 
     <div class="tooltip" id="tooltip"></div>
 
-    <script>
-        // Data from Python
-        const nodesData = {nodes_json};
-        const pathsData = {paths_json};
-        const stats = {stats_json};
-        const nodeColors = {colors_json};
+'''
+        script = r'''
+        // From Python
+        const page = JSON.parse(document.getElementById('data').textContent);
+        const nodesData = page.nodesData;
+        const pathsData = page.pathsData;
+        const stats = page.stats;
+        const nodeColors = page.nodeColors;
+        // Names come off the air and go into innerHTML below: always through esc().
+        const esc = (value) => String(value).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 
         // State
         let selectedPath = null;
@@ -772,7 +759,7 @@ class PathVisualizer:
 
         // Build path list
         const pathList = document.getElementById('path-list');
-        pathsData.forEach((path, i) => {{
+        pathsData.forEach((path, i) => {
             const item = document.createElement('div');
             item.className = 'path-item';
             item.dataset.pathId = path.path_id;
@@ -784,17 +771,17 @@ class PathVisualizer:
 
             item.innerHTML = `
                 <div class="path-header">
-                    <span>${{path.total_hops}} hops</span>
-                    <span class="path-status ${{path.success ? 'success' : 'failed'}}">
-                        ${{path.success ? 'Success' : 'Failed'}}
+                    <span>${path.total_hops} hops</span>
+                    <span class="path-status ${path.success ? 'success' : 'failed'}">
+                        ${path.success ? 'Success' : 'Failed'}
                     </span>
                 </div>
-                <div class="path-route">${{route || 'No hops'}}</div>
+                <div class="path-route">${esc(route || 'No hops')}</div>
             `;
 
             item.onclick = () => selectPath(path.path_id);
             pathList.appendChild(item);
-        }});
+        });
 
         // D3.js visualization
         const svg = d3.select('svg');
@@ -815,38 +802,38 @@ class PathVisualizer:
 
         // Collect all unique nodes from paths
         const allNodes = new Set();
-        pathsData.forEach(path => {{
-            path.segments.forEach(seg => {{
+        pathsData.forEach(path => {
+            path.segments.forEach(seg => {
                 allNodes.add(seg.from);
                 allNodes.add(seg.to);
-            }});
-        }});
+            });
+        });
 
         // Create nodes array for simulation
-        const simNodes = Array.from(allNodes).map(id => {{
-            const data = nodeMap.get(id) || {{}};
-            return {{
+        const simNodes = Array.from(allNodes).map(id => {
+            const data = nodeMap.get(id) || {};
+            return {
                 id: id,
                 name: data.name || id,
                 type: data.type || 'node',
                 x: width / 2 + (Math.random() - 0.5) * 200,
                 y: height / 2 + (Math.random() - 0.5) * 200,
-            }};
-        }});
+            };
+        });
 
         // Create links from all path segments
         const simLinks = [];
-        pathsData.forEach(path => {{
-            path.segments.forEach(seg => {{
-                simLinks.push({{
+        pathsData.forEach(path => {
+            path.segments.forEach(seg => {
+                simLinks.push({
                     source: seg.from,
                     target: seg.to,
                     snr: seg.snr,
                     color: seg.color,
                     path_id: path.path_id,
-                }});
-            }});
-        }});
+                });
+            });
+        });
 
         // Force simulation
         const simulation = d3.forceSimulation(simNodes)
@@ -861,20 +848,21 @@ class PathVisualizer:
         const pathLines = g.append('g').attr('class', 'path-lines');
 
         // Group links by path for drawing
-        const pathGroups = {{}};
-        simLinks.forEach(link => {{
+        const pathGroups = {};
+        simLinks.forEach(link => {
             if (!pathGroups[link.path_id]) pathGroups[link.path_id] = [];
             pathGroups[link.path_id].push(link);
-        }});
+        });
 
-        Object.entries(pathGroups).forEach(([pathId, links]) => {{
-            links.forEach(link => {{
+        Object.entries(pathGroups).forEach(([pathId, links]) => {
+            links.forEach(link => {
                 pathLines.append('line')
+                    .datum(link)       // selectPath() reads it, maybe before the first tick
                     .attr('class', 'path-line')
                     .attr('data-path', pathId)
                     .attr('stroke', link.color || '#6b7280');
-            }});
-        }});
+            });
+        });
 
         // Draw nodes
         const nodeGroup = g.append('g').attr('class', 'nodes');
@@ -905,7 +893,7 @@ class PathVisualizer:
             .style('display', 'none');
 
         // Simulation tick
-        simulation.on('tick', () => {{
+        simulation.on('tick', () => {
             // Update all path lines
             const lines = pathLines.selectAll('line').data(simLinks);
             lines
@@ -914,20 +902,20 @@ class PathVisualizer:
                 .attr('x2', d => d.target.x)
                 .attr('y2', d => d.target.y);
 
-            nodes.attr('transform', d => `translate(${{d.x}},${{d.y}})`);
-        }});
+            nodes.attr('transform', d => `translate(${d.x},${d.y})`);
+        });
 
         // Timeline visualization
         const timelineTrack = document.getElementById('timeline-track');
         const timeWidth = timelineTrack.clientWidth;
 
-        if (pathsData.length > 0) {{
+        if (pathsData.length > 0) {
             const times = pathsData.map(p => new Date(p.timestamp).getTime());
             const minTime = Math.min(...times);
             const maxTime = Math.max(...times);
             const timeRange = maxTime - minTime || 1;
 
-            pathsData.forEach((path, i) => {{
+            pathsData.forEach((path, i) => {
                 const pathTime = new Date(path.timestamp).getTime();
                 const x = ((pathTime - minTime) / timeRange) * (timeWidth - 20) + 10;
 
@@ -937,17 +925,17 @@ class PathVisualizer:
                 event.style.background = path.success ? '#22c55e' : '#ef4444';
                 event.onclick = () => selectPath(path.path_id);
                 timelineTrack.appendChild(event);
-            }});
-        }}
+            });
+        }
 
         // Select path function
-        function selectPath(pathId) {{
+        function selectPath(pathId) {
             selectedPath = pathsData.find(p => p.path_id === pathId);
 
             // Update path list highlighting
-            document.querySelectorAll('.path-item').forEach(item => {{
+            document.querySelectorAll('.path-item').forEach(item => {
                 item.classList.toggle('active', item.dataset.pathId === pathId);
-            }});
+            });
 
             // Highlight path lines
             pathLines.selectAll('.path-line')
@@ -955,18 +943,18 @@ class PathVisualizer:
                 .attr('opacity', d => d.path_id === pathId ? 1 : 0.2);
 
             // Show hop details
-            if (selectedPath) {{
+            if (selectedPath) {
                 showHopDetails(selectedPath);
-            }}
-        }}
+            }
+        }
 
-        function showHopDetails(path) {{
+        function showHopDetails(path) {
             const panel = document.getElementById('hop-panel');
             const details = document.getElementById('hop-details');
             panel.style.display = 'block';
 
             details.innerHTML = '';
-            path.segments.forEach((seg, i) => {{
+            path.segments.forEach((seg, i) => {
                 const hop = document.createElement('div');
                 hop.className = 'hop-detail';
 
@@ -974,130 +962,137 @@ class PathVisualizer:
                     Math.min(100, Math.max(0, (seg.snr + 10) * 5)) : 50;
 
                 hop.innerHTML = `
-                    <div class="hop-number">${{i + 1}}</div>
+                    <div class="hop-number">${i + 1}</div>
                     <div class="hop-info">
-                        <div class="hop-node">${{seg.from_name || seg.from}} → ${{seg.to_name || seg.to}}</div>
+                        <div class="hop-node">${esc(seg.from_name || seg.from)} → ${esc(seg.to_name || seg.to)}</div>
                         <div class="hop-metrics">
-                            ${{seg.snr !== null ? `SNR: ${{seg.snr.toFixed(1)}} dB` : ''}}
-                            ${{seg.rssi !== null ? ` | RSSI: ${{seg.rssi}} dBm` : ''}}
-                            ${{seg.latency_ms !== null ? ` | ${{seg.latency_ms.toFixed(0)}}ms` : ''}}
+                            ${seg.snr !== null ? `SNR: ${seg.snr.toFixed(1)} dB` : ''}
+                            ${seg.rssi !== null ? ` | RSSI: ${esc(seg.rssi)} dBm` : ''}
+                            ${seg.latency_ms !== null ? ` | ${seg.latency_ms.toFixed(0)}ms` : ''}
                         </div>
                     </div>
                     <div class="hop-quality">
-                        <div style="font-size:11px;color:${{seg.color}}">${{seg.quality}}</div>
+                        <div style="font-size:11px;color:${seg.color}">${seg.quality}</div>
                         <div class="quality-bar">
-                            <div class="quality-fill" style="width:${{qualityPercent}}%;background:${{seg.color}}"></div>
+                            <div class="quality-fill" style="width:${qualityPercent}%;background:${seg.color}"></div>
                         </div>
                     </div>
                 `;
                 details.appendChild(hop);
-            }});
-        }}
+            });
+        }
 
         // Animation
-        function toggleAnimation() {{
+        function toggleAnimation() {
             animating = !animating;
             const btn = document.getElementById('anim-btn');
 
-            if (animating && selectedPath) {{
+            if (animating && selectedPath) {
                 btn.innerHTML = '<span>&#9632;</span> Stop';
                 btn.classList.add('active');
                 animatePath(selectedPath);
-            }} else {{
+            } else {
                 btn.innerHTML = '<span>&#9654;</span> Animate';
                 btn.classList.remove('active');
                 stopAnimation();
-            }}
-        }}
+            }
+        }
 
-        function animatePath(path) {{
+        function animatePath(path) {
             if (!path.segments.length) return;
 
             packetMarker.style('display', 'block');
             let segIndex = 0;
             let progress = 0;
 
-            function animate() {{
-                if (!animating || segIndex >= path.segments.length) {{
+            function animate() {
+                if (!animating || segIndex >= path.segments.length) {
                     // Loop
                     segIndex = 0;
                     progress = 0;
-                }}
+                }
 
                 const seg = path.segments[segIndex];
                 const sourceNode = simNodes.find(n => n.id === seg.from);
                 const targetNode = simNodes.find(n => n.id === seg.to);
 
-                if (sourceNode && targetNode) {{
+                if (sourceNode && targetNode) {
                     const x = sourceNode.x + (targetNode.x - sourceNode.x) * progress;
                     const y = sourceNode.y + (targetNode.y - sourceNode.y) * progress;
                     packetMarker.attr('cx', x).attr('cy', y);
-                }}
+                }
 
                 progress += 0.02;
-                if (progress >= 1) {{
+                if (progress >= 1) {
                     progress = 0;
                     segIndex++;
-                }}
+                }
 
-                if (animating) {{
+                if (animating) {
                     animationId = requestAnimationFrame(animate);
-                }}
-            }}
+                }
+            }
 
             animate();
-        }}
+        }
 
-        function stopAnimation() {{
+        function stopAnimation() {
             animating = false;
             if (animationId) cancelAnimationFrame(animationId);
             packetMarker.style('display', 'none');
-        }}
+        }
 
-        function resetView() {{
+        function resetView() {
             svg.transition().duration(750).call(
                 zoom.transform,
                 d3.zoomIdentity
             );
-        }}
+        }
 
-        function showAllPaths() {{
+        function showAllPaths() {
             selectedPath = null;
-            document.querySelectorAll('.path-item').forEach(item => {{
+            document.querySelectorAll('.path-item').forEach(item => {
                 item.classList.remove('active');
-            }});
+            });
             pathLines.selectAll('.path-line')
                 .classed('active', false)
                 .attr('opacity', 0.4);
             document.getElementById('hop-panel').style.display = 'none';
             stopAnimation();
-        }}
+        }
 
         // Drag functions
-        function dragstarted(event, d) {{
+        function dragstarted(event, d) {
             if (!event.active) simulation.alphaTarget(0.3).restart();
             d.fx = d.x;
             d.fy = d.y;
-        }}
+        }
 
-        function dragged(event, d) {{
+        function dragged(event, d) {
             d.fx = event.x;
             d.fy = event.y;
-        }}
+        }
 
-        function dragended(event, d) {{
+        function dragended(event, d) {
             if (!event.active) simulation.alphaTarget(0);
             d.fx = null;
             d.fy = null;
-        }}
+        }
 
         // Auto-select first path if available
-        if (pathsData.length > 0) {{
+        if (pathsData.length > 0) {
             setTimeout(() => selectPath(pathsData[0].path_id), 1000);
-        }}
-    </script>
-</body>
-</html>'''
+        }
+        document.getElementById('anim-btn').addEventListener('click', toggleAnimation);
+        document.getElementById('btn-reset').addEventListener('click', resetView);
+        document.getElementById('btn-all').addEventListener('click', showAllPaths);
+'''
+        return build_page(title, css, body, [script], libraries=[D3_JS], data={
+            "nodesData": nodes_data,
+            "pathsData": paths_data,
+            "stats": stats,
+            "nodeColors": self.NODE_COLORS,
+        })
 
     def format_path_report(self, path: TracedPath) -> str:
         """Format a path as ASCII report for TUI display."""

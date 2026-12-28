@@ -31,6 +31,7 @@ from typing import Dict, List, Optional, Any, Tuple
 
 from utils.hop_header import hops_text
 from utils.paths import get_real_user_home
+from utils.saved_page import D3_JS, build_page
 
 logger = logging.getLogger(__name__)
 
@@ -354,15 +355,12 @@ class TopologyVisualizer:
         stats = self.get_stats()
         events_data = self._events[-20:]  # Last 20 events for display
 
-        # Escape title for HTML
-        safe_title = html_escape(title)
-
         html = self._generate_html(
             nodes_data=nodes_data,
             edges_data=edges_data,
             stats=stats,
             events_data=events_data,
-            title=safe_title,
+            title=title,
         )
 
         with open(output_path, 'w', encoding='utf-8') as f:
@@ -374,122 +372,103 @@ class TopologyVisualizer:
     def _generate_html(self, nodes_data: List[dict], edges_data: List[dict],
                        stats: dict, events_data: List[dict], title: str) -> str:
         """Generate the complete HTML visualization."""
-        # JSON-encode data for JavaScript
-        nodes_json = json.dumps(nodes_data)
-        edges_json = json.dumps(edges_data)
-        stats_json = json.dumps(stats)
-        events_json = json.dumps(events_data)
-        node_colors_json = json.dumps(self.NODE_COLORS)
-        node_sizes_json = json.dumps(self.NODE_SIZES)
-
-        return f'''<!DOCTYPE html>
-<html lang="en">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>{title}</title>
-    <!-- CSP for file:// rendering. Not the live map's policy: this file still loads its library from the internet. -->
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://unpkg.com https://cdn.jsdelivr.net https://d3js.org; style-src 'self' 'unsafe-inline' https://unpkg.com; img-src 'self' data: https:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" />
-    <script src="https://d3js.org/d3.v7.min.js"
-            integrity="sha384-CjloA8y00+1SDAUkjs099PVfnY2KmDC2BZnws9kh8D/lX1s46w6EPhpXdqMfjK6i"
-            crossorigin="anonymous"></script>
-    <style>
-        * {{
+        css = '''
+        * {
             margin: 0;
             padding: 0;
             box-sizing: border-box;
-        }}
-        body {{
+        }
+        body {
             font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
             background: #0f172a;
             color: #e2e8f0;
             overflow: hidden;
-        }}
-        #container {{
+        }
+        #container {
             display: flex;
             height: 100vh;
-        }}
-        #graph {{
+        }
+        #graph {
             flex: 1;
             background: #1e293b;
-        }}
-        #sidebar {{
+        }
+        #sidebar {
             width: 320px;
             background: #0f172a;
             border-left: 1px solid #334155;
             overflow-y: auto;
             padding: 16px;
-        }}
-        .panel {{
+        }
+        .panel {
             background: #1e293b;
             border-radius: 8px;
             padding: 16px;
             margin-bottom: 16px;
-        }}
-        .panel h3 {{
+        }
+        .panel h3 {
             font-size: 14px;
             font-weight: 600;
             color: #94a3b8;
             margin-bottom: 12px;
             text-transform: uppercase;
             letter-spacing: 0.05em;
-        }}
-        .stat-grid {{
+        }
+        .stat-grid {
             display: grid;
             grid-template-columns: 1fr 1fr;
             gap: 12px;
-        }}
-        .stat-item {{
+        }
+        .stat-item {
             text-align: center;
-        }}
-        .stat-value {{
+        }
+        .stat-value {
             font-size: 24px;
             font-weight: 700;
             color: #f8fafc;
-        }}
-        .stat-label {{
+        }
+        .stat-label {
             font-size: 11px;
             color: #64748b;
             margin-top: 4px;
-        }}
-        .legend-item {{
+        }
+        .legend-item {
             display: flex;
             align-items: center;
             margin-bottom: 8px;
             font-size: 13px;
-        }}
-        .legend-color {{
+        }
+        .legend-color {
             width: 12px;
             height: 12px;
             border-radius: 50%;
             margin-right: 8px;
-        }}
-        .legend-line {{
+        }
+        .legend-line {
             width: 24px;
             height: 3px;
             margin-right: 8px;
             border-radius: 2px;
-        }}
-        .event-list {{
+        }
+        .event-list {
             max-height: 200px;
             overflow-y: auto;
-        }}
-        .event-item {{
+        }
+        .event-item {
             padding: 8px;
             background: #0f172a;
             border-radius: 4px;
             margin-bottom: 6px;
             font-size: 12px;
-        }}
-        .event-type {{
+        }
+        .event-type {
             font-weight: 600;
             color: #8b5cf6;
-        }}
-        .event-time {{
+        }
+        .event-time {
             color: #64748b;
             font-size: 10px;
-        }}
-        .node-tooltip {{
+        }
+        .node-tooltip {
             position: absolute;
             background: #1e293b;
             border: 1px solid #334155;
@@ -500,32 +479,32 @@ class TopologyVisualizer:
             z-index: 1000;
             min-width: 200px;
             box-shadow: 0 4px 12px rgba(0,0,0,0.3);
-        }}
-        .tooltip-title {{
+        }
+        .tooltip-title {
             font-weight: 600;
             font-size: 14px;
             margin-bottom: 8px;
             color: #f8fafc;
-        }}
-        .tooltip-row {{
+        }
+        .tooltip-row {
             display: flex;
             justify-content: space-between;
             margin-bottom: 4px;
-        }}
-        .tooltip-label {{
+        }
+        .tooltip-label {
             color: #64748b;
-        }}
-        .tooltip-value {{
+        }
+        .tooltip-value {
             color: #e2e8f0;
             font-weight: 500;
-        }}
-        .controls {{
+        }
+        .controls {
             position: absolute;
             top: 16px;
             left: 16px;
             z-index: 100;
-        }}
-        .controls button {{
+        }
+        .controls button {
             background: #334155;
             border: none;
             color: #e2e8f0;
@@ -534,33 +513,33 @@ class TopologyVisualizer:
             border-radius: 4px;
             cursor: pointer;
             font-size: 13px;
-        }}
-        .controls button:hover {{
+        }
+        .controls button:hover {
             background: #475569;
-        }}
-        svg {{
+        }
+        svg {
             width: 100%;
             height: 100%;
-        }}
-        .link {{
+        }
+        .link {
             stroke-opacity: 0.6;
-        }}
-        .link.inactive {{
+        }
+        .link.inactive {
             stroke-dasharray: 5, 5;
             stroke-opacity: 0.3;
-        }}
-        .node {{
+        }
+        .node {
             cursor: pointer;
-        }}
-        .node:hover {{
+        }
+        .node:hover {
             filter: brightness(1.2);
-        }}
-        .node-label {{
+        }
+        .node-label {
             font-size: 10px;
             fill: #94a3b8;
             pointer-events: none;
-        }}
-        #title {{
+        }
+        #title {
             position: absolute;
             top: 16px;
             left: 50%;
@@ -569,17 +548,16 @@ class TopologyVisualizer:
             font-weight: 600;
             color: #f8fafc;
             z-index: 100;
-        }}
-    </style>
-</head>
-<body>
+        }
+'''
+        body = f'''
     <div id="container">
         <div id="graph">
-            <div id="title">{title}</div>
+            <div id="title">{html_escape(title)}</div>
             <div class="controls">
-                <button onclick="resetZoom()">Reset View</button>
-                <button onclick="toggleLabels()">Toggle Labels</button>
-                <button onclick="centerGraph()">Center</button>
+                <button id="btn-reset">Reset View</button>
+                <button id="btn-labels">Toggle Labels</button>
+                <button id="btn-center">Center</button>
             </div>
             <svg></svg>
         </div>
@@ -648,14 +626,18 @@ class TopologyVisualizer:
 
     <div class="node-tooltip" id="tooltip" style="display: none;"></div>
 
-    <script>
-        // Data from Python
-        const nodesData = {nodes_json};
-        const edgesData = {edges_json};
-        const stats = {stats_json};
-        const events = {events_json};
-        const nodeColors = {node_colors_json};
-        const nodeSizes = {node_sizes_json};
+'''
+        script = r'''
+        // From Python
+        const page = JSON.parse(document.getElementById('data').textContent);
+        const nodesData = page.nodesData;
+        const edgesData = page.edgesData;
+        const stats = page.stats;
+        const events = page.events;
+        const nodeColors = page.nodeColors;
+        const nodeSizes = page.nodeSizes;
+        // Names come off the air and go into innerHTML below: always through esc().
+        const esc = (value) => String(value).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 
         // Update stats display
         document.getElementById('stat-nodes').textContent = stats.total_nodes;
@@ -665,26 +647,26 @@ class TopologyVisualizer:
 
         // Build node legend
         const legendDiv = document.getElementById('node-legend');
-        Object.entries(nodeColors).forEach(([type, color]) => {{
+        Object.entries(nodeColors).forEach(([type, color]) => {
             const item = document.createElement('div');
             item.className = 'legend-item';
-            item.innerHTML = `<div class="legend-color" style="background: ${{color}};"></div><span>${{type}}</span>`;
+            item.innerHTML = `<div class="legend-color" style="background: ${color};"></div><span>${type}</span>`;
             legendDiv.appendChild(item);
-        }});
+        });
 
         // Build events list
         const eventsDiv = document.getElementById('events');
-        events.slice().reverse().forEach(event => {{
+        events.slice().reverse().forEach(event => {
             const item = document.createElement('div');
             item.className = 'event-item';
             const time = new Date(event.timestamp).toLocaleTimeString();
             item.innerHTML = `
-                <span class="event-type">${{event.type}}</span>
-                ${{event.node_id ? `<span> - ${{event.node_id.substring(0, 16)}}</span>` : ''}}
-                <div class="event-time">${{time}}</div>
+                <span class="event-type">${esc(event.type)}</span>
+                ${event.node_id ? `<span> - ${esc(String(event.node_id).substring(0, 16))}</span>` : ''}
+                <div class="event-time">${time}</div>
             `;
             eventsDiv.appendChild(item);
-        }});
+        });
 
         // D3.js Force-Directed Graph
         const svg = d3.select('svg');
@@ -711,9 +693,9 @@ class TopologyVisualizer:
         // Zoom behavior
         const zoom = d3.zoom()
             .scaleExtent([0.1, 4])
-            .on('zoom', (event) => {{
+            .on('zoom', (event) => {
                 g.attr('transform', event.transform);
-            }});
+            });
 
         svg.call(zoom);
 
@@ -765,55 +747,55 @@ class TopologyVisualizer:
         // Tooltip
         const tooltip = document.getElementById('tooltip');
 
-        node.on('mouseover', (event, d) => {{
+        node.on('mouseover', (event, d) => {
             tooltip.style.display = 'block';
             tooltip.style.left = (event.pageX + 10) + 'px';
             tooltip.style.top = (event.pageY + 10) + 'px';
 
-            let html = `<div class="tooltip-title">${{d.name}}</div>`;
-            html += `<div class="tooltip-row"><span class="tooltip-label">ID:</span><span class="tooltip-value">${{d.id.substring(0, 20)}}</span></div>`;
-            html += `<div class="tooltip-row"><span class="tooltip-label">Type:</span><span class="tooltip-value">${{d.type}}</span></div>`;
-            html += `<div class="tooltip-row"><span class="tooltip-label">Network:</span><span class="tooltip-value">${{d.network}}</span></div>`;
-            html += `<div class="tooltip-row"><span class="tooltip-label">Status:</span><span class="tooltip-value">${{d.online ? 'Online' : 'Offline'}}</span></div>`;
-            if (d.hops > 0) {{
-                html += `<div class="tooltip-row"><span class="tooltip-label">Hops:</span><span class="tooltip-value">${{d.hops}}</span></div>`;
-            }}
-            if (d.services && d.services.length > 0) {{
-                html += `<div class="tooltip-row"><span class="tooltip-label">Services:</span><span class="tooltip-value">${{d.services.join(', ')}}</span></div>`;
-            }}
+            let html = `<div class="tooltip-title">${esc(d.name)}</div>`;
+            html += `<div class="tooltip-row"><span class="tooltip-label">ID:</span><span class="tooltip-value">${esc(String(d.id).substring(0, 20))}</span></div>`;
+            html += `<div class="tooltip-row"><span class="tooltip-label">Type:</span><span class="tooltip-value">${esc(d.type)}</span></div>`;
+            html += `<div class="tooltip-row"><span class="tooltip-label">Network:</span><span class="tooltip-value">${esc(d.network)}</span></div>`;
+            html += `<div class="tooltip-row"><span class="tooltip-label">Status:</span><span class="tooltip-value">${d.online ? 'Online' : 'Offline'}</span></div>`;
+            if (d.hops > 0) {
+                html += `<div class="tooltip-row"><span class="tooltip-label">Hops:</span><span class="tooltip-value">${esc(d.hops)}</span></div>`;
+            }
+            if (d.services && d.services.length > 0) {
+                html += `<div class="tooltip-row"><span class="tooltip-label">Services:</span><span class="tooltip-value">${esc(d.services.join(', '))}</span></div>`;
+            }
             tooltip.innerHTML = html;
-        }})
-        .on('mouseout', () => {{
+        })
+        .on('mouseout', () => {
             tooltip.style.display = 'none';
-        }});
+        });
 
         // Link hover
-        link.on('mouseover', (event, d) => {{
+        link.on('mouseover', (event, d) => {
             tooltip.style.display = 'block';
             tooltip.style.left = (event.pageX + 10) + 'px';
             tooltip.style.top = (event.pageY + 10) + 'px';
 
             let html = `<div class="tooltip-title">Link</div>`;
-            html += `<div class="tooltip-row"><span class="tooltip-label">Quality:</span><span class="tooltip-value">${{d.quality}}</span></div>`;
-            html += `<div class="tooltip-row"><span class="tooltip-label">Hops:</span><span class="tooltip-value">${{d.hops === null ? 'unknown' : d.hops}}</span></div>`;
-            if (d.snr !== null) {{
-                html += `<div class="tooltip-row"><span class="tooltip-label">SNR:</span><span class="tooltip-value">${{d.snr.toFixed(1)}} dB</span></div>`;
-            }}
-            if (d.rssi !== null) {{
-                html += `<div class="tooltip-row"><span class="tooltip-label">RSSI:</span><span class="tooltip-value">${{d.rssi}} dBm</span></div>`;
-            }}
-            if (d.interface) {{
-                html += `<div class="tooltip-row"><span class="tooltip-label">Interface:</span><span class="tooltip-value">${{d.interface}}</span></div>`;
-            }}
-            html += `<div class="tooltip-row"><span class="tooltip-label">Announces:</span><span class="tooltip-value">${{d.announce_count}}</span></div>`;
+            html += `<div class="tooltip-row"><span class="tooltip-label">Quality:</span><span class="tooltip-value">${d.quality}</span></div>`;
+            html += `<div class="tooltip-row"><span class="tooltip-label">Hops:</span><span class="tooltip-value">${d.hops === null ? 'unknown' : d.hops}</span></div>`;
+            if (d.snr !== null) {
+                html += `<div class="tooltip-row"><span class="tooltip-label">SNR:</span><span class="tooltip-value">${d.snr.toFixed(1)} dB</span></div>`;
+            }
+            if (d.rssi !== null) {
+                html += `<div class="tooltip-row"><span class="tooltip-label">RSSI:</span><span class="tooltip-value">${esc(d.rssi)} dBm</span></div>`;
+            }
+            if (d.interface) {
+                html += `<div class="tooltip-row"><span class="tooltip-label">Interface:</span><span class="tooltip-value">${esc(d.interface)}</span></div>`;
+            }
+            html += `<div class="tooltip-row"><span class="tooltip-label">Announces:</span><span class="tooltip-value">${esc(d.announce_count)}</span></div>`;
             tooltip.innerHTML = html;
-        }})
-        .on('mouseout', () => {{
+        })
+        .on('mouseout', () => {
             tooltip.style.display = 'none';
-        }});
+        });
 
         // Simulation tick
-        simulation.on('tick', () => {{
+        simulation.on('tick', () => {
             link
                 .attr('x1', d => d.source.x)
                 .attr('y1', d => d.source.y)
@@ -827,40 +809,40 @@ class TopologyVisualizer:
             labels
                 .attr('x', d => d.x)
                 .attr('y', d => d.y);
-        }});
+        });
 
         // Drag functions
-        function dragstarted(event, d) {{
+        function dragstarted(event, d) {
             if (!event.active) simulation.alphaTarget(0.3).restart();
             d.fx = d.x;
             d.fy = d.y;
-        }}
+        }
 
-        function dragged(event, d) {{
+        function dragged(event, d) {
             d.fx = event.x;
             d.fy = event.y;
-        }}
+        }
 
-        function dragended(event, d) {{
+        function dragended(event, d) {
             if (!event.active) simulation.alphaTarget(0);
             d.fx = null;
             d.fy = null;
-        }}
+        }
 
         // Control functions
-        function resetZoom() {{
+        function resetZoom() {
             svg.transition().duration(750).call(
                 zoom.transform,
                 d3.zoomIdentity
             );
-        }}
+        }
 
-        function toggleLabels() {{
+        function toggleLabels() {
             showLabels = !showLabels;
             labels.style('display', showLabels ? 'block' : 'none');
-        }}
+        }
 
-        function centerGraph() {{
+        function centerGraph() {
             const bounds = g.node().getBBox();
             const fullWidth = width;
             const fullHeight = height;
@@ -876,13 +858,22 @@ class TopologyVisualizer:
                 zoom.transform,
                 d3.zoomIdentity.translate(translate[0], translate[1]).scale(scale)
             );
-        }}
+        }
 
         // Initial centering after simulation settles
         setTimeout(centerGraph, 2000);
-    </script>
-</body>
-</html>'''
+        document.getElementById('btn-reset').addEventListener('click', resetZoom);
+        document.getElementById('btn-labels').addEventListener('click', toggleLabels);
+        document.getElementById('btn-center').addEventListener('click', centerGraph);
+'''
+        return build_page(title, css, body, [script], libraries=[D3_JS], data={
+            "nodesData": nodes_data,
+            "edgesData": edges_data,
+            "stats": stats,
+            "events": events_data,
+            "nodeColors": self.NODE_COLORS,
+            "nodeSizes": self.NODE_SIZES,
+        })
 
     def generate_ascii(self, max_width: int = 78) -> str:
         """

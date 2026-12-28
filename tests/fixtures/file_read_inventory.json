@@ -1774,11 +1774,6 @@
   "class": "other",
   "count": 2
  },
- "src/utils/coverage_map.py::CoverageMapGenerator._generate_fallback::open": {
-  "audited": "r12 2026-11-22 module never names the RNS config (marker scan) \u2014 not line-audited",
-  "class": "other",
-  "count": 1
- },
  "src/utils/delivery_view.py::_read_published::open": {
   "audited": "r12 2026-11-22 module never names the RNS config (marker scan) \u2014 not line-audited",
   "class": "other",
@@ -2341,6 +2336,21 @@
  },
  "src/utils/rnsd_restart_order.py::rpc_listener_up::open": {
   "audited": "r12 2026-11-22 line-audited: not the RNS config",
+  "class": "other",
+  "count": 1
+ },
+ "src/utils/saved_page.py::_asset::read_text": {
+  "audited": "2026-12-27 reads only files kept under web/ (libraries, licences, coastline)",
+  "class": "other",
+  "count": 1
+ },
+ "src/utils/saved_page.py::_licences::read_text": {
+  "audited": "2026-12-27 reads only files kept under web/ (libraries, licences, coastline)",
+  "class": "other",
+  "count": 1
+ },
+ "src/utils/saved_page.py::_style.inline::read_bytes": {
+  "audited": "2026-12-27 reads only files kept under web/ (libraries, licences, coastline)",
   "class": "other",
   "count": 1
  },

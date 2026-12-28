@@ -1,21 +1,14 @@
 """
 Coverage Map Generator for MeshForge.
 
-Generates interactive Folium-based maps showing:
-- Node locations with status indicators
-- Coverage estimation circles
-- Network links/paths
-- Terrain analysis overlays
+Writes maps to a file: node positions, estimated coverage circles, links, and a
+heatmap of node density. One file each, everything inside it: it opens in any
+browser, from a disk or a mail, with no internet and no server (see
+utils/saved_page.py). Only the background pictures come from the internet;
+without them the page draws a coastline and says so.
 
-Output: Self-contained HTML files viewable in any browser.
-
-⚠️ NOT offline-capable (measured 2026-09-15). generate() always builds a
-folium.Map against REMOTE tile servers, and the folium-less fallback
-hardcodes tile.openstreetmap.org plus unpkg.com Leaflet. The tile caches
-in this module and in utils/tile_cache.py are written and never read back;
-there is no /tiles/ route to serve them. An `offline=` constructor flag
-existed for months, was assigned to self._offline and read by nothing —
-REMOVED rather than left as a lie a field operator could trust.
+⚠️ The tile caches in this module and in utils/tile_cache.py are written and
+never read back: nothing serves them, these maps included.
 
 Usage:
     from utils.coverage_map import CoverageMapGenerator
@@ -25,7 +18,6 @@ Usage:
     generator.generate("coverage_map.html")
 """
 
-import json
 import logging
 import math
 import urllib.request
@@ -35,27 +27,10 @@ from datetime import datetime
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple, Any
 
-from utils.safe_import import safe_import
-
 # Import centralized path utility for sudo compatibility
 from utils.battery_level import battery_text
 from utils.paths import get_real_user_home
-from utils.lxmface import avatar_svg, seed_string_for_node
-
-# Optional: Folium map library
-_folium, _HAS_FOLIUM = safe_import('folium')
-_folium_plugins, _HAS_FOLIUM_PLUGINS = safe_import('folium.plugins')
-
-
-def _ensure_folium():
-    """Re-check folium availability (handles install-after-startup)."""
-    global _folium, _HAS_FOLIUM, _folium_plugins, _HAS_FOLIUM_PLUGINS
-    if _HAS_FOLIUM and _HAS_FOLIUM_PLUGINS:
-        return True
-    _folium, _HAS_FOLIUM = safe_import('folium')
-    _folium_plugins, _HAS_FOLIUM_PLUGINS = safe_import('folium.plugins')
-    return _HAS_FOLIUM and _HAS_FOLIUM_PLUGINS
-
+from utils.saved_page import leaflet_page, on_earth
 
 logger = logging.getLogger(__name__)
 
@@ -497,16 +472,15 @@ class MapNode:
     role: str = ""
 
 
+def _is_reading(value: Any) -> bool:
+    """A number a radio can have measured; NaN and infinity are not."""
+    return (isinstance(value, (int, float)) and not isinstance(value, bool)
+            and math.isfinite(value))
+
+
 class CoverageMapGenerator:
     """
-    Interactive coverage map generator using Folium.
-
-    Features:
-    - Node markers with popup info
-    - Coverage radius estimation
-    - Heatmaps for signal density
-    - Multiple tile layers (OSM, satellite, terrain)
-    - Export to standalone HTML
+    Coverage maps and heatmaps, saved as one HTML file each.
     """
 
     # Estimated coverage radius by LoRa preset (meters)
@@ -521,105 +495,14 @@ class CoverageMapGenerator:
         "DEFAULT": 5000,         # Default assumption
     }
 
-    # Custom node marker icons by role
-    # Maps Meshtastic role names to FontAwesome icons
-    NODE_ICONS = {
-        'ROUTER': {'icon': 'tower-broadcast', 'color': 'red', 'prefix': 'fa'},
-        'ROUTER_CLIENT': {'icon': 'tower-broadcast', 'color': 'orange', 'prefix': 'fa'},
-        'REPEATER': {'icon': 'arrows-repeat', 'color': 'purple', 'prefix': 'fa'},
-        'CLIENT': {'icon': 'mobile', 'color': 'blue', 'prefix': 'fa'},
-        'CLIENT_MUTE': {'icon': 'mobile', 'color': 'gray', 'prefix': 'fa'},
-        'CLIENT_HIDDEN': {'icon': 'mobile', 'color': 'lightgray', 'prefix': 'fa'},
-        'TRACKER': {'icon': 'location-dot', 'color': 'green', 'prefix': 'fa'},
-        'SENSOR': {'icon': 'thermometer', 'color': 'cadetblue', 'prefix': 'fa'},
-        'TAK': {'icon': 'crosshairs', 'color': 'darkred', 'prefix': 'fa'},
-        'TAK_TRACKER': {'icon': 'crosshairs', 'color': 'darkgreen', 'prefix': 'fa'},
-        'LOST_AND_FOUND': {'icon': 'magnifying-glass', 'color': 'darkblue', 'prefix': 'fa'},
-        # Additional roles that may be added in future Meshtastic versions
-        'GATEWAY': {'icon': 'tower-broadcast', 'color': 'purple', 'prefix': 'fa'},
-        'RELAY': {'icon': 'arrows-repeat', 'color': 'orange', 'prefix': 'fa'},
-        'DEFAULT': {'icon': 'circle', 'color': 'blue', 'prefix': 'fa'},
-    }
-
-    # Pattern-based icon fallbacks for unknown roles
-    # Allows graceful handling of new Meshtastic roles
-    ROLE_PATTERNS = [
-        ('ROUTER', {'icon': 'tower-broadcast', 'color': 'red', 'prefix': 'fa'}),
-        ('CLIENT', {'icon': 'mobile', 'color': 'blue', 'prefix': 'fa'}),
-        ('TRACK', {'icon': 'location-dot', 'color': 'green', 'prefix': 'fa'}),
-        ('SENSOR', {'icon': 'thermometer', 'color': 'cadetblue', 'prefix': 'fa'}),
-        ('TAK', {'icon': 'crosshairs', 'color': 'darkred', 'prefix': 'fa'}),
-        ('REPEAT', {'icon': 'arrows-repeat', 'color': 'purple', 'prefix': 'fa'}),
-        ('GATEWAY', {'icon': 'tower-broadcast', 'color': 'purple', 'prefix': 'fa'}),
-    ]
-
-    # Track unknown roles for logging (avoid spam)
-    _unknown_roles_logged: set = set()
-
-    # Network-specific colors
-    NETWORK_COLORS = {
-        'meshtastic': '#4A90D9',  # Blue
-        'rns': '#50C878',          # Green
-        'both': '#9B59B6',         # Purple
-    }
-
-    def __init__(self, lora_preset: str = "DEFAULT",
-                 custom_markers: bool = True):
+    def __init__(self, lora_preset: str = "DEFAULT"):
         """
-        Initialize the map generator.
-
         Args:
             lora_preset: LoRa preset for coverage estimation
-            custom_markers: Use custom markers based on node role
-
-        NOTE: an `offline` flag was accepted here until 2026-09-15. It was
-        assigned to self._offline and read by NOTHING in the file, while the
-        module docstring and docs/capabilities.md both advertised offline
-        field operation. Removed. Re-add it only together with a tile route
-        that actually serves the cache.
         """
         self._nodes: List[MapNode] = []
         self._links: List[Tuple[str, str, Dict]] = []  # (from_id, to_id, props)
-        self._lora_preset = lora_preset
         self._coverage_radius = self.PRESET_RANGES.get(lora_preset, 5000)
-        self._custom_markers = custom_markers
-
-    @classmethod
-    def get_icon_for_role(cls, role: str) -> Dict[str, str]:
-        """Get icon configuration for a node role.
-
-        Uses exact match first, then pattern matching fallback for unknown roles.
-        This allows graceful handling of new Meshtastic roles.
-
-        Args:
-            role: Node role string (e.g., 'ROUTER', 'CLIENT', 'TRACKER')
-
-        Returns:
-            Dict with 'icon', 'color', 'prefix' keys
-        """
-        if not role:
-            return cls.NODE_ICONS['DEFAULT']
-
-        role_upper = role.upper().replace(' ', '_')
-
-        # Try exact match first
-        if role_upper in cls.NODE_ICONS:
-            return cls.NODE_ICONS[role_upper]
-
-        # Try pattern-based fallback
-        for pattern, icon_config in cls.ROLE_PATTERNS:
-            if pattern in role_upper:
-                # Log first occurrence of unknown role that matched a pattern
-                if role_upper not in cls._unknown_roles_logged:
-                    cls._unknown_roles_logged.add(role_upper)
-                    logger.debug(f"Unknown role '{role}' matched pattern '{pattern}'")
-                return icon_config
-
-        # No match - use default and log once
-        if role_upper not in cls._unknown_roles_logged:
-            cls._unknown_roles_logged.add(role_upper)
-            logger.info(f"Unknown node role '{role}', using default icon")
-        return cls.NODE_ICONS['DEFAULT']
 
     def add_node(self, node: MapNode) -> None:
         """Add a single node to the map."""
@@ -633,8 +516,7 @@ class CoverageMapGenerator:
         """Add nodes from GeoJSON FeatureCollection."""
         for feature in geojson.get("features", []):
             props = feature.get("properties", {})
-            geom = feature.get("geometry", {})
-            coords = geom.get("coordinates", [0, 0])
+            coords = (feature.get("geometry") or {}).get("coordinates") or [None, None]
 
             node = MapNode(
                 id=props.get("id", ""),
@@ -715,7 +597,7 @@ class CoverageMapGenerator:
             'color': color,
             'weight': weight,
             'dash_array': dash_array,
-            'label': '<br>'.join(label_parts),
+            'label': ', '.join(label_parts),
             'snr': snr,
             'rssi': rssi,
             'bidirectional': bidirectional,
@@ -767,283 +649,98 @@ class CoverageMapGenerator:
         """Set custom coverage radius in meters."""
         self._coverage_radius = meters
 
-    def get_center(self) -> Tuple[float, float]:
-        """Calculate map center from nodes."""
-        if not self._nodes:
-            # Default to center of continental US
-            return (39.8283, -98.5795)
+    def _placed(self) -> List[MapNode]:
+        """The nodes that can be drawn."""
+        return [n for n in self._nodes if on_earth(n.latitude, n.longitude)]
 
-        lats = [n.latitude for n in self._nodes if n.latitude is not None]
-        lons = [n.longitude for n in self._nodes if n.longitude is not None]
-
-        if not lats or not lons:
-            return (39.8283, -98.5795)
-
-        return (sum(lats) / len(lats), sum(lons) / len(lons))
-
-    def get_bounds(self) -> Optional[List[List[float]]]:
-        """Get bounding box for all nodes."""
-        if not self._nodes:
-            return None
-
-        lats = [n.latitude for n in self._nodes if n.latitude is not None]
-        lons = [n.longitude for n in self._nodes if n.longitude is not None]
-
-        if not lats or not lons:
-            return None
-
-        return [[min(lats), min(lons)], [max(lats), max(lons)]]
+    def _output(self, output_path: Optional[str], name: str) -> Path:
+        if output_path is not None:
+            return Path(output_path)
+        cache_dir = get_real_user_home() / ".cache" / "meshforge"
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        return cache_dir / name
 
     def generate(self, output_path: str = None, show_coverage: bool = True,
-                 show_links: bool = True, tile_layer: str = "OpenStreetMap") -> str:
+                 show_links: bool = True) -> str:
         """
-        Generate the coverage map HTML.
+        Write the coverage map.
 
         Args:
             output_path: Output file path (default: ~/.cache/meshforge/coverage_map.html)
-            show_coverage: Show coverage radius circles
-            show_links: Show links between nodes
-            tile_layer: Base tile layer
+            show_coverage: Coverage circles are switched on when the map opens
+            show_links: Links are switched on when the map opens
 
         Returns:
-            Path to generated HTML file
+            Path to the HTML file
         """
-        if not _ensure_folium():
-            # Folium not installed - use Leaflet.js fallback instead
-            logger.debug("Folium not installed, using Leaflet fallback")
-            return self._generate_fallback(output_path)
+        placed = self._placed()
+        # for the links only: a node from a file may have no id, or share one
+        where = {str(n.id): [n.latitude, n.longitude] for n in placed if n.id}
+        online, offline, gateways = [], [], []
+        for node in placed:
+            # an offline gateway goes with the offline ones: on top, it hid live nodes
+            group = offline if not node.is_online else gateways if node.is_gateway else online
+            group.append({
+                "kind": "dot", "at": [node.latitude, node.longitude], "color": self._color(node),
+                "r": 8 if node.is_gateway and node.is_online else 6, "tip": str(node.name or node.id),
+                "card": self._card(node),
+            })
+        coverage = [{
+            "kind": "circle", "at": [n.latitude, n.longitude], "m": self._coverage_radius,
+            "color": "purple" if n.is_gateway else "green", "weight": 1,
+            "tip": f"Estimated coverage: ~{self._coverage_radius / 1000:.1f} km",
+        } for n in placed if n.is_online]
+        links = [{
+            "kind": "line", "pts": [where[str(from_id)], where[str(to_id)]],
+            "color": props.get("color", "blue"), "weight": props.get("weight", 2),
+            "dash": props.get("dash_array"), "tip": props.get("label", ""),
+        } for from_id, to_id, props in self._links if str(from_id) in where and str(to_id) in where]
 
-        folium = _folium
-        MarkerCluster = getattr(_folium_plugins, 'MarkerCluster', None)
-        HeatMap = getattr(_folium_plugins, 'HeatMap', None)
+        path = self._output(output_path, "coverage_map.html")
+        path.write_text(leaflet_page(
+            "MeshForge Coverage Map",
+            # the last group is on top: a dot must win over its own circle
+            [{"name": "Coverage Areas", "show": show_coverage, "shapes": coverage},
+             {"name": "Links", "show": show_links, "shapes": links},
+             {"name": "Offline Nodes", "show": True, "shapes": offline},
+             {"name": "Online Nodes", "show": True, "shapes": online},
+             {"name": "Gateways", "show": True, "shapes": gateways}],
+            about=self._create_stats_html(len(placed))), encoding="utf-8")
+        logger.info(f"Coverage map saved to: {path}")
+        return str(path)
 
-        # Determine output path
-        if output_path is None:
-            cache_dir = get_real_user_home() / ".cache" / "meshforge"
-            cache_dir.mkdir(parents=True, exist_ok=True)
-            output_path = str(cache_dir / "coverage_map.html")
+    @staticmethod
+    def _color(node: MapNode) -> str:
+        """The colours the box in the corner explains."""
+        if not node.is_online:
+            return "gray"
+        return "purple" if node.is_gateway else "blue" if node.via_mqtt else "green"
 
-        # Create map centered on nodes
-        center = self.get_center()
-        m = folium.Map(
-            location=center,
-            zoom_start=10,
-            tiles=tile_layer
-        )
-
-        # Add tile layers
-        folium.TileLayer('OpenStreetMap', name='Street').add_to(m)
-        folium.TileLayer(
-            'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
-            attr='Esri',
-            name='Satellite'
-        ).add_to(m)
-        folium.TileLayer(
-            'https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}',
-            attr='Esri',
-            name='Terrain'
-        ).add_to(m)
-
-        # Create node groups
-        online_group = folium.FeatureGroup(name='Online Nodes')
-        offline_group = folium.FeatureGroup(name='Offline Nodes')
-        gateway_group = folium.FeatureGroup(name='Gateways')
-        coverage_group = folium.FeatureGroup(name='Coverage Areas', show=show_coverage)
-        links_group = folium.FeatureGroup(name='Links', show=show_links)
-
-        # Node lookup for links
-        node_lookup = {n.id: n for n in self._nodes}
-
-        # Add nodes
-        for node in self._nodes:
-            if not node.latitude or not node.longitude:
-                continue
-
-            # Create popup content
-            popup_html = self._create_popup(node)
-
-            # Determine marker style based on role (if custom markers enabled)
-            if self._custom_markers and node.role:
-                icon_config = self.get_icon_for_role(node.role)
-
-                # Adjust color for offline nodes
-                color = icon_config['color']
-                if not node.is_online:
-                    color = 'gray'
-                elif node.is_gateway:
-                    color = 'purple'
-
-                icon = folium.Icon(
-                    color=color,
-                    icon=icon_config['icon'],
-                    prefix=icon_config['prefix']
-                )
-
-                # Determine group
-                if node.is_gateway:
-                    group = gateway_group
-                elif node.is_online:
-                    group = online_group
-                else:
-                    group = offline_group
-
-            # Fallback: original style
-            elif node.is_gateway:
-                icon = folium.Icon(color='purple', icon='tower-broadcast', prefix='fa')
-                group = gateway_group
-            elif node.is_online:
-                icon = folium.Icon(color='green', icon='signal', prefix='fa')
-                group = online_group
-            else:
-                icon = folium.Icon(color='gray', icon='circle', prefix='fa')
-                group = offline_group
-
-            # Special icon for MQTT nodes
-            if node.via_mqtt:
-                icon = folium.Icon(
-                    color='blue' if node.is_online else 'lightgray',
-                    icon='cloud',
-                    prefix='fa'
-                )
-
-            # Add marker
-            marker = folium.Marker(
-                location=[node.latitude, node.longitude],
-                popup=folium.Popup(popup_html, max_width=300),
-                tooltip=node.name,
-                icon=icon
-            )
-            marker.add_to(group)
-
-            # Add coverage circle
-            if show_coverage and node.is_online:
-                folium.Circle(
-                    location=[node.latitude, node.longitude],
-                    radius=self._coverage_radius,
-                    color='green' if not node.is_gateway else 'purple',
-                    fill=True,
-                    fill_opacity=0.1,
-                    weight=1,
-                    popup=f"Coverage: ~{self._coverage_radius/1000:.1f}km"
-                ).add_to(coverage_group)
-
-        # Add links
-        if show_links:
-            for from_id, to_id, props in self._links:
-                from_node = node_lookup.get(from_id)
-                to_node = node_lookup.get(to_id)
-
-                if from_node and to_node:
-                    if (from_node.latitude and from_node.longitude and
-                        to_node.latitude and to_node.longitude):
-                        # Support dash_array for unidirectional links
-                        line_opts = {
-                            'locations': [
-                                [from_node.latitude, from_node.longitude],
-                                [to_node.latitude, to_node.longitude]
-                            ],
-                            'color': props.get('color', 'blue'),
-                            'weight': props.get('weight', 2),
-                            'opacity': 0.7,
-                            'popup': props.get('label', ''),
-                        }
-                        if props.get('dash_array'):
-                            line_opts['dash_array'] = props['dash_array']
-
-                        folium.PolyLine(**line_opts).add_to(links_group)
-
-        # Add groups to map
-        online_group.add_to(m)
-        offline_group.add_to(m)
-        gateway_group.add_to(m)
-        coverage_group.add_to(m)
-        links_group.add_to(m)
-
-        # Add layer control
-        folium.LayerControl().add_to(m)
-
-        # Add stats box
-        stats_html = self._create_stats_html()
-        m.get_root().html.add_child(folium.Element(stats_html))
-
-        # Fit bounds if we have nodes
-        bounds = self.get_bounds()
-        if bounds:
-            m.fit_bounds(bounds, padding=[50, 50])
-
-        # Save map
-        m.save(output_path)
-        logger.info(f"Coverage map saved to: {output_path}")
-
-        return output_path
-
-    def _create_popup(self, node: MapNode) -> str:
-        """Create HTML popup content for a node."""
-        status = "Online" if node.is_online else "Offline"
-        status_color = "green" if node.is_online else "gray"
-
-        # Escape all external data to prevent XSS
-        name = html_escape(str(node.name)) if node.name else "Unknown"
-        node_id = html_escape(str(node.id)) if node.id else ""
-        network = html_escape(str(node.network).upper()) if node.network else ""
-
-        # Deterministic LXMFace identicon — derived purely from the node's
-        # address (the seed never appears in the SVG output, so it carries no
-        # injection vector). For RNS nodes the face matches Ratspeak's.
-        avatar = ""
-        if node.id:
-            avatar = (
-                '<div style="float: right; margin: 0 0 4px 8px; line-height: 0;"'
-                ' title="LXMFace identity (deterministic from address)">'
-                + avatar_svg(seed_string_for_node(str(node.id)), 36)
-                + "</div>"
-            )
-
-        html = f"""
-        <div style="font-family: sans-serif; min-width: 200px;">
-            {avatar}
-            <h4 style="margin: 0 0 8px 0;">{name}</h4>
-            <div style="color: {status_color}; font-weight: bold; margin-bottom: 8px;">
-                ● {status}
-            </div>
-            <table style="font-size: 12px; border-collapse: collapse;">
-                <tr><td><b>ID:</b></td><td>{node_id}</td></tr>
-                <tr><td><b>Network:</b></td><td>{network}</td></tr>
-        """
-
-        if node.hardware:
-            html += f'<tr><td><b>Hardware:</b></td><td>{html_escape(str(node.hardware))}</td></tr>'
-        if node.role:
-            html += f'<tr><td><b>Role:</b></td><td>{html_escape(str(node.role))}</td></tr>'
-        if node.snr is not None:
-            html += f'<tr><td><b>SNR:</b></td><td>{node.snr:.1f} dB</td></tr>'
-        if node.rssi is not None:
-            html += f'<tr><td><b>RSSI:</b></td><td>{node.rssi} dBm</td></tr>'
+    @staticmethod
+    def _card(node: MapNode) -> Dict[str, Any]:
+        """What a click on the node shows. Plain text: the page never reads it as HTML."""
+        rows = [("Status", "Online" if node.is_online else "Offline"), ("ID", node.id),
+                ("Network", str(node.network or "").upper()), ("Hardware", node.hardware),
+                ("Role", node.role)]
+        if _is_reading(node.snr):
+            rows.append(("SNR", f"{node.snr:.1f} dB"))
+        if _is_reading(node.rssi):
+            rows.append(("RSSI", f"{node.rssi} dBm"))
         if node.battery is not None:
-            html += f'<tr><td><b>Battery:</b></td><td>{battery_text(node.battery)}</td></tr>'
-        if node.altitude is not None:
-            html += f'<tr><td><b>Altitude:</b></td><td>{node.altitude:.0f}m</td></tr>'
-        if node.last_seen:
-            html += f'<tr><td><b>Last seen:</b></td><td>{html_escape(str(node.last_seen))}</td></tr>'
-        if node.via_mqtt:
-            html += '<tr><td><b>Via:</b></td><td>MQTT</td></tr>'
+            rows.append(("Battery", battery_text(node.battery)))
+        if _is_reading(node.altitude):
+            rows.append(("Altitude", f"{node.altitude:.0f} m"))
+        rows += [("Last seen", node.last_seen), ("Via", "MQTT" if node.via_mqtt else ""),
+                 ("Position", f"{node.latitude:.6f}, {node.longitude:.6f}")]
+        return {"title": str(node.name or "Unknown"), "face": str(node.id or ""),
+                "rows": [(label, str(value)) for label, value in rows if value not in (None, "")]}
 
-        html += """
-            </table>
-            <div style="margin-top: 8px; font-size: 11px; color: #666;">
-                Lat: {:.6f}, Lon: {:.6f}
-            </div>
-        </div>
-        """.format(node.latitude, node.longitude)
-
-        return html
-
-    def _create_stats_html(self) -> str:
-        """Create HTML for stats overlay."""
+    def _create_stats_html(self, with_pos: int) -> str:
+        """The box in the corner. Numbers and our own words only."""
         total = len(self._nodes)
         online = len([n for n in self._nodes if n.is_online])
-        with_pos = len([n for n in self._nodes if n.latitude and n.longitude])
         gateways = len([n for n in self._nodes if n.is_gateway])
+        live_gateways = len([n for n in self._nodes if n.is_gateway and n.is_online])
         via_mqtt = len([n for n in self._nodes if n.via_mqtt])
         total_links = len(self._links)
 
@@ -1066,177 +763,36 @@ class CoverageMapGenerator:
             """
 
         return f"""
-        <div style="
-            position: fixed;
-            bottom: 30px;
-            left: 10px;
-            background: white;
-            padding: 10px 15px;
-            border-radius: 8px;
-            box-shadow: 0 2px 6px rgba(0,0,0,0.3);
-            font-family: sans-serif;
-            font-size: 13px;
-            z-index: 1000;
-        ">
             <div style="font-weight: bold; margin-bottom: 5px;">MeshForge Network</div>
             <div>Total: {total} nodes</div>
-            <div style="color: green;">Online: {online}</div>
             <div>Mapped: {with_pos}</div>
-            <div style="color: purple;">Gateways: {gateways}</div>
+            <div style="color: green;">Online: {online}</div>
+            <div style="color: gray;">Offline: {total - online}</div>
+            <div style="color: purple;">Gateways: {gateways} ({live_gateways} online)</div>
             <div style="color: blue;">Via MQTT: {via_mqtt}</div>
             <div>Links: {total_links}</div>
             {link_legend}
             <div style="font-size: 11px; color: #888; margin-top: 5px;">
                 Generated: {datetime.now().strftime('%Y-%m-%d %H:%M')}
             </div>
-        </div>
         """
-
-    def _generate_fallback(self, output_path: str = None) -> str:
-        """Generate simple HTML map without Folium."""
-        if output_path is None:
-            cache_dir = get_real_user_home() / ".cache" / "meshforge"
-            cache_dir.mkdir(parents=True, exist_ok=True)
-            output_path = str(cache_dir / "coverage_map.html")
-
-        center = self.get_center()
-        nodes_json = json.dumps([{
-            "id": n.id,
-            "name": n.name,
-            "lat": n.latitude,
-            "lon": n.longitude,
-            "online": n.is_online,
-            "gateway": n.is_gateway,
-            "mqtt": n.via_mqtt,
-        } for n in self._nodes if n.latitude and n.longitude])
-
-        html = f"""<!DOCTYPE html>
-<html>
-<head>
-    <title>MeshForge Coverage Map</title>
-    <!-- CSP for file:// rendering. Not the live map's policy: this file still loads its library from the internet. -->
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://unpkg.com https://cdn.jsdelivr.net https://d3js.org; style-src 'self' 'unsafe-inline' https://unpkg.com; img-src 'self' data: https:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'" />
-    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
-          integrity="sha384-sHL9NAb7lN7rfvG5lfHpm643Xkcjzp4jFvuavGOndn6pjVqS6ny56CAt3nsEVT4H"
-          crossorigin="anonymous" />
-    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
-            integrity="sha384-cxOPjt7s7Iz04uaHJceBmS+qpjv2JkIHNVcuOrM+YHwZOmJGBXI00mdUXEq65HTH"
-            crossorigin="anonymous"></script>
-    <style>
-        body {{ margin: 0; padding: 0; }}
-        #map {{ width: 100%; height: 100vh; }}
-        .stats-box {{
-            position: fixed;
-            bottom: 30px;
-            left: 10px;
-            background: white;
-            padding: 10px 15px;
-            border-radius: 8px;
-            box-shadow: 0 2px 6px rgba(0,0,0,0.3);
-            font-family: sans-serif;
-            font-size: 13px;
-            z-index: 1000;
-        }}
-    </style>
-</head>
-<body>
-    <div id="map"></div>
-    <div class="stats-box">
-        <div style="font-weight: bold;">MeshForge Network</div>
-        <div id="stats"></div>
-    </div>
-    <script>
-        var nodes = {nodes_json};
-        var map = L.map('map').setView([{center[0]}, {center[1]}], 10);
-
-        L.tileLayer('https://{{s}}.tile.openstreetmap.org/{{z}}/{{x}}/{{y}}.png', {{
-            attribution: '© OpenStreetMap'
-        }}).addTo(map);
-
-        var online = 0, gateways = 0, mqtt = 0;
-        nodes.forEach(function(node) {{
-            var color = node.online ? 'green' : 'gray';
-            if (node.gateway) color = 'purple';
-            if (node.mqtt) color = 'blue';
-
-            if (node.online) online++;
-            if (node.gateway) gateways++;
-            if (node.mqtt) mqtt++;
-
-            L.circleMarker([node.lat, node.lon], {{
-                radius: 8,
-                fillColor: color,
-                color: '#fff',
-                weight: 2,
-                opacity: 1,
-                fillOpacity: 0.8
-            }}).bindPopup('<b>' + node.name + '</b><br>ID: ' + node.id).addTo(map);
-        }});
-
-        document.getElementById('stats').innerHTML =
-            'Total: ' + nodes.length + '<br>' +
-            '<span style="color:green">Online: ' + online + '</span><br>' +
-            '<span style="color:purple">Gateways: ' + gateways + '</span><br>' +
-            '<span style="color:blue">Via MQTT: ' + mqtt + '</span>';
-
-        if (nodes.length > 0) {{
-            var bounds = nodes.map(n => [n.lat, n.lon]);
-            map.fitBounds(bounds, {{padding: [50, 50]}});
-        }}
-    </script>
-</body>
-</html>"""
-
-        with open(output_path, 'w') as f:
-            f.write(html)
-
-        logger.info(f"Fallback coverage map saved to: {output_path}")
-        return output_path
 
     def generate_heatmap(self, output_path: str = None, radius: int = 25) -> str:
         """
-        Generate a heatmap showing node density.
+        Write a heatmap of node density. An offline node counts 0.3 of one online.
 
         Args:
-            output_path: Output file path
+            output_path: Output file path (default: ~/.cache/meshforge/coverage_heatmap.html)
             radius: Heatmap point radius
 
         Returns:
-            Path to generated HTML file
+            Path to the HTML file
         """
-        if not _ensure_folium():
-            # Heatmap requires Folium - no fallback available
-            logger.warning("Folium not installed, heatmap unavailable")
-            return ""
-
-        folium = _folium
-        HeatMap = getattr(_folium_plugins, 'HeatMap', None)
-
-        if output_path is None:
-            cache_dir = get_real_user_home() / ".cache" / "meshforge"
-            cache_dir.mkdir(parents=True, exist_ok=True)
-            output_path = str(cache_dir / "coverage_heatmap.html")
-
-        center = self.get_center()
-        m = folium.Map(location=center, zoom_start=10)
-
-        # Prepare heatmap data
-        heat_data = [
-            [n.latitude, n.longitude, 1.0 if n.is_online else 0.3]
-            for n in self._nodes
-            if n.latitude and n.longitude
-        ]
-
-        if heat_data:
-            HeatMap(
-                heat_data,
-                radius=radius,
-                blur=15,
-                gradient={0.4: 'blue', 0.65: 'lime', 1: 'red'}
-            ).add_to(m)
-
-        folium.LayerControl().add_to(m)
-        m.save(output_path)
-
-        logger.info(f"Heatmap saved to: {output_path}")
-        return output_path
+        points = [[n.latitude, n.longitude, 1.0 if n.is_online else 0.3] for n in self._placed()]
+        path = self._output(output_path, "coverage_heatmap.html")
+        path.write_text(leaflet_page(
+            "MeshForge Node Density", groups=[],
+            about=f"<b>Node density</b><br>Mapped: {len(points)} of {len(self._nodes)} nodes",
+            heat={"name": "Node density", "points": points, "radius": radius}), encoding="utf-8")
+        logger.info(f"Heatmap saved to: {path}")
+        return str(path)

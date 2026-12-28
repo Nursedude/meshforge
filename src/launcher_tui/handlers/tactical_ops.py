@@ -43,11 +43,7 @@ def _load_qr_transport():
 
 
 def _load_tactical_map():
-    """Deferred import: tactical.tactical_map needs folium (optional dep).
-
-    folium alone costs ~180 ms of import — menu-time cost, not startup cost.
-    Returns the module, or None when folium is missing.
-    """
+    """Deferred import, menu-time. Returns the module, or None when it is missing."""
     try:
         from tactical import tactical_map
         return tactical_map
@@ -359,11 +355,10 @@ class TacticalOpsHandler(BaseHandler):
     def _tactical_map_view(self):
         """View tactical map with zones and check-ins."""
         tactical_map = _load_tactical_map()
-        if tactical_map is None or not tactical_map.is_map_available():
+        if tactical_map is None:
             self.ctx.dialog.msgbox(
                 "Map Not Available",
-                "Tactical map requires 'folium' package.\n"
-                "It ships in requirements.txt — reinstall via Settings > Updates."
+                "The tactical map module could not be loaded."
             )
             return
 

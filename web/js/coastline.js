@@ -1,8 +1,9 @@
 /**
  * The map's own coastline, for when the background pictures do not come.
  *
- * coastline(map, onDrawn) returns show(). The first show() fetches the outline
- * from this box (1.5 MB, once a page) and draws it under the pictures, where it stays:
+ * coastline(map, onDrawn, load) returns show(). The first show() gets the outline
+ * from this box (1.5 MB, once a page), or from load() in a page that holds it,
+ * and draws it under the pictures, where it stays:
  * pictures are opaque and hide it. After a failed fetch, show() tries again,
  * 25 s later at the soonest. onDrawn runs once, when the outline is really on the map.
  *
@@ -10,7 +11,7 @@
  * It is an outline: a shore can be 1 km off, so a pin near it can sit in the sea.
  * BYTE-IDENTICAL in MeshForge and MeshAnchor.
  */
-function coastline(map, onDrawn) {
+function coastline(map, onDrawn, load) {
     const URL = 'vendor/natural-earth-5.1.2/land.json';
     const STYLE = { stroke: true, color: '#6b7f96', weight: 1, fillColor: '#2c3a4c',
                     fillOpacity: 1, interactive: false, smoothFactor: 1 };
@@ -69,8 +70,8 @@ function coastline(map, onDrawn) {
     return function show() {
         if (asked) return;
         asked = true;
-        fetch(URL)
-            .then(r => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); })
+        (load ? Promise.resolve().then(load) : fetch(URL)
+            .then(r => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); }))
             .then(polygons => { draw(polygons); onDrawn(); })
             .catch(e => {
                 console.warn('No coastline:', e.message);

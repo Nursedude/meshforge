@@ -178,28 +178,21 @@ class TestGlyph:
         assert len(avatar_glyph(None)) == 2
 
 
-class TestFoliumPopupWiring:
-    """End-to-end: the Folium coverage-map popup embeds the avatar SVG."""
+class TestSavedMapCardWiring:
+    """A saved coverage map draws the avatar in the page, from the node's id."""
 
-    def _popup(self, **kw):
+    def _card(self, **kw):
         from utils.coverage_map import CoverageMapGenerator, MapNode
+        return CoverageMapGenerator._card(
+            MapNode(**{"latitude": 21.3, "longitude": -157.8, "network": "rns", **kw}))
 
-        gen = CoverageMapGenerator()
-        defaults = dict(latitude=21.3, longitude=-157.8, network="rns")
-        defaults.update(kw)
-        return gen._create_popup(MapNode(**defaults))
-
-    def test_popup_embeds_exact_avatar(self):
+    def test_card_names_the_id_to_draw(self):
         seed = "a7b3c9d1e5f20681943ab2de77fc8e01"
-        html = self._popup(id=seed, name="Test RNS Node")
-        assert "LXMFace identity" in html
-        # the byte-exact upstream face for this address is present in the popup
-        assert avatar_svg(seed_string_for_node(seed), 36) in html
+        assert self._card(id=seed, name="Test RNS Node")["face"] == seed
 
-    def test_popup_without_id_omits_avatar(self):
-        # No id => no avatar (honest: nothing to seed from), no stray <svg>.
-        html = self._popup(id="", name="No Id")
-        assert "<svg" not in html
+    def test_card_without_id_has_no_avatar(self):
+        # No id => no avatar (honest: nothing to seed from).
+        assert self._card(id="", name="No Id")["face"] == ""
 
 
 class TestWebMapWiring:

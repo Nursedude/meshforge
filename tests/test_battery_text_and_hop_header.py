@@ -48,9 +48,9 @@ def test_monitor_table(capsys):
 
 def test_coverage_map_popup():
     from utils.coverage_map import CoverageMapGenerator, MapNode
-    html = CoverageMapGenerator()._create_popup(
+    card = CoverageMapGenerator._card(
         MapNode(id="!a", name="a", latitude=1.0, longitude=2.0, battery=101))
-    assert "Powered or full" in html and "101%" not in html
+    assert ("Battery", "Powered or full") in card["rows"]
 
 
 def test_sensor_summary():

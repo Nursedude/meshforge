@@ -43,7 +43,7 @@ Code works in testing but hasn't been validated in real-world deployments with a
 | **Radio Failover** | Dual-radio state machine, automatic TX switchover at >25% channel utilization, anti-flap, HTTP health polling | Needs dual meshtasticd |
 | **Dual-radio mesh_bridge serial** | Cross-preset bridge (LF HAT + ST USB) via `connection_type: "serial"` on secondary — code merged + unit-tested, live-probed on a fleet box's Heltec | **One lab run reconciled, serial+serial (C21 run `c21r1`, 24 h, 2026-10-19→20, reconcile PASS rc=0):** 1436/1436 delivered (718 each way), 48/48 planted controls (repeat, pre-tagged loop) dropped under their named reasons, 0 unaccounted, 0 duplicates, RF loss 0/718 on all four legs (ingress+egress, LF→ST and ST→LF). Lab radios at ~1 dBm, hop_limit 1. Limit: the reconcile reads the bridge's own log, so bridge loss of up to ~5% per leg would pass and be labelled RF loss (landscape 11-09 §B row 9). **Still unproven: the field topology's LF HAT/meshtasticd leg** — stage 1 was serial on both sides. Plan: `.claude/plans/c21_cross_preset_run_2026_10_18.md` |
 | **MQTT Monitoring** | Nodeless mesh observation, protobuf decode, telemetry tracking, congestion alerts | Needs real MQTT traffic |
-| **Coverage Maps** | Interactive Folium maps, SNR-based link quality | **Priority QA target** — needs GPS position data. ⚠️ **NOT offline-capable** — see the offline note below |
+| **Coverage Maps** | Map saved as one HTML file, SNR-based link quality | **Priority QA target** — needs GPS position data. Opens with no internet; see the offline note below |
 | **Traffic Inspector** | Packet capture, protocol tree, display filters, path tracing | Needs real packet flow |
 | **Emergency Alerts** | NOAA/NWS weather, USGS volcano, FEMA iPAWS | API-dependent |
 | **Node Favorites** | Meshtastic 2.7+ favorites management, sync with device | Needs 2.7+ firmware |
@@ -107,7 +107,7 @@ MeshForge retains MeshCore as an optional gateway handler.
 | Federation across fleet | Each box's map sees every other box's nodes (24h freshness window) |
 | Federation self-pacing | Two-tier exponential backoff per peer (Issues #59/#65): permanently-failing peers stop drowning the rollup; tier-2 cap (60×) for long outages preserves recovery detection |
 | Federation directory gzip + size alarm | `/api/nodes/directory` 35 MB→4.7 MB on the wire (~7.6× compression); 40 MB alarm threshold (Issue #64) |
-| Coverage maps | Folium generation shipped; validation with real GPS position data is still owed (Beta — see Known Limitations) |
+| Coverage maps | Generation shipped; validation with real GPS position data is still owed (Beta — see Known Limitations) |
 | Tiered node-directory retention | 30d for local origins, 7d for external bulk; 50k LRU cap |
 | Honest delivery counters (Issue #66) | Sender→destination ack tracking substrate; SQLite-backed schema + LXMF synthesis + sweep; observability via `scripts/issue66_ack_status.py` |
 | Sandbox preflight + audit (Issue #60) | Hardened systemd units fail loud at startup if `ReadWritePaths=` is missing a required dir; MF017 audit lints unit templates at PR time |
@@ -164,7 +164,7 @@ and how proven it is — never plans.
 ### Testing Reality Check
 
 MeshForge's automated tests (run `python3 -m pytest tests/ --co -q` for the
-live count — never a hand-typed number here) span <!--STAT:testfiles-->833<!--/STAT--> test files. However, automated tests
+live count — never a hand-typed number here) span <!--STAT:testfiles-->834<!--/STAT--> test files. However, automated tests
 validate code paths with mocks — they do not replace field testing. The following
 features have strong unit test coverage but have **not been run with real services
 and radios** in a live deployment:
@@ -251,7 +251,7 @@ python3 -m mini_dudeai --preset meshforge_fleet --dream   # nightly synthesis
 
 ## Coverage Maps
 
-Interactive network visualization powered by Folium and Leaflet.js:
+Interactive network visualization powered by Leaflet.js:
 
 ### Static Coverage Maps (Beta — real-GPS validation owed)
 
@@ -260,7 +260,7 @@ Interactive network visualization powered by Folium and Leaflet.js:
 - **Coverage radius estimation** based on LoRa preset
 - **Tile pre-caching** — `Maps & Viz > Offline Tiles` downloads tiles to
   `~/.local/share/meshforge/tiles/`
-- **Multiple tile layers** — OpenStreetMap, Terrain, Satellite
+- **Multiple backgrounds** — Street, Satellite, Terrain (all Esri)
 - **Heatmap generation** — node density visualization
 - **GeoJSON import/export** — interoperate with other tools
 
@@ -282,12 +282,13 @@ gen.generate("field_coverage.html")  # Opens in any browser
 > is plain grey. The page tries the missing tiles again every 30 seconds. The
 > line-of-sight map just stays dark.
 >
-> Still needs the internet:
+> **The map files the TUI saves work without internet too:** coverage, heatmap,
+> tactical, topology and traffic paths. Each is one HTML file with everything
+> inside it, so it can be copied or mailed. The first three hold the same
+> outline (about 2 MB a file) and say when the detailed background is missing.
 >
-> * the detailed background. There is no `/tiles/` route, and tiles saved by
->   `tile_cache.py` are never read back;
-> * the map files the TUI exports (coverage, topology, path trace): they load
->   their libraries from a CDN when you open them.
+> Still needs the internet: the detailed background. There is no `/tiles/`
+> route, and tiles saved by `tile_cache.py` are never read back.
 >
 > What DOES work with no WAN: the TUI, messaging, the gateway bridge, RNS over
 > RNode, the oracle, RF math and tactical export. Terrain/SRTM works offline if

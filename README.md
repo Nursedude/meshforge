@@ -371,8 +371,8 @@ Each line carries its tier from [docs/capabilities.md](docs/capabilities.md):
 - **Radio config** *(Field-Tested)* — meshtastic CLI integration, transient and
   non-interfering
 - **Offline diagnostics** *(Field-Tested)* — symptom→cause→fix knowledge base
-- **Coverage maps** *(Beta)* — Folium coverage generation; needs real GPS
-  position data and internet for tiles
+- **Coverage maps** *(Beta)* — coverage map saved as one HTML file that opens
+  offline; needs real GPS position data
 - **Traffic inspection** *(Beta)* — packet dissection for Meshtastic, RNS, and
   MQTT; needs real packet flow
 - **AI assist** *(Beta, optional)* — your own Claude API key (in-TUI assistant)

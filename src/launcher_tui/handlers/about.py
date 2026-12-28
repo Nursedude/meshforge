@@ -178,7 +178,6 @@ Made with aloha for the mesh community
             ("meshtastic", "Meshtastic Python API"),
             ("RNS", "Reticulum Network Stack"),
             ("paho.mqtt.client", "MQTT client (Paho)"),
-            ("folium", "Map generation"),
             ("requests", "HTTP client"),
             ("yaml", "YAML parser (PyYAML)"),
             ("serial", "Serial port (pyserial)"),

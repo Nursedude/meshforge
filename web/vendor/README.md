@@ -1,7 +1,8 @@
 # Map libraries, served from this box
 
 The map must draw with no internet, so these files are kept here and not
-loaded from a CDN. The libraries are unmodified copies from the npm packages.
+loaded from a CDN. `src/utils/saved_page.py` also puts them INTO the maps the
+app saves to a file. The libraries are unmodified copies from the npm packages.
 
 | Folder | Licence | Used by |
 |---|---|---|
@@ -16,4 +17,4 @@ loaded from a CDN. The libraries are unmodified copies from the npm packages.
 
 To update a library: take the file from `registry.npmjs.org`, put it in a NEW folder
 named with its version (browsers cache by path), keep its licence file, then
-change the page and the hash in `tests/test_map_offline.py`.
+change the page, the paths in `src/utils/saved_page.py` and the hash in `tests/test_map_offline.py`.

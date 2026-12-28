@@ -384,8 +384,8 @@ class TestMQTTToCoveragePipeline:
         map_generator.add_nodes_from_geojson(geojson)
         assert len(map_generator._nodes) == 1
 
-    def test_map_generation_with_folium(self, subscriber, map_generator, tmp_path):
-        """Test that map HTML can actually be generated (requires folium)."""
+    def test_map_generation(self, subscriber, map_generator, tmp_path):
+        """Test that map HTML can actually be generated."""
         subscriber._nodes["n1"] = MQTTNode(
             node_id="n1", long_name="Test Node",
             latitude=21.3, longitude=-157.8, is_favorite=False,
@@ -396,13 +396,8 @@ class TestMQTTToCoveragePipeline:
 
         output_path = str(tmp_path / "test_map.html")
 
-        try:
-            result = map_generator.generate(output_path=output_path)
-            assert Path(result).exists()
-            content = Path(result).read_text()
-            assert "leaflet" in content.lower() or "folium" in content.lower()
-        except ImportError:
-            pytest.skip("folium not installed")
+        content = Path(map_generator.generate(output_path=output_path)).read_text()
+        assert '"Test Node"' in content and '"at":[21.3,-157.8]' in content
 
 
 # =============================================================================

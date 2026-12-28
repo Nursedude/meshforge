@@ -1,7 +1,7 @@
 """
 Tactical Map Module for MeshForge.
 
-Generates tactical overlays on Folium maps:
+Writes a tactical map to one HTML file that works with no internet:
 - Zone polygons and circles (from ZoneMarking messages)
 - Tactical markers (incident, hazard, checkpoint, rally point, etc.)
 - Check-in positions with status indicators
@@ -10,8 +10,8 @@ Export formats:
 - KML/KMZ for Google Earth and ATAK
 - Cursor-on-Target (CoT) XML for the TAK ecosystem
 
-Uses Folium (optional) for map generation. KML/CoT export uses
-stdlib xml.etree.ElementTree (no extra dependencies).
+No extra dependencies: the map page is utils/saved_page.py, KML/CoT is
+xml.etree.ElementTree.
 
 Usage:
     from tactical.tactical_map import (
@@ -32,14 +32,11 @@ from enum import Enum
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from utils.safe_import import safe_import
+from utils.saved_page import leaflet_page, on_earth
 
 from tactical.models import CheckIn, ZoneMarking
 
 logger = logging.getLogger(__name__)
-
-# Optional Folium
-_folium, _HAS_FOLIUM = safe_import('folium')
 
 
 class TacticalMarkerType(Enum):
@@ -63,15 +60,15 @@ _ZONE_COLORS: Dict[str, str] = {
     '': '#808080',              # Gray (default)
 }
 
-# Marker icons and colors
-_MARKER_STYLES: Dict[str, Dict[str, str]] = {
-    'incident': {'icon': 'exclamation-triangle', 'color': 'red'},
-    'resource': {'icon': 'cube', 'color': 'green'},
-    'hazard': {'icon': 'warning', 'color': 'orange'},
-    'checkpoint': {'icon': 'flag', 'color': 'blue'},
-    'rally': {'icon': 'users', 'color': 'purple'},
-    'staging': {'icon': 'archive', 'color': 'darkgreen'},
-    'command': {'icon': 'star', 'color': 'darkblue'},
+# Marker colors
+_MARKER_COLORS: Dict[str, str] = {
+    'incident': 'red',
+    'resource': 'green',
+    'hazard': 'orange',
+    'checkpoint': 'blue',
+    'rally': 'purple',
+    'staging': 'darkgreen',
+    'command': 'darkblue',
 }
 
 # Check-in status colors
@@ -83,126 +80,18 @@ _CHECKIN_COLORS: Dict[str, str] = {
 }
 
 
-def is_map_available() -> bool:
-    """Check if Folium map generation is available."""
-    return _HAS_FOLIUM
-
-
-def add_zones_to_map(folium_map: Any, zones: List[ZoneMarking]) -> None:
-    """Add tactical zone overlays to a Folium map.
-
-    Renders circles for zones with radius, polygons for zones with vertices.
-
-    Args:
-        folium_map: Folium Map object.
-        zones: List of ZoneMarking objects.
-    """
-    if not _HAS_FOLIUM:
-        return
-
-    import folium
-
-    for zone in zones:
-        color = _ZONE_COLORS.get(zone.zone_type, _ZONE_COLORS[''])
-
-        tooltip = f"{zone.name} ({zone.zone_type})" if zone.name else zone.zone_type
-
-        if zone.is_polygon() and zone.vertices:
-            # Polygon zone
-            folium.Polygon(
-                locations=[(lat, lon) for lat, lon in zone.vertices],
-                color=color,
-                fill=True,
-                fill_opacity=0.2,
-                weight=2,
-                tooltip=tooltip,
-            ).add_to(folium_map)
-
-        elif zone.is_circle():
-            # Circle zone
-            folium.Circle(
-                location=(zone.center_lat, zone.center_lon),
-                radius=zone.radius_m,
-                color=color,
-                fill=True,
-                fill_opacity=0.15,
-                weight=2,
-                tooltip=tooltip,
-            ).add_to(folium_map)
-
-        else:
-            # Point marker (no radius, no polygon)
-            folium.Marker(
-                location=(zone.center_lat, zone.center_lon),
-                tooltip=tooltip,
-                icon=folium.Icon(color='gray', icon='map-pin', prefix='fa'),
-            ).add_to(folium_map)
-
-
-def add_checkins_to_map(folium_map: Any, checkins: List[CheckIn]) -> None:
-    """Add check-in positions to a Folium map.
-
-    Args:
-        folium_map: Folium Map object.
-        checkins: List of CheckIn objects (must have lat/lon).
-    """
-    if not _HAS_FOLIUM:
-        return
-
-    import folium
-
-    for checkin in checkins:
-        if checkin.latitude is None or checkin.longitude is None:
-            continue
-
-        color = _CHECKIN_COLORS.get(checkin.status, 'gray')
-        tooltip = (
-            f"{checkin.callsign} [{checkin.status}] "
-            f"({checkin.personnel_count} personnel)"
-        )
-
-        folium.CircleMarker(
-            location=(checkin.latitude, checkin.longitude),
-            radius=8,
-            color=color,
-            fill=True,
-            fill_opacity=0.7,
-            tooltip=tooltip,
-        ).add_to(folium_map)
-
-
-def add_markers_to_map(
-    folium_map: Any,
-    markers: List[Dict[str, Any]],
-) -> None:
-    """Add tactical markers to a Folium map.
-
-    Args:
-        folium_map: Folium Map object.
-        markers: List of dicts with keys: 'lat', 'lon', 'type', 'name'.
-    """
-    if not _HAS_FOLIUM:
-        return
-
-    import folium
-
-    for marker in markers:
-        lat = marker.get('lat', 0)
-        lon = marker.get('lon', 0)
-        marker_type = marker.get('type', '')
-        name = marker.get('name', marker_type)
-
-        style = _MARKER_STYLES.get(marker_type, {'icon': 'info-sign', 'color': 'gray'})
-
-        folium.Marker(
-            location=(lat, lon),
-            tooltip=name,
-            icon=folium.Icon(
-                color=style['color'],
-                icon=style['icon'],
-                prefix='fa',
-            ),
-        ).add_to(folium_map)
+def _zone_shape(zone: ZoneMarking) -> Dict[str, Any]:
+    """A polygon, a circle, or a dot for a zone with no size."""
+    color = _ZONE_COLORS.get(zone.zone_type, _ZONE_COLORS[''])
+    tip = f"{zone.name} ({zone.zone_type})" if zone.name else zone.zone_type or "Zone"
+    if zone.is_polygon():
+        return {"kind": "area", "pts": [[lat, lon] for lat, lon in zone.vertices],
+                "color": color, "fill": 0.2, "tip": tip}
+    at = [zone.center_lat, zone.center_lon]
+    if zone.is_circle():
+        return {"kind": "circle", "at": at, "m": zone.radius_m, "color": color,
+                "fill": 0.15, "tip": tip}
+    return {"kind": "dot", "at": at, "color": color, "tip": tip}
 
 
 def generate_tactical_map(
@@ -210,59 +99,46 @@ def generate_tactical_map(
     checkins: List[CheckIn],
     markers: List[Dict[str, Any]],
     output_path: Path,
-    center_lat: Optional[float] = None,
-    center_lon: Optional[float] = None,
-    zoom_start: int = 13,
+    zoom: int = 13,
 ) -> Path:
-    """Generate a standalone tactical map HTML file.
+    """Write a tactical map to one HTML file. It opens showing everything on it.
 
     Args:
         zones: Zone markings to overlay.
-        checkins: Check-in positions to display.
-        markers: Additional tactical markers.
+        checkins: Check-in positions to display (those with a position).
+        markers: Additional markers: dicts with 'lat', 'lon', 'type', 'name'.
         output_path: Path to write HTML file.
-        center_lat: Map center latitude (auto-calculated if None).
-        center_lon: Map center longitude (auto-calculated if None).
-        zoom_start: Initial zoom level.
+        zoom: The closest zoom the map opens at.
 
     Returns:
         Path to the generated HTML file.
-
-    Raises:
-        RuntimeError: If Folium is not available.
     """
-    if not _HAS_FOLIUM:
-        raise RuntimeError(
-            "Tactical map generation requires 'folium' package. "
-            "Install with: pip install folium"
-        )
+    drawn_zones = [_zone_shape(z) for z in zones if all(
+        on_earth(lat, lon) for lat, lon in
+        (z.vertices if z.is_polygon() else [(z.center_lat, z.center_lon)]))]
+    drawn_markers = [
+        {"kind": "dot", "at": [m['lat'], m['lon']], "r": 8,
+         "color": _MARKER_COLORS.get(m.get('type', ''), 'gray'),
+         "tip": str(m.get('name') or m.get('type') or 'Marker')}
+        for m in markers if on_earth(m.get('lat'), m.get('lon'))]
+    drawn_checkins = [
+        {"kind": "dot", "at": [c.latitude, c.longitude], "r": 8,
+         "color": _CHECKIN_COLORS.get(c.status, 'gray'),
+         "tip": f"{c.callsign} [{c.status}] ({c.personnel_count} personnel)"}
+        for c in checkins if on_earth(c.latitude, c.longitude)]
+    given = len(zones) + len(markers) + len(checkins)
+    drawn = len(drawn_zones) + len(drawn_markers) + len(drawn_checkins)
+    about = (f"<b>Tactical map</b><br>Zones: {len(drawn_zones)}<br>"
+             f"Check-ins: {len(drawn_checkins)}<br>Markers: {len(drawn_markers)}")
+    if drawn < given:
+        about += f"<br>Not drawn, no position: {given - drawn}"
 
-    import folium
-
-    # Auto-calculate center from available data
-    if center_lat is None or center_lon is None:
-        all_points = _collect_points(zones, checkins, markers)
-        if all_points:
-            center_lat = sum(p[0] for p in all_points) / len(all_points)
-            center_lon = sum(p[1] for p in all_points) / len(all_points)
-        else:
-            center_lat = center_lat or 0.0
-            center_lon = center_lon or 0.0
-
-    # Create map
-    m = folium.Map(
-        location=[center_lat, center_lon],
-        zoom_start=zoom_start,
-        tiles='OpenStreetMap',
-    )
-
-    # Add overlays
-    add_zones_to_map(m, zones)
-    add_checkins_to_map(m, checkins)
-    add_markers_to_map(m, markers)
-
-    # Save
-    m.save(str(output_path))
+    Path(output_path).write_text(leaflet_page(
+        "Tactical Map",
+        [{"name": "Zones", "show": True, "shapes": drawn_zones},
+         {"name": "Markers", "show": True, "shapes": drawn_markers},
+         {"name": "Check-ins", "show": True, "shapes": drawn_checkins}],
+        about=about, zoom=zoom), encoding="utf-8")
     logger.info(f"Tactical map saved to {output_path}")
     return output_path
 

@@ -17,7 +17,7 @@ graph TB
         GATEWAY[Gateway Bridge<br>MQTT transport + SQLite queue]
         MONITOR[MQTT Subscriber<br>Nodeless node tracking]
         TRAFFIC[Traffic Inspector<br>Packet capture + path tracing]
-        MAPS[Coverage Maps<br>Folium + offline tiles]
+        MAPS[Coverage Maps<br>saved as one HTML file]
         RF[RF Engine<br>Link budget, Fresnel, path loss]
         DIAG[Diagnostics<br>Rule engine + knowledge base]
         AI[AI Assistant<br>Standalone + PRO modes]
@@ -194,7 +194,7 @@ src/
 │   └── ...                # node_monitor, tcp_monitor, packet_dissectors
 ├── utils/                 # Core utilities (100+ modules)
 │   ├── rf.py              # RF calculations (well-tested)
-│   ├── coverage_map.py    # Folium map generator + tile cache
+│   ├── coverage_map.py    # Coverage map + heatmap files, tile cache
 │   ├── config_api.py      # RESTful configuration API
 │   ├── service_check.py   # Service management + RNS shared instance detection (single source of truth)
 │   ├── diagnostic_engine.py # Rule-based AI diagnostics
