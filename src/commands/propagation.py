@@ -304,8 +304,10 @@ def get_space_weather() -> CommandResult:
 
     result_data = {
         'solar_flux': data.solar_flux,
+        'solar_flux_time': data.solar_flux_time,
         'sunspot_number': data.sunspot_number,
         'k_index': data.k_index,
+        'k_index_time': data.k_index_time.isoformat() if data.k_index_time else None,
         'a_index': data.a_index,
         'xray_flux': data.xray_flux,
         'xray_class': data.xray_class,
@@ -394,10 +396,12 @@ def get_band_conditions() -> CommandResult:
 
 
 def get_alerts() -> CommandResult:
-    """Get active space weather alerts from NOAA.
+    """The latest space weather messages NOAA issued, newest first.
+
+    The feed is a log of what was issued, so a message here may be over.
 
     Returns:
-        CommandResult with list of active alerts
+        CommandResult with the messages
     """
     import urllib.request
     import json
@@ -721,22 +725,22 @@ def _fetch_pskreporter_data() -> Optional[Dict[str, Any]]:
 # ==================== Standalone: DX Cluster (Telnet) ====================
 
 def get_dx_spots_telnet(
-    server: str = "dxc.nc7j.com",
-    port: int = 7373,
-    callsign: str = "N0CALL",
+    server: str = "telnet.reversebeacon.net",
+    port: int = 7000,
+    callsign: str = "",
     max_spots: int = 20,
     timeout: int = 15,
 ) -> CommandResult:
     """Get DX cluster spots via direct telnet connection.
 
-    Bypasses HamClock — connects directly to a DX Spider cluster node.
-    Common public DX clusters:
-        dxc.nc7j.com:7373, telnet.reversebeacon.net:7000
+    Bypasses HamClock. The default is the Reverse Beacon Network: automatic
+    receivers reporting CW and RTTY stations as they hear them. A cluster such
+    as dxc.nc7j.com:7373 hangs up on a login that is not a real callsign.
 
     Args:
         server: DX cluster hostname
         port: DX cluster port
-        callsign: Login callsign (some clusters require a valid call)
+        callsign: The user's own callsign, used as the login
         max_spots: Maximum spots to collect
         timeout: Connection timeout in seconds
 
@@ -745,7 +749,11 @@ def get_dx_spots_telnet(
     """
     import socket
 
+    if not callsign:
+        return CommandResult.fail("A callsign is needed to log in to a DX server")
+
     spots = []
+    closed = False
     try:
         sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         sock.settimeout(timeout)
@@ -753,7 +761,7 @@ def get_dx_spots_telnet(
 
         # Read login prompt and send callsign
         data = sock.recv(4096).decode('utf-8', errors='replace')
-        sock.sendall(f"{callsign}\n".encode('utf-8'))
+        sock.sendall(f"{callsign}\r\n".encode('utf-8'))
 
         # Collect spot data
         buffer = ""
@@ -763,6 +771,7 @@ def get_dx_spots_telnet(
             try:
                 chunk = sock.recv(4096).decode('utf-8', errors='replace')
                 if not chunk:
+                    closed = True
                     break
                 buffer += chunk
                 lines = buffer.split('\n')
@@ -774,7 +783,8 @@ def get_dx_spots_telnet(
             except socket.timeout:
                 break
 
-        sock.sendall(b"bye\n")
+        if not closed:
+            sock.sendall(b"bye\r\n")
         sock.close()
 
     except socket.timeout:
@@ -797,8 +807,12 @@ def get_dx_spots_telnet(
         if not spots:
             return CommandResult.fail(f"DX cluster error: {e}")
 
+    if not spots and closed:
+        return CommandResult.fail(
+            f"{server} closed the connection before sending any spot. "
+            f"It may not accept the login {callsign}.")
     if not spots:
-        return CommandResult.fail("No DX spots received")
+        return CommandResult.fail(f"{server} sent no spots in {timeout} seconds")
 
     return CommandResult.ok(
         f"{len(spots)} DX spots from {server}",

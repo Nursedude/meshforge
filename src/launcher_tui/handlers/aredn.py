@@ -71,6 +71,13 @@ def _aredn_candidates():
     return configured + [h for h in _DEFAULT_AREDN_HOSTS if h not in configured]
 
 
+def _mhz(value):
+    """The node sends bare numbers in MHz; anything else is shown as sent."""
+    if isinstance(value, (int, float)):
+        return f"{value} MHz"
+    return value or "not reported"
+
+
 def _not_found_lines():
     tried = ", ".join(_aredn_candidates())
     _targets, problem = _configured_aredn_targets_state()
@@ -166,8 +173,8 @@ class AREDNHandler(BaseHandler):
                 print(f"  Model:     {node.model}")
                 print(f"  Firmware:  {node.firmware_version}")
                 print(f"  SSID:      {node.ssid}")
-                print(f"  Channel:   {node.channel} ({node.frequency})")
-                print(f"  Width:     {node.channel_width}")
+                print(f"  Channel:   {node.channel} ({_mhz(node.frequency)})")
+                print(f"  Width:     {_mhz(node.channel_width)}")
                 print(f"  Status:    {node.mesh_status}")
                 print(f"  Uptime:    {node.uptime}")
                 print(f"  Tunnels:   {node.tunnel_count}")
@@ -256,7 +263,7 @@ class AREDNHandler(BaseHandler):
                     for svc in services:
                         name = svc.get('name', 'Unknown')
                         protocol = svc.get('protocol', '')
-                        url = svc.get('url', '')
+                        url = svc.get('link') or svc.get('url', '')
                         print(f"  {name} ({protocol})")
                         if url:
                             print(f"    {url}")

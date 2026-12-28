@@ -361,6 +361,18 @@ ALLOWLIST: dict[tuple[str, str], str] = {
         "Site Planner — coverage estimation over utils.rf and "
         "utils.preset_impact. Reads DeployEnvironment/BuildingType tables "
         "and computes; writes nothing.",
+    ("dashboard", "analytics"):
+        "read 2026-12-28 (menu level): analytics.py _analytics_menu: a menu first; its four screens read node_history.db (read-only).",
+    ("dashboard", "health"):
+        "read 2026-12-28 (menu level): node_health.py _node_health_menu: a menu first; port probes and the Analytics screens behind it.",
+    ("mesh_networks", "aredn"):
+        "read 2026-12-28 (menu level): aredn.py _aredn_menu: a menu first; behind it: port checks, HTTP GETs to nodes, and a scan of 10.0.0.0/24.",
+    ("mesh_networks", "mqtt"):
+        "read 2026-12-28 (menu level): mqtt.py _mqtt_menu: reads the saved settings and its own subscriber state, builds the decryptor object, then a menu; connect, save, export and telemetry requests behind it. on_startup() runs only from startup_all, never from register().",
+    ("maps_viz", "quality"):
+        "read 2026-12-28 (menu level): link_quality.py _link_quality_menu: a menu first; every screen behind it computes or explains, no writes.",
+    ("rf_sdr", "weather"):
+        "read 2026-12-28 (menu level): propagation.py _propagation_menu: a menu first; behind it: outbound reads, the source settings, and DX spots, which sends the callsign the user types.",
 }
 
 
@@ -395,9 +407,7 @@ NOT_WALKED: dict[tuple[str, str], str] = {
 #: gate test pins the count and rejects new entries.
 LEGACY_UNPROVEN: frozenset = frozenset({
     ('about', 'web'),
-    ('dashboard', 'analytics'),
     ('dashboard', 'demo'),
-    ('dashboard', 'health'),
     ('dashboard', 'latency'),
     ('dashboard', 'mini_dudeai'),
     ('dashboard', 'mini_dudeai_chat'),
@@ -423,11 +433,9 @@ LEGACY_UNPROVEN: frozenset = frozenset({
     ('maps_viz', 'heatmap'),
     ('maps_viz', 'livemap'),
     ('maps_viz', 'mfmaps'),
-    ('maps_viz', 'quality'),
     ('maps_viz', 'tiles'),
     ('maps_viz', 'topology'),
     ('maps_viz', 'traffic'),
-    ('mesh_networks', 'aredn'),
     ('mesh_networks', 'automation'),
     ('mesh_networks', 'broker-menu'),
     ('mesh_networks', 'check'),
@@ -441,7 +449,6 @@ LEGACY_UNPROVEN: frozenset = frozenset({
     ('mesh_networks', 'meshcore'),
     ('mesh_networks', 'meshtastic'),
     ('mesh_networks', 'messaging'),
-    ('mesh_networks', 'mqtt'),
     ('mesh_networks', 'nomadnet'),
     ('mesh_networks', 'rns'),
     ('mesh_networks', 'services'),
@@ -456,7 +463,6 @@ LEGACY_UNPROVEN: frozenset = frozenset({
     ('meshtasticd', 'presets'),
     ('rf_sdr', 'sdr'),
     ('rf_sdr', 'vna'),
-    ('rf_sdr', 'weather'),
     ('rns', 'check'),
     ('rns', 'config'),
     ('rns', 'edit'),

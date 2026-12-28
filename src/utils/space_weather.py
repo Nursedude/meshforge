@@ -80,6 +80,7 @@ class SpaceWeatherData:
     # Timestamps
     updated: Optional[datetime] = None
     k_index_time: Optional[datetime] = None
+    solar_flux_time: Optional[str] = None  # NOAA's own time for the flux (UTC)
 
     # Band assessments (derived)
     band_conditions: Dict[str, BandCondition] = field(default_factory=dict)
@@ -190,6 +191,7 @@ class SpaceWeatherAPI:
 
     def __init__(self, timeout: int = 15):
         self.timeout = timeout
+        self.solar_flux_time: Optional[str] = None
         self._cache: Dict[str, Tuple[datetime, Any]] = {}
         self._cache_ttl = 300  # 5 minutes
 
@@ -266,19 +268,27 @@ class SpaceWeatherAPI:
         return None
 
     def get_solar_flux(self) -> Optional[float]:
-        """Get 10.7 cm solar flux (SFU).
+        """Get the newest 10.7 cm solar flux (SFU); its time goes to
+        ``solar_flux_time``.
+
+        Picked by time_tag, never by position: NOAA lists the newest first,
+        and reading the last row showed a six-week-old value as current.
 
         Returns:
             Solar flux in SFU or None
         """
+        self.solar_flux_time = None
         data = self._fetch_json(self.ENDPOINTS['solar_flux'])
 
         if data and isinstance(data, list) and len(data) > 0:
             try:
-                # Get most recent observed flux
-                for entry in reversed(data):
-                    if entry.get('flux'):
-                        return float(entry['flux'])
+                rows = [e for e in data
+                        if isinstance(e, dict) and e.get('flux') and e.get('time_tag')]
+                if rows:
+                    newest = max(rows, key=lambda e: str(e['time_tag']))
+                    flux = float(newest['flux'])
+                    self.solar_flux_time = str(newest['time_tag'])
+                    return flux
             except (ValueError, KeyError, TypeError) as e:
                 logger.debug(f"[SWPC] Error parsing solar flux: {e}")
 
@@ -294,12 +304,16 @@ class SpaceWeatherAPI:
 
         if data and isinstance(data, list) and len(data) > 0:
             try:
-                latest = data[-1]
+                # Two bands share this feed; flare classes are defined on
+                # 0.1-0.8 nm, so the band is chosen by name, not by position.
+                latest = next(e for e in reversed(data)
+                              if isinstance(e, dict)
+                              and e.get('energy', '0.1-0.8nm') == '0.1-0.8nm')
                 flux = latest.get('flux', latest.get('observed_flux'))
                 if flux:
                     # Convert W/m² to class
                     return self._flux_to_class(float(flux))
-            except (ValueError, KeyError, TypeError, IndexError) as e:
+            except (ValueError, KeyError, TypeError, IndexError, StopIteration) as e:
                 logger.debug(f"[SWPC] Error parsing X-ray flux: {e}")
 
         return None
@@ -548,6 +562,7 @@ class SpaceWeatherAPI:
 
         # Fetch Solar Flux
         data.solar_flux = self.get_solar_flux()
+        data.solar_flux_time = self.solar_flux_time
 
         # Daily sunspot number (SESC)
         data.sunspot_number = self.get_sunspot_number()
@@ -606,7 +621,7 @@ class SpaceWeatherAPI:
         parts.append(data.geomag_storm.value)
 
         # Overall assessment
-        if data.solar_flux and data.solar_flux >= 120 and data.k_index and data.k_index <= 2:
+        if data.solar_flux and data.solar_flux >= 120 and data.k_index is not None and data.k_index <= 2:
             parts.append("- Good HF")
         elif data.k_index and data.k_index >= 5:
             parts.append("- HF Disturbed")

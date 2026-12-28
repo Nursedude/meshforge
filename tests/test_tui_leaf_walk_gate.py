@@ -72,7 +72,7 @@ def test_legacy_baseline_never_grows():
     # 10-30 baseline 105 (121 - 15 allowlisted - 1 denylisted); 72 after the
     # same-day diagnostics batch. Lower
     # this number when the baseline shrinks; it must never be raised.
-    assert len(w.LEGACY_UNPROVEN) <= 72
+    assert len(w.LEGACY_UNPROVEN) <= 66
 
 
 def test_every_reason_is_written():

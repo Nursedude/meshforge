@@ -47,6 +47,14 @@ def _who(intent: Dict[str, Any]) -> str:
     return f"{user}@{host}" if user else f"(no user)@{host}"
 
 
+def _user_label(intent: Dict[str, Any]) -> str:
+    """The login as it will be used: the public broker gets its guest login."""
+    from monitoring.mqtt_subscriber import is_public_broker
+    if intent["username"]:
+        return intent["username"]
+    return "(public guest login)" if is_public_broker(intent["broker"]) else "(anonymous)"
+
+
 def _key_kind(lease, intent: Dict[str, Any]) -> str:
     """default / custom (kept) / custom — the PSK itself is never shown."""
     from monitoring import mqtt_settings
@@ -86,7 +94,7 @@ def _summary() -> str:
     tls = {True: "on", False: "off"}.get(i["tls"], "auto")
     return (f"Broker:   {i['broker']}:{i['port']}  TLS: {tls}\n"
             f"Topic:    {i['root_topic']}  Channel: {i['channel']}\n"
-            f"User:     {i['username'] or '(anonymous)'}  Password: "
+            f"User:     {_user_label(i)}  Password: "
             f"{'(saved)' if i['password'] else '(none)'}")
 
 
@@ -298,7 +306,7 @@ class MQTTConfigFormMixin:
             tls_txt = {True: "on", False: "off"}.get(tls) or (
                 f"auto -> {'on' if mqtt_settings.effective_tls(config) else 'off'}")
             auto_status = "ON" if config['auto_start'] else "OFF"
-            user = config['username'] or "(anonymous)"
+            user = _user_label(config)
 
             choices = [
                 ("local", "Use Local Broker    Quick: localhost:1883"),

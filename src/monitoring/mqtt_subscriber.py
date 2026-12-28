@@ -61,6 +61,8 @@ from utils.mqtt_defaults import (
     MESHTASTIC_PUBLIC_ROOT_TOPIC as DEFAULT_ROOT_TOPIC,
     MESHTASTIC_PUBLIC_CHANNEL as DEFAULT_CHANNEL,
     MESHTASTIC_PUBLIC_KEY as DEFAULT_KEY,
+    MESHTASTIC_PUBLIC_PASSWORD,
+    MESHTASTIC_PUBLIC_USERNAME,
 )
 
 # Local broker defaults (for meshtasticd → mosquitto → MeshForge architecture)
@@ -96,6 +98,11 @@ from monitoring._mqtt_types import (
     VALID_SNR_RANGE,
 )
 from monitoring._mqtt_message_decoder import MQTTMessageDecoderMixin
+
+
+def is_public_broker(broker: Any) -> bool:
+    """True for Meshtastic's public broker, however the name was typed."""
+    return str(broker or "").strip().rstrip(".").lower() == DEFAULT_BROKER
 
 
 class MQTTNodelessSubscriber(MQTTMessageDecoderMixin):
@@ -169,6 +176,7 @@ class MQTTNodelessSubscriber(MQTTMessageDecoderMixin):
             "last_message_time": None,
             "reconnect_attempts": 0,
             "last_disconnect_reason": "",
+            "connect_refused": "",  # the broker's own reason; "" once connected
             # Mesh health tracking (Meshtastic 2.7+)
             "nodes_chutil_warning": 0,    # Nodes with ChUtil > 25%
             "nodes_chutil_critical": 0,   # Nodes with ChUtil > 40%
@@ -271,6 +279,9 @@ class MQTTNodelessSubscriber(MQTTMessageDecoderMixin):
             # Set credentials if provided
             username = self._config.get("username")
             password = self._config.get("password")
+            if not username and is_public_broker(self._config.get("broker", DEFAULT_BROKER)):
+                # It refuses an empty login; this is the one Meshtastic publishes.
+                username, password = MESHTASTIC_PUBLIC_USERNAME, MESHTASTIC_PUBLIC_PASSWORD
             if username:
                 self._client.username_pw_set(username, password)
 
@@ -395,6 +406,7 @@ class MQTTNodelessSubscriber(MQTTMessageDecoderMixin):
             self._connected = True
             with self._stats_lock:
                 self._stats["connect_time"] = datetime.now()
+                self._stats["connect_refused"] = ""
             logger.info("Connected to MQTT broker (nodeless mode)")
 
             # Subscribe to topics based on configured regions
@@ -409,7 +421,10 @@ class MQTTNodelessSubscriber(MQTTMessageDecoderMixin):
                 4: "Bad username or password",
                 5: "Not authorized",
             }
-            logger.error(f"MQTT connect failed: {error_msgs.get(rc, f'Error {rc}')}")
+            why = error_msgs.get(rc, f'Error {rc}')
+            with self._stats_lock:
+                self._stats["connect_refused"] = why
+            logger.error(f"MQTT connect failed: {why}")
 
     def subscriptions(self) -> List[str]:
         """The topics this subscriber subscribes to (or will, on connect) —

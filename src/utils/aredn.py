@@ -491,7 +491,8 @@ class AREDNClient:
                     protocol=svc_data.get('protocol', ''),
                     host=svc_data.get('host', ''),
                     port=svc_data.get('port', 0),
-                    url=svc_data.get('url', '')
+                    # firmware 4.26 (api 2.0) calls it "link"
+                    url=svc_data.get('link') or svc_data.get('url', '')
                 )
                 node.services.append(service)
 

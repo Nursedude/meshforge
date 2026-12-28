@@ -300,6 +300,7 @@ class DashboardHandler(BaseHandler):
         a link to the full propagation suite under RF & SDR.
         """
         from commands import propagation as prop_mod
+        from .propagation import _or_unavailable, _sfu, noaa_time
 
         result = prop_mod.get_space_weather()
         if not result.success:
@@ -316,10 +317,11 @@ class DashboardHandler(BaseHandler):
             "SPACE WEATHER SNAPSHOT",
             "=" * 40,
             "",
-            f"Solar Flux (SFI):  {d.get('solar_flux', 'N/A')} SFU",
-            f"Kp Index:          {d.get('k_index', 'N/A')}",
-            f"A Index:           {d.get('a_index', 'N/A')}",
-            f"X-ray Flux:        {d.get('xray_flux', 'N/A')}",
+            f"Solar Flux (SFI):  {_sfu(d.get('solar_flux'))}",
+            f"  measured:        {noaa_time(d.get('solar_flux_time'))}",
+            f"Kp Index:          {_or_unavailable(d.get('k_index'))}",
+            f"A Index:           {_or_unavailable(d.get('a_index'))}",
+            f"X-ray Flux:        {_or_unavailable(d.get('xray_flux'))}",
             f"Geomagnetic:       {d.get('geomag_storm', 'UNKNOWN')}",
             "",
         ]

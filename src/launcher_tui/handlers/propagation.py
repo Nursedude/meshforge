@@ -4,9 +4,16 @@ Propagation Handler — Space weather, HF band conditions, DX spots, ionosonde.
 Converted from propagation_mixin.py as part of the mixin-to-registry migration.
 """
 
+import re
+
 from commands import propagation
 from commands.propagation import DataSource
 from handler_protocol import BaseHandler
+
+# Has a digit, ends in a letter, optional prefix and suffixes: VE3/K1ABC, K1ABC-2,
+# and special event calls such as GB100RSGB.
+_CALLSIGN = re.compile(
+    r"(?:[A-Z0-9]{1,4}/)?[A-Z0-9]{1,3}[0-9][A-Z0-9]{0,6}[A-Z](?:[/-][A-Z0-9]{1,4}){0,2}")
 
 
 class PropagationHandler(BaseHandler):
@@ -31,8 +38,8 @@ class PropagationHandler(BaseHandler):
                 ("summary", "Propagation Summary   Quick overview"),
                 ("weather", "Space Weather         SFI, Kp, A-index"),
                 ("bands", "Band Conditions       HF band assessment"),
-                ("alerts", "NOAA Alerts           Active warnings"),
-                ("dx", "DX Spots              Telnet DX cluster"),
+                ("alerts", "NOAA Alerts           Latest messages issued"),
+                ("dx", "DX Spots              Reverse Beacon Network"),
                 ("ionosonde", "Ionosonde Data        foF2 & MUF"),
                 ("sources", "Configure Sources     Data source setup"),
                 ("back", "Back"),
@@ -88,10 +95,12 @@ class PropagationHandler(BaseHandler):
         lines = [
             "Current Space Weather Conditions", "=" * 40, "",
             f"Solar Flux Index (SFI):  {_sfu(d.get('solar_flux'))}",
+            f"  measured:              {noaa_time(d.get('solar_flux_time'))}",
             f"Sunspot Number (SESC):   {_or_unavailable(d.get('sunspot_number'))}",
             f"K-index (Kp):            {_or_unavailable(d.get('k_index'))}",
+            f"  measured:              {noaa_time(d.get('k_index_time'))}",
             f"A-index:                 {_or_unavailable(d.get('a_index'))}",
-            f"X-ray Flux:              {_or_unavailable(d.get('xray_class'))}",
+            f"X-ray Flux:              {_or_unavailable(d.get('xray_flux'))}",
             f"Geomagnetic Storm:       {_or_unavailable(d.get('geomag_storm'))}",
         ]
         updated = d.get('updated')
@@ -131,21 +140,34 @@ class PropagationHandler(BaseHandler):
         d = result.data
         alerts = d.get('alerts', [])
         if not alerts:
-            self.ctx.dialog.msgbox("NOAA Alerts", "No active space weather alerts.")
+            self.ctx.dialog.msgbox("NOAA Alerts", "NOAA lists no space weather messages.")
             return
-        lines = [f"{d.get('count', 0)} Active Space Weather Alerts", ""]
+        lines = [f"The latest {d.get('count', 0)} messages NOAA issued, newest first.",
+                 "Older ones may be over: read the times in each message.", ""]
         for i, alert in enumerate(alerts, 1):
-            msg = alert.get('message', '').strip()
+            msg = (alert.get('message') or '(no text)').replace('\r', '').strip()
             issued = alert.get('issue_datetime', '')
             if len(msg) > 500:
                 msg = msg[:500] + "..."
-            lines.append(f"--- Alert {i} ({issued}) ---")
+            lines.append(f"--- {i}. issued {noaa_time(issued)} ---")
             lines.append(msg)
             lines.append("")
-        self.ctx.dialog.msgbox("NOAA Space Weather Alerts", "\n".join(lines), height=22, width=76)
+        self.ctx.dialog.textbox("NOAA Space Weather Messages", "\n".join(lines), width=76)
 
     def _show_dx_spots(self):
-        result = propagation.get_dx_spots_telnet()
+        typed = self.ctx.dialog.inputbox(
+            "DX Spots",
+            "Stations heard right now by the Reverse Beacon Network\n"
+            "(automatic receivers, CW and RTTY).\n\n"
+            "Your callsign is sent to that server as the login:", "")
+        typed = (typed or "").strip()
+        if not typed:
+            return
+        callsign = typed.upper()
+        if not typed.isascii() or callsign == "N0CALL" or not _CALLSIGN.fullmatch(callsign):
+            self.ctx.dialog.msgbox("DX Spots", "That is not a callsign. Nothing was sent.")
+            return
+        result = propagation.get_dx_spots_telnet(callsign=callsign)
         if not result.success:
             self.ctx.dialog.msgbox("DX Spots", result.message)
             return
@@ -161,7 +183,7 @@ class PropagationHandler(BaseHandler):
             if time_z:
                 line += f" {time_z}"
             lines.append(line)
-        self.ctx.dialog.msgbox("DX Cluster Spots", "\n".join(lines), height=22, width=76)
+        self.ctx.dialog.textbox("DX Spots", "\n".join(lines), width=76)
 
     def _show_ionosonde(self):
         result = propagation.get_ionosonde_data()
@@ -284,6 +306,11 @@ def _or_unavailable(value):
     """A key present with None rendered as the word "None" on screen (sunspot,
     until 2026-09-25). Absent or None both read "unavailable"."""
     return "unavailable" if value is None else value
+
+
+def noaa_time(value):
+    """NOAA's own time stamp, to the minute; they are all UTC."""
+    return f"{str(value)[:16].replace('T', ' ')} UTC" if value else "time unknown"
 
 
 def _sfu(value):
