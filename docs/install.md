@@ -108,20 +108,59 @@ python3 src/standalone.py
 
 ### Upgrade / Reinstall
 
-Already running MeshForge? Pick your path:
+Already running MeshForge? Both ways keep your radio settings, identities and
+MeshForge settings. Each was tested from v0.7.0-beta on fresh Debian 12 and 13
+boxes with a simulated radio: a message crossed to NomadNet before and after.
+
+**Option 1: update in place**
 
 ```bash
-# Option 1: Clean reinstall (recommended)
-# Backs up configs → removes code → fresh clone → restores configs
-# Your radio, RNS identity, and MQTT broker are NOT touched
-sudo bash /opt/meshforge/scripts/reinstall.sh
-
-# Option 2: Quick update (code + service files)
 cd /opt/meshforge && sudo bash scripts/update.sh
-
-# Option 3: Manual git pull (developers)
-cd /opt/meshforge && sudo git pull origin main
 ```
+
+From v0.7.0-beta, run it **once more**. The old updater finishes on its old
+text, so some changes only come with the second run.
+
+**Option 2: clean reinstall** (removes the code, installs it fresh, restores your configs)
+
+```bash
+if dpkg -l | grep '^.[HUF]'; then echo "STOP: see 'If something is wrong' below"; else sudo bash /opt/meshforge/scripts/reinstall.sh; fi
+```
+
+The check matters: v0.7.0-beta's script does not look for half-installed
+packages itself. It would remove MeshForge and then fail.
+
+Releases older than v0.7.0-beta: neither way was tested.
+
+Then, for both:
+
+```bash
+# Restart MeshForge's services, then close MeshForge and open it again.
+# (If you run the `meshforge` service itself, reboot instead.)
+sudo systemctl try-restart 'meshforge-*.service'
+
+# ONLY on a gateway that delivers to NomadNet: turn off a NomadNet default that
+# makes every message slow. It makes a backup and says what it means.
+cd /opt/meshforge && python3 scripts/nomadnet_stamp_cost.py --home "$HOME"
+systemctl --user restart nomadnet
+```
+
+If the last command says the unit is not found, you start NomadNet by hand:
+close it and start it again. A gateway that was stopped at that moment may stay
+slow until NomadNet announces itself again (up to 6 hours).
+
+In the app, open **System > Security Check**: updating does not close every old
+gap by itself.
+
+**If something is wrong**
+
+- *A package is not fully installed* (the check printed one, or `apt` or
+  `reinstall.sh` says so):
+  `sudo dpkg --force-confdef --force-confold --configure -a`
+- *"Permission denied" in `~/.config/meshforge`* (an old installer fault on a
+  new user account): `sudo chown -R "$(id -un):" ~/.config`
+- *"meshtastic: command not found":* in the app, Configuration > Software
+  Updates > Update Meshtastic CLI.
 
 **Upgrading from pre-v0.5.4?** The gateway now uses MQTT instead of TCP.
 **Upgrading from v0.5.4?** The old in-app MeshChat handler was removed (upstream unmaintained), and
@@ -223,15 +262,16 @@ The installer auto-detects connected USB devices.
 Do you need to upgrade?
   │
   ├── Import errors, stale .pyc, major version bump, or something "feels off"
-  │   └── Clean Reinstall (recommended)
+  │   └── Clean Reinstall
   │
-  └── Small code change, update service files
+  └── Everything else
       └── Quick Update (update.sh)
 ```
 
-### Clean Reinstall (Recommended)
+### Clean Reinstall
 
-The safest upgrade path. Guarantees fresh code, correct dependencies, no stale files:
+Fresh code and no stale files. Since v0.8.0 it stops before removing anything if a
+half-installed package would make the install fail:
 
 ```bash
 sudo bash /opt/meshforge/scripts/reinstall.sh
@@ -336,7 +376,8 @@ sudo bash scripts/reinstall.sh --no-confirm    # Skip confirmation prompt
 
 ### Quick Update
 
-For developers tracking the repo. Updates code, dependencies, and service files:
+Updates code, dependencies, and service files. From v0.7.0-beta, run it twice
+(see [Upgrade / Reinstall](#upgrade--reinstall)):
 
 ```bash
 cd /opt/meshforge && sudo bash scripts/update.sh
