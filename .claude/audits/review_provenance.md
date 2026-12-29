@@ -5968,3 +5968,6 @@ drill accept a stamp that was never turned off (reverted; its own test caught it
 gateway that bridged. That last fold was not re-read. Suite on 37a9a94d: 38,447 / 1 (the new
 manifest was resolved by no CI job; Dependabot could also have offered 1.5.2). Not measured by anyone yet: NomadNet
 itself receiving from a gateway; the stranger drill's two runs (pinned, and `nomadnet_newest=yes` as control) do that.
+First runs on c3653ca5 (52517751431, 52517771403): red, UNKNOWN on all four boxes. The probe did not see a NomadNet
+started by our own unit (`nomadnet_wrapper.py`), so its older guard "refuse while NomadNet runs" never worked on a
+standard install either. Fixed with the runs' own process shape as the test; to be read from the next two runs.

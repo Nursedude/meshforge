@@ -85,6 +85,16 @@ def test_an_installed_nomadnet_that_cannot_hear_us_is_named(tmp_path, ver, state
     assert (sh(tmp_path, "warn_if_deaf", **env).returncode == 0) == state.startswith("ok")
 
 
+def test_the_nomadnet_our_own_unit_starts_is_seen():
+    # drills 52517751431 / 52517771403: running under our wrapper, read as "not running"
+    dest = re.search(r'^WRAPPER_DEST="(.*)"$', INSTALLER.read_text(), re.M).group(1)
+    argv = ["/home/ham/.local/share/pipx/venvs/nomadnet/bin/python3",
+            dest.replace("${REAL_HOME}", "/home/ham"), "--rnsconfig", "/etc/reticulum"]
+    assert v._runs_nomadnet(argv)
+    assert not v._runs_nomadnet(["/usr/bin/tmux", "new-session", " ".join(argv)])
+    assert not v._runs_nomadnet(["vim", argv[1]])
+
+
 def test_no_hint_sends_a_user_around_the_installer():
     hits = [str(p.relative_to(ROOT)) for p in (ROOT / "src").rglob("*.py")
             if re.search(r"pipx (re)?install nomadnet", p.read_text(encoding="utf-8"))]

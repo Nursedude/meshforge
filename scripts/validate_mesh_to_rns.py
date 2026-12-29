@@ -75,7 +75,8 @@ def _runs_nomadnet(argv: list[str]) -> bool:
     if os.path.basename(argv[0]) == "nomadnet":
         return True
     if os.path.basename(argv[0]).startswith("python") and len(argv) > 1:
-        if os.path.basename(argv[1]) == "nomadnet":
+        # nomadnet_wrapper.py: how our own user unit starts it (install_nomadnet.sh)
+        if os.path.basename(argv[1]) in ("nomadnet", "nomadnet_wrapper.py"):
             return True
         if argv[1] == "-m" and len(argv) > 2 and argv[2] == "nomadnet":
             return True
