@@ -13,8 +13,8 @@ you saw. A report that moves an item's status is credited by issue number.
 
 ## If you run one box
 
-- **Planned** — For every message, MeshForge will say which network legs it crossed and whether each one delivered, failed, or cannot be seen. <sub>(ref BIC-2)</sub>
 - **Planned** — Prove MeshForge's pinned Reticulum talks to stock Reticulum in both directions on real radios. <sub>(ref BIC-4)</sub>
+- **Planned** — For every message, MeshForge will say which network legs it crossed and whether each one delivered, failed, or cannot be seen. <sub>(ref BIC-2)</sub>
 - **Planned** — Pick the best working route between meshes from measured link health, not just hop count. <sub>(ref BIC-6)</sub>
 - **Planned** — One screen that shows whether the radio link is actually carrying traffic: airtime used, per-hop success, dead hops. <sub>(ref R8)</sub>
 - **Planned** — A central MeshForge or MeshAnchor can read the status of any box you grant, through a key that can only export status, never open a shell. <sub>(ref NRG)</sub>
@@ -27,8 +27,8 @@ you saw. A report that moves an item's status is credited by issue number.
 
 ## If you run several boxes
 
-- **Planned** — For every message, MeshForge will say which network legs it crossed and whether each one delivered, failed, or cannot be seen. <sub>(ref BIC-2)</sub>
 - **Planned** — Prove MeshForge's pinned Reticulum talks to stock Reticulum in both directions on real radios. <sub>(ref BIC-4)</sub>
+- **Planned** — For every message, MeshForge will say which network legs it crossed and whether each one delivered, failed, or cannot be seen. <sub>(ref BIC-2)</sub>
 - **Planned** — Pick the best working route between meshes from measured link health, not just hop count. <sub>(ref BIC-6)</sub>
 - **Planned** — One screen that shows whether the radio link is actually carrying traffic: airtime used, per-hop success, dead hops. <sub>(ref R8)</sub>
 - **Planned** — A central MeshForge or MeshAnchor can read the status of any box you grant, through a key that can only export status, never open a shell. <sub>(ref NRG)</sub>

@@ -33,8 +33,13 @@ Exit: 0 ARRIVED (measured) · 1 NOT ARRIVED within --timeout · 2 UNKNOWN
 (could not set up the check — config, deps, rnsd, broker) · 3 REFUSED
 (NomadNet running, or the identity is not the gateway's destination).
 
+``--in-nomadnet`` ends in software we did not write: NomadNet stays RUNNING
+and the message must land in its own storage/conversations. This probe then
+never joins Reticulum. The default mode receives with OUR Reticulum, so it
+cannot show that a stock NomadNet does not hear the gateway.
+
 Usage:
-    python3 scripts/validate_mesh_to_rns.py [--timeout 60]
+    python3 scripts/validate_mesh_to_rns.py [--timeout 60] [--in-nomadnet]
 """
 
 from __future__ import annotations
@@ -223,6 +228,80 @@ def publish(cfg, topic: str, payload: dict) -> str | None:
             pass
 
 
+def nomadnet_dir() -> Path:
+    """The folder the user's NomadNet really uses (one reader of its order)."""
+    from nomadnet_stamp_cost import config_path
+    from utils.paths import get_real_user_home
+    return config_path(get_real_user_home()).parent
+
+
+def nonce_in_conversations(conversations: Path, nonce: str) -> tuple[bool, int]:
+    """(a stored message carries the nonce, how many places could not be read).
+
+    os.scandir, not glob: glob skips a folder it may not open in silence, and
+    "not there" would then mean "could not look" (review 2026-12-29).
+    """
+    unreadable = 0
+    needle = nonce.encode()
+    try:
+        with os.scandir(conversations) as it:
+            folders = [e.path for e in it if e.is_dir()]
+    except OSError:
+        return False, 1
+    for folder in folders:
+        try:
+            with os.scandir(folder) as it:
+                # .tmp.: NomadNet has not finished writing it
+                files = [e.path for e in it if e.is_file() and ".tmp." not in e.name]
+        except FileNotFoundError:
+            continue  # deleted while we looked
+        except OSError:
+            unreadable += 1
+            continue
+        for f in files:
+            try:
+                if needle in Path(f).read_bytes():
+                    return True, unreadable
+            except FileNotFoundError:
+                continue
+            except OSError:
+                unreadable += 1
+    return False, unreadable
+
+
+def await_in_nomadnet(cfg, plan: dict, nonce: str, storage: Path, timeout: float,
+                      poll: float = 1.0) -> int:
+    """Publish once; the verdict comes from what the running NomadNet stored."""
+    conversations = storage / "conversations"
+    if not conversations.is_dir():
+        print(f"UNKNOWN — no NomadNet conversations at {conversations}", file=sys.stderr)
+        return UNKNOWN
+    why = publish(cfg, plan["topic"], plan["payload"])
+    if why:
+        print(f"UNKNOWN — {why}", file=sys.stderr)
+        return UNKNOWN
+    print(f"published on {plan['topic']} (nonce {nonce}); watching the running "
+          f"NomadNet for {timeout:.0f}s")
+    start = time.monotonic()
+    while True:
+        found, unreadable = nonce_in_conversations(conversations, nonce)
+        if found:
+            print(f"ARRIVED — nonce {nonce} is in the running NomadNet "
+                  f"after {time.monotonic() - start:.0f}s")
+            return ARRIVED
+        if time.monotonic() - start >= timeout:
+            break
+        time.sleep(poll)
+    if unreadable or not nomadnet_pids()[0]:
+        print(f"UNKNOWN — {unreadable} stored message(s) unreadable, or NomadNet "
+              "stopped during the check", file=sys.stderr)
+        return UNKNOWN
+    print(f"NOT ARRIVED — nonce {nonce} is not in the running NomadNet after "
+          f"{timeout:.0f}s. Check: bash scripts/install_nomadnet.sh --check",
+          file=sys.stderr)
+    return NOT_ARRIVED
+
+
 _VERDICT_SENT = False
 
 
@@ -249,6 +328,8 @@ def main(argv=None) -> int:
                     help="NomadNet config file (default: beside the identity's storage dir)")
     ap.add_argument("--settle", type=float, default=3.0,
                     help="seconds between our announce and the publish (default 3)")
+    ap.add_argument("--in-nomadnet", action="store_true",
+                    help="leave NomadNet running and look for the message in ITS storage")
     args = ap.parse_args(argv)
 
     cfg, why = load_gateway_config()
@@ -260,7 +341,11 @@ def main(argv=None) -> int:
         print(f"UNKNOWN — {unreadable} process(es) could not be read; NomadNet may "
               "be among them (run as the user who runs NomadNet)", file=sys.stderr)
         return _verdict(UNKNOWN)
-    if pids:
+    if args.in_nomadnet and not pids:
+        print("UNKNOWN — NomadNet is not running; --in-nomadnet needs it running",
+              file=sys.stderr)
+        return _verdict(UNKNOWN)
+    if pids and not args.in_nomadnet:
         print(f"REFUSED — NomadNet is running (pid {', '.join(map(str, pids))}); "
               "this probe receives as its identity. Stop NomadNet, re-run, "
               "start it again.", file=sys.stderr)
@@ -277,10 +362,8 @@ def main(argv=None) -> int:
     except ImportError as e:
         print(f"UNKNOWN — {e} (install requirements/rns.txt)", file=sys.stderr)
         return _verdict(UNKNOWN)
-    from utils.paths import get_real_user_home
-
     id_path = Path(args.identity) if args.identity else (
-        get_real_user_home() / ".nomadnetwork" / "storage" / "identity")
+        nomadnet_dir() / "storage" / "identity")
     if not id_path.exists():
         print(f"UNKNOWN — no NomadNet identity at {id_path} "
               "(start NomadNet once: scripts/install_nomadnet.sh)", file=sys.stderr)
@@ -295,6 +378,9 @@ def main(argv=None) -> int:
               f"is {own_hex}; re-run scripts/configure_gateway.sh", file=sys.stderr)
         return _verdict(REFUSED)
     nn_storage = id_path.parent
+    if args.in_nomadnet:
+        return _verdict(await_in_nomadnet(cfg, plan, nonce, nn_storage,
+                                          max(0.0, args.timeout)))
     nn_config = (Path(args.nomadnet_config) if args.nomadnet_config
                  else nn_storage.parent / "config")
     shown, why = nomadnet_presentation(nn_storage, nn_config, own_hex)

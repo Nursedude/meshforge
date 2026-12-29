@@ -51,6 +51,8 @@ updates:
       # crypto/packet format forks the NETWORK, not just the code).
       - dependency-name: rns
       - dependency-name: lxmf
+      # requirements/nomadnet.txt: the newest one cannot hear our Reticulum (BIC-4)
+      - dependency-name: nomadnet
 
       # -- Python-floor ignores: REMOVED 2026-09-20 with the 3.9 retirement
       # Three entries lived here (requests, pytest, websockets) holding back

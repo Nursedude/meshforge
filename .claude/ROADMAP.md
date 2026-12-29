@@ -156,9 +156,14 @@ the RNS/LXMF forks. Offering: S standalone · F fleet.
 Operator's order. **Cut 12-16 until the v0.8.0 tag** (MAP-H back 12-21). Product share ≥ 50 % (`harness_share.py
 --days 7`, logged in each handoff; a measure, not a gate; operator 11-14).
 
+- **BIC-4** [MF][fork] S+F — our patches onto RNS 1.6.2, so current stock clients hear us, both ways. Gates v0.8.0 (op 12-29: first)
+  1.6.2 refuses our announces + direct sends (0 of 4); 1.6.1 works. Stopgap for new installs: `requirements/nomadnet.txt`. Fleet roll = ask the operator. Provenance 12-29.
+  public: Prove MeshForge's pinned Reticulum talks to stock Reticulum in both directions on real radios.
+  status: planned
+- **SEND-2** [MF][MA] S+F twin→MA — a lost radio reply ends as UNKNOWN: never sent twice, never called "not sent". Gates v0.8.0 (op 12-29)
+  Real in code; no lost reply in ~4,600 fleet sends. Q-CLAIM stays out of it. Provenance 12-29.
 - **REL-1** [MF] S — a release when ready (~quarterly): tag + a changelog a ham can read; each runs the gate-5 virtual drill (brief 42fbS7, 10-27)
-  v0.8.0-beta = first GitHub Release (rule 3). 12-01: known-issues release, no cherry-picks (`compatibility.md`); X = `2956c6a6` (op 12-24), soak to 12-31; one row per deploy in `plans/rel1_v080_soak.md`.
-  12-08 review: cut-recipe fixes + 4 operator calls: soak plan § 12-08.
+  v0.8.0-beta = first GitHub Release (rule 3). No X now: `c5655659` retired (op 12-29). New X after BIC-4 + SEND-2, then 7 days: `plans/rel1_v080_soak.md`. The moc4 real-Pi test waits for that X (op 12-29).
   SD (op 12-20): v0.8.0-beta ships with the MEASURED SD write rate in known issues; 1-2 GB/day/box gates v0.8.1. Provenance 12-20.
   NEXT (op 12-17, after 3075baef re-trace): moc3 card-swap drill — clone→HE card, same-box check + runbook.
 - **SEC-3** [MF][MA] S+F twin→MA — security slice gating REL-1's v0.8.0 tag (= gate 10): every high finding fixed or named in known issues
@@ -207,10 +212,6 @@ PARKED 11-04, revisit 12-04:
 - **MC-119** [MA] S+F — MeshCore fw 1.19.0 vs MA's pinned `meshcore==2.3.7` (PyPI 2.3.24): read companion-protocol changes, parity vs a stock 1.19 companion. Provenance 12-08
 - **R2** [MF][MA] F — moc3 antenna baseline → swap (it stays SMALL) → repeat R2 with n≥5 per size, interference logged on every run
   R2 = RNode pair moc3↔VolcanoAI measured SMCI-style (MA `lab/lxmf_tracer`, RNode-only path: LXMF bps, RTT p50/p90, success rate); operator present, TCP legs held down; baseline first (`rnstatus` SF7/250), a control that can fail; log the v3 interference-avoidance state. Reminder `rnode-pair-measure-r2`. Feeds R8.
-- **BIC-4** [MF][fork] S+F — interop vs CURRENT stock RNS, both directions, real hardware → merge-forward or stay-pinned record
-  12-20: 1.6.2 enforces stamps (1.6.0 notes: non-1.6.x transports can't talk to it). Decide when a supported client (Sideband/MeshChatX/NomadNet) ships ≥1.6.2: drill it ↔ our rnsd, both ways. Not a release gate.
-  public: Prove MeshForge's pinned Reticulum talks to stock Reticulum in both directions on real radios.
-  status: planned
 - **BIC-6** [MF] S+F — best-available-route: the router uses measured leg health so a flaky RF leg cannot own paths (1.1, not a 1.0 gate)
   RNS modes don't do this (R9: picks by hops, then newest announce). Breaker on the hand-off witness first (an rnsd wedge kills all cross-mesh traffic). Needs BIC-2's measurements.
   public: Pick the best working route between meshes from measured link health, not just hop count.
@@ -327,7 +328,7 @@ PRUNED from NEXT 11-14 (operator: no ID-named commit ≥30 d; revisit 12-04):
 - **R6** [fork] S offer-back — to SMCI: findings, operator reports.
 - **RNS-UP** [fork] S offer-back — 3 fixes stock 1.5.7 lacks (mf.2 gateway KeyError, mf.3/4 `@rns` detach, mf.11 `rpc_listener`) + RNode v3 IA hold: findings, operator reports (no AI code)
 - **UPL-1** [MF] F — uplink HEADROOM on `/fleet`: read the dish's own `get_history` ring buffer (per-second down/up, PoP latency, drop) and render peak/p95 beside the current line — `get_status` is one sample (read 0.5 Mbps while video streamed). Read-only.
-- **M2R-WAKE** [MF][MA] S+F twin→MA — wake-on-announce: make a returning peer's deferred M→R rows due at once — only if the 6f soak shows the ≤5 min cap matters. Propagation handoff SHELVED 10-17 (no consumer; design on file in the 6f provenance row; reopen only for a MEASURED intermittent peer that fetches from `3968a2ee`).
+- **M2R-WAKE** [MF][MA] S+F twin→MA — wake-on-announce: make a returning peer's deferred M→R rows due at once — only if the 6f soak shows the ≤5 min cap matters. Provenance 12-29.
 - **JSONL** [MF][MA] S+F twin→MA — ONE append-only JSONL posture, `utils/jsonl_io.py`; move every copy onto it (`mini_dudeai/history.py`, `scripts/sdr_interference.py`, …) (operator 09-24 "queue B").
 - **HX-INERT** [MF][MA] S+F twin→MA — the inert-tier CUT (operator 10-22 "your call": keep, reframed): measure every detector class's disposition on every box; a class `inert` on ALL boxes is cut (with its tests + docs), a class `clean` anywhere is kept — the footprint rule (`clean` everywhere = KEEP, `inert` everywhere = CUT); removal only, never a new instrument
 - **BOT-HW** [bot] S — verify the companion client on real radios: serial (USB disconnect/reconnect, T-Beam / T-Echo / Heltec, baud detection), TCP to meshtasticd (local + remote), MQTT (public-broker flow end to end, topic parsing, custom brokers), BLE (Linux + Pi discovery, pairing lifecycle, several devices)

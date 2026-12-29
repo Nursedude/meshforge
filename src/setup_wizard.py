@@ -133,7 +133,7 @@ class SetupWizard:
             'display': 'NomadNet',
             'check_cmd': ['nomadnet', '--version'],
             'systemd': None,
-            'install_hint': 'pipx install nomadnet',
+            'install_hint': 'bash /opt/meshforge/scripts/install_nomadnet.sh',
         },
         {
             'name': 'lxmf',

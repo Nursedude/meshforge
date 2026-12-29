@@ -60,7 +60,10 @@
 # version SSOT enforced by scripts/rns_version_check.py. The baseline is
 # IDENTICAL to stock 1.3.8/1.0.1 except the +mf.N patches above + FORK.md/
 # NOTICE (interop PROVEN 07-17: cross-version LXMF round-trips direct, via
-# public transport node, and real-net tracer), so it stays wire-compatible
+# public transport node, and real-net tracer). NOT with 1.6.2: it does not
+# hear our announces and direct sends fail (measured 2026-12-29, BIC-4; it wants
+# stamps, which we do not send). With 1.6.1 both worked, so up to there it is
+# compatible
 # with the public Reticulum net (NomadNet, Sideband).
 # 1.3.8 base, +mf.4 (2026-10-01): join-only (require_shared_instance) never
 #                     binds @rns and a refusal is retryable in-process; MF/MA

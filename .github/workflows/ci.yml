@@ -130,6 +130,8 @@ jobs:
             -r requirements/ai.txt \
             -r requirements/ci.txt \
             -r requirements/ci_full.txt
+          # On its own: a separate environment on the user's box (pipx)
+          python -m pip install --dry-run --quiet -r requirements/nomadnet.txt
 
   test:
     # Explicit name: the bare "Test Suite" auto-name appends ALL matrix

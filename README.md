@@ -15,7 +15,7 @@ arrived, or that it can't tell.
 
 | The road | Where it stands |
 |---|---|
-| Meshtastic ↔ Reticulum | Carrying real traffic since April 2026 |
+| Meshtastic ↔ Reticulum | Carrying real traffic since April 2026. Not yet with Reticulum 1.6.2, which NomadNet 1.5.2 needs: direct messages failed in our tests. Our installer uses NomadNet 1.5.1 until that is fixed |
 | Meshtastic ↔ Meshtastic, different presets | 1,436 of 1,436 in one 24-hour bench run; field setup not proven yet |
 | MeshCore | Experimental here; [MeshAnchor](https://github.com/Nursedude/meshanchor) is the MeshCore home, and a listening post on Hawaii's community CoreScope map since 2026-12-26 |
 | AREDN | Monitored; Meshtastic bridge in pilot, through Raven |

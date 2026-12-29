@@ -35,6 +35,10 @@ on:
         description: "REL-1 step 2 / gate 5 END: run the README's gateway commands, then prove a mesh text ARRIVES over LXMF (yes = run)"
         required: false
         default: ""
+      nomadnet_newest:
+        description: "Control: install PyPI's newest NomadNet instead of our pinned one (yes). The NomadNet leg must then FAIL while our Reticulum is older than 1.6.2"
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -194,7 +198,7 @@ jobs:
             RADIO="no /usr/bin/meshtasticd — dispatch with installer_args=--force-native"
           fi
           docker exec box bash -c 'dpkg -l meshtasticd 2>&1 | tail -1; systemctl status mf-drill-sim-radio --no-pager; journalctl -u mf-drill-sim-radio --no-pager -n 60' >> gw_simradio.log 2>&1
-          NN_RC=$(gx 'bash scripts/install_nomadnet.sh' gw_nomadnet.log)
+          NN_RC=$(gx "MF_NOMADNET_NEWEST=${{ inputs.nomadnet_newest == 'yes' && '1' || '0' }} bash scripts/install_nomadnet.sh" gw_nomadnet.log)
           # README step 2: the channel. N is read back from the node, as a
           # human would read it from --ch-add's report.
           CHADD_RC=$(gx 'meshtastic --host localhost --ch-add meshforge' gw_chadd.log)
@@ -210,12 +214,18 @@ jobs:
           sleep 30
           GW_ACTIVE=$(docker exec box systemctl is-active meshforge-gateway 2>&1)
           docker exec box journalctl -u meshforge-gateway --no-pager -n 300 > gw_journal_before.log 2>&1
+          # END in software we did not write: the RUNNING NomadNet stores it.
+          # Before the stop below; that probe receives with OUR Reticulum.
+          gx '~/.local/share/pipx/venvs/nomadnet/bin/python3 -m pip list 2>/dev/null | grep -iE "^(rns|lxmf|nomadnet) " || pipx runpip nomadnet list | grep -iE "^(rns|lxmf|nomadnet) "' gw_nn_versions.log >/dev/null
+          INNN_RC=$(gx 'timeout 400 python3 scripts/validate_mesh_to_rns.py --in-nomadnet --timeout 300' gw_in_nomadnet.log)
+          echo "$INNN_RC" > gw_in_nomadnet_rc.log
           # the probe receives AS the NomadNet identity and refuses while it runs
           STOP_RC=$(gx 'XDG_RUNTIME_DIR=/run/user/$(id -u) systemctl --user stop nomadnet' gw_nn_stop.log)
           PROBE_RC=$(gx 'timeout 240 python3 scripts/validate_mesh_to_rns.py --timeout 120' gw_probe.log)
           # with the stamp on, a delivery is slow but can be quick by luck
-          STAMP=$(grep -q "Turned off NomadNet's stamp" gw_configure.log && echo "turned off" || echo "NOT TURNED OFF")
-          echo "$STAMP" > gw_stamp.log
+          # (read back after step 4: NomadNet 1.5.1 has none to turn off)
+          STAMP=$(gx 'python3 scripts/nomadnet_stamp_cost.py --dry-run --home "$HOME"' gw_stamp_read.log)
+          echo "$STAMP" > gw_stamp.log  # 0 = NomadNet asks senders for none
           echo "$PROBE_RC" > gw_probe_rc.log  # the shell exit code itself, kept as evidence
           docker exec box journalctl -u meshforge-gateway --no-pager -n 300 > gw_journal_after.log 2>&1
           {
@@ -233,7 +243,9 @@ jobs:
             echo "| 3 restart rnsd | rc=$RNSD_RC |"
             echo "| 4 configure_gateway.sh | rc=$CFG_RC |"
             echo "| 4 install_gateway_service.sh | rc=$SVC_RC — unit: $GW_ACTIVE |"
-            echo "| NomadNet's stamp (step 4) | $STAMP |"
+            echo "| NomadNet's stamp after step 4 | rc=$STAMP (0 = asks for none) |"
+            echo "| NomadNet's versions | $(tr -s ' \n' ' ' < gw_nn_versions.log | tail -c 120) |"
+            echo "| **END: in the RUNNING NomadNet** | **rc=$INNN_RC** (0 ARRIVED · 1 NOT ARRIVED · 2 UNKNOWN) |"
             echo "| stop NomadNet for the probe | rc=$STOP_RC |"
             echo "| **END: validate_mesh_to_rns.py** | **rc=$PROBE_RC** (0 ARRIVED · 1 NOT ARRIVED · 2 UNKNOWN · 3 REFUSED · 124 timeout) — $(grep -m1 -E '^(ARRIVED|NOT ARRIVED|UNKNOWN|REFUSED)' gw_probe.log) |"
             echo "| gateway 'Bridge Mesh→RNS' lines | $(grep -c 'Bridge Mesh→RNS' gw_journal_after.log) |"
@@ -246,3 +258,25 @@ jobs:
           name: stranger-drill-${{ matrix.release }}
           path: "*.log"
           retention-days: 30
+
+      # Operator 2026-12-28: green must mean the message arrived. The install
+      # legs above stay in observe mode; these three are judged.
+      - name: Judge the gateway leg (arrival, not exit 0 of the installer)
+        if: always() && inputs.gateway == 'yes'
+        env:
+          CONTROL: ${{ inputs.nomadnet_newest }}
+        run: |
+          bad=0
+          # The control is green when the check FAILED as it must (1 = NOT
+          # ARRIVED; 2 = could not see is no proof either way)
+          if [ "$CONTROL" = yes ]; then wants="gw_in_nomadnet_rc.log:1 gw_stamp.log:0"
+          else wants="gw_in_nomadnet_rc.log:0 gw_probe_rc.log:0 gw_stamp.log:0"; fi
+          for want in $wants; do
+            f=${want%%:*}; v=$(cat "$f" 2>/dev/null || echo "no $f")
+            if [ "$v" = "${want#*:}" ]; then echo "PASS $f: $v"; else echo "FAIL $f: '$v', want '${want#*:}'"; bad=1; fi
+          done
+          # a dead gateway also delivers nothing: the control needs one that tried
+          if [ "$CONTROL" = yes ] && ! grep -q 'Bridge Mesh→RNS' gw_journal_after.log; then
+            echo "FAIL control: the gateway bridged nothing, so NomadNet was not tested"; bad=1
+          fi
+          exit $bad

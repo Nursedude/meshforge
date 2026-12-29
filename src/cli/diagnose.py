@@ -515,7 +515,7 @@ def check_nomadnet():
                             "NomadNet log", False,
                             "missing Python dependency"
                         )
-                        print("    Fix: pipx reinstall nomadnet")
+                        print("    Fix: bash /opt/meshforge/scripts/install_nomadnet.sh --reinstall")
                         error_found = True
                         break
                 if not error_found:
@@ -528,7 +528,7 @@ def check_nomadnet():
             print(f"    Log: {logfile} (not found yet)")
     else:
         print_status("NomadNet", False, "not installed")
-        print("    Install with: pipx install nomadnet")
+        print("    Install with: bash /opt/meshforge/scripts/install_nomadnet.sh")
 
 
 def check_processes():

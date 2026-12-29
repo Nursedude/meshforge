@@ -88,6 +88,7 @@ SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
 WRAPPER_TEMPLATE="${REPO_ROOT}/templates/python/nomadnet_wrapper.py"
+NN_CONSTRAINTS="${REPO_ROOT}/requirements/nomadnet.txt"
 UNIT_TEMPLATE="${REPO_ROOT}/templates/systemd/nomadnet-user.service"
 RNS_ALIGN_CLI="${REPO_ROOT}/scripts/rns_alignment.py"
 
@@ -212,8 +213,53 @@ ensure_pipx() {
 # Step 4: pipx-install nomadnet (used by default + reinstall)
 # --------------------------------------------------------------------
 pipx_install_nomadnet() {
-    echo "Installing nomadnet via pipx (as ${REAL_USER})..."
-    run_as_user_with_path pipx install nomadnet
+    # Versions: requirements/nomadnet.txt (why: the newest NomadNet cannot hear
+    # our Reticulum). MF_NOMADNET_NEWEST=1 takes PyPI's newest instead; the
+    # stranger drill uses it to prove its check can fail.
+    if [[ "${MF_NOMADNET_NEWEST:-}" == "1" ]]; then
+        echo "Installing the NEWEST nomadnet via pipx (as ${REAL_USER}, MF_NOMADNET_NEWEST=1)..."
+        run_as_user_with_path pipx install nomadnet
+        return
+    fi
+    if [[ ! -r "${NN_CONSTRAINTS}" ]]; then
+        echo "ERROR: ${NN_CONSTRAINTS} is missing: not installing an unchecked version" >&2
+        return 1
+    fi
+    echo "Installing nomadnet via pipx (as ${REAL_USER}, versions from ${NN_CONSTRAINTS})..."
+    run_as_user_with_path pipx install --pip-args="--constraint ${NN_CONSTRAINTS}" nomadnet
+}
+
+# Echoes "deaf <version>" when NomadNet's own Reticulum refuses ours,
+# "ok <version>", or "unknown" (never read as ok).
+nomadnet_rns_state() {
+    local py ver
+    py="$(dirname "$(readlink -f "${NN_BIN}")")/python3"
+    ver="$(run_as_user "${py}" -I -c \
+        'from importlib.metadata import version; print(version("rns"))' 2>/dev/null)" || ver=""
+    if [[ ! "${ver}" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?([+].*)?$ ]]; then
+        echo "unknown"
+    elif [[ "${ver}" != *"+mf."* ]] \
+            && [[ "$(printf '%s\n1.6.2\n' "${ver}" | sort -V | head -1)" == "1.6.2" ]]; then
+        echo "deaf ${ver}"
+    else
+        echo "ok ${ver}"
+    fi
+}
+
+warn_if_deaf() {
+    local state
+    state="$(nomadnet_rns_state)"
+    case "${state}" in
+        deaf*)
+            echo "  DRIFT: NomadNet has Reticulum ${state#deaf }, which refuses messages from ours:"
+            echo "    messages from the mesh may not arrive. This keeps your identity:"
+            echo "    bash $0 --reinstall"
+            return 1 ;;
+        unknown)
+            echo "  UNKNOWN: could not read which Reticulum NomadNet has"
+            return 1 ;;
+        *)  echo "  NomadNet's Reticulum: ${state#ok } (OK)" ;;
+    esac
 }
 
 pipx_uninstall_nomadnet() {
@@ -342,6 +388,10 @@ do_check() {
         drift=$((drift + 1))
     fi
 
+    if [[ "${method}" == "pipx" ]] && ! warn_if_deaf; then
+        drift=$((drift + 1))
+    fi
+
     exec_cmd="$(canonical_exec_command)"
     if [[ -z "${exec_cmd}" ]]; then
         echo "  DRIFT: cannot derive canonical ExecStart"
@@ -396,6 +446,7 @@ do_install() {
             ;;
         pipx)
             echo "NomadNet already installed via pipx — refreshing wrapper + unit only."
+            warn_if_deaf || true
             ;;
         pip-user|apt|unknown)
             cat >&2 <<EOF
@@ -413,6 +464,11 @@ EOF
 }
 
 do_reinstall() {
+    # before anything is removed: the install step below refuses without it
+    if [[ "${MF_NOMADNET_NEWEST:-}" != "1" && ! -r "${NN_CONSTRAINTS}" ]]; then
+        echo "ERROR: ${NN_CONSTRAINTS} is missing: nothing removed" >&2
+        return 1
+    fi
     if [[ "${WIPE_IDENTITY}" == "yes" ]]; then
         if [[ -d "${IDENTITY_DIR}" ]]; then
             echo "Wiping ${IDENTITY_DIR} (--wipe-identity)..."

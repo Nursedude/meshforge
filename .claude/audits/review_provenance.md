@@ -5932,3 +5932,39 @@ moc4 ran `meshforge-maps` active+enabled at `f8e8d2a` (role collector → maps d
 | 2026-12-28 | **Installer faults the drills found** (operator: "yes, build the upgrade drill", then "go" for the meshtastic command) `scripts/lib/install_common.sh`, `scripts/install_noc.sh`, `scripts/reinstall.sh`, `install.sh`, `tests/test_installer_never_asks.py` | Fable subagent, non-author: r6 NOT CLEAN (the reinstall check could refuse a healthy box), narrowed; the `meshtastic` command fix came after r6 | this commit | Upgrade drill 52423964044: a hidden dpkg question left meshtasticd half configured, and reinstall.sh removed the app before finding apt broken. Stranger drill 52425661673: no `meshtastic` command when the package installs properly. Delivery on drill boxes 7 to 103 s before and after the upgrade, cause UNKNOWN; moc 7 d n=428 median 0.1 s, max 20 s |
 | 2026-12-28 | **NomadNet's default stamp made new gateways slow** (operator: "lets follow your advice - slow is not good especially if latency just drops things") `scripts/nomadnet_stamp_cost.py`, `scripts/configure_gateway.sh`, `README.md`, `tests/test_nomadnet_stamp_cost.py`, both drill workflows | Fable subagent, non-author: r8 NOT CLEAN (it could edit a config NomadNet does not load; a sentence not always true; both drills could pass by luck), folded; that fold not re-read | this commit | NomadNet 1.5.2 writes `required_stamp_cost = 20` for new users (its source, read verbatim). LXMF finds stamps one message at a time and holds the rest in memory. Drill boxes 7 s to over 300 s; moc has None, 7 d n=428 median 0.1 s. MeshAnchor has no such setup script |
 | 2026-12-28 | **How to upgrade, one list** `docs/install.md` (and the v0.8.0 release notes draft) | Fable subagent, non-author, reading as a v0.7.0-beta user: r9 NOT CLEAN (one paste ran the old reinstall.sh whatever the check said; NomadNet by hand), folded; that fold not re-read. It read the fold of 0c8ba75a: CLEAN | this commit | Steps 1 to 4 are what upgrade drill 52434718018 ran for update.sh. The three cures: read, not run |
+
+## 2026-12-29 — operator decisions on the domain map review (BIC-4, SEND-2, REL-1)
+
+Operator, 2026-12-29: "i agree with your recommendations - this matters and i want us to follow the project doc".
+The recommendations: BIC-4 before SEND-2, both in v0.8.0; the moc4 real-Pi test waits for the new release commit.
+The map doc (W44JXfYdHGqddWwzXzc9V6) records the same day: `c5655659` retired, a new X after both, a new 7-day soak.
+The roadmap fold waits for the tag. A fleet-wide Reticulum roll is NOT covered and needs the operator's word.
+
+**Measured** (VolcanoAI, loopback, no radio, no gateway; fork rns 1.3.9+mf.1 / lxmf 1.0.1+mf.15):
+- vs stock 1.6.2 / 1.3.2, TCP ×3 and as a client of our shared instance ×1: 1.6.2 never heard our announce, DIRECT
+  failed both ways, OPPORTUNISTIC arrived both ways. 0 of 4.
+- vs stock 1.6.1 / 1.3.1, TCP ×1 and as a client of our shared instance ×2: both methods delivered both ways. 3 of 3.
+- controls: fork-fork and 1.6.2-1.6.2 delivered.
+- SEND-2: `send_text_direct_with_id` returns None after a fake radio took the packet and went silent or reset. moc:
+  1,115 sends since 11-22, 16 failed tries, all <= 0.021 s (radio service down). moc3: 3,506 since 12-03, none failed.
+- All five fleet NomadNet installs run our fork, so the fleet could not show the break. The stranger drill stopped
+  NomadNet and received with our fork, so it passed on 12-28 (run 52434721418).
+
+**Roadmap text replaced, moved verbatim (MF012):**
+
+- REL-1: v0.8.0-beta = first GitHub Release (rule 3). 12-01: known-issues release, no cherry-picks (`compatibility.md`); X = `2956c6a6` (op 12-24), soak to 12-31; one row per deploy in `plans/rel1_v080_soak.md`.
+- REL-1: 12-08 review: cut-recipe fixes + 4 operator calls: soak plan § 12-08.
+- BIC-4: - **BIC-4** [MF][fork] S+F — interop vs CURRENT stock RNS, both directions, real hardware → merge-forward or stay-pinned record
+- BIC-4: 12-20: 1.6.2 enforces stamps (1.6.0 notes: non-1.6.x transports can't talk to it). Decide when a supported client (Sideband/MeshChatX/NomadNet) ships ≥1.6.2: drill it ↔ our rnsd, both ways. Not a release gate.
+- M2R-WAKE: Propagation handoff SHELVED 10-17 (no consumer; design on file in the 6f provenance row; reopen only for a MEASURED intermittent peer that fetches from `3968a2ee`).
+
+**NomadNet pin: review.** `requirements/nomadnet.txt`, `scripts/install_nomadnet.sh`,
+`scripts/validate_mesh_to_rns.py`, `.github/workflows/{stranger_drill,upgrade_drill,ci}.yml`,
+`.github/dependabot.yml`, `tests/test_nomadnet_install_pin.py`. Fable subagent, non-author, by RUNNING: r1 NOT CLEAN,
+6 important. The drill's stamp check could never pass with NomadNet 1.5.1 (its default is None); an unreadable folder
+and a NomadNet under `~/.config` read as NOT ARRIVED; the check could publish to another inbox; three texts said more
+than was measured; install and reinstall wiring was untested. All folded. r2 NOT CLEAN, 1: the fold let the upgrade
+drill accept a stamp that was never turned off (reverted; its own test caught it); the control now also needs a
+gateway that bridged. That last fold was not re-read. Suite on 37a9a94d: 38,447 / 1 (the new
+manifest was resolved by no CI job; Dependabot could also have offered 1.5.2). Not measured by anyone yet: NomadNet
+itself receiving from a gateway; the stranger drill's two runs (pinned, and `nomadnet_newest=yes` as control) do that.

@@ -482,8 +482,8 @@ class NomadNetHandler(NomadNetSubmenusMixin, NomadNetIOOpsMixin,
                 logger.debug(f"NomadNet version check failed: {e}")
         else:
             print("  NOT INSTALLED")
-            print("  Install:   pipx install nomadnet")
-            print("             (installs rns + lxmf automatically)")
+            print("  Install:   bash /opt/meshforge/scripts/install_nomadnet.sh")
+            print("             (or Install NomadNet in this menu)")
 
         # Process
         print()
