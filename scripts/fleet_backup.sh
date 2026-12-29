@@ -196,6 +196,21 @@ backup_config_dbs() {
     done
 }
 
+# backup_rns_address_book STORAGE DEST_DB LABEL: RNS 1.6 keeps known
+# destinations AND ratchets in known_destinations.db and removes the old files.
+# Older RNS has no such file: silent. Not captured = a named gap.
+backup_rns_address_book() {
+    local db="$1/known_destinations.db" dest="$2" label="$3"
+    [[ -f "$db" ]] || return 0
+    if safe_sqlite_backup "$db" "$dest"; then
+        log_info "${label}/known_destinations.db"
+        backed_up=$((${backed_up:-0} + 1))
+        return 0
+    fi
+    log_warn "${label}/known_destinations.db: NOT captured"
+    echo "sqlite:${label}/known_destinations.db (NOT captured)" >> "${IDENTITY_GAP_FLAG:-/dev/null}"
+}
+
 # Read a key from fleet.json using python3 (available on RPi OS)
 # Falls back gracefully if python3 or fleet.json is missing
 fleet_config_get() {
@@ -519,6 +534,9 @@ do_local_backup() {
             backed_up=$((backed_up + 1))
         fi
 
+        backup_rns_address_book /etc/reticulum/storage \
+            "$staging/etc/reticulum/storage/known_destinations.db" /etc/reticulum/storage
+
         # Interfaces directory (operator-managed RNS interface plugins, if any)
         if [[ -d /etc/reticulum/interfaces ]]; then
             cp -a /etc/reticulum/interfaces "$staging/etc/reticulum/interfaces"
@@ -571,6 +589,8 @@ do_local_backup() {
             log_info "~/.reticulum/storage/known_destinations"
             backed_up=$((backed_up + 1))
         fi
+        backup_rns_address_book "$user_rns/storage" \
+            "$staging/home/reticulum/storage/known_destinations.db" "~/.reticulum/storage"
     fi
 
     # --- meshtasticd config ---

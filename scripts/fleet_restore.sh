@@ -832,7 +832,7 @@ _db_holders() {
 
 # _db_fail REL WHY — one loud, counted refusal.
 _db_fail() {
-    echo -e "  ${RED}!${NC} ~/.config/meshforge/$1 NOT restored: $2" >&2
+    echo -e "  ${RED}!${NC} ${_DB_LABEL:-~/.config/meshforge}/$1 NOT restored: $2" >&2
     ETC_RESTORE_FAILED=$((ETC_RESTORE_FAILED + 1))
 }
 
@@ -913,6 +913,24 @@ restore_config_dbs() {
     done
 }
 
+# restore_rns_address_books: RNS 1.6's known_destinations.db (pairs with
+# backup_rns_address_book). Same swap and same refusal of a held DB.
+# MF_RESTORE_ROOT: test seam (unset -> /).
+restore_rns_address_books() {
+    local pair src dst failed
+    for pair in "$EXTRACT_DIR/etc/reticulum/storage|${MF_RESTORE_ROOT:-}/etc/reticulum/storage" \
+                "$EXTRACT_DIR/home/reticulum/storage|${TARGET_HOME}/.reticulum/storage"; do
+        src="${pair%%|*}" dst="${pair#*|}"
+        [[ -f "$src/known_destinations.db" ]] || continue
+        failed=$ETC_RESTORE_FAILED
+        local _DB_LABEL="$dst"
+        restore_config_dbs "$src" "$dst"
+        [[ $ETC_RESTORE_FAILED -eq $failed ]] || continue
+        echo -e "  ${GREEN}+${NC} $dst/known_destinations.db"
+        RESTORED=$((RESTORED + 1))
+    done
+}
+
 # restore_meshforge_config — the ~/.config/meshforge leg: DBs first (above),
 # then everything else copied as before.
 restore_meshforge_config() {
@@ -954,6 +972,7 @@ restore_meshforge_config() {
     RESTORED=$((RESTORED + 1))
 }
 restore_meshforge_config
+restore_rns_address_books
 
 # --- Claude Code AI memory ---
 if [[ -d "$EXTRACT_DIR/home/claude" ]]; then
