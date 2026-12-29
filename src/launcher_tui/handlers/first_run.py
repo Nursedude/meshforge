@@ -757,7 +757,8 @@ class FirstRunHandler(BaseHandler):
                     "Region Not Saved",
                     f"Could not save region {choice}:\n{e}\n\n"
                     "Your regulatory region was NOT set — re-run the wizard or "
-                    "set the region from Settings before transmitting."
+                    "set it before transmitting:\n"
+                    "Mesh Networks > Meshtastic > Set Region."
                 )
 
     # -- USB device detection ----------------------------------------------

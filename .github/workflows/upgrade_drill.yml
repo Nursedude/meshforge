@@ -1,0 +1,212 @@
+# Upgrade drill — a box running the last release takes the new one.
+#
+# WHY (operator 2026-12-28): the stranger drill only starts from an empty box,
+# but everyone who already runs MeshForge upgrades. The release notes make
+# promises about that and they came from reading code. Here v0.7.0-beta is
+# installed on a Debian box to throw away, "the release comes out" (the box's
+# own copy of the repo moves `main` to this commit), and the user does what
+# docs/install.md says: update.sh, or reinstall.sh.
+#
+# PASS = the old box really bridged before; every upgrade command exited 0;
+# every promise in scripts/upgrade_drill_state.py HOLDS; and a mesh text ARRIVES
+# over LXMF afterwards with no repair. A bridge that comes back only after the
+# gateway steps are run again is a FAIL that says so. A condition for the tag: docs/compatibility.md
+# step 5. The radio is meshtasticd's simulated one: nothing transmits.
+#
+#   gh workflow run upgrade_drill.yml --ref <main or the candidate tag> [-f from=v0.7.0-beta]
+#
+# NOT covered: a real radio, a small /run (the log stays on the card there), the
+# app's own updater, the `dialog` package and the crontab line, the mosquitto file
+# the app writes (the drill box has none), and a box installed from the
+# release TAG updating later (step 6's ancestor check is what covers that).
+
+name: Upgrade drill (old release to this commit)
+
+on:
+  workflow_dispatch:
+    inputs:
+      from:
+        description: "The release tag the box runs before the upgrade"
+        required: false
+        default: "v0.7.0-beta"
+
+permissions:
+  contents: read
+
+env:
+  FROM_TAG: ${{ inputs.from }}
+  REPO: ${{ github.repository }}
+
+jobs:
+  drill:
+    name: ${{ matrix.path }} on debian ${{ matrix.release }} arm64
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        release: [bookworm, trixie]
+        path: [update, reinstall]
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+
+      - name: Build a fresh box (systemd as PID 1, user 'ham') with its own copy of the repo
+        run: |
+          mkdir box && cat > box/Dockerfile <<'EOF'
+          ARG RELEASE
+          FROM debian:${RELEASE}
+          ENV container=docker
+          RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y \
+                systemd systemd-sysv udev sudo git python3 ca-certificates \
+              && rm -rf /var/lib/apt/lists/* /usr/sbin/policy-rc.d \
+              && useradd -m -s /bin/bash ham \
+              && echo 'ham ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/ham
+          STOPSIGNAL SIGRTMIN+3
+          CMD ["/sbin/init"]
+          EOF
+          docker build -q --build-arg RELEASE=${{ matrix.release }} -t upgradebox box
+          docker run -d --name box --privileged --cgroupns=host \
+            --tmpfs /run --tmpfs /run/lock -v /sys/fs/cgroup:/sys/fs/cgroup:rw upgradebox
+          for i in $(seq 1 30); do
+            s=$(docker exec box systemctl is-system-running 2>/dev/null || true)
+            case "$s" in running|degraded) break;; esac; sleep 2
+          done
+          docker exec box loginctl enable-linger ham
+          # github.com's copy of the repo is played by one in the box, so that
+          # `main` can stand at the old release first and move later
+          docker exec -e FROM_TAG -e REPO box bash -c '
+            set -euo pipefail
+            git clone -q --bare "https://github.com/$REPO.git" /srv/meshforge.git
+            git -C /srv/meshforge.git update-ref refs/heads/main "$(git -C /srv/meshforge.git rev-parse "$FROM_TAG^{commit}")"
+            git config --system url."file:///srv/meshforge.git".insteadOf "https://github.com/Nursedude/meshforge.git"
+            git config --system safe.directory "*"
+            # the tools of this commit, apart from the installed code: the SAME probe
+            # judges the box before and after
+            git clone -q --no-checkout /srv/meshforge.git /srv/tool'
+          docker exec box git -C /srv/tool checkout -q "$GITHUB_SHA"
+          docker exec box chown -R ham:ham /srv/tool
+          echo "FROM_SHA=$(docker exec box git -C /srv/meshforge.git rev-parse "$FROM_TAG^{commit}")" >> "$GITHUB_ENV"
+
+      - name: The old release, installed and bridging, the way its own scripts do it
+        run: |
+          set +e
+          HAM_UID=$(docker exec box id -u ham)
+          for i in $(seq 1 30); do docker exec box test -S /run/user/$HAM_UID/bus && break; sleep 1; done
+          cat > gx.sh <<EOF
+          gx() { docker exec -u ham -e XDG_RUNTIME_DIR=/run/user/$HAM_UID -w "\${3:-/opt/meshforge}" box bash -lc "\$1" > "\$2" 2>&1; echo \$?; }
+          take() { docker exec box python3 /srv/tool/scripts/upgrade_drill_state.py take /home/ham; }
+          # the probe receives AS NomadNet's identity, so NomadNet stands aside for it
+          probe() {
+            gx 'systemctl --user stop nomadnet' nn_stop.log >/dev/null
+            gx 'timeout 240 python3 /srv/tool/scripts/validate_mesh_to_rns.py --timeout 120' "\$1"
+            gx 'systemctl --user start nomadnet' nn_start.log >/dev/null
+          }
+          pin() { gx 'sudo python3 /srv/tool/scripts/rns_rpc_key_pin.py "\$(python3 /srv/tool/scripts/rns_rpc_key_pin.py --rnsd-config --home "\$HOME")" ; sudo systemctl restart rnsd' "\$1" >/dev/null; }
+          EOF
+          . ./gx.sh
+          gx 'git clone -q https://github.com/Nursedude/meshforge.git meshforge' old_clone.log /home/ham
+          echo "install rc $(gx 'timeout 1800 sudo bash scripts/install_noc.sh --force-native </dev/null' old_install.log /home/ham/meshforge)"
+          tail -15 old_install.log
+          # the simulated radio: same stand-in as stranger_drill.yml
+          docker exec box bash -c 'systemctl stop meshtasticd; mkdir -p /etc/mf-drill-sim /var/lib/mf-drill-sim && printf -- "---\nLora:\n  Module: sim\nWebserver:\n  Port: 9443\nLogging:\n  LogLevel: info\nGeneral:\n  MaxNodes: 50\n  MaxMessageQueue: 100\n" > /etc/mf-drill-sim/config.yaml && systemd-run --unit=mf-drill-sim-radio /usr/bin/meshtasticd -s -c /etc/mf-drill-sim/config.yaml -d /var/lib/mf-drill-sim' > simradio.log 2>&1
+          for i in $(seq 1 60); do docker exec box timeout 2 bash -c "</dev/tcp/127.0.0.1/4403" 2>/dev/null && break; sleep 1; done
+          echo "nomadnet rc $(gx 'bash scripts/install_nomadnet.sh' old_nomadnet.log)"
+          gx 'meshtastic --host localhost --ch-add meshforge' old_chadd.log
+          gx 'for i in $(seq 1 90); do [ -s ~/.nomadnetwork/storage/identity ] && exit 0; sleep 1; done; exit 1' old_identity.log
+          echo "configure rc $(gx 'sudo scripts/configure_gateway.sh' old_configure.log)"
+          echo "service rc $(gx 'sudo scripts/install_gateway_service.sh' old_service.log)"
+          sleep 30
+          # a box that never bridged proves nothing about the upgrade
+          BASE_RC=$(probe probe_before.log); BASE_HOW="as installed"
+          if [ "$BASE_RC" != 0 ]; then
+            echo "old box, first probe rc $BASE_RC: pinning rnsd's key, as its owner would have had to"
+            tail -5 probe_before.log
+            pin old_rpckey.log
+            gx 'sudo systemctl restart meshforge-gateway' old_gwrestart.log
+            sleep 30
+            BASE_HOW="only after rnsd's key was pinned with the NEW release's tool"
+            BASE_RC=$(probe probe_before2.log); tail -5 probe_before2.log
+          fi
+          echo "BASE_RC=$BASE_RC" | tee -a "$GITHUB_ENV"; echo "BASE_HOW=$BASE_HOW" >> "$GITHUB_ENV"
+          take > before.json
+          cat before.json
+          docker exec box git -C /opt/meshforge describe --tags
+
+      - name: The release comes out, and the user upgrades (${{ matrix.path }})
+        run: |
+          set +e
+          . ./gx.sh
+          docker exec box git -C /srv/meshforge.git update-ref refs/heads/main "$GITHUB_SHA" || exit 1
+          if [ "${{ matrix.path }}" = update ]; then
+            R1=$(gx 'sudo bash scripts/update.sh </dev/null' update1.log); tail -60 update1.log
+            take > once.json
+            R2=$(gx 'sudo bash scripts/update.sh </dev/null' update2.log); tail -60 update2.log
+            take > twice.json
+            # the notes: a backup timer switched off after the update stays off
+            gx 'sudo systemctl disable --now meshforge-backup.timer' timer_off.log
+            R3=$(gx 'sudo bash scripts/update.sh </dev/null' update3.log)
+            TIMER=$(docker exec box systemctl is-enabled meshforge-backup.timer 2>/dev/null)
+            UPGRADE="$R1 $R2 $R3 timer-kept-off:$TIMER"; WANT="0 0 0 timer-kept-off:disabled"
+          else
+            UPGRADE=$(gx 'sudo bash /opt/meshforge/scripts/reinstall.sh --no-confirm </dev/null' update1.log /home/ham); WANT=0
+            tail -60 update1.log
+            take > once.json; cp once.json twice.json
+          fi
+          echo "UPGRADE=$UPGRADE" | tee -a "$GITHUB_ENV"; echo "WANT=$WANT" >> "$GITHUB_ENV"
+          python3 scripts/upgrade_drill_state.py judge before.json once.json twice.json "$FROM_SHA" "$GITHUB_SHA" ${{ matrix.path }} > judge.log 2>&1
+          echo "JUDGE_RC=$?" >> "$GITHUB_ENV"
+          cat judge.log
+
+      - name: The END — restart as the notes say, then a mesh text must arrive over LXMF
+        run: |
+          set +e
+          . ./gx.sh
+          gx "sudo systemctl try-restart 'meshforge-*.service'" restart.log
+          sleep 30
+          PROBE_RC=$(probe probe1.log)
+          HOW="no repair needed"
+          if [ "$PROBE_RC" != 0 ]; then
+            echo "first probe rc $PROBE_RC"; tail -5 probe1.log
+            # diagnosis only, never a pass: README gateway steps 3 and 4 again
+            pin fix_rpckey.log
+            gx 'sudo scripts/configure_gateway.sh' fix_configure.log
+            gx 'sudo scripts/install_gateway_service.sh' fix_service.log
+            sleep 30
+            HOW="after README gateway steps 3 and 4 were run again, rc $(probe probe2.log)"
+          fi
+          echo "PROBE_RC=$PROBE_RC" >> "$GITHUB_ENV"
+          echo "HOW=$HOW" >> "$GITHUB_ENV"
+          tail -5 probe*.log
+          docker exec box journalctl -u meshforge-gateway --no-pager -n 300 > gateway_journal.log 2>&1
+          docker exec box systemctl --failed --no-legend --plain > failed_units.log 2>&1
+          docker exec box systemctl list-units --all --no-legend --plain 'meshforge*' 'rnsd*' 'meshtasticd*' 'mosquitto*' > units.log 2>&1
+          cat failed_units.log units.log
+
+      - name: Verdict
+        if: always()
+        run: |
+          {
+            echo "## ${{ matrix.path }}: $FROM_TAG to ${GITHUB_SHA::8}, debian ${{ matrix.release }}"
+            cat judge.log
+            echo
+            echo "Exit codes of the upgrade: \`${UPGRADE:-unset}\`, wanted \`${WANT:-unset}\`. The old box bridged before: rc=${BASE_RC:-unset} (0 = yes), ${BASE_HOW:-not reached}."
+            echo
+            echo "**END:** validate_mesh_to_rns.py rc=${PROBE_RC:-unset} (0 = ARRIVED), ${HOW:-not reached}"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          if [ "${BASE_RC:-unset}" != 0 ]; then
+            echo "UNKNOWN: the old release never bridged here, so nothing was tested"; exit 1
+          fi
+          if [ "${UPGRADE:-unset}" != "${WANT:-none}" ] || [ "${JUDGE_RC:-unset}" != 0 ] || [ "${PROBE_RC:-unset}" != 0 ]; then
+            echo "NOT PASSED: upgrade ${UPGRADE:-unset} (wanted ${WANT:-unset}), judge rc=${JUDGE_RC:-unset} (1 broken, 2 unknown), message rc=${PROBE_RC:-unset}"
+            exit 1
+          fi
+
+      - name: Keep the evidence
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: upgrade-drill-${{ matrix.path }}-${{ matrix.release }}
+          path: |
+            *.log
+            *.json
+          retention-days: 30

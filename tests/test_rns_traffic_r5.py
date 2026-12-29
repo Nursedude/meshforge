@@ -149,7 +149,7 @@ def test_missing_binary_gives_one_remedy_never_pip():
     leg = _leg(t, present=False)
     text = "\n".join(leg.lines + leg.unobserved + [t.filter_reason])
     assert "pip" not in text
-    assert "Settings > Updates" in text
+    assert "Configuration > Software Updates" in text
 
 
 def test_leg_does_not_reparse_or_relog_the_dump(caplog):

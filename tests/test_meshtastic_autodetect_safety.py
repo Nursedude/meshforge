@@ -7,7 +7,7 @@ manager box the first ttyACM is the RNode rnsd holds (measured: meshtastic
 findPorts -> ['/dev/ttyACM0']). Three review rounds found a new hole in every
 filter (VID, rnsd discovery, --config=, mid-restart, sticky picks), so the
 operator chose (10-30): NEVER auto-pick. Automatic choice is TCP 4403 only;
-a USB radio is chosen ONCE in Settings > Meshtastic Connection, which now
+a USB radio is chosen ONCE in Configuration > MeshForge Settings > Meshtastic Connection, which now
 persists it (it never could before), and a port a Reticulum config declares
 is refused there too.
 """
@@ -217,7 +217,7 @@ def test_unconfigured_refusal_surfaces_the_detect_message(default_state, monkeyp
     monkeypatch.setattr(m.subprocess, "run", lambda argv, **k: type(
         "R", (), {"returncode": 1, "stdout": "", "stderr": "Connection refused"})())
     r = m._run_command(["--info"])
-    assert not r.success and "Settings > Meshtastic Connection" in r.message
+    assert not r.success and "Configuration > MeshForge Settings > Meshtastic Connection" in r.message
 
 
 def test_ensure_connection_sees_the_saved_choice(default_state, monkeypatch):
@@ -310,4 +310,4 @@ def test_no_usb_message_still_names_the_settings_path(monkeypatch, tmp_path):
     (tmp_path / "dev").mkdir()
     monkeypatch.setattr(m, "_meshtasticd_tcp_up", lambda: False)
     r = m.auto_detect_connection(dev_dir=tmp_path / "dev", rns_configs=[])
-    assert not r.success and "Settings > Meshtastic Connection" in r.message
+    assert not r.success and "Configuration > MeshForge Settings > Meshtastic Connection" in r.message

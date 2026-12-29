@@ -587,7 +587,7 @@ class RNSDiagnosticsHandler(BaseHandler):
                         print(f"\n{tool_name} reported an error. View rnsd logs in-app (RNS > Diagnostics).")
         except FileNotFoundError:
             print(f"\n{tool_name} not found. Is RNS installed?")
-            print("Reinstall MeshForge to restore RNS (Settings > Updates).")
+            print("Reinstall MeshForge to restore RNS (Configuration > Software Updates).")
         except subprocess.TimeoutExpired:
             print(f"\n{tool_name} timed out. RNS may be unresponsive.")
             print("Restart rnsd from Service Control.")

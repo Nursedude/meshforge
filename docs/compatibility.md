@@ -41,8 +41,12 @@ ancestor*:
    (a missing guard), and reverts, have nothing to blame; the script lists
    them under "judge by hand", and a human decides whether X carried that
    defect.
-4. **Build the release commit:** X, then one commit that changes only
-   `src/__version__.py` and the changelog. The changelog's **"Known issues
+4. **Build the release commit:** X, then one commit that changes only the
+   version and the changelog: `src/__version__.py`, the places
+   `scripts/version_consistency_check.py` pins to it (`pyproject.toml`, the
+   README badge and heading), what `scripts/readme_stats.py --update`
+   rewrites, the "Known gaps (as of ...)" heading in `SECURITY.md`, and
+   `CHANGELOG.md`. The changelog's **"Known issues
    in this release"** section lists K. CI must be green for that exact SHA.
    Apart from the version string, this is the code the fleet ran.
 5. **Stranger drill:** the virtual install drill (1.0 gate 5) passes on the
@@ -50,9 +54,23 @@ ancestor*:
    release commit is on no branch, so push a candidate tag first and run
    `gh workflow run stranger_drill.yml --ref <candidate-tag>`; delete the
    candidate tag once the real one is pushed.
-6. **Tag:** the tag points at the release commit; no branch does, and
-   `main` gets the same version bump separately. Its date goes in the table
-   above, and a "Tested together" row records the checks.
+   **Upgrade drill (operator 2026-12-28), a condition for the tag:**
+   `gh workflow run upgrade_drill.yml --ref <candidate-tag> -f from=<last release>`
+   passes too. It installs the last release on throwaway boxes, upgrades them
+   the two ways [install.md](install.md) names, and needs every promise the
+   notes make about an upgrade to hold and a mesh text to arrive. A promise
+   that does not hold is fixed, or the notes say what really happens. The
+   summary also says if the old box bridged only after help: put that in the
+   notes too.
+6. **Tag, then merge (operator 2026-12-28):** the tag points at the release
+   commit. Right after it is pushed, merge the tag into `main`
+   (`git merge --no-ff <tag>`) and push. That brings `main` the version bump
+   and the changelog, and it is the one merge this trunk takes. Check it with
+   `git merge-base --is-ancestor <tag> origin/main`. Without the merge, a box
+   installed from the tag cannot update: `update.sh` keeps the old code and
+   the app refuses. With it, updating moves that box to `main`. The release's
+   date goes in the table below, and a "Tested together" row records the
+   checks.
 7. **Nothing qualifies → no release yet.** Waiting is an honest result; a forced
    tag is not.
 

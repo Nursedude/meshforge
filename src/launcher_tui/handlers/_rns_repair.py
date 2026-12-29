@@ -234,7 +234,7 @@ def validate_rnsd_service_file() -> bool:
         print(f"  NOT fixed: {what}")
     if any("No rnsd binary" in what for what in left):
         print("  Checked: /opt/meshforge/venv/bin/rnsd, PATH, /usr/local/bin/rnsd")
-        print("  Reinstall MeshForge to restore RNS (Settings > Updates).")
+        print("  Reinstall MeshForge to restore RNS (Configuration > Software Updates).")
     if not found:
         if not left:
             print("  Service file: OK")

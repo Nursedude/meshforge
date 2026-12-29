@@ -1,4 +1,4 @@
-"""Settings > Updates must really repair what the screens send people there for.
+"""Configuration > Software Updates must really repair what the screens send people there for.
 
 Eight RNS screens and four package screens say "reinstall ... (Settings >
 Updates)". Until 2026-12-26 the update action returned at "Up To Date" before
@@ -6,7 +6,10 @@ any dependency step, so following the screen did nothing (UPD-RNS).
 
 No test here runs pip or an RNS command: every probe is a stub.
 """
+import ast
 import os
+import re
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -352,7 +355,7 @@ def test_a_copy_only_the_operator_can_load_is_named(tmp_path):
         assert dr._only_for_the_operator("folium") == ""
 
 
-# ── Settings > Updates ───────────────────────────────────────────────
+# ── Configuration > Software Updates ─────────────────────────────────
 
 def _handler(yes=True):
     h = UpdatesHandler.__new__(UpdatesHandler)
@@ -425,3 +428,50 @@ def test_the_screen_never_restarts_rnsd():
             patch("handlers.updates._apply_config_and_restart") as restart:
         _handler()._repair_dependencies()
         restart.assert_not_called()
+
+
+# ── the menu path the screens name ───────────────────────────────────
+
+_WRONG_SETTINGS = re.compile(
+    # there is no menu called just "Settings"; the last one is Meshtastic's phone app
+    r"(?<!MeshForge )(?<!RNS )Settings\s*(?:>|→|->)(?!\s*Module Configuration)")
+
+
+def _wrong_paths(source):
+    """Lines of the strings in `source` that name it. Parsed, so a path split over
+    two literals, or around an f-string value, is still one string."""
+    bad = []
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.JoinedStr):
+            text = "".join(v.value if isinstance(v, ast.Constant) else "{}" for v in node.values)
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+            text = node.value
+        else:
+            continue
+        if _WRONG_SETTINGS.search(text):
+            bad.append(node.lineno)
+    return sorted(set(bad))
+
+
+def test_no_screen_names_a_settings_menu_that_does_not_exist():
+    """2026-12-28: 20 texts sent people to "Settings > ...", which is no menu."""
+    src = Path(__file__).resolve().parent.parent / "src"
+    bad = {str(p.relative_to(src)): n for p in sorted(src.rglob("*.py"))
+           if (n := _wrong_paths(p.read_text(encoding="utf-8")))}
+    assert bad == {}
+
+
+@pytest.mark.parametrize("source", [
+    'x = "see Settings > Updates"', 'x = ("choose it in Settings > "\n     "Meshtastic Connection")',
+    'x = f"{a} Settings > "\\\n    f"Updates"', 'x = "TUI Settings → Updates"'])
+def test_the_menu_check_sees_a_planted_wrong_path(source):
+    assert _wrong_paths(source)
+
+
+def test_the_menus_named_instead_do_exist():
+    from handlers.settings import SettingsHandler
+    main = (Path(__file__).resolve().parent.parent / "src/launcher_tui/main.py").read_text(encoding="utf-8")
+    assert '"5", "Configuration ' in main
+    for handler, label in ((UpdatesHandler, "Software Updates "), (SettingsHandler, "MeshForge Settings ")):
+        assert handler.menu_section == "configuration"
+        assert handler.__new__(handler).menu_items()[0][1].startswith(label)

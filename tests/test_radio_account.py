@@ -11,6 +11,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -246,12 +247,19 @@ def _denied(b): b.log.append("ERROR | open failed: Permission denied")
 
 
 def two_signals():
-    """TERM and HUP pending together, as systemd ends a session."""
+    """TERM and HUP pending together, as systemd ends a session.
+
+    Sent to THIS thread, not the process: a thread an earlier test left behind took
+    them there, the handler raised before the unblock, and every later child of this
+    pytest was born with TERM and HUP blocked (2026-12-28: test_run_suite, 3 failures).
+    """
     both = {signal.SIGTERM, signal.SIGHUP}
     signal.pthread_sigmask(signal.SIG_BLOCK, both)
-    for s in both:
-        os.kill(os.getpid(), s)
-    signal.pthread_sigmask(signal.SIG_UNBLOCK, both)
+    try:
+        for s in both:
+            signal.pthread_kill(threading.get_ident(), s)
+    finally:
+        signal.pthread_sigmask(signal.SIG_UNBLOCK, both)
 
 
 FAILS = {
@@ -293,6 +301,20 @@ def test_a_failure_puts_the_radio_back(box, how, shape):
     if how == "new node" and shape != "in place":
         odd, = _keep(box).glob("tried-*/*")
         assert ra.node_id(odd) == "!11111111"
+
+
+def test_two_signals_never_leaves_them_blocked(monkeypatch):
+    """The handler can raise at the first signal; the race itself is about 1 in 2,000."""
+    def raises(*_):
+        raise InterruptedError
+    monkeypatch.setattr(signal, "pthread_kill", raises)
+    monkeypatch.setattr(os, "kill", raises)
+    try:
+        with pytest.raises(InterruptedError):
+            two_signals()
+        assert not signal.pthread_sigmask(signal.SIG_BLOCK, ()) & {signal.SIGTERM, signal.SIGHUP}
+    finally:
+        signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGTERM, signal.SIGHUP})
 
 
 def test_a_crash_loop_is_a_failure(box):

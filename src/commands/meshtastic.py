@@ -84,14 +84,14 @@ def _get_connection_args() -> List[str]:
                 f"The saved Meshtastic serial port {_connection_value} cannot be "
                 f"checked: the Reticulum config {', '.join(blind)} is unreadable "
                 f"here, so it may be an RNode. Run as admin, or re-choose in "
-                f"Settings > Meshtastic Connection.")
+                f"Configuration > MeshForge Settings > Meshtastic Connection.")
         declared = _rns_declared_ports(configs)
         if _real(_connection_value) in declared:
             raise TransportRefused(
                 f"The saved Meshtastic serial port {_connection_value} is NOW a "
                 f"Reticulum interface port ({declared[_real(_connection_value)]}) "
                 f"— an RNode (USB renumbering?). Nothing was sent. Re-choose it "
-                f"in Settings > Meshtastic Connection.")
+                f"in Configuration > MeshForge Settings > Meshtastic Connection.")
         return ["--port", _connection_value]
     elif _connection_type == "ble" and (_connection_value or "").strip():
         # An EMPTY address falls through to the default rather than
@@ -125,7 +125,7 @@ def cli_transport_args() -> List[str]:
     (whitelistVids {0x239a, 0x303a}); an ESP32-S3 RNode is 0x303a and rnsd
     holds its port without an exclusive lock, so a bare `meshtastic --info`
     can open the RNode (TCSAFLUSH, DTR/RTS, wake bytes). Returns the
-    configured connection — the one chosen in Settings > Meshtastic
+    configured connection — the one chosen in Configuration > MeshForge Settings > Meshtastic
     Connection, persisted — default --host localhost. It never picks a USB
     port (operator 10-30). tests/test_meshtastic_cli_transport_guard.py
     enforces every call site. Raises TransportRefused when the saved serial
@@ -134,7 +134,7 @@ def cli_transport_args() -> List[str]:
     return _get_connection_args()
 
 
-# -- the persisted CLI connection (Settings > Meshtastic Connection) --------
+# -- the persisted CLI connection (Configuration > MeshForge Settings > Meshtastic Connection) --------
 #: Until 10-30 a serial choice could not be saved at all, so a USB-only box
 #: depended on the auto-pick that could hit an RNode. One small settings file.
 _CLI_SETTINGS = "meshtastic_cli"
@@ -279,7 +279,7 @@ def _run_command(args: List[str], timeout: int = 60, auto_detect: bool = True) -
                     message="Cannot connect to Meshtastic device (meshtasticd "
                             "did not answer).\n\n" + detect_result.message,
                     fix_hint="Check the device, or start meshtasticd (Service "
-                             "Control); a USB radio is chosen in Settings > "
+                             "Control); a USB radio is chosen in Configuration > MeshForge Settings > "
                              "Meshtastic Connection",
                 )
 
@@ -424,7 +424,7 @@ def _rns_declared_ports(configs) -> Dict[str, str]:
 
 def save_connection(conn_type: str, value: str, *, rns_configs=None,
                     dev_root=None) -> CommandResult:
-    """Validate, persist and apply the CLI connection (Settings > Meshtastic
+    """Validate, persist and apply the CLI connection (Configuration > MeshForge Settings > Meshtastic
     Connection). A serial port must be an existing node under /dev and NOT a
     port a Reticulum config declares (an RNode). Nothing is written on a
     refusal; a failed write is never reported as saved."""
@@ -507,12 +507,12 @@ def auto_detect_connection(*, dev_dir=None, rns_configs=None) -> CommandResult:
             "meshtasticd is not answering on port 4403.\n\n"
             "MeshForge never picks a USB serial port by itself — it can be an "
             "RNode. If your Meshtastic radio is on USB, choose it once in "
-            "Settings > Meshtastic Connection > Serial Port.\n\n"
+            "Configuration > MeshForge Settings > Meshtastic Connection > Serial Port.\n\n"
             "USB serial ports on this box:\n" + "\n".join(lines),
             error="no_device")
     return CommandResult.fail(
         "No Meshtastic device found.\n\n"
-        "For USB radios: connect it, then choose it once in Settings > "
+        "For USB radios: connect it, then choose it once in Configuration > MeshForge Settings > "
         "Meshtastic Connection > Serial Port (never auto-picked)\n"
         "For HAT radios: Start meshtasticd (Service Control)",
         error="no_device"
@@ -537,7 +537,7 @@ def ensure_connection() -> CommandResult:
             )
         return CommandResult.fail(
             f"The configured Meshtastic connection ({_connection_type}: "
-            f"{_connection_value}) is not answering. Change it in Settings > "
+            f"{_connection_value}) is not answering. Change it in Configuration > MeshForge Settings > "
             f"Meshtastic Connection.", error=test_result.error)
 
     # Auto-detect

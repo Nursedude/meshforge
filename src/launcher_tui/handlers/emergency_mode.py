@@ -65,7 +65,7 @@ class EmergencyModeHandler(BaseHandler):
 
         A bare `meshtastic` CLI VID-autodetects a serial port and can open an
         RNode rnsd holds (10-30 audit). Uses the connection chosen in
-        Settings > Meshtastic Connection (default meshtasticd on localhost);
+        Configuration > MeshForge Settings > Meshtastic Connection (default meshtasticd on localhost);
         host/port go to the TX guard so it records the real target. Lazy
         import: EMCOMM must load and send even if that module is broken —
         it then falls back to localhost.

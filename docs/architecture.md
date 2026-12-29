@@ -121,7 +121,7 @@ sudo apt install mosquitto                     # MQTT broker
 **Setup via TUI**:
 - Gateway Bridge: `Mesh Networks → Gateway Config → Templates → mqtt_bridge`
 - MQTT Monitor: `Mesh Networks → MQTT Monitor → Configure → Use Local Broker`
-- MQTT Settings: `Gateway Config → MQTT Bridge Settings → Run Setup Guide`
+- MQTT Settings: `Mesh Networks → Gateway Bridge → MQTT Bridge Settings → Run MQTT Setup Guide`
 
 For the end-to-end gateway deployment recipe, which bridge flags control what, and the refusal-on-inconsistency contract, see **[Gateway Deployments](#gateway-deployments)** below and the detailed **[docs/GATEWAY_DEPLOYMENT.md](GATEWAY_DEPLOYMENT.md)**.
 

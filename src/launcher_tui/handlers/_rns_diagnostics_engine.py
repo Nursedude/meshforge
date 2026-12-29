@@ -777,7 +777,7 @@ def interface_traffic_leg(traffic, *, running, instance_ok, rnstatus_present):
                                        rnstatus_present=rnstatus_present)
         leg.lines.append(f"  Could not read: {reason}")
         if not rnstatus_present:
-            leg.lines.append("  Reinstall MeshForge to restore rnstatus (Settings > Updates).")
+            leg.lines.append("  Reinstall MeshForge to restore rnstatus (Configuration > Software Updates).")
     if dropping:
         leg.warnings.append(
             f"{dropping} interface(s) filtered inbound traffic — dropped "

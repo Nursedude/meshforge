@@ -484,7 +484,7 @@ def _read_field(iface: RNSInterface, fname: str, value: str) -> bool:
 # One remedy, the in-app one: never pip over an apt/fork install (Fable r4
 # nit 3 — the leg printed two contradictory fixes).
 RNSTATUS_MISSING = ("rnstatus binary not found — reinstall MeshForge to "
-                    "restore RNS (Settings > Updates)")
+                    "restore RNS (Configuration > Software Updates)")
 
 
 def _find_rnstatus_binary() -> Optional[str]:

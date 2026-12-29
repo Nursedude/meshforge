@@ -322,7 +322,8 @@ class ServiceDiscoveryHandler(BaseHandler):
 
         lines.append("\n\nOptional Data Sources:")
         lines.append("  Space weather: NOAA SWPC (always active)")
-        lines.append("  Configure more in Settings > Propagation Data Sources")
+        lines.append("  Configure more in:")
+        lines.append("    Configuration > MeshForge Settings > Propagation Sources")
 
         if warnings:
             lines.append("\n" + "-" * 40)

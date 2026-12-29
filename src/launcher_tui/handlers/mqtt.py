@@ -370,7 +370,7 @@ class MQTTHandler(MQTTConfigFormMixin, BaseHandler):
                 "WebSocket Unavailable",
                 "WebSocket bridge not available.\n\n"
                 "The 'websockets' package ships in requirements.txt —\n"
-                "reinstall dependencies from Settings > Updates."
+                "reinstall dependencies from Configuration > Software Updates."
             )
             return
 

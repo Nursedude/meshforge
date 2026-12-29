@@ -528,7 +528,7 @@ class ServiceMenuHandler(BaseHandler):
         rnsd_path = shutil.which('rnsd')
         if not rnsd_path:
             print("\033[0;31mError:\033[0m rnsd not found in PATH.")
-            print("Reinstall MeshForge to restore RNS (Settings > Updates).")
+            print("Reinstall MeshForge to restore RNS (Configuration > Software Updates).")
             return False
 
         try:

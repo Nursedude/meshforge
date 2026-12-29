@@ -1,6 +1,6 @@
-"""Find and reinstall the packages this app needs: what "Settings > Updates" promises.
+"""Find and reinstall the packages this app needs: what "Configuration > Software Updates" promises.
 
-Screens that meet a missing package send the user to Settings > Updates. This
+Screens that meet a missing package send the user to Configuration > Software Updates. This
 is the part that keeps that promise, with no git and no new version needed.
 
 Rules:

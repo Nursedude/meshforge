@@ -102,7 +102,7 @@ CRASH = ("Traceback (most recent call last):\n  File \"rnstatus.py\", line 783, 
 NOSHARED = "Could not get shared instance"
 ERRWORDS = "Could not connect to peer9/h9:4299: Connection refused"
 NOT_FOUND = ("rnstatus binary not found — reinstall MeshForge to restore RNS "
-             "(Settings > Updates)")
+             "(Configuration > Software Updates)")
 LONG_ERR = "RuntimeError: " + "rnsd said no " * 15
 NO_F_REASON = "this rnstatus has no -F (no filtered counter to read)"
 WARN_SUFFIX = " ⚠ dropped by this RNS, not logged (e.g. unstamped announces under enforce_stamps)"
@@ -360,7 +360,7 @@ def oracle(c: Case):
         assert acc_spot, "no rows must always say why"
         lines.append(f"  Could not read: {acc_spot}")
         if view_missing:
-            lines.append("  Reinstall MeshForge to restore rnstatus (Settings > Updates).")
+            lines.append("  Reinstall MeshForge to restore rnstatus (Configuration > Software Updates).")
     if dropping:
         warnings.append(f"{dropping} interface(s) filtered inbound traffic — dropped "
                         "by this RNS without a log line (see [6/6])")

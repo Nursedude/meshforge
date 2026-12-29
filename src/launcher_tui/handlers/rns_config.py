@@ -648,7 +648,7 @@ class RNSConfigHandler(BaseHandler):
             if not meshtastic_installed:
                 restart_hint = (
                     "NOTE: the meshtastic Python module is also required.\n"
-                    "Reinstall MeshForge dependencies (Settings > Updates),\n"
+                    "Reinstall MeshForge dependencies (Configuration > Software Updates),\n"
                     "then restart rnsd."
                 )
 

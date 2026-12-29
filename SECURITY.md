@@ -32,7 +32,7 @@ In the form or the private channel, and only there, please include:
 MeshForge's security measures are listed below. Read **Known gaps** first:
 it says where the installed defaults are weaker than this list suggests.
 
-### Known gaps (as of 0.7.0-beta, 2026-12-04)
+### Known gaps (as of 0.7.0-beta, 2026-12-28)
 
 **On your box: System > Security Check** shows which running services are root, which ones the network can reach, and who can log in to the MQTT broker. Open the app in Admin mode, or ports it cannot see read UNKNOWN.
 

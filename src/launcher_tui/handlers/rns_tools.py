@@ -186,7 +186,7 @@ class RNSToolsHandler(BaseHandler):
             return -1
         except FileNotFoundError:
             print(f"\n  Command not found: {cmd[0]}")
-            print("  Reinstall MeshForge to restore RNS (Settings > Updates).")
+            print("  Reinstall MeshForge to restore RNS (Configuration > Software Updates).")
             return -1
         except (subprocess.SubprocessError, OSError) as e:
             print(f"\n  Failed to run: {e}")

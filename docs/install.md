@@ -129,7 +129,7 @@ the MeshChatX TUI handler followed it on 2026-09-06. **NomadNet is the supported
 browser client is still available installer-only — `scripts/install_meshchatx.sh`, see
 **[docs/MESHCHATX_IN_MESHFORGE.md](MESHCHATX_IN_MESHFORGE.md)** — with no TUI surface.
 Install mosquitto (`sudo apt install mosquitto`) and configure via
-`TUI → Gateway Config → MQTT Bridge Settings → Run Setup Guide`.
+`TUI → Mesh Networks → Gateway Bridge → MQTT Bridge Settings → Run MQTT Setup Guide`.
 
 After any upgrade, verify:
 ```bash
