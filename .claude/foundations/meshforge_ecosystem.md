@@ -17,8 +17,16 @@ honestly what happened to each one. RNS is the hub between boxes.
 | `meshforge-maps` | One map from many sources (HTTP :8808, WebSocket :8809) | Active. Runs alone; stays separate |
 | `meshing_around_meshforge` | A client for the bot, and the home of `global.ini` | Kept. Deployed nowhere |
 | `RNS-Management-Tool` | Nothing now | ARCHIVED |
+| `watchkeeper-genesis` | Watchkeeper: firmware and tools for a small instrument on an Axiometa Genesis One. Public; only tested releases | Active. Owned by the lab session |
+| `watchkeeper` (private) | Its workshop: lab notes, test history, versions still in test | Active. Owned by the lab session |
 
 `RNS-Meshtastic-Gateway-Tool`, the first bridge, is retired too: bridging is `src/gateway/`.
+
+**Two Claude sessions, one agreement (operator 2026-12-29).** The lab session owns the two
+Watchkeeper repositories and the Axiometa boards. The VolcanoAI session owns everything else
+here. A public Watchkeeper release needs a clean board test and the other session's review.
+Before a fleet deploy, look for a running lab test; if there is one, the lab waits. The full
+text is `AGREEMENT.md` in the private `watchkeeper` repository; do not copy it here.
 
 ## Our forks (branch we use)
 

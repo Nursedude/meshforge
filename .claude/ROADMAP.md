@@ -125,11 +125,9 @@ cloud and local deployment work matters more. The uConsole was lost in
 shipping; **kiai** is the build-our-own alternative; a CM5 8 GB (bought for the
 uConsole) awaits an enclosure. When prices improve the operator will invest —
 new boards join gate 6 only by passing gate 5.
-**Bare-metal stranger box (operator, 2026-10-04):** a bare-system Pi 4 + a
-radio are on hand for gate 5's PHYSICAL leg. This closes the gap a
-clean-account install on a fleet box leaves (the system config — hosts block,
-rnsd, apt holds — would still be ours). Keep it OUT of the fleet so it stays a
-stranger: README-only install, no fleet registry, re-imaged before each rc.
+**Bare-metal stranger box:** NO spare Pi 4 is on hand (operator 2026-12-28). Gate 5's
+PHYSICAL leg is moc4 on a clean card (`plans/moc4_real_pi_test_2026_12_28.md`), then the
+CM5's first install. A stranger box stays off the fleet list, README-only.
 
 **`malihini`** (operator 2026-10-04): the bare-metal stranger box — where, hardware, answer key, two install paths: `plans/malihini_stranger_box_2026_10_04.md`.
 
@@ -163,9 +161,11 @@ Operator's order. **Cut 12-16 until the v0.8.0 tag** (MAP-H back 12-21). Product
 - **SEND-2** [MF][MA] S+F twin→MA — a lost radio reply ends as UNKNOWN: never sent twice, never called "not sent". Gates v0.8.0 (op 12-29)
   Real in code; no lost reply in ~4,600 fleet sends. Q-CLAIM stays out of it. Provenance 12-29.
 - **REL-1** [MF] S — a release when ready (~quarterly): tag + a changelog a ham can read; each runs the gate-5 virtual drill (brief 42fbS7, 10-27)
-  v0.8.0-beta = first GitHub Release (rule 3). No X now: `c5655659` retired (op 12-29). New X after BIC-4 + SEND-2, then 7 days: `plans/rel1_v080_soak.md`. The moc4 real-Pi test waits for that X (op 12-29).
+  v0.8.0-beta = first GitHub Release (rule 3). No X now: `c5655659` retired (op 12-29). New X after BIC-4 + SEND-2, then 7 days: `plans/rel1_v080_soak.md`.
   SD (op 12-20): v0.8.0-beta ships with the MEASURED SD write rate in known issues; 1-2 GB/day/box gates v0.8.1. Provenance 12-20.
   NEXT (op 12-17, after 3075baef re-trace): moc3 card-swap drill — clone→HE card, same-box check + runbook.
+- **REAL-PI-1** [MF] S — a new user's install + upgrade on moc4, real radio, clean card, by the guide alone (op 12-28). Waits for the new X
+  `plans/moc4_real_pi_test_2026_12_28.md` + `plans/moc4_real_pi_checklist_2026_12_28.md`
 - **SEC-3** [MF][MA] S+F twin→MA — security slice gating REL-1's v0.8.0 tag (= gate 10): every high finding fixed or named in known issues
   Op 12-03 "go with your take in order"; absorbs SEC-2 + MQTT-SEC. Findings, order A→B→C: provenance 12-03.
   Bot chain DONE 12-24 (provenance 12-20). Security screen + radio off root DONE + drilled 12-25. Left: MA rnsd: `plans/off_root_2026_12_25.md`.
@@ -181,6 +181,8 @@ Operator's order. **Cut 12-16 until the v0.8.0 tag** (MAP-H back 12-21). Product
 
 ### NEXT
 
+- **DRILL-END** [MF] S — both drills judge the map page and the logs, not "service active"; a planted failure each (op 12-28)
+  Arrival is judged since 12-29. Left: map answers with a node or an honest "blind"; a log line per service; reply direction; tie the control to the first nonce. Provenance 12-29.
 GS Mesh Link audit (operator 12-21 "then yes please"); detail + links: provenance 12-21 GS-AUDIT. Ideas only, no licence.
 
 - **MAP-OFF** [MF][MA][maps] S+F twin→MA maps:both — the live map draws pins with no internet
@@ -258,7 +260,11 @@ PARKED 11-04, revisit 12-04:
   Stage 1 `app_identity` twin; 2 HAM+BOT flags; 3+ after v0.8.0-beta, gateway last; merge needs operator words. Evidence + open Qs: `plans/base1_one_repo_2026_11_14.md`
 - **DAI-0** [MF] S — `offline_oracle.py` corpus reads the operator's `~/.claude/.../memory` (VERIFIED 11-11): a public corpus first
 - **CLAW-1** [MF] S+F — DudeClaw: honest 24/7 RF witnesses, fleet then one ham: `plans/claw1_grilling_2026_11_11.md`
-- **WATCH-1** [MF] S — Watchkeeper, prototype hardware: time, power, climate. Own private repo + plan; MF owes only a read-only TUI pane, after unplug tests. Own product once a stranger builds one and it helps without MF; small until v0.8.0 (op 12-23 "agreed")
+- **PATIENT-1** [MF] S+F — `kumu`, the patient: moc3's old Pi 3B, broken on purpose, Watchkeeper as witness (op 12-28 "yes"). After the tag + CM5 swap. `plans/patient_box_2026_12_28.md`
+- **WATCH-1** [MF] S — Watchkeeper, prototype hardware: time, power, climate. Public repo `watchkeeper-genesis` (12-28), private plan; MF owes only a read-only TUI pane, after unplug tests. Own product once a stranger builds one and it helps without MF; small until v0.8.0 (op 12-23 "agreed")
+  public: Watchkeeper, a small separate instrument that records time, power and climate, built to say what is missing rather than guess: github.com/Nursedude/watchkeeper-genesis
+  status: testing
+  help: an Axiometa Genesis One with its sensor modules — build it from the README, unplug things one at a time, and report anything it showed that was not true
 - **MQTT-ARCH** [MF] S+F — local broker per box, kiai the one public uplink (op 11-17): `plans/mqtt_arch_2026_11_17.md`
 - **SRC-1** [MF] S — repo is SoT, pages are the library's dated views (op 11-16/11-18): extend loop_gate TOPIC — source@sha + stale check, generated pages, catalog, `library_publish.py`. `plans/src1_library_2026_11_18.md`
   +11-17 (op): stamps both ways, stale derived from the sha; each page finding gets adopt/refute/drop. `audits/artifact_audit_2026_11_17.md`
@@ -273,6 +279,7 @@ PARKED 11-04, revisit 12-04:
 
 ### LATER
 
+- **STABLE-1** [MF] S — a stable branch that moves only at releases, after v0.8.0 (op 12-28)
 - **SER-TX** [MF] S+F — RNS→mesh via a meshtasticd-less USB node on mesh_bridge's serial leg; why/END: provenance 12-19
 
 PRUNED from NEXT 11-14 (operator: no ID-named commit ≥30 d; revisit 12-04):
@@ -332,19 +339,17 @@ PRUNED from NEXT 11-14 (operator: no ID-named commit ≥30 d; revisit 12-04):
 - **JSONL** [MF][MA] S+F twin→MA — ONE append-only JSONL posture, `utils/jsonl_io.py`; move every copy onto it (`mini_dudeai/history.py`, `scripts/sdr_interference.py`, …) (operator 09-24 "queue B").
 - **HX-INERT** [MF][MA] S+F twin→MA — the inert-tier CUT (operator 10-22 "your call": keep, reframed): measure every detector class's disposition on every box; a class `inert` on ALL boxes is cut (with its tests + docs), a class `clean` anywhere is kept — the footprint rule (`clean` everywhere = KEEP, `inert` everywhere = CUT); removal only, never a new instrument
 - **BOT-HW** [bot] S — verify the companion client on real radios: serial (USB disconnect/reconnect, T-Beam / T-Echo / Heltec, baud detection), TCP to meshtasticd (local + remote), MQTT (public-broker flow end to end, topic parsing, custom brokers), BLE (Linux + Pi discovery, pairing lifecycle, several devices)
-  Code for all four transports exists; none of these runs is recorded. No fleet box runs this client (measured 10-22, 0 of 11 — lehua's bot is the `meshing-around` fork), so this is a tester's item.
   public: The meshing_around_meshforge companion client (terminal UI over USB, TCP, MQTT or Bluetooth) needs testing on real radios.
   status: testing
   help: any Meshtastic radio over USB, TCP, MQTT or Bluetooth — connect the client, then unplug and replug or drop the network, and report what it showed
-  The client's troubleshooting guide + per-OS setup notes get written FROM these reports (all that survived BOT-DOCS, won't-do 10-22).
-- **BOT-DATA** [bot] S — client data-model checks owed: message-history limits, encrypted messages, node online/offline accuracy + timeout thresholds, telemetry from real devices, a 50+ node mesh, proximity (haversine) zones, alert severity escalation
-- **BOT-TUI** [bot] S — client TUI checks owed: terminal sizes + colours, a test for the `PlainTextTUI` fallback (it exists, untested), Unicode/emoji, keyboard + shortcuts, the send flow end to end, long paste, CPU and memory over 24 h (message-history leaks), screen-rendering + web-API endpoint tests
+- **BOT-DATA** [bot] S — client data-model checks owed. Detail: provenance 12-29
+- **BOT-TUI** [bot] S — client TUI checks owed. Detail: provenance 12-29
 - **BOT-NOTIFY** [bot] S — notification checks owed (code exists): Gmail + custom SMTP, rate limiting, quiet hours, SMS via email gateways / Twilio / HTTP gateway, phone-number validation — needs accounts we do not run
   public: Email and SMS alerts from the companion client need testing with real mail and SMS providers.
   status: testing
   help: an SMTP account or an SMS gateway you already use — send a test alert, check rate limiting and quiet hours, and report what arrived
-- **BOT-CFG** [bot] S — client config: a malformed-config test, migration from older config versions (MF gate 2's pattern: refuse a newer file loudly, keep a backup), the update workflow on a Pi Zero 2 W
-- **BOT-UP** [bot] S — upstream parity: interface2…9 multi-radio in the TUI + a combined dashboard; highlight bot commands + response previews; parse upstream `trap_list`; `[sentry]` radius detection matching upstream (interface2 + sentry code exists; behaviour vs upstream unverified)
+- **BOT-CFG** [bot] S — client config checks owed. Detail: provenance 12-29
+- **BOT-UP** [bot] S — upstream parity. Detail: provenance 12-29
 - **HX-UNIT** [MF][MA] F — the unit-file divergence layer (queued 10-06): option B (`fleet_sync` REPORTS effective `systemctl show` vs the template's key directives, changes nothing). Partly answered by the 10-21 per-unit-name audit + TUI pane; remaining = the effective-directive diff.
 - **MOB-1** [MF] S — the phone BROWSER is the client (no app; Sideband is Android-only): iPhone Safari pass on every user surface (`/inbox` OK 10-21)
 - **ALERT-1** [MF] S — Apprise as an optional alert sink beside ntfy (`safe_import`, never required)

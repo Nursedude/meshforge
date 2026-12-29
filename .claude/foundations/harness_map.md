@@ -88,7 +88,7 @@ The defect was filing an invariant in the tier that loses that argument.
 | Tier | Home | Property | Use for |
 |---|---|---|---|
 | 1 | `~/.claude/plans/gateway-session-notes-<box>.md` | lifted ~2,400 chars, rest unread; **NOT repo-tracked**, per-box, unversioned | INTENT + STATE. Safe to lose, cheap to re-derive |
-| 2 | `.claude/foundations/persistent_issues.md` | loaded EVERY turn, 40 KB cap (MF012), never truncated | invariants a stranger must not miss; terminal decision tells |
+| 2 | `.claude/foundations/persistent_issues.md` | ON DEMAND since 2026-11-13: grep it, or a tell row fires on matching tool output (`scripts/symptom_tells.py`); 27.5 KB cap (MF012) | invariants a stranger must not miss; terminal decision tells |
 | 3 | a test or lint rule | **REFUSES you** | invariants that must win against a wrong code trace |
 
 Tier 1 is the DEFAULT and the WEAKEST. Anything load-bearing filed only there
@@ -127,8 +127,9 @@ regrows, and would not have prevented the incident above.
   NEVER post "ack" to the ack topic yourself — it forges device confirmation.
 - **Resident `ActiveHealthProbe` (MA) runs only under daemon.py/TUI**, NOT
   `core.orchestrator` units — cron one-shots are the check host there.
-- **No multi-agent fan-outs on VolcanoAI** until the kernel-lockup class is
-  root-caused (2/2 froze the box). One sequential agent is fine.
+- **More than one agent on VolcanoAI**: only with a reason and a GO from
+  `python3 scripts/fanout_headroom.py`; HOLD/UNKNOWN = don't. Default is one
+  agent. Caps and watch steps: the fan-out rule in the `meshforge` skill.
 - **fleet_sync restarts gateways** — during any soak, deploy with targeted
   `git pull --ff-only` only.
 - Deadman covers manager-death; a simultaneous manager+moc1 death pages no

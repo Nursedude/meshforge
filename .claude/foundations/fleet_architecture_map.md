@@ -82,8 +82,14 @@ measured here; ask the operator.
 | meshforge-lab | Pi 4B | 4 GB | trixie | none of these | `lab` |
 | meshanchor-server | Pi 4B | 4 GB | trixie | rnsd, MeshAnchor daemon | MeshAnchor's box, its own installer |
 
-Not in this list: the `malihini` stranger box and the two compute workers (`pilina`,
-`meshforge-pro`), which are not fleet boxes.
+Not fleet boxes, so not in this list (workers read over ssh 2026-12-29):
+
+- `pilina`, compute worker: NucBox G3 Plus, x86_64, 4 CPUs, 8 GB.
+- `meshforge-pro`, compute worker: MacBookPro9,1, x86_64, 8 CPUs, 16 GB.
+- CM5 Lite 8 GB, on hand, no carrier or case yet: moc3's planned replacement, indoors (operator
+  2026-12-28). `.claude/plans/cm5_enclosure_brief_2026_12_28.md`.
+- `malihini`, the stranger box: its spare Pi 4 is NOT on hand (operator 2026-12-28). moc4 on a clean
+  card stands in: `.claude/plans/moc4_real_pi_test_2026_12_28.md`.
 
 > **Transport-truth invariant (2026-07-01):** any active gateway on a segment where
 > a peer delivers true-origin (untagged) content MUST have `rns.true_origin_downlink_enabled`

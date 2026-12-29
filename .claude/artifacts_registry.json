@@ -318,6 +318,30 @@
    "topic": "research-axiometa",
    "role": "authoritative",
    "ungrounded_verified_baseline": 0
+  },
+  "FySnKBd7gcBKEcLTKquJd7": {
+   "title": "CardputerZero for MeshForge",
+   "topic": "research-cardputerzero",
+   "role": "authoritative",
+   "ungrounded_verified_baseline": 0
+  },
+  "CuL1uDpDr1hNqHsgcQ7HFN": {
+   "title": "Claude Duet for a Pi-fleet developer",
+   "topic": "duet-fit-2026-12",
+   "role": "authoritative",
+   "ungrounded_verified_baseline": 0
+  },
+  "C3WtfhRAfJCqFiCCEBUWWo": {
+   "title": "The edge needs a DudeAI",
+   "topic": "essay-resident-agent",
+   "role": "authoritative",
+   "ungrounded_verified_baseline": 0
+  },
+  "CE8UtWQJz3xdENd51NVSqc": {
+   "title": "moc4 real Pi test",
+   "topic": "real-pi-test-moc4",
+   "role": "authoritative",
+   "ungrounded_verified_baseline": null
   }
  }
 }

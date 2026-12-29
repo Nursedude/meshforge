@@ -13,6 +13,8 @@ you saw. A report that moves an item's status is credited by issue number.
 
 ## If you run one box
 
+- **Being tested — help wanted** — Watchkeeper, a small separate instrument that records time, power and climate, built to say what is missing rather than guess: github.com/Nursedude/watchkeeper-genesis <sub>(ref WATCH-1)</sub>
+  - *Help wanted:* an Axiometa Genesis One with its sensor modules — build it from the README, unplug things one at a time, and report anything it showed that was not true
 - **Planned** — Prove MeshForge's pinned Reticulum talks to stock Reticulum in both directions on real radios. <sub>(ref BIC-4)</sub>
 - **Planned** — For every message, MeshForge will say which network legs it crossed and whether each one delivered, failed, or cannot be seen. <sub>(ref BIC-2)</sub>
 - **Planned** — Pick the best working route between meshes from measured link health, not just hop count. <sub>(ref BIC-6)</sub>

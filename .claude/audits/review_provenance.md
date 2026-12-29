@@ -5971,3 +5971,28 @@ itself receiving from a gateway; the stranger drill's two runs (pinned, and `nom
 First runs on c3653ca5 (52517751431, 52517771403): red, UNKNOWN on all four boxes. The probe did not see a NomadNet
 started by our own unit (`nomadnet_wrapper.py`), so its older guard "refuse while NomadNet runs" never worked on a
 standard install either. Fixed with the runs' own process shape as the test; to be read from the next two runs.
+
+**The drills answered it, on `349cea52`** (stranger drill, bookworm + trixie, arm64, SIMULATED radio; 2026-12-29; logs read):
+
+- Run 52520276256, pinned (NomadNet 1.5.1, rns 1.6.1, lxmf 1.3.1): text ARRIVED in the running NomadNet, 2 of 2. Our own receiver afterwards: arrived, 2 of 2.
+- Run 52520296171, control with `nomadnet_newest=yes` (NomadNet 1.5.2, rns 1.6.2, lxmf 1.3.2): NOT ARRIVED in 300 s, 2 of 2; gateway journal `delivery_failed`. Our own receiver afterwards: arrived, 2 of 2.
+
+So the break is real end to end, the pin avoids it for new installs, and the old check (our own receiver) could not see it.
+NOT covered: a reply from NomadNet to the mesh, a real radio, public users already on 1.6.2 (that is BIC-4).
+Fix `349cea52`: Fable subagent, non-author, r3 CLEAN. Nits left, on DRILL-END: tie the control to the first nonce; keep a
+process list in the evidence.
+
+**Roadmap rows added** (operator 12-28): REAL-PI-1, DRILL-END, PATIENT-1, STABLE-1. **Text moved verbatim to make room (MF012):**
+
+- **BOT-DATA** [bot] S — client data-model checks owed: message-history limits, encrypted messages, node online/offline accuracy + timeout thresholds, telemetry from real devices, a 50+ node mesh, proximity (haversine) zones, alert severity escalation
+- **BOT-TUI** [bot] S — client TUI checks owed: terminal sizes + colours, a test for the `PlainTextTUI` fallback (it exists, untested), Unicode/emoji, keyboard + shortcuts, the send flow end to end, long paste, CPU and memory over 24 h (message-history leaks), screen-rendering + web-API endpoint tests
+- **BOT-UP** [bot] S — upstream parity: interface2…9 multi-radio in the TUI + a combined dashboard; highlight bot commands + response previews; parse upstream `trap_list`; `[sentry]` radius detection matching upstream (interface2 + sentry code exists; behaviour vs upstream unverified)
+- **BOT-CFG** [bot] S — client config: a malformed-config test, migration from older config versions (MF gate 2's pattern: refuse a newer file loudly, keep a backup), the update workflow on a Pi Zero 2 W
+- BOT-HW: Code for all four transports exists; none of these runs is recorded. No fleet box runs this client (measured 10-22, 0 of 11 — lehua's bot is the `meshing-around` fork), so this is a tester's item.
+- BOT-HW: The client's troubleshooting guide + per-OS setup notes get written FROM these reports (all that survived BOT-DOCS, won't-do 10-22).
+
+**Measured on the 12-29 deploy:**
+
+- SD card writes, 12-28 14:30 to 12-29 08:34 (18.1 h, `/sys/block/*/stat`), GB per day: VolcanoAI 14.1, meshanchor-server 7.1, moc3 4.7, moc1 3.3, moc 3.3, moc4 3.2, lab 2.7, kiai 2.7, moc2 2.6, lehua 1.8, moc5 1.6. One sample; a normal day, no deploy inside it.
+- **Blind spot in `honest_status` "running-code skew":** it compares a unit's start with the COMMIT time. The MeshAnchor map started 12-29 04:37 on code pulled 12-28, the newer code was committed 12-28 16:04 and pulled 12-29 08:41, so it ran old code and was not named. To fix: compare with the time the box pulled (its reflog). Cured on that box by the daily map restart.
+- Two-session agreement in force (operator 12-29): the pointer is in `foundations/meshforge_ecosystem.md`; the text is in the private `watchkeeper` repository.

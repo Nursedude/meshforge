@@ -232,6 +232,7 @@ you want.
 | **[MeshForge Maps](https://github.com/Nursedude/meshforge-maps)** | Multi-source map (Meshtastic, AREDN, MeshCore, MQTT, RNS), port 8808 |
 | **NomadNet** | Terminal LXMF client for Reticulum users |
 | **MeshChatX** ([setup](docs/MESHCHATX_IN_MESHFORGE.md)) | Browser LXMF chat, installer-only (no TUI surface since 2026-09-06); NomadNet is the supported client |
+| **[Watchkeeper](https://github.com/Nursedude/watchkeeper-genesis)** | Prototype hardware, its own project: a small instrument (Axiometa Genesis One) that records time, power and climate, built to say what is missing rather than guess. MeshForge does not read it yet |
 | **Dude-claw** | Pi brain driving WireClaw ESP32 edge nodes over NATS — sensors → rules → actuators |
 | **Meshing Around** (client/monitor) | Alerting + maps-writer layer for the meshing-around bot — **not** the bot itself |
 
