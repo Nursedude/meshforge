@@ -14,8 +14,8 @@
 # fork pins are git SHAs. cryptography and pyOpenSSL come from rns.txt.
 -r ci.txt
 meshtastic==2.7.11
-folium==0.20.0
-paho-mqtt==2.1.0
+folium==1.0.0
+paho-mqtt==2.2.0
 websockets==17.4
 prometheus_client==0.27.0
 msgpack==1.2.4

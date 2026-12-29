@@ -2,4 +2,4 @@
 
 # QR check-in codes (Tactical > QR). The floor is Debian bookworm's own
 # version, so an apt-installed copy is enough.
-qrcode>=7.4.2
+qrcode>=8.3.1
