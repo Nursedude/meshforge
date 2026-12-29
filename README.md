@@ -340,6 +340,11 @@ sudo scripts/configure_gateway.sh
 sudo scripts/install_gateway_service.sh
 ```
 
+Step 4 also turns off NomadNet's *stamp* when it is still at its default (20):
+with it, the gateway solves a puzzle of seconds to minutes for every message.
+It makes a backup and says so; a cost you chose yourself is left alone. Without
+a stamp, anyone on Reticulum can write to that inbox.
+
 It works when a message crosses: send a text on the `meshforge` channel and
 it arrives in NomadNet; reply from NomadNet and it reaches the mesh. A clean
 log is not proof. To check the gateway's mesh→RNS half without a second

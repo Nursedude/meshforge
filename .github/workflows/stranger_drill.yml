@@ -212,7 +212,10 @@ jobs:
           docker exec box journalctl -u meshforge-gateway --no-pager -n 300 > gw_journal_before.log 2>&1
           # the probe receives AS the NomadNet identity and refuses while it runs
           STOP_RC=$(gx 'XDG_RUNTIME_DIR=/run/user/$(id -u) systemctl --user stop nomadnet' gw_nn_stop.log)
-          PROBE_RC=$(gx 'timeout 420 python3 scripts/validate_mesh_to_rns.py --timeout 300' gw_probe.log)
+          PROBE_RC=$(gx 'timeout 240 python3 scripts/validate_mesh_to_rns.py --timeout 120' gw_probe.log)
+          # with the stamp on, a delivery is slow but can be quick by luck
+          STAMP=$(grep -q "Turned off NomadNet's stamp" gw_configure.log && echo "turned off" || echo "NOT TURNED OFF")
+          echo "$STAMP" > gw_stamp.log
           echo "$PROBE_RC" > gw_probe_rc.log  # the shell exit code itself, kept as evidence
           docker exec box journalctl -u meshforge-gateway --no-pager -n 300 > gw_journal_after.log 2>&1
           {
@@ -230,6 +233,7 @@ jobs:
             echo "| 3 restart rnsd | rc=$RNSD_RC |"
             echo "| 4 configure_gateway.sh | rc=$CFG_RC |"
             echo "| 4 install_gateway_service.sh | rc=$SVC_RC — unit: $GW_ACTIVE |"
+            echo "| NomadNet's stamp (step 4) | $STAMP |"
             echo "| stop NomadNet for the probe | rc=$STOP_RC |"
             echo "| **END: validate_mesh_to_rns.py** | **rc=$PROBE_RC** (0 ARRIVED · 1 NOT ARRIVED · 2 UNKNOWN · 3 REFUSED · 124 timeout) — $(grep -m1 -E '^(ARRIVED|NOT ARRIVED|UNKNOWN|REFUSED)' gw_probe.log) |"
             echo "| gateway 'Bridge Mesh→RNS' lines | $(grep -c 'Bridge Mesh→RNS' gw_journal_after.log) |"

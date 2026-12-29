@@ -121,12 +121,12 @@ def test_a_reinstall_is_not_judged_on_update_shs_own_promises():
 
 
 GATE = WORKFLOW[WORKFLOW.index('          if [ "${BASE_RC:-unset}"'):WORKFLOW.index("      - name: Keep the evidence")]
-PASS = {"BASE_RC": "0", "UPGRADE": "0", "WANT": "0", "JUDGE_RC": "0", "PROBE_RC": "0"}
+PASS = {"STAMP_RC": "10", "BASE_RC": "0", "UPGRADE": "0", "WANT": "0", "JUDGE_RC": "0", "PROBE_RC": "0"}
 
 
 @pytest.mark.parametrize("change, rc", [
     ({}, 0), ({"BASE_RC": "1"}, 1), ({"UPGRADE": "1"}, 1), ({"JUDGE_RC": "1"}, 1),
-    ({"JUDGE_RC": "2"}, 1), ({"PROBE_RC": "1"}, 1),
+    ({"JUDGE_RC": "2"}, 1), ({"PROBE_RC": "1"}, 1), ({"STAMP_RC": "0"}, 1), ({"STAMP_RC": "2"}, 1),
     *(({k: None}, 1) for k in PASS)])
 def test_the_workflows_own_verdict(change, rc):
     """The real shell lines of the Verdict step; None = the step that sets it never ran."""

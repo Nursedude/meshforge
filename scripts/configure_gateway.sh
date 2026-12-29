@@ -161,6 +161,34 @@ PY
 fi
 
 # ---------------------------------------------------------------------------
+# NomadNet's stamp: a new NomadNet makes the gateway solve a puzzle per message
+# (operator 2026-12-28: turn its default off here, say so, keep a chosen value)
+# ---------------------------------------------------------------------------
+step "Checking what NomadNet asks of senders"
+
+STAMP_ARGS=(--home "$TARGET_HOME")
+[[ "$DRY_RUN" = "1" ]] && STAMP_ARGS+=(--dry-run)
+STAMP_RC=0
+STAMP_WHY="$(sudo -u "$TARGET_USER" "$SYS_PY" "$REPO_ROOT/scripts/nomadnet_stamp_cost.py" "${STAMP_ARGS[@]}" 2>&1)" || STAMP_RC=$?
+case "$STAMP_RC" in
+    0) echo "    $STAMP_WHY" ;;
+    10)
+        sed 's/^/    /' <<<"$STAMP_WHY"
+        if [[ "$DRY_RUN" != "1" ]]; then
+            # NomadNet reads the file, and tells the network, only when it starts
+            NN_ENV=(sudo -u "$TARGET_USER" "XDG_RUNTIME_DIR=/run/user/$(id -u "$TARGET_USER")")
+            if "${NN_ENV[@]}" systemctl --user is-active --quiet nomadnet 2>/dev/null \
+                    && "${NN_ENV[@]}" systemctl --user restart nomadnet; then
+                echo "    NomadNet restarted. A running gateway stops solving within seconds. One that was"
+                echo "    stopped may go on until NomadNet announces itself again (up to 6 hours)."
+            else
+                warn "NomadNet was not restarted here. Close it and start it again: until then it still asks."
+            fi
+        fi ;;
+    *) while IFS= read -r line; do warn "$line"; done <<<"$STAMP_WHY" ;;
+esac
+
+# ---------------------------------------------------------------------------
 # Detect meshforge channel index + enable uplink/downlink
 # ---------------------------------------------------------------------------
 step "Detecting meshforge channel and enabling MQTT flags"

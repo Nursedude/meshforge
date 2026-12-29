@@ -41,7 +41,7 @@ jobs:
   drill:
     name: ${{ matrix.path }} on debian ${{ matrix.release }} arm64
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 60
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -99,12 +99,12 @@ jobs:
           cat > gx.sh <<EOF
           gx() { docker exec -u ham -e XDG_RUNTIME_DIR=/run/user/$HAM_UID -w "\${3:-/opt/meshforge}" box bash -lc "\$1" > "\$2" 2>&1; echo \$?; }
           take() { docker exec box python3 /srv/tool/scripts/upgrade_drill_state.py take /home/ham; }
-          # 300 s: on these boxes a delivery took 7 to 103 s, before AND after the
-          # upgrade (12-28, cause UNKNOWN); on the fleet the median is 0.1 s
+          # a new NomadNet asks a stamp of about a million tries per message: 7 s to
+          # over 5 min here (12-28). The old box has it, so its wait is long
           # the probe receives AS NomadNet's identity, so NomadNet stands aside for it
           probe() {
             gx 'systemctl --user stop nomadnet' nn_stop.log >/dev/null
-            gx 'timeout 420 python3 /srv/tool/scripts/validate_mesh_to_rns.py --timeout 300' "\$1"
+            gx "timeout 1020 python3 /srv/tool/scripts/validate_mesh_to_rns.py --timeout \${2:-900}" "\$1"
             gx 'systemctl --user start nomadnet' nn_start.log >/dev/null
           }
           pin() { gx 'sudo python3 /srv/tool/scripts/rns_rpc_key_pin.py "\$(python3 /srv/tool/scripts/rns_rpc_key_pin.py --rnsd-config --home "\$HOME")" ; sudo systemctl restart rnsd' "\$1" >/dev/null; }
@@ -167,13 +167,17 @@ jobs:
           echo "JUDGE_RC=$?" >> "$GITHUB_ENV"
           cat judge.log
 
-      - name: The END — restart as the notes say, then a mesh text must arrive over LXMF
+      - name: The END — restart and turn the stamp off as the notes say, then a mesh text must arrive over LXMF
         run: |
           set +e
           . ./gx.sh
           gx "sudo systemctl try-restart 'meshforge-*.service'" restart.log
+          # the notes' line for a gateway: 10 = it was NomadNet's default, now off
+          # a quick delivery can be luck, so the Verdict wants this code too
+          echo "STAMP_RC=$(gx 'python3 scripts/nomadnet_stamp_cost.py --home "$HOME"' stamp.log)" | tee -a "$GITHUB_ENV"; cat stamp.log
+          gx 'systemctl --user restart nomadnet' stamp_nn.log
           sleep 30
-          PROBE_RC=$(probe probe1.log)
+          PROBE_RC=$(probe probe1.log 120)
           HOW="no repair needed"
           if [ "$PROBE_RC" != 0 ]; then
             echo "first probe rc $PROBE_RC"; tail -5 probe1.log
@@ -209,8 +213,8 @@ jobs:
           if [ "${BASE_RC:-unset}" != 0 ]; then
             echo "UNKNOWN: the old release never bridged here, so nothing was tested"; exit 1
           fi
-          if [ "${UPGRADE:-unset}" != "${WANT:-none}" ] || [ "${JUDGE_RC:-unset}" != 0 ] || [ "${PROBE_RC:-unset}" != 0 ]; then
-            echo "NOT PASSED: upgrade ${UPGRADE:-unset} (wanted ${WANT:-unset}), judge rc=${JUDGE_RC:-unset} (1 broken, 2 unknown), message rc=${PROBE_RC:-unset}"
+          if [ "${UPGRADE:-unset}" != "${WANT:-none}" ] || [ "${JUDGE_RC:-unset}" != 0 ] || [ "${STAMP_RC:-unset}" != 10 ] || [ "${PROBE_RC:-unset}" != 0 ]; then
+            echo "NOT PASSED: stamp rc=${STAMP_RC:-unset} (10 = turned off), upgrade ${UPGRADE:-unset} (wanted ${WANT:-unset}), judge rc=${JUDGE_RC:-unset} (1 broken, 2 unknown), message rc=${PROBE_RC:-unset}"
             exit 1
           fi
 
