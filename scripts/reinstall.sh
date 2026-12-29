@@ -154,6 +154,28 @@ fi
 
 echo ""
 
+# The install below needs apt. With a package left half configured every apt run
+# fails, and by then MeshForge is already gone (upgrade drill, 2026-12-28: two
+# boxes ended with no app). So look first, while nothing has been removed.
+if ! $SKIP_INSTALL; then
+    # Only states that stop apt: Half-installed, Unpacked, half-conFigured, or
+    # Reinstall-required. `dpkg --audit` also lists harmless ones for ever.
+    if ! PKG_STATES="$(dpkg-query -W -f='${db:Status-Abbrev}|${Package}\n')"; then
+        echo -e "${RED}Not started: could not read which packages are installed.${NC}"
+        echo "Nothing was removed."
+        exit 1
+    fi
+    HALF_DONE="$(sed -nE 's/^.([HUF].|.R)\|/  /p' <<<"$PKG_STATES")"
+    if [[ -n "$HALF_DONE" ]]; then
+        echo -e "${RED}Not started: this system has packages that are not fully installed:${NC}"
+        echo "$HALF_DONE"
+        echo ""
+        echo "Nothing was removed. Finish them, then run this again:"
+        echo "  sudo dpkg --force-confdef --force-confold --configure -a"
+        exit 1
+    fi
+fi
+
 # Confirmation
 if ! $NO_CONFIRM && [[ -c /dev/tty ]]; then
     read -rp "  Continue? [y/N] " confirm < /dev/tty

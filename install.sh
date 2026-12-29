@@ -65,9 +65,11 @@ echo -e "${GREEN}  ✓ Package lists updated${NC}"
 # Optional: Upgrade system packages
 # Check if running interactively or if UPGRADE_SYSTEM is set
 echo -e "${CYAN}[3/7] System upgrade (optional)...${NC}"
+# a changed config file is kept, never a question: under curl | bash nobody can answer
+KEEP_CONF=(-o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold)
 if [[ "${UPGRADE_SYSTEM}" == "yes" ]]; then
     echo -e "${YELLOW}  Upgrading all system packages (this may take several minutes)...${NC}"
-    apt-get upgrade -y
+    apt-get upgrade -y "${KEEP_CONF[@]}"
     echo -e "${GREEN}  ✓ System upgraded${NC}"
 elif [[ "${SKIP_UPGRADE}" == "yes" ]]; then
     echo -e "${YELLOW}  ⊘ Skipped (SKIP_UPGRADE=yes)${NC}"
@@ -78,7 +80,7 @@ else
         read -p "  Would you like to upgrade system packages now? [y/N] " -n 1 -r < /dev/tty
         echo
         if [[ $REPLY =~ ^[Yy]$ ]]; then
-            apt-get upgrade -y
+            apt-get upgrade -y "${KEEP_CONF[@]}"
             echo -e "${GREEN}  ✓ System upgraded${NC}"
         else
             echo -e "${YELLOW}  ⊘ System upgrade skipped${NC}"

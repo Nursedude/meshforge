@@ -56,10 +56,14 @@ jobs:
           ARG RELEASE
           FROM debian:${RELEASE}
           ENV container=docker
+          # cron: Raspberry Pi OS has it. ~/.config: v0.7.0-beta left a missing one
+          # root-owned (fixed 86c7f05d), and its gateway could then not be set up,
+          # so a box with a working one had the folder before (first run, 12-28).
           RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y \
-                systemd systemd-sysv udev sudo git python3 ca-certificates \
+                systemd systemd-sysv udev sudo git python3 ca-certificates cron \
               && rm -rf /var/lib/apt/lists/* /usr/sbin/policy-rc.d \
               && useradd -m -s /bin/bash ham \
+              && install -d -o ham -g ham /home/ham/.config \
               && echo 'ham ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/ham
           STOPSIGNAL SIGRTMIN+3
           CMD ["/sbin/init"]
@@ -95,10 +99,12 @@ jobs:
           cat > gx.sh <<EOF
           gx() { docker exec -u ham -e XDG_RUNTIME_DIR=/run/user/$HAM_UID -w "\${3:-/opt/meshforge}" box bash -lc "\$1" > "\$2" 2>&1; echo \$?; }
           take() { docker exec box python3 /srv/tool/scripts/upgrade_drill_state.py take /home/ham; }
+          # 300 s: on these boxes a delivery took 7 to 103 s, before AND after the
+          # upgrade (12-28, cause UNKNOWN); on the fleet the median is 0.1 s
           # the probe receives AS NomadNet's identity, so NomadNet stands aside for it
           probe() {
             gx 'systemctl --user stop nomadnet' nn_stop.log >/dev/null
-            gx 'timeout 240 python3 /srv/tool/scripts/validate_mesh_to_rns.py --timeout 120' "\$1"
+            gx 'timeout 420 python3 /srv/tool/scripts/validate_mesh_to_rns.py --timeout 300' "\$1"
             gx 'systemctl --user start nomadnet' nn_start.log >/dev/null
           }
           pin() { gx 'sudo python3 /srv/tool/scripts/rns_rpc_key_pin.py "\$(python3 /srv/tool/scripts/rns_rpc_key_pin.py --rnsd-config --home "\$HOME")" ; sudo systemctl restart rnsd' "\$1" >/dev/null; }
@@ -107,6 +113,10 @@ jobs:
           gx 'git clone -q https://github.com/Nursedude/meshforge.git meshforge' old_clone.log /home/ham
           echo "install rc $(gx 'timeout 1800 sudo bash scripts/install_noc.sh --force-native </dev/null' old_install.log /home/ham/meshforge)"
           tail -15 old_install.log
+          # its installer hid a keep-or-replace question about config.yaml; a person
+          # pressed Enter (= keep), here nobody can
+          docker exec box dpkg --force-confdef --force-confold --configure -a > old_dpkg.log 2>&1
+          docker exec box dpkg --audit
           # the simulated radio: same stand-in as stranger_drill.yml
           docker exec box bash -c 'systemctl stop meshtasticd; mkdir -p /etc/mf-drill-sim /var/lib/mf-drill-sim && printf -- "---\nLora:\n  Module: sim\nWebserver:\n  Port: 9443\nLogging:\n  LogLevel: info\nGeneral:\n  MaxNodes: 50\n  MaxMessageQueue: 100\n" > /etc/mf-drill-sim/config.yaml && systemd-run --unit=mf-drill-sim-radio /usr/bin/meshtasticd -s -c /etc/mf-drill-sim/config.yaml -d /var/lib/mf-drill-sim' > simradio.log 2>&1
           for i in $(seq 1 60); do docker exec box timeout 2 bash -c "</dev/tcp/127.0.0.1/4403" 2>/dev/null && break; sleep 1; done
@@ -176,11 +186,12 @@ jobs:
           fi
           echo "PROBE_RC=$PROBE_RC" >> "$GITHUB_ENV"
           echo "HOW=$HOW" >> "$GITHUB_ENV"
-          tail -5 probe*.log
+          for f in probe*.log; do echo "== $f"; tail -5 "$f"; done
           docker exec box journalctl -u meshforge-gateway --no-pager -n 300 > gateway_journal.log 2>&1
           docker exec box systemctl --failed --no-legend --plain > failed_units.log 2>&1
           docker exec box systemctl list-units --all --no-legend --plain 'meshforge*' 'rnsd*' 'meshtasticd*' 'mosquitto*' > units.log 2>&1
           cat failed_units.log units.log
+          docker exec box journalctl -u meshforge-gateway --no-pager -o cat | grep -oE "Started meshforge-gateway|delivery confirmed.*latency: [0-9.]+s" | sed 's/delivery confirmed.*latency/  delivered after/' > latency.log
 
       - name: Verdict
         if: always()
@@ -190,6 +201,8 @@ jobs:
             cat judge.log
             echo
             echo "Exit codes of the upgrade: \`${UPGRADE:-unset}\`, wanted \`${WANT:-unset}\`. The old box bridged before: rc=${BASE_RC:-unset} (0 = yes), ${BASE_HOW:-not reached}."
+            echo
+            echo "Gateway starts and delivery times, in order: $(paste -sd';' latency.log 2>/dev/null)"
             echo
             echo "**END:** validate_mesh_to_rns.py rc=${PROBE_RC:-unset} (0 = ARRIVED), ${HOW:-not reached}"
           } | tee -a "$GITHUB_STEP_SUMMARY"

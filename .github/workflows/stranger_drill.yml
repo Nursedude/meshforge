@@ -212,7 +212,7 @@ jobs:
           docker exec box journalctl -u meshforge-gateway --no-pager -n 300 > gw_journal_before.log 2>&1
           # the probe receives AS the NomadNet identity and refuses while it runs
           STOP_RC=$(gx 'XDG_RUNTIME_DIR=/run/user/$(id -u) systemctl --user stop nomadnet' gw_nn_stop.log)
-          PROBE_RC=$(gx 'timeout 240 python3 scripts/validate_mesh_to_rns.py --timeout 120' gw_probe.log)
+          PROBE_RC=$(gx 'timeout 420 python3 scripts/validate_mesh_to_rns.py --timeout 300' gw_probe.log)
           echo "$PROBE_RC" > gw_probe_rc.log  # the shell exit code itself, kept as evidence
           docker exec box journalctl -u meshforge-gateway --no-pager -n 300 > gw_journal_after.log 2>&1
           {

@@ -572,6 +572,26 @@ settle_meshtasticd_unit() {
     fi
 }
 
+# The `meshtastic` command, for a radio that meshtasticd runs. README's gateway
+# steps and configure_gateway.sh need it. Until 2026-12-28 it came only when the
+# meshtasticd package FAILED to install (stranger drill 52425661673). One that is
+# there, pipx included, is left alone. A failure is said, and the install goes on:
+# the radio works without it.
+ensure_meshtastic_cli() {
+    local home
+    home="$(getent passwd "$(resolve_operator_user)" | cut -d: -f6)"
+    if command -v meshtastic &>/dev/null || [[ -n "$home" && -x "$home/.local/bin/meshtastic" ]]; then
+        echo -e "  ${GREEN}✓ meshtastic command already installed${NC}"
+    elif [[ "${DRY_RUN:-false}" == "true" ]]; then
+        mf_dry_note "install the meshtastic command (pip: meshtastic paho-mqtt)"
+    elif mf_pip_install python3 $PIP_ARGS --ignore-installed -q meshtastic paho-mqtt 'cryptography>=50.0.1,<51' 'pyopenssl>=26.4.0'; then
+        echo -e "  ${GREEN}✓ meshtastic command installed${NC}"
+    else
+        echo -e "  ${YELLOW}⚠ The meshtastic command could not be installed (see ${MF_INSTALL_LOG:-console}).${NC}"
+        echo -e "  ${YELLOW}  In the app: Configuration > Software Updates > Update Meshtastic CLI${NC}"
+    fi
+}
+
 # A placeholder only where there is no service at all: it must never replace a
 # radio's own unit because its program was not found this minute.
 no_meshtasticd_unit() { ! systemctl cat meshtasticd.service &>/dev/null; }
@@ -1051,7 +1071,9 @@ UDEV_RULES
                 # Add OpenSUSE Build Service repo and install via apt
                 if add_meshtastic_repo; then
                     echo -e "  ${CYAN}Installing meshtasticd via apt (this may take a minute)...${NC}"
-                    if apt-get install -y -qq meshtasticd >/dev/null 2>&1; then
+                    # config.yaml was written above, so the package asks about
+                    # it: mf_apt_install answers, and shows what apt says
+                    if mf_apt_install meshtasticd; then
                         # Verify it actually installed
                         if command -v meshtasticd &>/dev/null; then
                             INSTALLED_VERSION=$(meshtasticd --version 2>/dev/null || echo "unknown")
@@ -1133,6 +1155,7 @@ FALLBACK_CONFIG
             if $NATIVE_INSTALLED; then
                 MESHTASTICD_BIN=$(command -v meshtasticd)
                 echo -e "  ${GREEN}✓ Binary at: ${MESHTASTICD_BIN}${NC}"
+                ensure_meshtastic_cli
 
                 # ── Step 1: Check SPI bus is enabled ──
                 echo -e "  ${CYAN}Checking SPI bus...${NC}"
