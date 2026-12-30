@@ -283,7 +283,7 @@ jobs:
           retention-days: 30
 
       # Operator 2026-12-28: green must mean the message arrived. The install
-      # legs above stay in observe mode; these three are judged.
+      # legs above stay in observe mode; the message, the map and the logs are judged.
       - name: Judge the gateway leg (arrival, not exit 0 of the installer)
         if: always() && inputs.gateway == 'yes'
         env:
@@ -297,6 +297,16 @@ jobs:
           for want in $wants; do
             f=${want%%:*}; v=$(cat "$f" 2>/dev/null || echo "no $f")
             if [ "$v" = "${want#*:}" ]; then echo "PASS $f: $v"; else echo "FAIL $f: '$v', want '${want#*:}'"; bad=1; fi
+          done
+          # Judged since the runs of 2026-12-30 (52862275444): a new box's map has
+          # a node (0) or says nobody was heard yet (4); each planted fault shows.
+          for want in "end_map_rc.log:0 4" "end_logs_rc.log:0" "end_map_no_radio_rc.log:3" \
+                      "end_map_stopped_rc.log:1" "end_logs_silent_rc.log:1"; do
+            f=${want%%:*}; v=$(cat "$f" 2>/dev/null || echo "no-$f")
+            case " ${want#*:} " in
+              *" $v "*) echo "PASS $f: $v" ;;
+              *) echo "FAIL $f: '$v', want one of '${want#*:}'"; bad=1 ;;
+            esac
           done
           # a dead gateway also delivers nothing: the control needs one that tried
           if [ "$CONTROL" = yes ] && ! grep -q 'Bridge Mesh→RNS' gw_journal_after.log; then

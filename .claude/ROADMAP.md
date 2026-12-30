@@ -185,7 +185,7 @@ Operator's order. **Cut 12-16 until the v0.8.0 tag** (MAP-H back 12-21). Product
 - **MOVE-1** [MF][MA] S+F — an old version that cannot be upgraded says so first; export, fresh install, import, same identities. After v0.8.0 (op 12-30): `plans/move1_comp1_2026_12_30.md`
 - **COMP-1** [MF][MA] F — one small part in compiled code, beside the Python one, for a measured gain. After MOVE-1 (op 12-30); same plan
 - **DRILL-END** [MF] S — both drills judge the map page and the logs, not "service active"; a planted failure each (op 12-28)
-  Arrival judged since 12-29; map + logs measured since 12-30 (`scripts/drill_end.py`). Left: judge them; upgrade drill; reply direction; control tied to the first nonce.
+  Arrival judged since 12-29; map + logs judged since 12-30 (`scripts/drill_end.py`). Left: upgrade drill; reply direction; control tied to the first nonce.
 GS Mesh Link audit (operator 12-21 "then yes please"); detail + links: provenance 12-21 GS-AUDIT. Ideas only, no licence.
 
 - **MAP-OFF** [MF][MA][maps] S+F twin→MA maps:both — the live map draws pins with no internet
