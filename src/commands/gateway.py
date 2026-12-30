@@ -12,6 +12,7 @@ import logging
 from typing import Optional, Dict, Any
 
 from .base import CommandResult
+from utils.radio_send import UNKNOWN, UNKNOWN_TEXT, SendUnknown
 from utils.safe_import import safe_import
 from utils.pip_install import RNS_INSTALL_CMD
 
@@ -424,6 +425,9 @@ def send_to_meshtastic(
             return CommandResult.ok(f"Message sent to Meshtastic ({dest_str})")
         else:
             return CommandResult.fail("Failed to send message")
+    except SendUnknown as e:
+        return CommandResult.fail(UNKNOWN_TEXT, data={
+            'state': UNKNOWN, 'packet_id': e.result.packet_id})
     except Exception as e:
         return CommandResult.fail(f"Send error: {e}")
 

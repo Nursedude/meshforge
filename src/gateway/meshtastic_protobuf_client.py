@@ -32,6 +32,7 @@ import urllib.request
 from typing import Any, Callable, Dict, List, Optional
 
 from utils.boundary_timing import timed_boundary
+from utils.radio_send import SendResult
 from utils.safe_import import safe_import
 from utils.tx_guard import assert_tx_allowed
 
@@ -132,6 +133,24 @@ def _next_stateless_packet_id() -> int:
         return _stateless_packet_counter
 
 
+class _Body:
+    """The request body, noting when it is handed to the socket. http.client
+    sends it only after the connection, the TLS handshake and the headers, so
+    ``handed`` False means the radio never had the text (SEND-2)."""
+
+    def __init__(self, data: bytes):
+        self.data, self.handed = data, False
+
+    def __iter__(self):
+        self.handed = True
+        yield self.data
+
+
+#: Answers that do not say whether the radio got the text: a server fault, or
+#: a proxy that lost the radio's own answer. Every other error is a refusal.
+_UNSURE_HTTP = frozenset({408, 500, 502, 504})
+
+
 def send_text_direct_with_id(
     text: str,
     host: str = "localhost",
@@ -142,7 +161,7 @@ def send_text_direct_with_id(
     want_ack: bool = True,
     hop_limit: Optional[int] = None,
     timeout: float = 5.0,
-) -> Optional[int]:
+) -> SendResult:
     """Send a text message via HTTP protobuf WITHOUT creating a session.
 
     This is the preferred TX path for all message sending. It PUTs a
@@ -168,10 +187,10 @@ def send_text_direct_with_id(
         timeout: HTTP request timeout in seconds
 
     Returns:
-        The minted packet_id (int) if meshtasticd accepted the packet, else
-        None. The id lets a caller correlate the recipient's ROUTING_APP ACK
-        (request_id == this id) for honest delivery confirmation. The legacy
-        ``send_text_direct`` wraps this to a bool for accept/fail callers.
+        A ``utils.radio_send.SendResult``: sent, not sent, or UNKNOWN (the
+        text went out and no answer came back, SEND-2). Sent and UNKNOWN carry
+        the packet id, which is the request_id of the recipient's ROUTING_APP
+        ACK. Only "not sent" may be tried again or go another way.
     """
     # RF egress chokepoint. Deliberately the FIRST statement and OUTSIDE the
     # try below: TransmitBlocked must not be absorbed into the "send failed"
@@ -184,47 +203,59 @@ def send_text_direct_with_id(
     # (TOO_LARGE) afterwards, inside the radio, so a 200 would report a send
     # that never aired. A DM's limit is smaller than a broadcast's (F17).
     if refuse_if_oversize(text, destination, "send_text_direct"):
-        return None
+        return SendResult.not_sent("too long for one radio packet")
 
     if not _pb2_available:
         logger.debug("send_text_direct: protobuf not available")
-        return None
+        return SendResult.not_sent("the meshtastic library is missing")
 
     # Circuit breaker — stop hammering a downed meshtasticd
     cb_dest = f"{host}:{port}"
     if not _protobuf_circuit.can_send(cb_dest):
         logger.debug(f"Circuit open for {cb_dest}, skipping send_text_direct")
-        return None
+        return SendResult.not_sent("paused: the radio failed several times in a row")
 
     dest = destination if destination is not None else 0xFFFFFFFF
     packet_id = _next_stateless_packet_id()
 
-    # Build MeshPacket
-    mesh_packet = mesh_pb2.MeshPacket()
-    mesh_packet.decoded.payload = text.encode('utf-8')
-    mesh_packet.decoded.portnum = portnums_pb2.PortNum.TEXT_MESSAGE_APP
-    mesh_packet.decoded.want_response = False
-    mesh_packet.id = packet_id
-    setattr(mesh_packet, 'to', dest)
-    mesh_packet.channel = channel_index
-    mesh_packet.want_ack = want_ack
-    if hop_limit is not None:
-        mesh_packet.hop_limit = hop_limit
-
-    # Wrap in ToRadio
-    to_radio = mesh_pb2.ToRadio()
-    to_radio.packet.CopyFrom(mesh_packet)
+    try:
+        mesh_packet = mesh_pb2.MeshPacket()
+        mesh_packet.decoded.payload = text.encode('utf-8')
+        mesh_packet.decoded.portnum = portnums_pb2.PortNum.TEXT_MESSAGE_APP
+        mesh_packet.decoded.want_response = False
+        mesh_packet.id = packet_id
+        setattr(mesh_packet, 'to', dest)
+        mesh_packet.channel = channel_index
+        mesh_packet.want_ack = want_ack
+        if hop_limit is not None:
+            mesh_packet.hop_limit = hop_limit
+        to_radio = mesh_pb2.ToRadio()
+        to_radio.packet.CopyFrom(mesh_packet)
+    except (TypeError, ValueError) as e:   # a channel or node no packet can carry
+        logger.warning(f"send_text_direct: not sent, bad packet field: {e}")
+        return SendResult.not_sent(f"bad packet field: {e}")
 
     # HTTP PUT to /api/v1/toradio — write-only, no fromradio read
     scheme = "https" if tls else "http"
     url = f"{scheme}://{host}:{port}/api/v1/toradio"
+    body = _Body(to_radio.SerializeToString())
+
+    def failed(why: str, lost: bool) -> SendResult:
+        _protobuf_circuit.record_failure(cb_dest, why)
+        if not lost:
+            logger.debug(f"send_text_direct: not sent: {why}")
+            return SendResult.not_sent(why)
+        logger.warning(f"send_text_direct: UNKNOWN, no clear answer after the "
+                       f"radio was given id={packet_id} ({why}); not sent again")
+        return SendResult.unknown(why, packet_id)
 
     try:
         req = urllib.request.Request(
             url,
-            data=to_radio.SerializeToString(),
+            data=body,
             method='PUT',
-            headers={'Content-Type': 'application/x-protobuf'},
+            headers={'Content-Type': 'application/x-protobuf',
+                     'Content-Length': str(len(body.data))},
         )
         ctx = _stateless_ssl_ctx if tls else None
         # threshold matches caller-supplied HTTP timeout (default 5s)
@@ -242,42 +273,17 @@ def send_text_direct_with_id(
                     )
                     logger.debug(f"Message content: {text[:50]}")
                     _protobuf_circuit.record_success(cb_dest)
-                    return packet_id
-                logger.warning(f"send_text_direct: unexpected status {resp.status}")
-                _protobuf_circuit.record_failure(cb_dest, f"HTTP {resp.status}")
-                return None
+                    return SendResult.sent(packet_id)
+                return failed(f"HTTP {resp.status}", True)   # a 2xx we do not know
     except urllib.error.HTTPError as e:
         logger.warning(f"send_text_direct: HTTP {e.code}: {e.reason}")
-        _protobuf_circuit.record_failure(cb_dest, f"HTTP {e.code}")
-        return None
+        return failed(f"HTTP {e.code}", e.code in _UNSURE_HTTP)
     except Exception as e:
-        logger.debug(f"send_text_direct: {e}")
-        _protobuf_circuit.record_failure(cb_dest, str(e))
-        return None
+        return failed(str(e) or type(e).__name__, body.handed)
 
 
-def send_text_direct(
-    text: str,
-    host: str = "localhost",
-    port: int = 9443,
-    tls: bool = True,
-    destination: Optional[int] = None,
-    channel_index: int = 0,
-    want_ack: bool = True,
-    hop_limit: Optional[int] = None,
-    timeout: float = 5.0,
-) -> bool:
-    """Backward-compatible bool wrapper over :func:`send_text_direct_with_id`.
-
-    Returns True iff meshtasticd accepted the packet. Callers that need the
-    packet_id (to correlate the ROUTING_APP ACK) should call
-    ``send_text_direct_with_id`` directly.
-    """
-    return send_text_direct_with_id(
-        text, host=host, port=port, tls=tls, destination=destination,
-        channel_index=channel_index, want_ack=want_ack, hop_limit=hop_limit,
-        timeout=timeout,
-    ) is not None
+#: The same send under its short name.
+send_text_direct = send_text_direct_with_id
 
 
 # ---------------------------------------------------------------------------

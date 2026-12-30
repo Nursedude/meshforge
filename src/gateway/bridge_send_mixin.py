@@ -22,6 +22,7 @@ from gateway.message_queue_models import (
 )
 from gateway import delivery_counters as _dc
 from gateway import delivery_legs
+from utils.radio_send import SendUnknown
 from utils.tx_guard import assert_rns_tx_allowed
 
 logger = logging.getLogger(__name__)
@@ -533,9 +534,12 @@ class BridgeSendMixin:
             # so there's nothing to register. The textual fall-back is
             # already best-effort.
             if dest_type == "meshtastic":
-                return "direct" if self.send_to_meshtastic(
-                    message, destination, kwargs.get('channel', 0),
-                    source=leg_source) else None
+                try:
+                    return "direct" if self.send_to_meshtastic(
+                        message, destination, kwargs.get('channel', 0),
+                        source=leg_source) else None
+                except SendUnknown:
+                    return "unknown"   # not None: that means "send it yourself"
             else:
                 dest_hash = kwargs.get('destination_hash')
                 if isinstance(dest_hash, str):

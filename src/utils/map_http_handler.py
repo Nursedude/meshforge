@@ -104,6 +104,7 @@ from utils._map_node_endpoints import NodeDataEndpointsMixin
 from utils._map_radio_endpoints import RadioEndpointsMixin
 from utils._map_status_endpoints import StatusEndpointsMixin
 from utils._map_visualization import VisualizationEndpointsMixin
+from utils.radio_send import UNKNOWN, UNKNOWN_TEXT, SendUnknown
 
 # Re-exports (moved to _map_node_endpoints.py in the size-cap split).
 # Tests and external callers import these from this module — keep the
@@ -777,8 +778,7 @@ class MapRequestHandler(
             # Prefer HTTP protobuf — no TCP contention with web UI
             try:
                 from gateway.meshtastic_protobuf_client import send_text_direct
-                success = send_text_direct(text=text, destination=dest_num)
-                if success:
+                if send_text_direct(text=text, destination=dest_num).accepted():
                     self._serve_json({
                         "success": True,
                         "message": "Sent via radio (delivery best-effort)",
@@ -814,6 +814,11 @@ class MapRequestHandler(
                     "detail": "Verify meshtasticd is running.",
                 }, status=502)
 
+        except SendUnknown as e:   # SEND-2: no other path, no "failed"
+            self._serve_json({
+                "success": False, "state": UNKNOWN, "error": UNKNOWN_TEXT,
+                "packet_id": e.result.packet_id,
+            }, status=504)
         except json.JSONDecodeError:
             self._serve_json({"error": "Invalid JSON"}, status=400)
         except Exception as e:

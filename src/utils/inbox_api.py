@@ -23,6 +23,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from commands import messaging
 from utils.dm_delivery import NODE_ID_RE
 from utils.inbox_heard import JOIN_AFTER_S, KEPT_NOTE, BoxHeard
+from utils.radio_send import UNKNOWN, UNKNOWN_TEXT, SendResult
 
 logger = logging.getLogger(__name__)
 
@@ -96,7 +97,15 @@ def _state(msg: Dict[str, Any]) -> str:
     # the gateway/CLI accepted the text and has no id to give (review r3
     # LOW, kept: "not_sent" would be false there). Deferred:
     # tui-send-records-radio-packet-id-2026-11-14.
+    # None (NULL in the store) = the radio's answer was lost (SEND-2).
+    if msg.get("delivered") is None and "delivered" in msg:
+        return UNKNOWN
     return "handed_off" if msg.get("delivered") else "not_sent"
+
+
+def _maybe_out(msg: Dict[str, Any]) -> bool:
+    """A send whose own echo may be in the store: handed off, or unknown."""
+    return msg.get("from_id") == "local" and _state(msg) != "not_sent"
 
 
 #: An echo / second-leg copy of one packet lands within a second; 10 s is
@@ -213,8 +222,7 @@ def _fold_duplicates(messages: List[Dict[str, Any]],
     sends: Dict[Tuple[Any, Any], List[Dict[str, Any]]] = {}
     for m in rows:
         by_sender.setdefault((m.get("from_id"), m.get("content")), []).append(m)
-        if (m.get("from_id") == "local" and m.get("delivered")
-                and m.get("to_id") in BROADCAST_IDS):
+        if _maybe_out(m) and m.get("to_id") in BROADCAST_IDS:
             sends.setdefault((m.get("channel"), m.get("content")), []).append(m)
 
     drop = set()
@@ -278,8 +286,7 @@ def _fold_duplicates(messages: List[Dict[str, Any]],
     # never hidden.
     dm_sends: Dict[Tuple[Any, int, Any], List[Dict[str, Any]]] = {}
     for m in rows:
-        if (m.get("from_id") == "local" and m.get("delivered")
-                and m.get("to_id") not in BROADCAST_IDS
+        if (_maybe_out(m) and m.get("to_id") not in BROADCAST_IDS
                 and m.get("packet_id") is not None):
             k = (_canonical_node(m.get("to_id")), m.get("packet_id"), m.get("content"))
             dm_sends.setdefault(k, []).append(m)
@@ -391,7 +398,7 @@ def _dm_sends(threads: List[Dict[str, Any]]) -> List[Tuple[Dict[str, Any], Dict[
             if t.get("network") == "meshtastic" and t.get("kind") == "dm"
             for m in t["messages"]
             if m.get("direction") == "out" and m.get("packet_id") is not None
-            and m.get("state") in ("handed_off", "radio_echo")]
+            and m.get("state") in ("handed_off", "radio_echo", UNKNOWN)]
 
 
 #: Seam for THIS box's meshtasticd journal (the radio's own refusal lines);
@@ -1011,7 +1018,7 @@ def _attach_heard(threads: List[Dict[str, Any]]) -> Optional[str]:
     sends = [m for t in threads if t.get("network") == "meshtastic" and t.get("kind") == "channel"
              for m in t["messages"]
              if m.get("direction") == "out" and m.get("packet_id") is not None
-             and m.get("state") in ("handed_off", "radio_echo")]
+             and m.get("state") in ("handed_off", "radio_echo", UNKNOWN)]
     if not sends:
         return None
     now = time.time()
@@ -1339,29 +1346,31 @@ def send(params: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
     """Transmit a validated Meshtastic message and record it. Returns (HTTP status, body)."""
     from gateway.meshtastic_protobuf_client import send_text_direct_with_id
     try:
-        packet_id = send_text_direct_with_id(
+        result = send_text_direct_with_id(
             text=params["text"], destination=params["dest_num"],
             channel_index=params["channel"],
             want_ack=params["dest_num"] is not None)
     except Exception as e:
         logger.warning("inbox: transmit raised: %s", e)
-        packet_id = None
+        result = SendResult.not_sent(str(e))
+    unknown = result.state == UNKNOWN
     # only a real radio id is a hand-off: 0 / False / out-of-range are not
     # (INBOX-T F3) — the same validator the store applies
-    packet_id = messaging.valid_packet_id(packet_id)
-    handed_off = packet_id is not None
+    packet_id = messaging.valid_packet_id(result.packet_id)
+    handed_off = packet_id is not None and not unknown
     # BIC-2 DM r5 #1 + slice 2: this box's own radio id AT SEND -- the
     # configured id beside one a connection re-read recently; never inferred,
     # never a new radio session; the two disagreeing -> none (header alone)
     from utils.own_radio import resolve_own
     rec = messaging.store_outgoing(
         content=params["text"], network="meshtastic", to_id=params["to_id"],
-        channel=params["channel"], delivered=handed_off, packet_id=packet_id,
+        channel=params["channel"], delivered=None if unknown else handed_off, packet_id=packet_id,
         own_id=_guarded_send_stamp(resolve_own, params["dest_num"])
         if params["to_id"] is not None else None)
     body = {
-        "state": "handed_off" if handed_off else "not_sent",
-        "detail": ("Handed to the radio. Delivery is unconfirmed." if handed_off
+        "state": UNKNOWN if unknown else "handed_off" if handed_off else "not_sent",
+        "detail": (UNKNOWN_TEXT if unknown
+                   else "Handed to the radio. Delivery is unconfirmed." if handed_off
                    else "The radio did not accept the message (is meshtasticd running?)."),
         "recorded": bool(rec.success),
         # r8 #1: the page re-keys its draft to the id the server stored
@@ -1374,4 +1383,4 @@ def send(params: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
         body["stamp_error"] = ("this box's radio id was not recorded with the send "
                                "(see the map log); its delivery is judged from the "
                                "DM's header alone")
-    return (200 if handed_off else 502), body
+    return (504 if unknown else 200 if handed_off else 502), body

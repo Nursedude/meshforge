@@ -10,6 +10,8 @@ from unittest.mock import patch
 
 import pytest
 
+from utils.radio_send import SendResult
+
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'src'))
 
 from commands import messaging as messaging_mod  # noqa: E402
@@ -138,7 +140,7 @@ class TestSendTimeStamp:
         monkeypatch.setattr(messaging_mod, "_get_db_path", lambda: db)
         own_radio.note_own_node(ME, source="test connection")
         with patch("gateway.meshtastic_protobuf_client.send_text_direct_with_id",
-                   return_value=PID):
+                   return_value=SendResult.sent(PID)):
             code, _ = inbox_api.send({"text": "x", "channel": 0, "dest_num": P5,
                                       "to_id": "!b03da894"})
         assert code == 200
@@ -153,7 +155,7 @@ class TestSendTimeStamp:
         own_radio.note_own_node(ME, source="test connection",
                                 now=inbox_api.time.time() - own_radio.OWN_FRESH_S - 5)
         with patch("gateway.meshtastic_protobuf_client.send_text_direct_with_id",
-                   return_value=PID):
+                   return_value=SendResult.sent(PID)):
             inbox_api.send({"text": "x", "channel": 0, "dest_num": P5, "to_id": "!b03da894"})
         conn = messaging_mod._init_db()
         mid = conn.execute("SELECT id FROM messages WHERE packet_id = ?", (PID,)).fetchone()[0]

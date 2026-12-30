@@ -19,6 +19,8 @@ from unittest.mock import patch
 
 import pytest
 
+from utils.radio_send import SendResult
+
 from commands import messaging
 from commands.base import CommandResult
 from utils import inbox_api
@@ -107,7 +109,7 @@ def test_every_message_row_carries_its_packet_id_or_none():
 def test_a_bogus_packet_id_is_not_a_hand_off(bogus):
     stored = []
     with patch("gateway.meshtastic_protobuf_client.send_text_direct_with_id",
-               lambda **k: bogus), \
+               lambda **k: SendResult.sent(bogus)), \
          patch.object(inbox_api.messaging, "store_outgoing",
                       lambda **k: stored.append(k) or SimpleNamespace(success=True)):
         status, body = inbox_api.send({"text": "x", "dest_num": None,

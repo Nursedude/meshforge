@@ -15,6 +15,7 @@ from pathlib import Path
 
 from .base import CommandResult
 from utils.paths import get_real_user_home
+from utils.radio_send import SENT, UNKNOWN, UNKNOWN_TEXT, cli_env, cli_result
 from utils.tx_guard import assert_cli_args_allowed
 
 # utils.message_listener is imported where used: at module level it pulls the
@@ -243,7 +244,8 @@ def _run_command(args: List[str], timeout: int = 60, auto_detect: bool = True) -
             full_args,
             capture_output=True,
             text=True,
-            timeout=timeout
+            timeout=timeout,
+            env=cli_env()
         )
 
         if result.returncode == 0:
@@ -294,10 +296,12 @@ def _run_command(args: List[str], timeout: int = 60, auto_detect: bool = True) -
             "Command aborted by user",
             error="interrupted"
         )
-    except subprocess.TimeoutExpired:
+    except subprocess.TimeoutExpired as e:
+        out = e.stdout or ""
         return CommandResult.fail(
             f"Command timed out after {timeout}s",
-            error="timeout"
+            error="timeout",
+            raw=out.decode("utf-8", "replace") if isinstance(out, bytes) else out
         )
     except FileNotFoundError:
         return CommandResult.not_available(
@@ -753,14 +757,17 @@ def send_message(
         # The id-returning sender (not the bool wrapper): the radio's packet
         # id is the wire fact a caller records so /inbox can fold this send's
         # echo onto it (deferred tui-send-records-radio-packet-id, BIC-2).
-        packet_id = send_text_direct_with_id(
+        sent = send_text_direct_with_id(
             text=text,
             destination=dest_num,
             channel_index=channel_index,
             want_ack=want_ack,
             hop_limit=hop_limit,
         )
-        if packet_id is not None:
+        if sent.state == UNKNOWN:   # SEND-2: the CLI would send it again
+            return CommandResult.fail(UNKNOWN_TEXT, data={
+                'state': UNKNOWN, 'packet_id': sent.packet_id})
+        if sent.state == SENT:
             is_dm = dest and dest != '!ffffffff'
             routing_note = (
                 'DM: uses next-hop routing (flood then direct)' if is_dm
@@ -774,7 +781,7 @@ def send_message(
                     'channel': channel_index,
                     'routing_note': routing_note,
                     'tx_method': 'http_protobuf',
-                    'packet_id': packet_id,
+                    'packet_id': sent.packet_id,
                 },
             )
     except Exception as e:
@@ -800,6 +807,11 @@ def send_message(
         pass
 
     result = _run_command(args)
+    if not result.success and (
+            result.error == "interrupted"
+            or cli_result(1, result.raw_output).state == UNKNOWN):
+        return CommandResult.fail(f"{UNKNOWN_TEXT}\n{result.message}",
+                                  data={'state': UNKNOWN, 'packet_id': None})
 
     # Add routing info to result
     if result.success:

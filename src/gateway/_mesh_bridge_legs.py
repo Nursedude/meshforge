@@ -8,6 +8,8 @@ from __future__ import annotations
 import logging
 import threading
 
+from .base_handler import (
+    get_rf_tx_registry, get_secondary_rf_registry, mesh_origin_content_id)
 from .config import MeshtasticConfig
 from utils.safe_import import safe_import
 
@@ -68,10 +70,22 @@ def bridge_event(verb: str, side: str, text: str, reason: str = "") -> None:
 def queue_drop_witness(ingress: str):
     """on_terminal hook for a bridge queue: name a row the queue gave up on —
     by WHY (§B #20): ``expired`` (the #14 hold aged out), ``shed`` (queue
-    pressure), else ``dead_letter`` (retries spent; c21 keys on that name)."""
+    pressure), else ``dead_letter`` (retries spent; c21 keys on that name).
+    ``unknown`` (SEND-2) is no drop: the text may be on the far mesh, so it is
+    registered there like a send and the other path adds no second copy."""
     def on_terminal(payload, outcome: str) -> None:
-        if outcome == "dropped":
-            payload = payload or {}
+        payload = payload or {}
+        if outcome == "unknown":
+            text = str(payload.get("content", ""))
+            bridge_event("unknown", ingress, text)
+            if payload.get("is_broadcast"):
+                if ingress == "secondary":
+                    get_rf_tx_registry().register(text)
+                    get_rf_tx_registry().register_content_id(
+                        mesh_origin_content_id(payload.get("source_id"), text))
+                else:
+                    get_secondary_rf_registry().register(text)
+        elif outcome == "dropped":
             bridge_event("drop", ingress, str(payload.get("content", "")),
                          payload.get(TERMINAL_REASON_KEY) or "dead_letter")
     return on_terminal

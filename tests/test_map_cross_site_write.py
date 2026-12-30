@@ -19,6 +19,8 @@ from unittest.mock import patch
 
 import pytest
 
+from utils.radio_send import SendResult
+
 from utils import map_http_handler as mh  # noqa: F401
 from utils import web_auth
 from utils.map_http_handler import MapRequestHandler
@@ -40,7 +42,7 @@ def server(monkeypatch, tmp_path):
 
     def fake_send(text, destination=None):
         sent.append((text, destination))
-        return True
+        return SendResult.sent(7)
 
     srv.store = store
     with patch("gateway.meshtastic_protobuf_client.send_text_direct", fake_send):

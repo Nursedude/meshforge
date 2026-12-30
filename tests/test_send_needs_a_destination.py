@@ -15,6 +15,8 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from utils.radio_send import SendResult
+
 sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 
 from commands import meshtastic, messaging  # noqa: E402
@@ -34,7 +36,7 @@ def own_db(tmp_path, monkeypatch):
 @pytest.fixture
 def air():
     """Everything that could key a radio, recorded instead."""
-    direct = MagicMock(return_value=0x1234)
+    direct = MagicMock(return_value=SendResult.sent(0x1234))
     cli = MagicMock(return_value=CommandResult.ok("sent"))
     gw = MagicMock()
     gw.get_status.return_value = CommandResult.ok("ok", data={"running": False})
@@ -157,7 +159,7 @@ def _post(body):
     if hasattr(H, "_reject_if_untrusted"):
         h._reject_if_untrusted.return_value = False
     with patch("gateway.meshtastic_protobuf_client.send_text_direct",
-               return_value=True) as direct:
+               return_value=SendResult.sent(7)) as direct:
         H._handle_send_message(h)
     return h._serve_json.call_args, direct
 
@@ -228,9 +230,10 @@ def test_everyone_on_a_slot_is_never_offered_rns():
     assert "rns" in [c[0] for c in dialog.menu.call_args.args[2]]
 
 
-@pytest.mark.parametrize("delivered,word", [(False, "NOT sent"), (True, "Sent")])
+@pytest.mark.parametrize("delivered,word", [(False, "NOT sent"), (True, "Sent"), (None, "?")])
 def test_the_screen_never_calls_an_unsent_message_sent(capsys, delivered, word):
-    _screen(["!a1b2c3d4", "hi"], result=CommandResult.ok("m", data={"delivered": delivered}))
+    data = {"delivered": delivered, **({"state": "unknown"} if delivered is None else {})}
+    _screen(["!a1b2c3d4", "hi"], result=CommandResult.ok("m", data=data))
     out = capsys.readouterr().out
     assert word in out and (delivered or "\033[0;32mSent" not in out)
 

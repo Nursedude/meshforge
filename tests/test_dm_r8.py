@@ -14,6 +14,8 @@ from unittest.mock import patch
 
 import pytest
 
+from utils.radio_send import SendResult
+
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'src'))
 
 from commands import messaging as messaging_mod  # noqa: E402
@@ -68,7 +70,7 @@ class TestOnePartnerSpelling:
         params, _ = inbox_api.validate_send({"network": "meshtastic", "text": "x",
                                              "destination": "!0A1B2C3D"})
         with patch("gateway.meshtastic_protobuf_client.send_text_direct_with_id",
-                   return_value=PID):
+                   return_value=SendResult.sent(PID)):
             code, body = inbox_api.send(params)
         assert code == 200 and body["to_id"] == "!0a1b2c3d"
 

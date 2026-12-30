@@ -202,7 +202,9 @@ class MessagingHandler(BaseHandler):
         )
 
         unsent = isinstance(result.data, dict) and result.data.get("delivered") is False
-        if result.success and not unsent:
+        if isinstance(result.data, dict) and result.data.get("state") == "unknown":
+            print(f"  \033[0;33m?\033[0m {result.message}")
+        elif result.success and not unsent:
             print(f"  \033[0;32mSent\033[0m: {result.message}")
         elif result.success:       # saved, but no radio or gateway took it
             print(f"  \033[0;31mNOT sent\033[0m: {result.message}")
@@ -600,7 +602,8 @@ def dm_delivery_lines(fetched) -> list:
         if isinstance(d, dict) and d:
             verdict = d.get("detail") or "UNKNOWN — delivery verdict malformed (no detail)"
         else:
-            verdict = {"not_sent": "NOT SENT"}.get(
+            verdict = {"not_sent": "NOT SENT",
+                       "unknown": "UNKNOWN, the radio did not answer"}.get(
                 m.get("state"), "no delivery verdict (sent without a radio id)")
         text = (m.get("content") or "")[:20]
         out.append(f"{str(ts)[:16].replace('T', ' '):<16} → {partner:<10} "

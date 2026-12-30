@@ -149,11 +149,6 @@ def build_bridge_with_real_pipeline(*, config, mock_daemon):
     _E2E_TEARDOWN.append(lambda: setattr(
         _mqtt_handler_mod.MQTTBridgeHandler, "_send_via_cli", _orig_cli))
 
-    _orig_has_pb_client = _mqtt_handler_mod._HAS_PROTOBUF_CLIENT
-    _mqtt_handler_mod._HAS_PROTOBUF_CLIENT = False
-    _E2E_TEARDOWN.append(lambda: setattr(
-        _mqtt_handler_mod, "_HAS_PROTOBUF_CLIENT", _orig_has_pb_client))
-
     _orig_pmq_init = PersistentMessageQueue.__init__
 
     def _patched_pmq_init(self, *args, **kwargs):

@@ -156,13 +156,11 @@ Operator's order. **Cut 12-16 until the v0.8.0 tag** (MAP-H back 12-21). Product
 
 - **BIC-4** [MF][fork] S+F — our patches onto RNS 1.6.2, so current stock clients hear us, both ways. Gates v0.8.0 (op 12-29: first)
   1.6.2 refuses our announces + direct sends (0 of 4); 1.6.1 works. Stopgap for new installs: `requirements/nomadnet.txt`. Provenance 12-29.
-  Canary moc5 12-29: stock 1.6.2 hears it and delivers. NEXT: deploy stamp fix `47e0e468`, re-measure, pins + tags. Each further box = ask.
+  moc5 since 12-29: stock 1.6.2 delivers 52 of 52 (moc2, old: 0 of 52). NEXT (op 12-30 yes): moc2, quiet boxes, moc3, moc last; then pins + tags.
   public: Prove MeshForge's pinned Reticulum talks to stock Reticulum in both directions on real radios.
   status: planned
-- **SEND-2** [MF][MA] S+F twin→MA — a lost radio reply ends as UNKNOWN: never sent twice, never called "not sent". Gates v0.8.0 (op 12-29)
-  Real in code; no lost reply in ~4,600 fleet sends. Q-CLAIM stays out of it. Provenance 12-29.
 - **REL-1** [MF] S — a release when ready (~quarterly): tag + a changelog a ham can read; each runs the gate-5 virtual drill (brief 42fbS7, 10-27)
-  v0.8.0-beta = first GitHub Release (rule 3). No X now: `c5655659` retired (op 12-29). New X after BIC-4 + SEND-2, then 7 days: `plans/rel1_v080_soak.md`.
+  v0.8.0-beta = first GitHub Release (rule 3). No X now: `c5655659` retired (op 12-29). New X after BIC-4, then 7 days: `plans/rel1_v080_soak.md`.
   SD (op 12-20): v0.8.0-beta ships with the MEASURED SD write rate in known issues; 1-2 GB/day/box gates v0.8.1. Provenance 12-20.
   NEXT (op 12-17, after 3075baef re-trace): moc3 card-swap drill — clone→HE card, same-box check + runbook.
 - **REAL-PI-1** [MF] S — a new user's install + upgrade on moc4, real radio, clean card, by the guide alone (op 12-28). Waits for the new X
@@ -216,7 +214,8 @@ PARKED 11-04, revisit 12-04:
 - **R2** [MF][MA] F — moc3 antenna baseline → swap (it stays SMALL) → repeat R2 with n≥5 per size, interference logged on every run
   R2 = RNode pair moc3↔VolcanoAI measured SMCI-style (MA `lab/lxmf_tracer`, RNode-only path: LXMF bps, RTT p50/p90, success rate); operator present, TCP legs held down; baseline first (`rnstatus` SF7/250), a control that can fail; log the v3 interference-avoidance state. Reminder `rnode-pair-measure-r2`. Feeds R8.
 - **BIC-6** [MF] S+F — best-available-route: the router uses measured leg health so a flaky RF leg cannot own paths (1.1, not a 1.0 gate)
-  RNS modes don't do this (R9: picks by hops, then newest announce). Breaker on the hand-off witness first (an rnsd wedge kills all cross-mesh traffic). Needs BIC-2's measurements.
+  Breaker on the hand-off witness first (an rnsd wedge kills all cross-mesh traffic). Needs BIC-2's measurements.
+  Design: `research/measured_routing_2026_12_29.md`. Step 1 only logs.
   public: Pick the best working route between meshes from measured link health, not just hop count.
   status: planned
 - **BIC-15** [MF][MA] S+F twin→MA — operator line: an LXMF address with an allowlisted read-only oracle + pages over RNS
@@ -263,7 +262,7 @@ PARKED 11-04, revisit 12-04:
 - **CLAW-1** [MF] S+F — DudeClaw: honest 24/7 RF witnesses, fleet then one ham: `plans/claw1_grilling_2026_11_11.md`
 - **PATIENT-1** [MF] S+F — `kumu`, the patient: moc3's old Pi 3B, broken on purpose, Watchkeeper as witness (op 12-28 "yes"). After the tag + CM5 swap. `plans/patient_box_2026_12_28.md`
 - **WATCH-1** [MF] S — Watchkeeper, prototype hardware: time, power, climate. v0.6 public 12-29; v0.7 (readings saved on the board) on the bench. Owner: the lab session; we review each release. MF owes only a read-only TUI pane, after v0.8.0
-  No call for testers until stable (op 12-29); the bar is proposed, NOT agreed (private HANDOFF.md). Own product once a stranger builds one and it helps without MF
+  No call for testers until stable; three levels agreed (op 12-29, private STABLE.md). Own product once a stranger builds one and it helps without MF
   public: Watchkeeper, a small separate instrument that records time, power and climate, built to say what is missing rather than guess. The code is public; we are still testing it ourselves before asking others to build one: github.com/Nursedude/watchkeeper-genesis
   status: planned
 - **MQTT-ARCH** [MF] S+F — local broker per box, kiai the one public uplink (op 11-17): `plans/mqtt_arch_2026_11_17.md`
@@ -363,9 +362,9 @@ PRUNED from NEXT 11-14 (operator: no ID-named commit ≥30 d; revisit 12-04):
 
 IDEAS 12-16 (deferred ledger, batch D):
 
+- **SEND-3** [MF][MA] S — MeshCore: a lost reply is recorded "refused"; make it UNKNOWN. After the tag
 - **BOT-IDEAS** [meshbot] S — operator 11-14 bot ideas
 - **BOT-LLMWIKI** [meshbot] S — llm.py wiki filter precedence bug
-- **STUDIO-1** [MF] S — Axiometa Studio for dev, someday
 - **FW28-READY** [MF][MA] S+F — fw 2.8 readiness drill (NodeNum re-key)
 - **TRAFFIC-MT** [MF] S — Traffic Inspector hears Meshtastic
 
@@ -380,6 +379,8 @@ IDEAS 12-16 (deferred ledger, batch D):
 - **No harness freeze**: judge every change by its END; harness work is welcome
   when it fixes a detector that is loud, blind, or aimed at the wrong quantity
   (`scripts/harness_share.py`; `plans/post_freeze_harness_budget_2026_10_09.md` §8).
+- **Fresh data.** A number carries date, n, place; re-measure on change;
+  an item names the number it moves.
 - RNS-substrate changes land in MeshForge first, then port to MeshAnchor
   (`scripts/parity_check.py`).
 - Batch commits: one docs commit per session, code fixes grouped by logical

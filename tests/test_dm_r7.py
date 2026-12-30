@@ -12,6 +12,8 @@ from unittest.mock import patch
 
 import pytest
 
+from utils.radio_send import SendResult
+
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'src'))
 
 from commands import messaging as messaging_mod  # noqa: E402
@@ -185,7 +187,7 @@ def test_a_failed_stamp_is_said_in_the_send_body(tmp_path, monkeypatch):
     conn.commit()
     conn.close()
     own_radio.note_own_node(ME, source="t")
-    with patch("gateway.meshtastic_protobuf_client.send_text_direct_with_id", return_value=PID):
+    with patch("gateway.meshtastic_protobuf_client.send_text_direct_with_id", return_value=SendResult.sent(PID)):
         code, body = inbox_api.send({"text": "x", "channel": 0, "dest_num": P5,
                                      "to_id": "!b03da894"})
     assert code == 200 and body["recorded"] is True and "stamp_error" in body

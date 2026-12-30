@@ -5,7 +5,7 @@ retired and there is no X now. The dates and the X below are from 12-28 and no l
 
 Agreed with the operator 2026-12-28 ("yes, plan it that way", "it's science ala best practices").
 **Expected results (step 0): `moc4_real_pi_checklist_2026_12_28.md`, drafted 12-28.** Earlier versions of this test: `malihini` (10-04, .claude/plans/malihini_stranger_box_2026_10_04.md) and the lab card swap (10-30, notes archive line 930).
-Not started. Test 12-31 to 01-03, before the v0.8.0 tag; the operator picks a day with no deploy.
+Not started. No date until the new X, then before the v0.8.0 tag; the operator picks a day with no deploy.
 The real move of moc4 to trixie is separate, after the tag: `.claude/plans/os_moc4_trixie_2026_12_28.md`.
 
 **Question:** does MeshForge install and upgrade on a clean Pi with a real LoRa HAT, by the written guide alone?

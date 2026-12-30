@@ -46,6 +46,7 @@ from ._rns_bridge_xform import (
     PRIVATE_REFUSED_NOTICE_SESSIONS)
 
 from gateway import bridge_trace
+from utils.radio_send import SendUnknown
 logger = logging.getLogger(__name__)
 
 M2R_PENDING_CAP = 4096
@@ -236,6 +237,11 @@ class M2RAccountingMixin:
             ok = self.send_to_meshtastic(
                 text, destination=msg.source_id,
                 channel=channel, source="local")   # the gateway authored it
+        except SendUnknown as e:
+            logger.warning(f"Mesh→RNS: refusal notice to {msg.source_id}: {e}")
+            with self._stats_lock:
+                self._m2r_bump('mesh_to_rns_private_notice_unknown')
+            return
         except Exception as e:
             logger.warning(f"Mesh→RNS: refusal notice to {msg.source_id} failed: {e}")
             ok = False

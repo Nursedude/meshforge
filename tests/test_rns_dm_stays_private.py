@@ -119,6 +119,17 @@ def test_only_the_parts_not_sent_are_retried(with_peers, queue):  # noqa: F811
     assert len(texts) >= 2 and first not in texts
 
 
+def test_a_part_that_may_have_been_sent_is_not_retried(with_peers, queue):  # noqa: F811
+    from utils.radio_send import SendResult, SendUnknown
+    with_peers._persistent_queue = queue
+    sends = with_peers._mesh_handler.send_text
+    sends.side_effect = [SendUnknown(SendResult.unknown("no answer", 7)), False] + [True] * 9
+    _from_rns_text(with_peers, "\n".join(f"row {i:03d} abcdefgh" for i in range(40)))
+    parts = [c.args[0] for c in sends.call_args_list]
+    assert [t for _d, t in _drain(queue)] == [parts[1]]      # only what was NOT sent
+    assert with_peers.stats["rns_to_mesh_unknown"] == 1
+
+
 def test_an_error_before_the_receiver_is_known_sends_nothing(with_peers, queue, monkeypatch):  # noqa: F811
     with_peers._persistent_queue = queue
     monkeypatch.setattr(with_peers, "_resolve_mesh_destination",
@@ -175,6 +186,7 @@ def test_an_unreadable_node_id_is_never_a_broadcast(dest, sends):
     h = MagicMock(spec=H)
     h._truncate_if_needed = lambda m, destination=None: m
     h._node_id_to_num = H._node_id_to_num
+    h._send_text_once = lambda *a: H._send_text_once(h, *a)
     h._send_via_http_protobuf.return_value = True
     assert H.send_text(h, "private", dest) is sends
     assert h._send_via_http_protobuf.called is sends

@@ -9,6 +9,8 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from utils.radio_send import SendResult
+
 from gateway.config import GatewayConfig, MeshtasticConfig
 
 
@@ -48,7 +50,7 @@ def _handler(port):
 def test_gateway_tx_passes_tls_for_its_port(port, want):
     h = _handler(port)
     with patch("gateway.meshtastic_protobuf_client.send_text_direct_with_id",
-               return_value=1234) as send:
+               return_value=SendResult.sent(1234)) as send:
         h._send_via_http_protobuf("hi", None, 0)
     assert send.call_args.kwargs["tls"] is want
     assert send.call_args.kwargs["port"] == port
@@ -62,6 +64,6 @@ def test_preset_bridge_leg_tx_passes_tls(port, want):
     leg = MQTTMeshInterface(MeshtasticConfig(host="leg.local", http_port=port),
                             "leg", MagicMock(), threading.Event())
     with patch("gateway.meshtastic_protobuf_client.send_text_direct",
-               return_value=True) as send:
+               return_value=SendResult.sent(1234)) as send:
         leg.sendText("hi")
     assert send.call_args.kwargs["tls"] is want

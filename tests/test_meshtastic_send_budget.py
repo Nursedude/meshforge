@@ -24,6 +24,8 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from utils.radio_send import SendResult
+
 sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 
 DM_LIMIT, BCAST_LIMIT = 220, 232   # on-air maxima (measured)
@@ -43,7 +45,7 @@ def _direct(text, destination):
 def test_oversize_is_refused_before_the_put(dest, size, caplog):
     with caplog.at_level(logging.WARNING):
         pkt_id, put = _direct("x" * size, dest)
-    assert pkt_id is None
+    assert pkt_id.state == "not_sent"
     put.assert_not_called()
     assert any("refused" in r.message.lower() for r in caplog.records), \
         "a refusal must leave a witness"
@@ -67,7 +69,7 @@ def test_within_the_radio_limit_reaches_the_put(dest, size):
     with patch.object(pc, "assert_tx_allowed", lambda *a, **k: None), \
          patch.object(pc.urllib.request, "urlopen", return_value=resp) as put, \
          patch.object(pc._protobuf_circuit, "can_send", return_value=True):
-        assert pc.send_text_direct_with_id("x" * size, destination=dest) is not None
+        assert pc.send_text_direct_with_id("x" * size, destination=dest).state == "sent"
     put.assert_called_once()
 
 
@@ -174,19 +176,17 @@ def test_session_client_refuses_oversize_too():
     assert pc.oversize_refused_count() == before + 1
 
 
-def _spies(module):
-    """RECORDING spies at the names ``module`` really calls. Raising spies
+def _spies():
+    """RECORDING spies at the names a sender could call. Raising spies
     proved nothing here: both gateway senders wrap each path in
     ``except Exception`` and return False anyway (vacuous on old code)."""
     import gateway.meshtastic_protobuf_client as pc
-    direct = MagicMock(return_value=None)
-    direct_bool = MagicMock(return_value=False)
+    direct = MagicMock(return_value=SendResult.not_sent("stub"))
     session = MagicMock()
-    return direct, direct_bool, session, (
+    return direct, session, (
         patch.object(pc, "send_text_direct_with_id", direct),
-        patch.object(pc, "send_text_direct", direct_bool),
-        patch.object(module, "_get_protobuf_client", session),
-        patch.object(module, "_HAS_PROTOBUF_CLIENT", True),
+        patch.object(pc, "send_text_direct", direct),
+        patch.object(pc, "get_protobuf_client", session),
     )
 
 
@@ -197,10 +197,10 @@ def test_mesh_bridge_forward_refuses_before_either_path():
     iface = mbm.MQTTMeshInterface.__new__(mbm.MQTTMeshInterface)
     iface._name = "test"
     iface._config = MagicMock()
-    direct, direct_bool, session, ps = _spies(mbm)
-    with ps[0], ps[1], ps[2], ps[3], patch.object(mbm, "_HAS_PROTOBUF_CONFIG", True):
+    direct, session, ps = _spies()
+    with ps[0], ps[1], ps[2]:
         assert iface.sendText("x" * (BCAST_LIMIT + 1)) is False
-    direct.assert_not_called(); direct_bool.assert_not_called()
+    direct.assert_not_called()
     session.assert_not_called()
 
 
@@ -209,11 +209,11 @@ def test_mqtt_handler_http_send_refuses_before_either_path():
     h = mq.MQTTBridgeHandler.__new__(mq.MQTTBridgeHandler)
     h.config = MagicMock()
     h._load_balancer = None
-    direct, direct_bool, session, ps = _spies(mq)
-    with ps[0], ps[1], ps[2], ps[3]:
+    direct, session, ps = _spies()
+    with ps[0], ps[1], ps[2]:
         assert h._send_via_http_protobuf("x" * (DM_LIMIT + 1),
                                          destination="!11223344") is False
-    direct.assert_not_called(); direct_bool.assert_not_called()
+    direct.assert_not_called()
     session.assert_not_called()
 
 
@@ -229,7 +229,7 @@ def test_cli_bare_hex_broadcast_gets_the_broadcast_limit():
     from commands import meshtastic as cmd
     # the direct path calls the id-returning sender (TUI sends record the id)
     with patch("gateway.meshtastic_protobuf_client.send_text_direct_with_id",
-               return_value=0x1234) as sd:
+               return_value=SendResult.sent(0x1234)) as sd:
         res = cmd.send_message("x" * (DM_LIMIT + 5), dest="ffffffff")
     assert res.success, res.message
     sd.assert_called_once()

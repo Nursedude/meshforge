@@ -203,7 +203,7 @@ UNKNOWN is never a pass. `--quick` skips the local suite; `--strict` fails on fl
 | `plans/qa_field_testing_plan.md` | Gateway, maps, MeshCore field-test protocol |
 | `plans/standalone_wireclaw_variant.md` | mini-dudeai standalone (Pi-brain + ESP32-edge, chat-compiler) design |
 | `INDEX.md` | Full doc index with quick lookups |
-| `research/README.md` | <!--STAT:researchdocs-->65<!--/STAT--> technical deep dives (RNS, AREDN, RF, etc.) |
+| `research/README.md` | <!--STAT:researchdocs-->66<!--/STAT--> technical deep dives (RNS, AREDN, RF, etc.) |
 
 ---
 

@@ -72,7 +72,8 @@ so it is ``delivered`` only when every part is."""
 
 _PLANNED = "planned"   # not a verdict: a place this message is owed one for
 _MARKS = {"failed": FAILED, "not_sent": NOT_SENT, "queued": QUEUED, "sent": None,
-          "lost": FAILED, "delivered": None, "handed": None, "aired": None}
+          "lost": FAILED, "delivered": None, "handed": None, "aired": None,
+          "unknown": UNKNOWN}
 # "failed" = one live try failed; a queue row can still answer for it.
 # "lost" = one part that will never be retried; nothing answers for it.
 # "delivered" = a proof that is not a delivery event (a MeshCore receipt).
@@ -81,6 +82,8 @@ _MARKS = {"failed": FAILED, "not_sent": NOT_SENT, "queued": QUEUED, "sent": None
 # name an event. A queue row is recorded ``sent`` at the hand-off, before it
 # airs, so its ``sent`` proves nothing until "aired" (review r1 2026-12-25).
 # "lost" may name an event too: then it is that one's verdict.
+# "unknown" = the radio took it and its answer was lost (SEND-2). It stands
+# until a proof or a refusal for the same event says more.
 _XFORM = "rns_xform"   # a whole message waiting to re-run, not a transport
 _SHARED_ID = ("dedup-", "rejected-", "refused-")   # content-hash ids: never join by id
 
@@ -273,6 +276,8 @@ def judge(events: List[Dict[str, Any]], marks: List[Dict[str, Any]],
               if m["event_id"] and m["kind"] == "delivered"}
     lost = {m["event_id"]: m["reason"] for m in marks
             if m["event_id"] and m["kind"] == "lost"}
+    doubt = {m["event_id"]: m for m in marks
+             if m["event_id"] and m["kind"] == "unknown"}
     aired = {m["event_id"] for m in marks if m["kind"] == "aired"}
     waiting = {m["event_id"]: ((UNKNOWN, "no result came back from the radio")
                                if m.get("stale") else (QUEUED, ""))
@@ -282,6 +287,8 @@ def judge(events: List[Dict[str, Any]], marks: List[Dict[str, Any]],
     requeues: Dict[tuple, int] = {}
     replay = None
     for eid, it in by_id.items():
+        if eid in doubt:   # an ack event names no receiver; the mark does
+            it["recipient"] = it["recipient"] or doubt[eid]["recipient"]
         st, key = it["states"], (it["protocol"], it["recipient"])
         if "confirmed" in st or eid in proved:
             verdict = (DELIVERED, "")
@@ -291,6 +298,8 @@ def judge(events: List[Dict[str, Any]], marks: List[Dict[str, Any]],
                        d["drop_reason"] or "no reason recorded")
         elif eid in lost:
             verdict = (FAILED, lost[eid])
+        elif eid in doubt:
+            verdict = (UNKNOWN, doubt[eid]["reason"])
         elif eid in waiting and eid not in aired and "queued" in st:
             verdict = waiting[eid]
         elif eid in skipped:
@@ -326,6 +335,8 @@ def judge(events: List[Dict[str, Any]], marks: List[Dict[str, Any]],
                 continue
             if eid in lost:
                 verdict = (FAILED, lost[eid])
+            elif eid in doubt:
+                verdict = (UNKNOWN, doubt[eid]["reason"])
             elif eid in waiting and eid not in aired:
                 verdict = waiting[eid]
             else:
@@ -412,8 +423,10 @@ def _entry(conn, row, is_benign) -> Dict[str, Any]:
     cols = "id, state, protocol, recipient, drop_reason"
     got = conn.execute(f"SELECT {cols} FROM events WHERE trace_id = ? "
                        "ORDER BY rowid", (tid,)).fetchall()
-    ids = sorted({r[0] for r in got if r[0]
-                  and not r[0].startswith(_SHARED_ID)})
+    ids = {r[0] for r in got} | {r[0] for r in conn.execute(
+        "SELECT event_id FROM trace_marks WHERE trace_id = ? AND "
+        "kind = 'unknown'", (tid,))}   # a direct send known only by its mark
+    ids = sorted(i for i in ids if i and not i.startswith(_SHARED_ID))
     for i in ids:   # an ack recorded on another thread carries no trace
         got += conn.execute(f"SELECT {cols} FROM events WHERE id = ? AND "
                             "trace_id = '' ORDER BY rowid", (i,)).fetchall()

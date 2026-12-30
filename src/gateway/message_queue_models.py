@@ -63,6 +63,7 @@ class MessageStatus(Enum):
     DELIVERED = "delivered"
     FAILED = "failed"
     DEAD_LETTER = "dead_letter"
+    UNKNOWN = "unknown"   # it may have been sent; never retried (SEND-2)
 
 
 class MessageLifecycleState(Enum):

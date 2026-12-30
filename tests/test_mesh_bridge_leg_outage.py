@@ -26,6 +26,8 @@ import logging
 
 import pytest
 
+from utils.radio_send import SendResult
+
 from gateway.config import GatewayConfig, MeshtasticBridgeConfig, MeshtasticConfig
 from utils.db_helpers import connect_tuned
 
@@ -239,39 +241,19 @@ def _mqtt_leg():
                              stop_event=threading.Event())
 
 
-class _Client:
-    def __init__(self, connects, sends=True):
-        self.is_connected = False
-        self._connects, self._sends = connects, sends
-        self.sent = []
-
-    def connect(self):
-        self.is_connected = self._connects
-        return self._connects
-
-    def send_text(self, text, **kw):
-        self.sent.append(text)
-        return self._sends
-
-
 class TestReviewRound2_2026_11_11:
     """Fable round 2 (by running) of 16f97fa7."""
 
-    def _mqtt_tick(self, bridge, q, client, n):
+    def _mqtt_tick(self, bridge, q, n):
         with patch("gateway.meshtastic_protobuf_client.send_text_direct",
-                   return_value=None), \
-             patch("gateway._mesh_bridge_mqtt._get_protobuf_client",
-                   return_value=client), \
-             patch("gateway._mesh_bridge_mqtt._HAS_PROTOBUF_CLIENT", True), \
-             patch("gateway._mesh_bridge_mqtt._HAS_PROTOBUF_CONFIG", True), \
-             patch("gateway._mesh_bridge_mqtt._ProtobufTransportConfig"):
+                   return_value=SendResult.not_sent("refused")):
             _tick(q, n)
 
     def test_known_limit_mqtt_leg_outage_spends_the_budget_named(self, bridge, caplog):
         """KNOWN LIMIT, pinned on purpose (r3 11-11 reverted the r2 MQTT hold):
         the MQTT leg's TX is HTTP to meshtasticd and its failure shapes
-        (refused, HTTP 500, stale session, missing dep) cannot be told apart
-        from the send path — r2's inference held a reachable daemon's 500s for
+        (refused, circuit open, missing dep) are one "not sent"
+        on the send path — r2's inference held a reachable daemon's 500s for
         600 s and missed a second outage. Until a DIRECT reachability fact
         exists (queued), an unreachable daemon dead-letters the row like any
         send error — and the loss is NAMED, never silent. If this test starts
@@ -281,7 +263,7 @@ class TestReviewRound2_2026_11_11:
         caplog.set_level(logging.DEBUG, logger="gateway.mesh_bridge")
         q, msg_id, content = _enqueue_for_primary(bridge, "mqtt limit")
         bridge._primary_interface, bridge._primary_connected = _mqtt_leg(), True
-        self._mqtt_tick(bridge, q, _Client(connects=False), 6)
+        self._mqtt_tick(bridge, q, 6)
         assert _row(q, msg_id)["status"] == "dead_letter"
         assert any("mesh_bridge drop leg=secondary reason=dead_letter" in r.getMessage()
                    and content[:40] in r.getMessage() for r in caplog.records)

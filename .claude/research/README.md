@@ -35,6 +35,7 @@
 
 | Document | Description |
 |----------|-------------|
+| `measured_routing_2026_12_29.md` | Who else measures route choice; what BIC-6 takes from HERMES |
 | `lora_physical_layer.md` | LoRa PHY deep-dive: CSS modulation, SNR limits, link budget |
 | `semtech_official_reference.md` | Official Semtech LoRa reference data |
 
@@ -74,4 +75,4 @@
 
 ---
 
-*<!--STAT:researchdocs-->65<!--/STAT--> research documents. Updated 2026-12-26.*
+*<!--STAT:researchdocs-->66<!--/STAT--> research documents. Updated 2026-12-26.*

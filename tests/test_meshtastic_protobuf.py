@@ -1054,7 +1054,7 @@ class TestBoundaryTimingKeyCardinality:
         with patch.object(mpc.urllib.request, "urlopen", return_value=resp):
             id1 = mpc.send_text_direct_with_id("ping-1", tls=False)
             id2 = mpc.send_text_direct_with_id("ping-2", tls=False)
-        assert id1 is not None and id2 is not None and id1 != id2
+        assert id1.packet_id and id2.packet_id and id1.packet_id != id2.packet_id
 
     def test_toradio_put_key_count_does_not_scale_with_packets(self):
         from utils import boundary_timing

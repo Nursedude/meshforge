@@ -16,6 +16,8 @@ from unittest.mock import patch
 
 import pytest
 
+from utils.radio_send import SendResult
+
 from commands.base import CommandResult
 from utils import inbox_api
 from utils.map_http_handler import MapRequestHandler
@@ -179,7 +181,7 @@ def server(monkeypatch, tmp_path):
     def fake_tx(text, destination=None, channel_index=0, want_ack=True, **kw):
         sent.append({"text": text, "destination": destination,
                      "channel_index": channel_index, "want_ack": want_ack})
-        return 4242
+        return SendResult.sent(4242)
 
     def fake_store(**kw):
         stored.append(kw)
@@ -272,7 +274,7 @@ def test_dm_asks_for_ack(server):
 def test_failed_transmit_is_recorded_as_not_sent(server):
     srv, _, stored = server
     with patch("gateway.meshtastic_protobuf_client.send_text_direct_with_id",
-               lambda *a, **k: None):
+               lambda *a, **k: SendResult.not_sent("down")):
         status, raw, _ = _req(srv, "POST", "/api/inbox/send", json.dumps(
             {"network": "meshtastic", "destination": "^all", "text": "x"}), _op(srv))
     assert status == 502

@@ -35,6 +35,7 @@ from dataclasses import dataclass, field
 from .base import CommandResult
 from . import messages_rx_dedup as rx_dedup
 from utils.db_helpers import connect_tuned, ensure_column
+from utils.radio_send import UNKNOWN
 from utils.paths import get_real_user_home
 
 from utils.event_bus import emit_message
@@ -71,7 +72,7 @@ class Message:
     is_dm: bool = True
     snr: Optional[float] = None
     rssi: Optional[int] = None
-    delivered: bool = False
+    delivered: Optional[bool] = False   # None = the radio's answer was lost
     packet_id: Optional[int] = None  # the radio's id; outgoing rows (INBOX-2)
 
     def to_dict(self) -> dict:
@@ -489,6 +490,7 @@ def send_message(
         # Priority: 1) Gateway bridge (if running) 2) Direct meshtastic CLI
         send_success = False
         send_error = None
+        lost = {}   # SEND-2: row id -> as in ``aired``, the radio's answer lost
 
         if network == "meshtastic":
             # Try gateway first, then fall back to direct CLI
@@ -505,6 +507,8 @@ def send_message(
                 try:
                     for row_id, chunk in zip(row_ids, chunks):
                         result = cmd_gateway.send_to_meshtastic(chunk, destination, channel)
+                        if _outcome_unknown(result):
+                            lost[row_id] = (channel, result.data.get('packet_id'))
                         if not result.success:
                             send_error = result.message
                             break
@@ -518,7 +522,7 @@ def send_message(
                 logger.debug("Gateway not available, using direct meshtastic command")
 
             # Fallback to direct meshtastic CLI if gateway failed
-            if not send_success:
+            if not send_success and not lost:
                 try:
                     for row_id, chunk in zip(row_ids, chunks):
                         # Use send_dm for direct messages, send_broadcast for channels
@@ -535,6 +539,8 @@ def send_message(
                                 channel_index=direct_channel,
                                 hop_limit=7 if high_reliability else 3
                             )
+                        if _outcome_unknown(result):
+                            lost[row_id] = (direct_channel, result.data.get('packet_id'))
                         if not result.success:
                             send_error = result.message
                             break
@@ -574,11 +580,13 @@ def send_message(
                 logger.error(f"Failed to send via RNS: {e}")
 
         # Update delivery status
-        if aired:
+        if aired or lost:
             cursor = conn.cursor()
-            for row_id, (wire_channel, pid) in aired.items():
-                cursor.execute('UPDATE messages SET delivered = 1, channel = ?, '
-                               'packet_id = ? WHERE id = ?', (wire_channel, pid, row_id))
+            for state, rows in ((1, aired), (None, lost)):
+                for row_id, (wire_channel, pid) in rows.items():
+                    cursor.execute(
+                        'UPDATE messages SET delivered = ?, channel = ?, packet_id = ? '
+                        'WHERE id = ?', (state, wire_channel, _valid_packet_id(pid), row_id))
             conn.commit()
 
         conn.close()
@@ -609,6 +617,22 @@ def send_message(
                     'destination': destination,
                     'length': len(content),
                     'delivered': True,
+                }
+            )
+        elif lost:
+            part = row_ids.index(next(iter(lost))) + 1
+            where = (f" (part {part} of {len(chunks)}; the parts after it were "
+                     f"not sent)" if len(chunks) > 1 else "")
+            return CommandResult.ok(
+                f"{send_error}{where}",
+                data={
+                    'message_id': message_id,
+                    'chunks': len(chunks),
+                    'network': network,
+                    'destination': destination,
+                    'length': len(content),
+                    'delivered': None,
+                    'state': UNKNOWN,
                 }
             )
         else:
@@ -685,7 +709,8 @@ def get_messages(
                 is_dm=bool(row['is_dm']),
                 snr=row['snr'],
                 rssi=row['rssi'],
-                delivered=bool(row['delivered']),
+                delivered=(None if row['delivered'] is None
+                           else bool(row['delivered'])),
                 packet_id=row['packet_id'],
             )
             messages.append(msg.to_dict())
@@ -812,12 +837,16 @@ def store_incoming(
         return CommandResult.fail(f"Failed to store message: {e}")
 
 
+def _outcome_unknown(result: CommandResult) -> bool:
+    return isinstance(result.data, dict) and result.data.get('state') == UNKNOWN
+
+
 def store_outgoing(
     content: str,
     network: str,
     to_id: Optional[str],
     channel: int = 0,
-    delivered: bool = False,
+    delivered: Optional[bool] = False,
     packet_id: Optional[int] = None,
     own_id: Optional[int] = None,
 ) -> CommandResult:
@@ -833,7 +862,8 @@ def store_outgoing(
         network: "meshtastic" or "rns"
         to_id: Destination node ID, or None for a channel broadcast
         channel: Channel index the message went out on
-        delivered: True when the hand-off to the radio succeeded
+        delivered: True when the hand-off to the radio succeeded, None when
+            the radio's answer was lost (SEND-2, stored as NULL)
         packet_id: The radio's id for this packet (``send_text_direct_with_id``),
             None when unknown — the key that joins a send to any box's RX
             record (INBOX-2). Kept as the radio gave it.
@@ -853,7 +883,8 @@ def store_outgoing(
                                       is_dm, delivered, packet_id)
                 VALUES (?, 'local', ?, ?, ?, ?, ?, ?)
             ''', (network, to_id, content, channel, to_id is not None,
-                  bool(delivered), _valid_packet_id(packet_id)))
+                  None if delivered is None else bool(delivered),
+                  _valid_packet_id(packet_id)))
             message_id = cursor.lastrowid
             conn.commit()        # the send record first: a stamp fault never costs it (r6 #10)
             pid = _valid_packet_id(packet_id)

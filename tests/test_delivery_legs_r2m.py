@@ -19,6 +19,8 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from utils.radio_send import SendResult
+
 from gateway import delivery_counters as dc
 from gateway.ack_tracker import AckTracker
 from tests.test_rns_bridge import bridge  # noqa: F401 — fixture
@@ -168,7 +170,7 @@ class _Pkt:
 def _http(pkt_id):
     from unittest.mock import patch
     return patch("gateway.meshtastic_protobuf_client.send_text_direct_with_id",
-                 lambda **kw: pkt_id)
+                 lambda **kw: SendResult.sent(pkt_id))
 
 
 def test_mqtt_direct_broadcast_is_counted_sent_on_its_leg(mq):

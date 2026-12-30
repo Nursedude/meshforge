@@ -24,14 +24,6 @@ logger = logging.getLogger("gateway.mesh_bridge")
 # Optional MQTT client (for MQTT mode)
 _mqtt_mod, _HAS_PAHO_MQTT = safe_import('paho.mqtt.client')
 
-# Optional protobuf client (for MQTT mode TX)
-_get_protobuf_client, _HAS_PROTOBUF_CLIENT = safe_import(
-    '.meshtastic_protobuf_client', 'get_protobuf_client', package='gateway',
-)
-_ProtobufTransportConfig, _HAS_PROTOBUF_CONFIG = safe_import(
-    '.meshtastic_protobuf_ops', 'ProtobufTransportConfig', package='gateway',
-)
-
 
 class MQTTMeshInterface:
     """
@@ -228,11 +220,13 @@ class MQTTMeshInterface:
         from /api/v1/fromradio, so the web client at :9443 is never
         starved of delivery ACK packets.
 
-        Fallback: Session-based protobuf client (legacy).
+        No fallback (SEND-2): the shared session client reads fromradio and
+        may belong to the OTHER leg's radio. False = not sent, the queue may
+        retry; raises SendUnknown when the radio's answer was lost.
         """
         from .meshtastic_protobuf_client import refuse_if_oversize  # F18: before EITHER path
         if refuse_if_oversize(text, destinationId, f"[{self._name}] mesh_bridge sendText"):
-            return False  # never the fromradio-reading session fallback (#17)
+            return False
         dest_num = None
         if destinationId:
             dest_num = self._node_id_to_num(destinationId)
@@ -241,47 +235,15 @@ class MQTTMeshInterface:
                              "read must not become everyone")
                 return False
 
-        # Primary: stateless direct send — zero fromradio contention
-        try:
-            from .meshtastic_protobuf_client import send_text_direct
-            if send_text_direct(
-                text=text,
-                host=self._config.host,
-                port=self._config.http_port,
-                tls=self._config.tls_for_port(self._config.http_port),
-                destination=dest_num,
-                channel_index=channelIndex,
-            ):
-                return True
-        except Exception as e:
-            logger.warning(f"[{self._name}] Stateless TX failed: {e}")
-
-        # Fallback: session-based send (reads fromradio during connect)
-        if not _HAS_PROTOBUF_CLIENT or not _HAS_PROTOBUF_CONFIG:
-            logger.warning(f"[{self._name}] Protobuf client unavailable for TX")
-            return False
-
-        try:
-            get_client = _get_protobuf_client
-            cfg = _ProtobufTransportConfig(
-                host=self._config.host,
-                port=self._config.http_port,
-            )
-            client = get_client(cfg)
-
-            if not client.is_connected:
-                if not client.connect():
-                    logger.warning(f"[{self._name}] Protobuf client connect failed")
-                    return False
-
-            return client.send_text(
-                text=text,
-                destination=dest_num,
-                channel_index=channelIndex,
-            )
-        except Exception as e:
-            logger.error(f"[{self._name}] Session-based TX failed: {e}")
-            return False
+        from .meshtastic_protobuf_client import send_text_direct
+        return send_text_direct(
+            text=text,
+            host=self._config.host,
+            port=self._config.http_port,
+            tls=self._config.tls_for_port(self._config.http_port),
+            destination=dest_num,
+            channel_index=channelIndex,
+        ).accepted()
 
     @staticmethod
     def _node_id_to_num(node_id: str) -> Optional[int]:

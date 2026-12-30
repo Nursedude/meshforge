@@ -21,6 +21,8 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from utils.radio_send import SendResult
+
 from commands import messaging
 from commands.base import CommandResult
 from utils import inbox_api
@@ -37,6 +39,10 @@ def _no_gateway():
     return gw
 
 
+def _result(pid):
+    return SendResult.not_sent("down") if pid is None else SendResult.sent(pid)
+
+
 def _send(text, ids, destination="^all"):
     """Run the TUI send with the HTTP direct path answering ``ids`` in turn.
 
@@ -48,14 +54,14 @@ def _send(text, ids, destination="^all"):
 
     def with_id(text, **kw):
         calls.append((text, kw))
-        return ids.pop(0)
+        return _result(ids.pop(0))
 
     cli = MagicMock(side_effect=AssertionError("CLI fallback reached"))
     with patch.object(messaging, "cmd_gateway", _no_gateway()), \
          patch("gateway.meshtastic_protobuf_client.send_text_direct_with_id",
                side_effect=with_id), \
          patch("gateway.meshtastic_protobuf_client.send_text_direct",
-               side_effect=lambda text, **kw: with_id(text, **kw) is not None), \
+               side_effect=with_id), \
          patch("commands.meshtastic._run_command", cli):
         res = messaging.send_message(text, destination=destination, network="meshtastic")
     return res, calls
@@ -128,9 +134,9 @@ def test_a_refused_direct_send_records_no_id():
     cli = MagicMock(return_value=CommandResult.fail("no radio"))
     with patch.object(messaging, "cmd_gateway", _no_gateway()), \
          patch("gateway.meshtastic_protobuf_client.send_text_direct_with_id",
-               return_value=None), \
+               return_value=_result(None)), \
          patch("gateway.meshtastic_protobuf_client.send_text_direct",
-               return_value=False), \
+               return_value=_result(None)), \
          patch("commands.meshtastic._run_command", cli):
         res = messaging.send_message("Aloha", destination="^all", network="meshtastic")
     assert res.data["delivered"] is False
@@ -144,9 +150,9 @@ def test_a_partial_send_keeps_the_chunks_that_left():
     ids = iter([0x101, 0x102, None, None, None])
     with patch.object(messaging, "cmd_gateway", _no_gateway()), \
          patch("gateway.meshtastic_protobuf_client.send_text_direct_with_id",
-               side_effect=lambda text, **kw: next(ids)), \
+               side_effect=lambda text, **kw: _result(next(ids))), \
          patch("gateway.meshtastic_protobuf_client.send_text_direct",
-               side_effect=lambda text, **kw: next(ids) is not None), \
+               side_effect=lambda text, **kw: _result(next(ids))), \
          patch("commands.meshtastic._run_command", cli):
         res = messaging.send_message("word " * 120, destination="^all", network="meshtastic")
     rows = _rows()

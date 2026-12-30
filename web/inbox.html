@@ -111,7 +111,7 @@ header button{border:1px solid var(--accent);background:none;color:var(--accent)
   var MAX = 200, POLL_MS = 10000;
   var threads = [], current = null, enc = new TextEncoder();
   var $ = function (id) { return document.getElementById(id); };
-  var STATE = { handed_off: "handed to radio · unconfirmed", radio_echo: "radio took it (uplink echo) · airtime unconfirmed", not_sent: "NOT SENT", received: "" };
+  var STATE = { handed_off: "handed to radio · unconfirmed", radio_echo: "radio took it (uplink echo) · airtime unconfirmed", not_sent: "NOT SENT", unknown: "UNKNOWN · the radio did not answer; it may have been sent", received: "" };
   // CLOSED map (INBOX-T F11): a state this page does not know says so — it is
   // never rendered as nothing (which reads as "fine").
   // closed vocabulary: utils.dm_delivery.ROW_STATES (pinned by test)
@@ -395,6 +395,11 @@ header button{border:1px solid var(--accent);background:none;color:var(--accent)
           if (t.kind === "dm" && j.to_id) rekeyDraft(t, "meshtastic:" + j.to_id, j.to_id);
           setSendBanner(!j.recorded ? "Sent, but not saved to history: " + (j.record_error || "")
                         : (j.stamp_error || ""));
+        }
+        else if (j.state === "unknown") {   // may be on the air: do not offer it for a second send
+          $("text").value = ""; $("count").textContent = "0/" + MAX;
+          if (t.kind === "dm" && j.to_id) rekeyDraft(t, "meshtastic:" + j.to_id, j.to_id);
+          setSendBanner(j.detail);
         }
         else if (j.error === "operator login required")
           setLoginBanner(j.how);

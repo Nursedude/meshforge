@@ -16,6 +16,8 @@ from __future__ import annotations
 
 import pytest
 
+from utils.radio_send import SendResult
+
 from utils import global_config, own_radio
 
 ME = 0x6201CE25
@@ -373,7 +375,7 @@ def _send(monkeypatch, tmp_path, dest):
     from utils import inbox_api
     import gateway.meshtastic_protobuf_client as pc
     monkeypatch.setattr(messaging_mod, "_get_db_path", lambda: tmp_path / "messages.db")
-    monkeypatch.setattr(pc, "send_text_direct_with_id", lambda **kw: 0x1234ABCD)
+    monkeypatch.setattr(pc, "send_text_direct_with_id", lambda **kw: SendResult.sent(0x1234ABCD))
     params, err = inbox_api.validate_send({"network": "meshtastic", "text": "hi", "destination": dest})
     assert err is None
     status, body = inbox_api.send(params)

@@ -14,6 +14,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from utils.radio_send import SendResult
+
 from utils import own_radio as orad
 
 ID_A, ID_B = 0x1234ABCD, 0x0BADF00D
@@ -216,7 +218,7 @@ def _stamped(monkeypatch, tmp_path, dest, *, sent=0x1234ABCD):
     from utils import inbox_api
     import gateway.meshtastic_protobuf_client as pc
     monkeypatch.setattr(mm, "_get_db_path", lambda: tmp_path / "messages.db")
-    monkeypatch.setattr(pc, "send_text_direct_with_id", lambda **kw: sent)
+    monkeypatch.setattr(pc, "send_text_direct_with_id", lambda **kw: SendResult.sent(sent))
     params, err = inbox_api.validate_send({"network": "meshtastic", "text": "x", "destination": dest})
     assert err is None
     status, body = inbox_api.send(params)

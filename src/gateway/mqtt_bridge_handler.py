@@ -52,6 +52,7 @@ from .base_handler import (
 from utils.meshtastic_se_crypto import (
     DEFAULT_KEY_B64, crypto_available, decode_service_envelope,
 )
+from utils.radio_send import NOT_SENT, UNKNOWN, SendUnknown, cli_env, cli_result
 from utils.safe_import import safe_import
 from utils.tx_guard import DEFAULT_MESH_TCP_PORT, assert_tx_allowed
 from .wire_ids import mqtt_json_origin, wire_node_num
@@ -60,11 +61,6 @@ logger = logging.getLogger(__name__)
 
 # Optional MQTT client
 _mqtt_mod, _HAS_PAHO_MQTT = safe_import('paho.mqtt.client')
-
-# Optional protobuf client
-_get_protobuf_client, _HAS_PROTOBUF_CLIENT = safe_import(
-    '.meshtastic_protobuf_client', 'get_protobuf_client', package='gateway',
-)
 
 # Sudo-safe home directory — first-party, always available (MF001)
 from utils.paths import get_real_user_home as _get_real_user_home_fn
@@ -1111,7 +1107,8 @@ class MQTTBridgeHandler(BaseMessageHandler):
                 when the persistent queue already owns the SENT (queue path)
 
         Returns:
-            True if message sent successfully, False otherwise.
+            True if the radio took it, False if it was not sent. Raises
+            SendUnknown (never retry) when it may have been.
         """
         message = self._truncate_if_needed(message, destination=destination)
 
@@ -1120,6 +1117,22 @@ class MQTTBridgeHandler(BaseMessageHandler):
                 and self._node_id_to_num(destination) is None):
             return False
 
+        try:
+            return self._send_text_once(message, destination, channel, msg_id,
+                                        record_sent, source)
+        except SendUnknown as e:
+            if not destination:   # it may be on RF: no second copy of it
+                get_rf_tx_registry().register(message)
+            if record_sent:   # a queue row's own end is the queue's to say
+                pid = e.result.packet_id
+                bridge_trace.mark("unknown", "meshtastic", source=source,
+                                  recipient=bridge_trace.mesh_recipient(destination),
+                                  reason=e.result.reason,
+                                  event_id=msg_id or (f"mesh-{pid:08x}" if pid else ""))
+            raise
+
+    def _send_text_once(self, message, destination, channel, msg_id,
+                        record_sent, source) -> bool:
         # Try HTTP protobuf first (preferred — no TCP contention, no subprocess)
         if self._send_via_http_protobuf(message, destination, channel,
                                         msg_id=msg_id, record_sent=record_sent,
@@ -1137,6 +1150,8 @@ class MQTTBridgeHandler(BaseMessageHandler):
                 get_rf_tx_registry().register(message)
             return True
 
+        if self._balancing():
+            return False   # the CLI only knows the first radio
         # Fall back to CLI
         logger.debug("HTTP protobuf TX unavailable, falling back to CLI")
         if self._send_via_cli(message, destination, channel):
@@ -1156,14 +1171,11 @@ class MQTTBridgeHandler(BaseMessageHandler):
 
         Primary: Stateless direct POST to /api/v1/toradio — NEVER reads
         from /api/v1/fromradio, so the web client at :9443 is never
-        starved of delivery ACK packets.
-
-        Fallback: Session-based protobuf client (legacy, only if direct
-        send fails).
+        starved of delivery ACK packets. False = not sent; raises SendUnknown
+        when the radio's answer was lost (SEND-2). The session client is no
+        fallback: it reads fromradio and always means the DEFAULT radio.
         """
-        # Over the radio's limit: refuse BEFORE either path — a None from the
-        # direct send reads as "meshtasticd down" below and would fall back to
-        # the session client (F18 review).
+        # Over the radio's limit: refused here, by its own name (F18 review).
         from .meshtastic_protobuf_client import refuse_if_oversize
         if refuse_if_oversize(message, destination, "MQTT bridge send"):
             return False
@@ -1173,67 +1185,30 @@ class MQTTBridgeHandler(BaseMessageHandler):
         if destination:
             dest_num = self._node_id_to_num(destination)
 
-        # Primary: stateless direct send — zero fromradio contention
-        try:
-            from .meshtastic_protobuf_client import send_text_direct_with_id
-            host = self.config.meshtastic.host
+        from .meshtastic_protobuf_client import send_text_direct_with_id
+        # Use load balancer for port selection if available
+        if self._balancing():
+            http_port = self._load_balancer.get_tx_port()
+            logger.debug("TX load balancer selected port %d", http_port)
+        else:
+            http_port = getattr(self.config.meshtastic, 'http_port', 9443) or 9443
 
-            # Use load balancer for port selection if available
-            if self._load_balancer and self._load_balancer.state.value != "disabled":
-                http_port = self._load_balancer.get_tx_port()
-                logger.debug("TX load balancer selected port %d", http_port)
-            else:
-                http_port = getattr(self.config.meshtastic, 'http_port', 9443) or 9443
-
-            # Capture the minted packet_id so a DM's ROUTING_APP ACK (which
-            # rides /e/) can confirm it (Thread-2 step 4 / #74).
-            pkt_id = send_text_direct_with_id(
-                text=message, host=host, port=http_port,
-                tls=self.config.meshtastic.tls_for_port(http_port),
-                destination=dest_num, channel_index=channel)
-            if pkt_id is not None:
-                self._maybe_register_ack(pkt_id, dest_num, msg_id, record_sent,
-                                         source)
-                return True
-        except Exception as e:
-            logger.debug(f"Stateless HTTP protobuf TX failed: {e}")
-
-        # Fallback: session-based send (reads fromradio during connect)
-        # Skip fallback when load balancer selected a non-primary port — the
-        # session client only connects to the primary radio and would bypass
-        # the load balancer's port selection.
-        if self._load_balancer and http_port != getattr(
-            self.config.meshtastic, 'http_port', 9443
-        ):
-            logger.debug(
-                "Skipping session fallback: load balancer selected port %d", http_port
-            )
+        result = send_text_direct_with_id(
+            text=message, host=self.config.meshtastic.host, port=http_port,
+            tls=self.config.meshtastic.tls_for_port(http_port),
+            destination=dest_num, channel_index=channel)
+        if result.state == NOT_SENT:
             return False
+        # Sent or UNKNOWN: the packet id lets a DM's ROUTING_APP ACK (which
+        # rides /e/) confirm it later (Thread-2 step 4 / #74). UNKNOWN records
+        # no SENT.
+        self._maybe_register_ack(result.packet_id, dest_num, msg_id,
+                                 record_sent and result.state != UNKNOWN, source)
+        return result.accepted()
 
-        if not _HAS_PROTOBUF_CLIENT:
-            return False
-
-        get_protobuf_client = _get_protobuf_client
-
-        try:
-            client = get_protobuf_client()
-
-            if not client.is_connected:
-                if not client.connect():
-                    logger.debug("Protobuf client failed to connect for TX")
-                    return False
-
-            ok = client.send_text(
-                text=message,
-                destination=dest_num,
-                channel_index=channel,
-            )
-            if ok and record_sent:   # session path returns no packet id
-                self._record_direct_sent(msg_id, source, dest_num)
-            return ok
-        except Exception as e:
-            logger.debug(f"Session-based HTTP protobuf TX failed: {e}")
-            return False
+    def _balancing(self) -> bool:
+        lb = getattr(self, '_load_balancer', None)
+        return bool(lb and lb.state.value != "disabled")
 
     @staticmethod
     def _node_id_to_num(node_id: str) -> Optional[int]:
@@ -1291,18 +1266,20 @@ class MQTTBridgeHandler(BaseMessageHandler):
                 capture_output=True,
                 text=True,
                 timeout=30,
+                env=cli_env(),
             )
 
             if result.returncode == 0:
                 logger.info(f"Sent to Meshtastic via CLI: {message[:50]}...")
-                return True
             else:
                 logger.warning(f"CLI send failed (rc={result.returncode}): {result.stderr[:200]}")
-                return False
+            return cli_result(result.returncode, result.stdout).accepted()
 
-        except subprocess.TimeoutExpired:
+        except SendUnknown:
+            raise
+        except subprocess.TimeoutExpired as e:
             logger.error("meshtastic CLI timed out")
-            return False
+            return cli_result(None, e.stdout).accepted()
         except FileNotFoundError:
             logger.error(f"meshtastic CLI not found at: {cli}")
             self._cli_path = None  # Reset cache

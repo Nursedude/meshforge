@@ -396,7 +396,7 @@ def queue_leg(home: str, now: float, gw: str) -> Leg:
     leg.lines.append(
         f"held in the queue DB: delivered {g('delivered', '?')} · pending "
         f"{g('pending', '?')} · in progress {g('in_progress', '?')} · DEAD "
-        f"LETTERS {g('dead_letter', '?')} · depth {g('queue_depth', '?')}/"
+        f"LETTERS {g('dead_letter', '?')} · UNKNOWN {g('unknown', '?')} · depth {g('queue_depth', '?')}/"
         f"{g('max_queue_size', '?')}")
     leg.lines.append(
         f"since the gateway started: failed {g('failed', '?')} · retried "

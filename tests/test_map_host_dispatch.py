@@ -18,6 +18,8 @@ from unittest.mock import patch
 
 import pytest
 
+from utils.radio_send import SendResult
+
 from utils.map_http_handler import MapRequestHandler
 from utils.map_data_service import _make_http_server  # the live listener class
 
@@ -59,7 +61,7 @@ def server(monkeypatch):
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     sent = []
     with patch("gateway.meshtastic_protobuf_client.send_text_direct",
-               lambda text, destination=None: sent.append(text) or True):
+               lambda text, destination=None: sent.append(text) or SendResult.sent(7)):
         yield srv, calls, sent
     srv.shutdown()
     srv.server_close()

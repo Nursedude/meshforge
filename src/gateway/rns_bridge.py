@@ -941,7 +941,9 @@ class RNSMeshtasticBridge(
 
     def send_to_meshtastic(self, message: str, destination: str = None, channel: int = 0,
                            *, source: Optional[str] = None) -> bool:
-        """Send a message to Meshtastic network. ``source`` names the BIC-2 leg."""
+        """Send a message to Meshtastic network. ``source`` names the BIC-2 leg.
+        False = not sent. Raises SendUnknown when it may have been: never
+        send that one again (SEND-2)."""
         if not self._mesh_handler:
             logger.warning("Meshtastic handler not initialized")
             return False

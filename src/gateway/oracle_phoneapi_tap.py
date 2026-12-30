@@ -22,6 +22,7 @@ import os
 
 from utils.logging_config import get_logger
 from utils.meshtastic_connection import get_connection_manager
+from utils.radio_send import SendUnknown
 from utils.safe_import import safe_import
 
 logger = get_logger(__name__)
@@ -88,11 +89,12 @@ class OraclePhoneAPITap:
                 http_port = getattr(self.config.meshtastic, "http_port", 9443) or 9443
                 idx = int(getattr(self.config.meshtastic, "channel", 0) or 0)
                 tls_for = getattr(self.config.meshtastic, "tls_for_port", None)
-                pkt = send_text_direct_with_id(
+                return send_text_direct_with_id(
                     text=text, host=host, port=http_port,
                     tls=tls_for(http_port) if tls_for else http_port != 80,
-                    destination=None, channel_index=idx)
-                return pkt is not None
+                    destination=None, channel_index=idx).accepted()
+            except SendUnknown:
+                raise   # the responder records the reason in its audit row
             except Exception as e:
                 logger.debug(f"oracle tap reply send failed: {e}")
                 return False

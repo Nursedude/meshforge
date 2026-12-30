@@ -40,6 +40,7 @@ from gateway import bridge_trace
 from .message_queue import MessagePriority
 from ._peer_relay import PeerRelayMixin
 from ._private_address import PrivateAddressMixin, relay_text
+from utils.radio_send import SendUnknown
 
 logger = logging.getLogger(__name__)
 
@@ -1383,16 +1384,30 @@ class MessageTransformMixin(PrivateAddressMixin, PeerRelayMixin):
 
             # Direct send (non-MQTT mode or queue unavailable). Send every
             # chunk; success requires all of them to go out.
+            unknown = 0
             for chunk in chunks:
-                if self.send_to_meshtastic(
-                    chunk,
-                    destination=destination,
-                    channel=self.config.meshtastic.channel,
-                    source=self._leg_source(msg),
-                ):
+                try:
+                    if self.send_to_meshtastic(
+                        chunk,
+                        destination=destination,
+                        channel=self.config.meshtastic.channel,
+                        source=self._leg_source(msg),
+                    ):
+                        owed.remove(chunk)
+                except SendUnknown:   # SEND-2: never owed again, never "delivered"
                     owed.remove(chunk)
+                    unknown += 1
             failed_chunks = list(owed)
-            if not failed_chunks:
+            if unknown:
+                logger.warning(f"Bridge RNS→Mesh UNKNOWN: the radio's answer was "
+                               f"lost for {unknown}/{len(chunks)} chunks; not resent")
+                with self._stats_lock:
+                    self.stats['rns_to_mesh_unknown'] = (
+                        self.stats.get('rns_to_mesh_unknown', 0) + 1)
+            if unknown and not failed_chunks:
+                if not relayed_by:   # the peers are other radios
+                    self._maybe_relay_to_peers(msg, relay_body)
+            elif not failed_chunks:
                 logger.info(f"Bridge RNS→Mesh{tag}{multi}: {shown}")
                 with self._stats_lock:
                     self.stats['messages_rns_to_mesh'] += 1
@@ -1405,7 +1420,7 @@ class MessageTransformMixin(PrivateAddressMixin, PeerRelayMixin):
                 if not relayed_by:
                     self._maybe_relay_to_peers(msg, relay_body)
             else:
-                sent = len(chunks) - len(failed_chunks)
+                sent = len(chunks) - len(failed_chunks) - unknown
                 logger.warning(
                     f"Failed to bridge RNS→Mesh ({sent}/{len(chunks)} chunks sent)"
                 )

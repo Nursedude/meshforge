@@ -399,39 +399,22 @@ class TestRealFallbackChainIsBlocked:
         s.close()
         return port
 
-    def test_session_client_fallback_targets_the_real_radio_and_is_blocked(self):
-        import gateway.mqtt_bridge_handler as mod
+    def test_the_session_client_is_no_longer_a_fallback(self):
+        """SEND-2 removed hop 1: a dead radio is "not sent", and nothing even
+        tries :9443."""
         dead = self._dead_port()
-        h = self._handler(dead)
-        from gateway.meshtastic_protobuf_client import MeshtasticProtobufClient
-        from gateway.meshtastic_protobuf_ops import ProtobufTransportConfig
-
-        # A FRESH client with default config, rather than the process
-        # singleton — same defaults (localhost:9443), no shared state left
-        # behind for later tests.
-        def _fresh_client():
-            return MeshtasticProtobufClient(ProtobufTransportConfig())
-
         with tx_guard.allow_targets(f"127.0.0.1:{dead}"):
-            with patch.object(mod, "_HAS_PROTOBUF_CLIENT", True), \
-                    patch.object(mod, "_get_protobuf_client", _fresh_client):
-                with pytest.raises(TransmitBlocked):
-                    h._send_via_http_protobuf("[RNS:abc] retry with bytes")
-        blocked = tx_guard.blocked_attempts()
-        assert any(r["target"] == "127.0.0.1:9443" for r in blocked), (
-            "the session-client fallback did not attempt the real radio at "
-            f":9443 — recorded instead: {blocked}"
-        )
+            assert self._handler(dead)._send_via_http_protobuf(
+                "[RNS:abc] retry with bytes") is False
+        assert tx_guard.blocked_attempts() == []
 
     def test_cli_fallback_targets_the_real_radio_and_is_blocked(self):
-        import gateway.mqtt_bridge_handler as mod
         dead = self._dead_port()
         h = self._handler(dead)
         with tx_guard.allow_targets(f"127.0.0.1:{dead}"):
-            with patch.object(mod, "_HAS_PROTOBUF_CLIENT", False):
-                with patch.object(subprocess, "run") as run:
-                    with pytest.raises(TransmitBlocked):
-                        h.send_text("[RNS:abc] retry with bytes")
+            with patch.object(subprocess, "run") as run:
+                with pytest.raises(TransmitBlocked):
+                    h.send_text("[RNS:abc] retry with bytes")
         run.assert_not_called()
         blocked = tx_guard.blocked_attempts()
         assert any(r["target"] == "127.0.0.1:4403" for r in blocked), (

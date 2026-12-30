@@ -61,6 +61,7 @@ from gateway.message_queue_models import (  # noqa: F401 — re-exports
     M2R_MAX_AGE_S,
     AGE_SANITY_CAP_S,
 )
+from utils.radio_send import SendUnknown
 from gateway.message_queue_lifecycle_mixin import MessageQueueLifecycleMixin
 from gateway.message_queue_ack_mixin import MessageQueueAckMixin
 from gateway.message_queue_outage_mixin import MessageQueueOutageMixin
@@ -206,6 +207,7 @@ class PersistentMessageQueue(MessageQueueLifecycleMixin, MessageQueueOutageMixin
             # raised (DB error), so the row could not be recorded delivered.
             # Surfaced by get_stats (honest_failure_modes #9).
             "delivered_unrecorded": 0,
+            "unknown_total": 0,   # SEND-2: ended with the radio's answer lost
             # The WAL anchor could not open: the queue runs connect-per-use
             # (correct, but back to rebuilding -shm per poll). Witness, #9.
             "wal_anchor_failures": 0,
@@ -403,7 +405,7 @@ class PersistentMessageQueue(MessageQueueLifecycleMixin, MessageQueueOutageMixin
                 SELECT COUNT(*) FROM messages
                 WHERE content_hash = ? AND destination = ?
                 AND created_at > ?
-                AND status IN ('pending', 'in_progress', 'delivered')
+                AND status IN ('pending', 'in_progress', 'delivered', 'unknown')
             """, (content_hash, destination, cutoff))
 
             count = cursor.fetchone()[0]
@@ -652,6 +654,32 @@ class PersistentMessageQueue(MessageQueueLifecycleMixin, MessageQueueOutageMixin
         self._fire_terminal(terminal[0], terminal[1], "delivered")
         return True
 
+    def mark_unknown(self, msg_id: str, reason: str = "") -> bool:
+        """End a row whose send may or may not have happened (SEND-2): not
+        delivered, not a dead letter, never retried. A later ACK can still
+        record CONFIRMED on the same id."""
+        with self._get_connection() as conn:
+            changed = conn.execute("""
+                UPDATE messages
+                SET status = 'unknown', updated_at = ?, error_message = ?
+                WHERE id = ? AND status IN ('pending', 'in_progress')
+            """, (datetime.now().isoformat(), reason[:200], msg_id)).rowcount
+            row = conn.execute("SELECT destination, payload FROM messages "
+                               "WHERE id = ?", (msg_id,)).fetchone()
+        if changed != 1:
+            return False
+        with self._lock:
+            self._stats["unknown_total"] += 1
+        payload = self._row_payload(row)
+        with bridge_trace.resume(payload):
+            bridge_trace.mark("unknown", row["destination"],
+                              bridge_trace.recipient_of(payload), reason,
+                              event_id=msg_id)
+        logger.warning(f"Message {msg_id} ({row['destination']}) ended UNKNOWN: "
+                       f"{reason}. It may have been sent; it is not sent again.")
+        self._fire_terminal(row["destination"], payload, "unknown")
+        return True
+
     def mark_failed(self, msg_id: str, error: str = "") -> bool:
         """
         Mark message as failed and schedule retry or move to dead letter.
@@ -737,7 +765,7 @@ class PersistentMessageQueue(MessageQueueLifecycleMixin, MessageQueueOutageMixin
                 UPDATE messages
                 SET status = ?, updated_at = ?, retry_count = ?,
                     retry_after = ?, error_message = ?
-                WHERE id = ? AND status NOT IN ('dead_letter', 'delivered')
+                WHERE id = ? AND status NOT IN ('dead_letter', 'delivered', 'unknown')
             """, (
                 data["status"], data["updated_at"], data["retry_count"],
                 data["retry_after"], data["error_message"], msg_id
@@ -814,7 +842,7 @@ class PersistentMessageQueue(MessageQueueLifecycleMixin, MessageQueueOutageMixin
             self._send_max_age.pop(destination, None)
         else:
             self._send_max_age[destination] = float(max_age_s)
-        # on_terminal(payload, "delivered"|"dropped"): once per row, at every exit
+        # on_terminal(payload, "delivered"|"dropped"|"unknown"): once per row
         if on_terminal is None:
             self._terminal_callbacks.pop(destination, None)
         else:
@@ -936,6 +964,19 @@ class PersistentMessageQueue(MessageQueueLifecycleMixin, MessageQueueOutageMixin
                     # Transient (circuit open / no path): not an attempt.
                     self.mark_deferred(message.id, d.delay_s, d.reason)
                     processed += 1
+
+                except SendUnknown as u:
+                    processed += 1
+                    try:
+                        self.mark_unknown(message.id, u.result.reason)
+                    except Exception as e:
+                        # As for a send whose mark failed: not re-queued here, but
+                        # the row stays in_progress and cleanup_stale can send it
+                        # again while the DB is failing (a named limit).
+                        with self._lock:
+                            self._stats["delivered_unrecorded"] += 1
+                        logger.error("Message %s may be SENT but its end was "
+                                     "not recorded: %s", message.id, e)
 
                 except Exception as e:
                     self.mark_failed(message.id, str(e))
@@ -1073,6 +1114,7 @@ class PersistentMessageQueue(MessageQueueLifecycleMixin, MessageQueueOutageMixin
             # degraded state -> valid-looking value -> false "no failures" claim).
             # Let **self._stats provide the real cumulative failure counter.
             "dead_letter": status_counts.get("dead_letter", 0),
+            "unknown": status_counts.get("unknown", 0),
             "gated_destinations": list(self._gated_destinations),
             "oldest_pending_age_s": self.oldest_pending_age_s(),
             "queue_depth": queue_depth,
@@ -1330,7 +1372,7 @@ class PersistentMessageQueue(MessageQueueLifecycleMixin, MessageQueueOutageMixin
 
     def purge_old(self, days: int = 7) -> int:
         """
-        Purge delivered and dead letter messages older than N days.
+        Purge finished messages older than N days.
 
         Returns:
             Number of messages purged
@@ -1340,7 +1382,7 @@ class PersistentMessageQueue(MessageQueueLifecycleMixin, MessageQueueOutageMixin
         with self._get_connection() as conn:
             cursor = conn.execute("""
                 DELETE FROM messages
-                WHERE status IN ('delivered', 'dead_letter')
+                WHERE status IN ('delivered', 'dead_letter', 'unknown')
                 AND updated_at < ?
             """, (cutoff,))
 
