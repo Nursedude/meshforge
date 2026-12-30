@@ -7,14 +7,17 @@ rnsd still runs, the restart costs no silence.
 
 First the commit whose requirements/rns.txt pins RNS 1.6 must be on the box. Then:
 
-    pip install --target /var/tmp/rns-new --no-deps -r requirements/rns.txt
-    python3 scripts/rns_prestamp.py --rns-dir /var/tmp/rns-new            # shows the plan
-    python3 scripts/rns_prestamp.py --rns-dir /var/tmp/rns-new --apply    # makes them
+    pip install --target /tmp/rns-new --no-deps -r requirements/rns.txt
+    python3 scripts/rns_prestamp.py --rns-dir /tmp/rns-new            # shows the plan
+    python3 scripts/rns_prestamp.py --rns-dir /tmp/rns-new --apply    # makes them
+
+(In /tmp, not /var/tmp: fork_roll_install.py stops at an RNS it cannot place.)
 
 Run it as the user that owns the storage directory. It never starts
 Reticulum, touches a radio or contacts rnsd; it adds files under
-<storage>/stamps and changes nothing else. RNS checks every stamp again when
-it loads it. A stamp already there and good enough is kept.
+<storage>/stamps and in ~/.config/<app>/rns_stamps, where our own programs
+look (utils.rns_init), and changes nothing else. RNS checks every stamp again
+when it loads it. A stamp already there and good enough is kept.
 
 Which addresses: every live identity file (lxmf_identity_census.py) under the
 names in NAMES, if this box's own address book has heard it announce. Not
@@ -43,6 +46,8 @@ NAMES = ("lxmf.delivery", "lxmf.propagation", "nomadnetwork.node",
          "rnstransport.probe", "rnstransport.remote.management",
          "rnstransport.info.blackhole", "rnstransport.discovery.interface",
          "meshforge.linktest")
+# ~/.config/<app>/rns_stamps = each repo's ReticulumPaths.lasting_stamp_dir().
+APPS = ("meshforge", "meshanchor")
 
 
 def _census():
@@ -165,6 +170,28 @@ def stamp_one(rns, h: bytes, name: str, ident) -> str:
     return "made" if load_destination_stamp(h, material, value) is not None else ""
 
 
+def share(h: bytes, storage: Path, home: Path) -> List[str]:
+    """Copy one stamp to each app's lasting folder; what went wrong, if anything.
+
+    Our clients run RNS from a folder under /tmp and never look in <storage>.
+    On moc5 the prepared stamps sat unused there (canary, 2026-12-29).
+    """
+    src, bad = storage / "stamps" / f"{h.hex()}.dstamp", []
+    for app in APPS:
+        if not (home / ".config" / app).is_dir():
+            continue
+        dst = home / ".config" / app / "rns_stamps" / src.name
+        tmp = dst.with_name(f"{dst.name}.{os.getpid()}.tmp")
+        try:
+            dst.parent.mkdir(exist_ok=True)
+            tmp.write_bytes(src.read_bytes())
+            os.replace(tmp, dst)
+        except OSError as e:
+            tmp.unlink(missing_ok=True) if dst.parent.is_dir() else None
+            bad.append(f"{dst}: {e}")
+    return bad
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--rns-dir", type=Path, help="folder holding the new RNS (default: the installed one)")
@@ -223,6 +250,8 @@ def main(argv=None) -> int:
         print("UNKNOWN: nothing to stamp. The address book has none of this box's addresses; try --all.")
         return 2
 
+    apps = [x for x in APPS if (a.home / ".config" / x).is_dir()]
+    print(f"  copied for the programs of: {', '.join(apps) or 'none, no app folder in ' + str(a.home / '.config')}")
     bad = 0
     for h, name, path, ident in todo:
         if not a.apply:
@@ -230,8 +259,11 @@ def main(argv=None) -> int:
             continue
         t = time.monotonic()
         did = stamp_one(rns, h, name, ident)
-        bad += not did
+        lost = share(h, a.storage, a.home) if did else []
+        bad += not did or bool(lost)
         print(f"  {did or 'FAILED'} {h.hex()} {name}  {time.monotonic() - t:.0f} s", flush=True)
+        for x in lost:
+            print(f"  FAILED to copy to {x}")
     if not a.apply:
         print("plan only; add --apply")
     return 1 if bad else 2 if blind else 0

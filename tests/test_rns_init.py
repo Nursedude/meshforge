@@ -733,3 +733,75 @@ class TestConstructConcurrencyAndReinitialise:
                           side_effect=OSError("boom")):
             with pytest.raises(OSError, match="boom"):
                 ri.open_reticulum("/tmp/x", probe=False)
+
+
+class TestStampsOutliveAThrowawayConfigdir:
+    """RNS 1.6 canary, 2026-12-29: a client under /tmp remade its stamp every start."""
+
+    @pytest.fixture
+    def box(self, tmp_path, monkeypatch):
+        import types
+        from utils.paths import ReticulumPaths
+        keep = tmp_path / "home" / "rns_stamps"
+        monkeypatch.setattr(ReticulumPaths, "lasting_stamp_dir", classmethod(lambda cls: keep))
+        monkeypatch.setattr(ri, "THROWAWAY_ROOTS", (str(tmp_path / "tmp"),))
+        rns = MagicMock()
+        rns.Stamps = types.ModuleType("RNS.Stamps")
+        return rns, tmp_path / "tmp", keep
+
+    def test_a_stamp_from_one_start_is_there_at_the_next(self, box):
+        rns, tmp, keep = box
+
+        def start(configdir):
+            with patch.dict(sys.modules, {"RNS": rns}):
+                ri._construct_reticulum_with_watchdog(configdir, loglevel=2, timeout_s=5)
+            return configdir / "storage" / "stamps"
+
+        (start(tmp / "run1") / "aa.dstamp").write_bytes(b"stamp")
+        assert (start(tmp / "run2") / "aa.dstamp").read_bytes() == b"stamp"
+        assert (start(tmp / "run2") / "aa.dstamp").exists()      # the same configdir again
+        import shutil
+        shutil.rmtree(tmp / "run1")                               # the tidy-up at exit
+        assert (keep / "aa.dstamp").exists()
+
+    @pytest.mark.parametrize("why", ["lasting configdir", "no configdir", "RNS before 1.6", "mocked RNS"])
+    def test_leaves_everything_else_alone(self, box, why, tmp_path):
+        rns, tmp, keep = box
+        cfg = tmp / "run"
+        if why == "lasting configdir":
+            cfg = tmp_path / "etc" / "reticulum"
+        elif why == "no configdir":
+            cfg = None
+        else:
+            rns.Stamps = None if why == "RNS before 1.6" else MagicMock()
+        assert ri.keep_stamps_across_starts(rns, cfg) is None
+        assert not keep.exists() and (cfg is None or not os.path.exists(cfg))
+
+    def test_a_real_folder_from_before_is_carried_over(self, box):
+        rns, tmp, keep = box
+        real = tmp / "run" / "storage" / "stamps"
+        real.mkdir(parents=True)
+        (real / "aa.dstamp").write_bytes(b"old")
+        (real / "bb.dstamp").write_bytes(b"old")
+        keep.mkdir(parents=True)
+        (keep / "bb.dstamp").write_bytes(b"kept")
+        for _ in range(2):
+            assert ri.keep_stamps_across_starts(rns, tmp / "run") == keep
+        assert {f.name: f.read_bytes() for f in real.iterdir()} == {"aa.dstamp": b"old", "bb.dstamp": b"kept"}
+
+    @pytest.mark.parametrize("fault", ["a file in the way", "no such method", "bad path"])
+    def test_a_failure_is_said_and_never_stops_rns(self, box, fault, caplog, monkeypatch):
+        rns, tmp, keep = box
+        cfg = tmp / "run"
+        if fault == "a file in the way":
+            keep.parent.mkdir(parents=True)
+            keep.write_text("a file where the folder should be")
+        elif fault == "no such method":             # the sister repo, before its port
+            from utils.paths import ReticulumPaths
+            monkeypatch.setattr(ReticulumPaths, "lasting_stamp_dir", None)
+        else:
+            cfg = "/tmp/a\0b"
+        with patch.dict(sys.modules, {"RNS": rns}):
+            got = ri._construct_reticulum_with_watchdog(cfg, loglevel=2, timeout_s=5)
+        assert got is rns.Reticulum.return_value
+        assert "NOT outlive" in caplog.text

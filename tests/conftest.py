@@ -1009,6 +1009,15 @@ def _isolate_operator_data_stores(tmp_path_factory):
                 patched.append(alias)
             except (ImportError, AttributeError, ModuleNotFoundError):
                 continue
+        # RNS 1.6 stamps (utils.rns_init): a test that builds a real Reticulum
+        # under tmp_path must not leave files in the operator's home.
+        for alias in ("utils.paths", "src.utils.paths"):
+            try:
+                stack.enter_context(patch(
+                    f"{alias}.ReticulumPaths.lasting_stamp_dir",
+                    return_value=root / ".config" / "meshforge" / "rns_stamps"))
+            except (ImportError, AttributeError, ModuleNotFoundError):
+                continue
         for mod in _OPERATOR_STORE_MODULES:
             for alias in (mod, f"src.{mod}"):
                 try:

@@ -60,7 +60,15 @@ def box(tmp_path, monkeypatch):
         scan=lambda home: b.rows, scan_system=lambda roots: [], scan_capped=lambda root: [],
         _walk=lambda root: ([], [], [], []), COPY_HINTS=()))
     monkeypatch.setattr(ps, "heard_addresses", lambda r, s: b.heard)
-    monkeypatch.setattr(ps, "stamp_one", lambda r, h, n, i: b.calls.append(n) or b.made)
+    (storage / "stamps").mkdir()
+
+    def stamp_one(r, h, n, i):
+        b.calls.append(n)
+        if b.made:
+            (storage / "stamps" / f"{h.hex()}.dstamp").write_bytes(b"stamp")
+        return b.made
+
+    monkeypatch.setattr(ps, "stamp_one", stamp_one)
     return b
 
 
@@ -69,6 +77,22 @@ def test_plan_makes_nothing_and_apply_stamps_only_the_heard_one(box):
     assert box.calls == []
     assert ps.main(box.argv + ["--apply"]) == 0
     assert box.calls == ["lxmf.delivery"]
+
+
+def test_our_own_programs_find_the_stamp(box, tmp_path, monkeypatch):
+    """They look in lasting_stamp_dir(), not in <storage>."""
+    spec = importlib.util.spec_from_file_location("real_paths", ROOT / "src" / "utils" / "paths.py")
+    paths = importlib.util.module_from_spec(spec)          # conftest redirects the shared one
+    spec.loader.exec_module(paths)
+    monkeypatch.setattr(paths, "get_real_user_home", lambda: tmp_path)
+    keep = paths.ReticulumPaths.lasting_stamp_dir()
+    keep.parent.mkdir(parents=True)
+    assert ps.main(box.argv + ["--apply"]) == 0
+    assert [f.read_bytes() for f in keep.iterdir()] == [b"stamp"]
+    assert not (tmp_path / ".config" / "meshanchor").exists()    # an app not on this box
+    (tmp_path / ".config" / "meshanchor").mkdir()
+    (tmp_path / ".config" / "meshanchor" / "rns_stamps").write_text("in the way")
+    assert ps.main(box.argv + ["--apply"]) == 1
 
 
 def test_a_stamp_that_could_not_be_made_is_a_failure(box):

@@ -2289,6 +2289,11 @@
   "class": "other",
   "count": 1
  },
+ "src/utils/rns_init.py::keep_stamps_across_starts::read_bytes": {
+  "audited": "2026-12-29: <configdir>/storage/stamps/*.dstamp (RNS 1.6 stamps), not the RNS config",
+  "class": "other",
+  "count": 1
+ },
  "src/utils/rns_tree_perms.py::_parse_user_from_unit_files::open": {
   "audited": "r12 2026-11-22 line-audited: not the RNS config",
   "class": "other",

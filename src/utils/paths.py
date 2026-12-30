@@ -884,6 +884,15 @@ class ReticulumPaths:
     RNS_CLIENT_DIRNAME = 'meshforge_rns_client'
 
     @classmethod
+    def lasting_stamp_dir(cls) -> Path:
+        """Where clients with a throwaway configdir keep their RNS 1.6 stamps.
+
+        Beside the identities they belong to, a folder the sandboxed gateway
+        may write. Used by ``rns_init`` and ``scripts/rns_prestamp.py``.
+        """
+        return get_real_user_home() / '.config' / 'meshforge' / 'rns_stamps'
+
+    @classmethod
     def ensure_rns_client_configdir(cls) -> str:
         """Idempotently build + return the canonical clean-client RNS configdir.
 

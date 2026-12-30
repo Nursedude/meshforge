@@ -60,6 +60,7 @@ import socket
 import subprocess
 import threading
 import time
+import types
 from pathlib import Path
 from typing import Iterator, Optional, Union
 
@@ -618,6 +619,63 @@ def bounded_block(timeout_s: float, *, label: str) -> Iterator[None]:
         done.set()
 
 
+#: A configdir below one of these is thrown away: at exit, restart or reboot.
+THROWAWAY_ROOTS = ("/tmp", "/var/tmp")
+
+
+def keep_stamps_across_starts(rns, configdir) -> Optional[Path]:
+    """Point a throwaway configdir's stamps at one lasting folder. The folder, or None.
+
+    RNS 1.6 sends each address with a stamp, a proof of work that takes a Pi
+    20 s to minutes, and saves it in ``<configdir>/storage/stamps``. Our
+    clients use a configdir under /tmp (MF009), private to the unit and gone
+    at each restart: the gateway would be unheard until it had made a new
+    stamp, and the lab tracer paid 20 s and 100 CPU-seconds per run (measured
+    on the 1.6.2 canary, 2026-12-29).
+
+    Safe to share: a stamp is public, one file per address, written by
+    rename, and RNS checks it again on load. A failure here costs time, not
+    correctness, so ANY failure is logged and RNS starts anyway.
+    """
+    # A module, not "anything truthy": before 1.6 there is none, and a mocked
+    # RNS must not make folders in the operator's home.
+    if configdir is None or not isinstance(getattr(rns, "Stamps", None), types.ModuleType):
+        return None
+    try:
+        base = Path(configdir).resolve()
+        if not {Path(t).resolve() for t in THROWAWAY_ROOTS} & set(base.parents):
+            return None                     # a lasting configdir keeps its own
+        from utils.paths import ReticulumPaths, chown_to_operator
+        link, keep = base / "storage" / "stamps", ReticulumPaths.lasting_stamp_dir()
+        keep.mkdir(parents=True, exist_ok=True)
+        chown_to_operator(keep)
+        if not os.access(keep, os.W_OK | os.X_OK):
+            # Still linked: stamps already in it can be read.
+            logger.warning("rns_init: %s is not writable by uid %d: new stamps "
+                           "will not be kept.", keep, os.geteuid())
+        link.parent.mkdir(parents=True, exist_ok=True)
+        if link.is_dir() and not link.is_symlink():
+            # Made by RNS 1.6 before this code was here. Carry its stamps over.
+            for old in link.glob("*.dstamp"):
+                if not (keep / old.name).exists():
+                    part = keep / f"{old.name}.{os.getpid()}.tmp"
+                    part.write_bytes(old.read_bytes())
+                    os.replace(part, keep / old.name)
+            link.rename(link.with_name(f"stamps.moved.{os.getpid()}"))
+        try:
+            link.symlink_to(keep)
+        except FileExistsError:             # an earlier start, or a parallel one
+            if link.resolve() != keep.resolve():
+                raise
+        return keep
+    except Exception as exc:  # noqa: BLE001 (logged; must never stop RNS)
+        logger.warning(
+            "rns_init: stamps will NOT outlive this process (%s: %s): other "
+            "nodes may not hear it for some minutes after each start.",
+            type(exc).__name__, exc)
+        return None
+
+
 def _construct_reticulum_with_watchdog(
     configdir: Optional[Union[str, os.PathLike]],
     *,
@@ -651,6 +709,7 @@ def _construct_reticulum_with_watchdog(
             "WITHOUT require_shared_instance — the #69 race is unguarded here. "
             "Roll this environment to the MF-FORK-PIN in requirements/rns.txt."
         )
+    keep_stamps_across_starts(RNS, configdir)
     with bounded_block(timeout_s, label="RNS.Reticulum()"):
         return RNS.Reticulum(configdir=configdir, loglevel=loglevel, **kwargs)
 
