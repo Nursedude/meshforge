@@ -323,7 +323,7 @@ class AmateurRadioHandler(BaseHandler):
         print(f"  Subject:   {subject}")
         print(f"  Message:   {message}")
         print("=" * 40)
-        print("\n  Message composed. Ready to transmit via mesh.")
+        print("\n  Message composed. NOT sent: this screen only saves it.")
 
         try:
             # create_traffic_message() never existed (TUI audit finding 6).

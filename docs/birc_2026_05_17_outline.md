@@ -193,7 +193,7 @@
 | Q | Short answer |
 |---|---|
 | Why a Pi instead of the Meshtastic app on my phone? | The phone is your client. The Pi is your *site* — always-on, always listening, bridging. Different role. |
-| Is Reticulum legal on ham bands? | RNS doesn't dictate band; you do. Run it on Part 97 frequencies and follow ID rules. RNode firmware on 903.625 MHz is what I'm using locally. |
+| Is Reticulum legal on ham bands? | RNS encrypts messages, and US ham rules (Part 97.113(a)(4)) bar messages encoded to hide their meaning. I know of no FCC ruling that settles it for RNS, so do not assume it is allowed. Station ID rules apply too. RNode firmware on 903.625 MHz is what I'm using locally. |
 | What hardware do I need? | Pi 4B or 5, a LoRa radio (RAK Wireless WisGate or RNode or Heltec V3), antenna. Total ~$100 if you don't have a Pi. |
 | Why GPL-3.0? | Same reason as Linux — make sure derivatives stay open. The bridges between mesh networks shouldn't be proprietary. |
 | Do I have to use Claude/AI to run this? | No. AI is how I built it. Operating it is just normal Linux + Python. |

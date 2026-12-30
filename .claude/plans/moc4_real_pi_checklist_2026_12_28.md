@@ -65,6 +65,10 @@ A and E columns = moc4 on 12-28 19:05. "same" = same as A.
 | 14 | **The app tells the truth:** its dashboard against 3, 7, 8, 11 | agrees (G) | agrees (G) | not judged, old | agrees (G) |
 | 15 | **`verify_post_install.sh`** agrees with 3 to 12 | n/a | agrees; anything it passes and we saw fail is a finding (G) | n/a | same |
 | 16 | **Message by radio,** both ways, with another fleet node | E only: YES both ways (G) | NOT TESTED, region unset | NOT TESTED | NOT TESTED |
+| 17 | **A NEW NomadNet user** (operator yes 12-30): NomadNet with a new identity, on no list, finds the gateway and writes to it by the guide alone. Can they say what happened to it, without a log? | n/a, not a gateway | sent: YES, a new install lets every sender in (R). Answer comes back: NO until their address is in `rns.default_lxmf_destination` by hand, and nothing says so (R). "Can they tell?" NO (G) | not judged, old | same as B |
+
+Row 17: the region is UNSET on the new card, so no radio node and no bot can answer. Use the drill's stand-in for the mesh side; the
+bot itself is NOT TESTED here. The guide has no such steps yet: write them (who may send, who gets answers) before the day.
 
 Row 10, meshtasticd: also run `objdump -T "$(command -v meshtasticd)" | grep -c pthread_detach` and record it. On the new card we record what
 a stranger gets and do not hold or swap it. The fleet rule about holding the package still stands for the old card.

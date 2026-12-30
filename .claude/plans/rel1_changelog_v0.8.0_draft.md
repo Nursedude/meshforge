@@ -292,6 +292,14 @@ Re-measured against `2956c6a6` on 2026-12-24:
   use an SSD or a high-endurance card.
   (operator 12-20: ship with the measured rate; numbers: README on `main`, `fa266ddf`)
 
+**Operator 2026-12-30: "yes agreed, list both and fix them first after release" (roadmap REPLY-1). For any X that does not have the fix:**
+
+- **A plain message from NomadNet or Sideband can go to one person instead of the channel, and nothing tells you.** This
+  happens when `reply_routing_enabled` is on: the gateway treats it as a private reply to whoever on the mesh last
+  reached you, for up to 24 hours. To choose who gets it, start with `@!` and their node id, for example `@!1234abcd hello`.
+- **The "Meshtastic Broadcast" address ignores words it does not know.** It understands `subscribe`, `unsubscribe`,
+  `channels` and `help`. Anything else shows as delivered, but goes nowhere and gets no answer.
+
 ### The 12-08 rulings below were for the OLD X. Do not paste them.
 
 Checked 2026-12-25 with `git merge-base --is-ancestor <fix> 2956c6a6`: all four KEEP

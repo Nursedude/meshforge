@@ -122,12 +122,12 @@ issues" list (12-01; 11-28 cherry-picks measured infeasible) — never HEAD; non
 **Context, recorded not gated:** hardware supply is constrained and prices are
 rising; the fleet's hardware is unlikely to change for ~a year, so virtual,
 cloud and local deployment work matters more. The uConsole was lost in
-shipping; **kiai** is the build-our-own alternative; a CM5 8 GB (bought for the
-uConsole) awaits an enclosure. When prices improve the operator will invest —
+shipping; **kiai** is the build-our-own alternative; the CM5 8 GB is
+kept for a cyberdeck (op 12-30). When prices improve the operator will invest —
 new boards join gate 6 only by passing gate 5.
 **Bare-metal stranger box:** NO spare Pi 4 is on hand (operator 2026-12-28). Gate 5's
-PHYSICAL leg is moc4 on a clean card (`plans/moc4_real_pi_test_2026_12_28.md`), then the
-CM5's first install. A stranger box stays off the fleet list, README-only.
+PHYSICAL leg is moc4 on a clean card (`plans/moc4_real_pi_test_2026_12_28.md`).
+A stranger box stays off the fleet list, README-only.
 
 **`malihini`** (operator 2026-10-04): the bare-metal stranger box — where, hardware, answer key, two install paths: `plans/malihini_stranger_box_2026_10_04.md`.
 
@@ -156,7 +156,7 @@ Operator's order. **Cut 12-16 until the v0.8.0 tag** (MAP-H back 12-21). Product
 
 - **BIC-4** [MF][fork] S+F — our patches onto RNS 1.6.2, so current stock clients hear us, both ways. Gates v0.8.0 (op 12-29: first)
   1.6.2 refuses our announces + direct sends (0 of 4); 1.6.1 works. Stopgap for new installs: `requirements/nomadnet.txt`. Provenance 12-29.
-  moc5 since 12-29: stock 1.6.2 delivers 52 of 52 (moc2, old: 0 of 52). NEXT (op 12-30 yes): moc2, quiet boxes, moc3, moc last; then pins + tags.
+  On 1.6.2: moc5 (12-29; stock delivers 52 of 52 overnight, moc2 on old RNS 0 of 52), moc2 (12-30, night running). NEXT: quiet boxes, moc3, moc last; then pins + tags, PUB-TEST.
   public: Prove MeshForge's pinned Reticulum talks to stock Reticulum in both directions on real radios.
   status: planned
 - **REL-1** [MF] S — a release when ready (~quarterly): tag + a changelog a ham can read; each runs the gate-5 virtual drill (brief 42fbS7, 10-27)
@@ -180,6 +180,8 @@ Operator's order. **Cut 12-16 until the v0.8.0 tag** (MAP-H back 12-21). Product
 
 ### NEXT
 
+- **PUB-TEST** [MF] F — one isolated client on a public RNS network, messages both ways with a stock client we do not run. BEFORE the v0.8.0 tag, after the whole fleet is on 1.6.2; ask before connecting (op 12-30); provenance 12-30
+- **REPLY-1** [MF][MA] S+F — FIRST after v0.8.0 (op 12-30): a broadcast never turns the next plain RNS message private unseen; the broadcast address answers unknown words; one TUI action allows an RNS sender both ways. Provenance 12-30
 - **DRILL-END** [MF] S — both drills judge the map page and the logs, not "service active"; a planted failure each (op 12-28)
   Arrival is judged since 12-29. Left: map answers with a node or an honest "blind"; a log line per service; reply direction; tie the control to the first nonce. Provenance 12-29.
 GS Mesh Link audit (operator 12-21 "then yes please"); detail + links: provenance 12-21 GS-AUDIT. Ideas only, no licence.
@@ -205,14 +207,14 @@ PARKED 11-04, revisit 12-04:
 - **BOT-PLUGIN** [MF] S — bot plugin clones upstream, not our fork
 - **MA-DIAG** [MA] S+F — MA meshcore public collect: failed ≠ empty `plans/ma_bread_2026_12_08.md`
 - **BR-T2** [MF][MA] S+F twin→MA — `mesh_bridge` residuals after BR-T: provenance 12-21 BR-T2 (moved verbatim, MF012)
-- **FW28-0** [MF] S — 2 m / fw 2.8 / sensors Phase 0, no new edge (artifact S3q4BVaULGGQbRFYvsaWAV): (flat MQTT telemetry DONE `bb14b40e`); amateur band view hides 2 m; slot formula lacks ham padding. Each red-first. ⚠️ Never roll 2.8.2 without upstream #12337 (DMShell ON). +Per-release upstream diff into the topic doc §11 (operator footwork; model BIC-4; MeshCore MA-first). HW-SYNC after BIC-2 slices: presets from upstream + drift test (femtofox.yaml = Pi pins).
+- **FW28-0** [MF] S — 2 m / fw 2.8 / sensors Phase 0, no new edge (artifact S3q4BVaULGGQbRFYvsaWAV): amateur band view hides 2 m; slot formula lacks ham padding. Red first. ⚠️ Never roll 2.8.2 without upstream #12337. Rest: provenance 12-30
 - **MIG-1** [MF][MA] S+F — node identity on the PUBLIC KEY, not the node number (fw 2.8): census of stores keyed on node num. Op order 3, 12-03
 - **CATCHUP-1** [MF][MA] S+F — store-and-forward per box, set in the TUI: Meshtastic S&F (meshtasticd builds it, fw 2.8.3), MeshCore room server, LXMF propagation; digest for a returning node. OPEN operator call vs shelved propagation; BR-T2 #3 first. Provenance 12-08
 - **CFG-VERIFY** [MF] S — config saves: send, read back, resend only what did not take; never "Success" unread (`049f7aaf` class; MeshMonitor). Provenance 12-20
 - **AUTO-1** [MF] S — set Meshtastic `is_automation` on every bot, alert and Pilina send (MeshMonitor ignores flagged senders on new rules). Provenance 12-08
 - **MC-119** [MA] S+F — MeshCore fw 1.19.0 vs MA's pinned `meshcore==2.3.7` (PyPI 2.3.24): read companion-protocol changes, parity vs a stock 1.19 companion. Provenance 12-08
 - **R2** [MF][MA] F — moc3 antenna baseline → swap (it stays SMALL) → repeat R2 with n≥5 per size, interference logged on every run
-  R2 = RNode pair moc3↔VolcanoAI measured SMCI-style (MA `lab/lxmf_tracer`, RNode-only path: LXMF bps, RTT p50/p90, success rate); operator present, TCP legs held down; baseline first (`rnstatus` SF7/250), a control that can fail; log the v3 interference-avoidance state. Reminder `rnode-pair-measure-r2`. Feeds R8.
+  RNode pair moc3↔VolcanoAI, RNode-only path, operator present, baseline first, a control that can fail. Method: provenance 12-30. Reminder `rnode-pair-measure-r2`. Feeds R8.
 - **BIC-6** [MF] S+F — best-available-route: the router uses measured leg health so a flaky RF leg cannot own paths (1.1, not a 1.0 gate)
   Breaker on the hand-off witness first (an rnsd wedge kills all cross-mesh traffic). Needs BIC-2's measurements.
   Design: `research/measured_routing_2026_12_29.md`. Step 1 only logs.
@@ -234,7 +236,7 @@ PARKED 11-04, revisit 12-04:
   Candidate `afit21/Reticulum-Smart-MeshCore-Interface` 1.0.0; lands MA-first (its radio), contract shared; R5 containment BEFORE it ships to anyone. Reminder `smci-gates-r4-r5` (paused to 12-14; decide by a WRITTEN test: GO only with a named adopter or a live SMCI upstream, else park R3/R4/R6).
 - **ORC-1** [MF] S+F — oracle-leg residuals: (1) id-less fallback dedup — decide from the gateway journal (recipe: provenance 2026-11-14, moved verbatim, MF012); (3) reply channel by name (low); a real multi-hop query via moc3's tap after a reconnect is unwitnessed. Reminder `oracle-leg-hardening-arc-2026-07-05`. (4) tap is fromId-first → `wire_ids`.
 - **TUI-OWES** [MF][MA] S+F twin→MA — the TUI must not fall behind what we can do (hfm #11; operator 10-03). Open rows:
-  #4 SDR, #6 RNS ingress pane (highest value) … #13: `plans/tui_owes_open_rows.md`. Read-only, local-box-only, 2 reviewers before first deploy.
+  #4 SDR, #6 RNS ingress pane (highest value) … #14: `plans/tui_owes_open_rows.md`. Read-only, local-box-only, 2 reviewers before first deploy.
 - **INST-1** [MF] S — installer is not role-aware (gate 7): `install_noc.sh --client-only` starts meshforge-map + installs mosquitto (absent for `lab`), installs no watchdog; map's stop hook needs `sqlite3`. Read the role, or document `provision_role --apply` as the step.
   + journald drop-in only via `update.sh` (10-22): provenance 12-08 (moved verbatim).
 - **ECOMM** [MF] F — ECOMM kit (OpenWrt One + USB MeshToad + Starlink Mini) hot-swap made real (operator 09-15: in and out of the fleet). Reminder `ecomm-kit-hotswap-posture`.
@@ -248,19 +250,23 @@ PARKED 11-04, revisit 12-04:
 - **CS-1** [MA][MF] S+F twin→MF — MeshCore observer on meshanchor-server: companion 0x88 → meshcoretomqtt shape → local mosquitto → OUR CoreScope (upstream image, pinned) AND corescope.hawaiimesh.net (outward leg default OFF, TUI-switched); MOC reads CoreScope's API, never rebuilds its UI; MA TUI add/remove (op 11-18: both, no co-dependence). Replaces MC-OBS/HI-OBS/CS-READ (`research/landscape_2026_11_04.md`)
 - **LOG-1** [MF][MA] S+F — the first `get_logger()` in a process clears root handlers a host configured another way (`setup_logging` `_initialized` guard). Provenance § QUEUED 2026-10-18.
 - **SEC-URL3** [MF] F — urllib3 GHSA-vxq7/8988, apt copies (moc2, lehua, moc4): ACCEPTED to 2027-01-31 (`dep_advisory_accepted`).
-- **OS-MOC4** [MF] F — moc4 bookworm → trixie, after the v0.8.0 tag, by 2027-03-31 (op 12-28): closes 8 advisories. `plans/os_moc4_trixie_2026_12_28.md`
+- **OS-MOC4** [MF] F — moc4 bookworm → trixie, maybe as the new moc3, after the v0.8.0 tag, by 2027-03-31 (op 12-28): closes 8 advisories. `plans/os_moc4_trixie_2026_12_28.md`
 - **SEC-KRN** [MF] F — kernel CVE-2026-98432 roll 2/9; order: provenance 11-13. Session-added.
 - **PARITY-1** [MF][MA] S+F — copy, then match or beat (operator 11-11): each copied feature ships with a parity test run against the reference on the SAME radios + traffic; where they disagree on one packet, one is wrong. List: per-message delivery (MeshMonitor; = BIC-2) · mesh-problem rules (MeshMonitor; = M1) · named routing faults (mesh-client) · one machine-readable diagnose command (Meshtastic tools) · key/impersonation views · coverage planning (Site Planner) · multi-observer trace (CoreScope). References run in the lab only. Session-added 11-13.
 - **TRUTH-1** [MF][MA][maps][bot] S+F maps:both — claimed / wired / proven per capability, every part (MF TUI, MA, maps, meshing-around, Pilina, cloud): claim = where it is said; wired = a caller from the TUI; proven = a test ending at the END, or a dated drill. Unproven = says so in-app. Grill first. Session-added. First slice = the half-done fence (operator 11-14): ◐ / Beta / never-live-checked rows (82 of 122 actions) get an in-app "unproven" label from `capability_index`; Traffic Inspector stays "feed: NONE" until the feed decision.
   + provenance 12-21 GS-AUDIT
 - **BT-USER** [MF][MA] F — `box_truth` reads SYSTEM units only (`systemctl show meshforge-*.service`, no `--user`): a user-scope unit (mini, dream, echo) is invisible to every NOC read. Session-added 11-13 (EVAL-PF Q14).
 - **INBOX-T** [MF] S+F — `/inbox` + leg-counter truth, F1–F13 (echo fold hides a stranger's row; one id in two terminal buckets): same doc §C–D. Before BIC-2's view. Session-added.
+- **LOG-309** [MF] S — ICS-309 radio log from the inbox: each message received, delivered, failed or unknown. After v0.8.0 (op 12-30); provenance 12-30
+- **REACH-1** [MF] S — who can I reach, and how do I know: last proven message per person, on the map; one storm check. After LOG-309 (op 12-30); provenance 12-30
+- **NN-PRUNE** [MF] F — NomadNet chats written by our gateways: remove after 30 days, automatically; never chats with people. After moc2's night. Provenance 12-30
+- **PUB-LINK** [MF] S+F — optional link to a public RNS network, OFF by default, one border box. After v0.8.0, once sender rules + an announce filter are tested (op 12-30); provenance 12-30
 - **TRH-1** [MF] S — traceroute history on the web map: the data is in `traceroute_history.db`, TUI-only today (capabilities: Live NOC map)
 - **BASE-1** [MF][MA] S+F — ONE repo, MeshAnchor = an install profile (end-state (b), operator 11-14; was "shared base, two repos")
   Stage 1 `app_identity` twin; 2 HAM+BOT flags; 3+ after v0.8.0-beta, gateway last; merge needs operator words. Evidence + open Qs: `plans/base1_one_repo_2026_11_14.md`
 - **DAI-0** [MF] S — `offline_oracle.py` corpus reads the operator's `~/.claude/.../memory` (VERIFIED 11-11): a public corpus first
 - **CLAW-1** [MF] S+F — DudeClaw: honest 24/7 RF witnesses, fleet then one ham: `plans/claw1_grilling_2026_11_11.md`
-- **PATIENT-1** [MF] S+F — `kumu`, the patient: moc3's old Pi 3B, broken on purpose, Watchkeeper as witness (op 12-28 "yes"). After the tag + CM5 swap. `plans/patient_box_2026_12_28.md`
+- **PATIENT-1** [MF] S+F — `kumu`, the patient: moc3's old Pi 3B, broken on purpose, Watchkeeper as witness (op 12-28 "yes"). After the tag + moc3 swap. `plans/patient_box_2026_12_28.md`
 - **WATCH-1** [MF] S — Watchkeeper, prototype hardware: time, power, climate. v0.6 public 12-29; v0.7 (readings saved on the board) on the bench. Owner: the lab session; we review each release. MF owes only a read-only TUI pane, after v0.8.0
   No call for testers until stable; three levels agreed (op 12-29, private STABLE.md). Own product once a stranger builds one and it helps without MF
   public: Watchkeeper, a small separate instrument that records time, power and climate, built to say what is missing rather than guess. The code is public; we are still testing it ourselves before asking others to build one: github.com/Nursedude/watchkeeper-genesis
@@ -269,7 +275,7 @@ PARKED 11-04, revisit 12-04:
 - **SRC-1** [MF] S — repo is SoT, pages are the library's dated views (op 11-16/11-18): extend loop_gate TOPIC — source@sha + stale check, generated pages, catalog, `library_publish.py`. `plans/src1_library_2026_11_18.md`
   +11-17 (op): stamps both ways, stale derived from the sha; each page finding gets adopt/refute/drop. `audits/artifact_audit_2026_11_17.md`
 - **CI-2** [MF] S — shard the suite ONLY if `Test Suite` > 30 min again (26.7 after CI-1); add the missing 3.13 leg; never a cap raise. `plans/ci_suite_cost_2026_11_18.md`
-- **FENCE-1** [MF] S — /tmp held 917 `mf-host-fence-*` dirs (910 > 24 h): unconfigure cleanup misses killed/timed-out runs (BELIEVED); prune at start
+- **FENCE-1** [MF] S — /tmp held 917 `mf-host-fence-*` dirs (910 > 24 h); prune at start
 - **CLK-1** [MF] S+F — meshtasticd re-rates its clock after a fail-open boot, no human (4 hits in 47 d)
   Shipped `e0cf00b8`, armed on 9/9 radios 12-25. Left: one real late-clock boot seen cured. `plans/clk1_ntp_rerate_2026_11_18.md`
   public: After a boot without network time, MeshForge restarts the radio service once the clock syncs, so the node list never freezes.
@@ -294,7 +300,7 @@ PRUNED from NEXT 11-14 (operator: no ID-named commit ≥30 d; revisit 12-04):
   status: planned
 - **DEDUP-SUB** [MF][MA] F twin→MA — cross-gateway coordination-substrate suppression (the arc that actually SUPPRESSES the live cross-gateway dup that dedup STEP 6 proved). Reminder `dedup-coordination-substrate-arc` (blocked, 10-30).
 - **RPCK** [MF] F — rpc_key wizard live break-and-recover on moc4 (operator present, no roll in flight, space rnsd restarts #69). Reminder `rpc-key-break-test`.
-- **PULSE** [MF][MA] S+F twin→MA — traffic_pulse residual defects (reviewer B, tri-state adopter #3): #4 `_mqtt_node_facts` freshness gate; #6 negative clock deltas clamp to "fresh"; #7 lifetime `circuit_open` drives a present-tense ALERT; #8 `_diag_seen` ignores watchdog coverage; #9 `installed:false`+`read_error` reads "not installed"; #10 "0 duplicates" on zero ingress should read QUIET; #11 unobservable queue vanishes; handler cosmetics.
+- **PULSE** [MF][MA] S+F twin→MA — traffic_pulse residual defects #4, #6 to #11 (reviewer B, tri-state adopter #3): stale or unseen data drawn as fresh. List: provenance 12-30
 - **UNIT-1** [MF][MA] S+F twin→MA — unit-file follow-ups from the 10-21 trap fix and four review rounds
   Detail: provenance 12-08 (moved verbatim, MF012).
 - **ENR-1** [MF] F — `fleet_sync` mini enrollment: a box whose mini never ran gets no `mini_dudeai.env` and no live rules file (seeded by hand on the lab). One enrollment script, test-first.
@@ -309,7 +315,7 @@ PRUNED from NEXT 11-14 (operator: no ID-named commit ≥30 d; revisit 12-04):
   status: planned
   + provenance 12-21 GS-AUDIT
 - **DET-CFD** [MF][MA] S+F twin→MA — `channel_feed_dark` reads "dark" for a channel that was never uplinked — fix test-first (detector finding 10-14)
-- **CAP-1** [MF][MA] S+F twin→MA — capture / topology truth residuals (09-26): TUI Export refuses on every box (never runs the tracker) — redirect to the map service's data or retire; `5c61ba30` redelivery dedupe disproven — keep or remove; flaky wall-clock test `test_spawner_returns_fast`; MA twin gaps (`graph_observable`, shared-DB header, coverage `source_origin`, tile-cache wording)
+- **CAP-1** [MF][MA] S+F twin→MA — capture / topology truth residuals (09-26): dead TUI Export, unproven dedupe, a flaky wall-clock test, MA twin gaps. List: provenance 12-30
   Provenance § QUEUED 2026-09-26 ×4.
 - **MAPV-1** [MF][MA] S+F — operator call (09-26): meshanchor-server `/api/nodes/directory` serves ~50k world MeshCore features and the dev box federates them into a 29.8 MB `/api/nodes/geojson` (46 in Hawaii) — region-filter at the source or at federation
 - **REV-0925** [MF][MA][maps] S+F maps:both — finish the non-author read of the 09-25 messaging/RNS/map range; ranges + what is read: provenance § QUEUED 2026-09-25 / 12-20.
@@ -334,7 +340,7 @@ PRUNED from NEXT 11-14 (operator: no ID-named commit ≥30 d; revisit 12-04):
 - **M6** [MF][MA] S+F — pin wire formats to real bytes: fixtures generated from the installed library, never hand-written keys (the 09-18 `channel_idx` class)
 - **R6** [fork] S offer-back — to SMCI: findings, operator reports.
 - **RNS-UP** [fork] S offer-back — 3 fixes stock 1.5.7 lacks (mf.2 gateway KeyError, mf.3/4 `@rns` detach, mf.11 `rpc_listener`) + RNode v3 IA hold: findings, operator reports (no AI code)
-- **UPL-1** [MF] F — uplink HEADROOM on `/fleet`: read the dish's own `get_history` ring buffer (per-second down/up, PoP latency, drop) and render peak/p95 beside the current line — `get_status` is one sample (read 0.5 Mbps while video streamed). Read-only.
+- **UPL-1** [MF] F — uplink HEADROOM on `/fleet`: read the dish's own `get_history` ring buffer and render peak/p95 beside the current line. Read-only.
 - **M2R-WAKE** [MF][MA] S+F twin→MA — wake-on-announce: make a returning peer's deferred M→R rows due at once — only if the 6f soak shows the ≤5 min cap matters. Provenance 12-29.
 - **JSONL** [MF][MA] S+F twin→MA — ONE append-only JSONL posture, `utils/jsonl_io.py`; move every copy onto it (`mini_dudeai/history.py`, `scripts/sdr_interference.py`, …) (operator 09-24 "queue B").
 - **HX-INERT** [MF][MA] S+F twin→MA — the inert-tier CUT (operator 10-22 "your call": keep, reframed): measure every detector class's disposition on every box; a class `inert` on ALL boxes is cut (with its tests + docs), a class `clean` anywhere is kept — the footprint rule (`clean` everywhere = KEEP, `inert` everywhere = CUT); removal only, never a new instrument

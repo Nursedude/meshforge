@@ -169,7 +169,7 @@ animating along teal links.
 | Q | Short answer |
 |---|---|
 | Why a Pi instead of the phone app? | The phone is your client. The Pi is your *site* — always-on, listening, bridging. |
-| Is Reticulum legal on ham bands? | RNS doesn't dictate band; you do. Run it on Part 97 frequencies, follow ID rules. |
+| Is Reticulum legal on ham bands? | RNS encrypts messages, and US ham rules (Part 97.113(a)(4)) bar messages encoded to hide their meaning. I know of no FCC ruling that settles it for RNS, so do not assume it is allowed. Station ID rules apply too. |
 | What hardware do I need? | A Pi 4B/5, a LoRa radio (RNode / RAK / Heltec), antenna. ~$100 if you start from nothing. |
 | Do I need AI / Claude to run it? | No. AI is how it was built; operating it is normal Linux + Python. |
 | Works with the internet down? | Yes — that's the point. RNS routes itself, Meshtastic mesh-routes itself, the Pi needs no cloud. |

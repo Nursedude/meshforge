@@ -1,4 +1,7 @@
 # CM5 enclosure: design brief (operator asked 12-28). Not started. After the v0.8.0 tag.
+**CHANGED 2026-12-30 (operator): "cm5 is out - i want to keep that as build for a cyberdeck".** The CM5 is NOT moc3's replacement
+and is not the stranger box. The DECIDED section below is history on that point; the parts research still helps a cyberdeck.
+moc4 may take moc3's job: `os_moc4_trixie_2026_12_28.md`.
 CM5 8 GB Lite (no eMMC, boots from microSD). Jobs PROPOSED: stranger box first, then moc3's replacement.
 
 ## Carrier (from product pages 12-28, nothing measured by us)
