@@ -5996,3 +5996,14 @@ process list in the evidence.
 - SD card writes, 12-28 14:30 to 12-29 08:34 (18.1 h, `/sys/block/*/stat`), GB per day: VolcanoAI 14.1, meshanchor-server 7.1, moc3 4.7, moc1 3.3, moc 3.3, moc4 3.2, lab 2.7, kiai 2.7, moc2 2.6, lehua 1.8, moc5 1.6. One sample; a normal day, no deploy inside it.
 - **Blind spot in `honest_status` "running-code skew":** it compares a unit's start with the COMMIT time. The MeshAnchor map started 12-29 04:37 on code pulled 12-28, the newer code was committed 12-28 16:04 and pulled 12-29 08:41, so it ran old code and was not named. To fix: compare with the time the box pulled (its reflog). Cured on that box by the daily map restart.
 - Two-session agreement in force (operator 12-29): the pointer is in `foundations/meshforge_ecosystem.md`; the text is in the private `watchkeeper` repository.
+
+### 2026-12-29 afternoon: BIC-4 pre-stamp tool, stamp fix, first RNS 1.6.2 canary
+
+| Commit | What | Non-author read |
+|---|---|---|
+| `6b2bcd78` | `scripts/rns_prestamp.py` | Fable, 4 rounds by running; r4 CLEAN |
+| `47e0e468`, MA `258c4472` | stamps outlive a throwaway RNS folder | Fable, 2 rounds by running; r2 CLEAN. The MA port itself (paths, conftest, one test) had no separate read |
+
+- **Canary, moc5 only (operator yes 12-29), rns 1.6.2+mf.0 + lxmf 1.3.2+mf.0 from fork branch `bic4`, no tags:** stock RNS 1.6.2 over the real hub link had no path to it before, and delivers to it after. A box on 1.3.9 stays unheard. Not in `requirements/rns.txt`: version-drift flags on moc5 are expected.
+- **Found by the canary, not by loopback drills:** clients with a /tmp RNS folder remade their stamp each start (tracer 20 s instead of 1 s). The fix is drilled on this box, NOT yet on a fleet box.
+- **Nits left open:** a FIFO named `*.dstamp` in an old real stamps folder blocks a start (same user only); a false "will NOT outlive" warning when two starts race; `stamps.moved.<pid>` is never removed; `commands/rns.py` makes the client folder with no owner check (older).
