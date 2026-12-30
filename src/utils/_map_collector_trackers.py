@@ -31,6 +31,10 @@ from utils.stamp_age import FUTURE_SLOP_S, fmt_secs
 #: rns cache age gates below use the same lower bound (12-18).
 MQTT_CACHE_FRESH_S = 300.0
 MQTT_CACHE_FUTURE_SLOP_S = FUTURE_SLOP_S
+#: A connected broker that brought nothing for this long is not a witness: the
+#: radio behind it may be dead (review 2026-12-30). The firmware's own window
+#: for "node online" (map_data_collector.FIRMWARE_ONLINE_WINDOW_S, test-pinned).
+MQTT_SILENT_S = 2 * 60 * 60.0
 
 #: Paths whose future-mtime refusal was already logged; re-armed by a sane
 #: read so the journal gets one WARNING per episode, not one per collect.
@@ -332,6 +336,16 @@ class TrackerDataCollectorMixin:
                 live_connected = True
                 geojson = subscriber.get_geojson()
                 live_features = geojson.get("features", [])
+                silent = subscriber.silent_for_s()
+                if silent > MQTT_SILENT_S:
+                    self._record_diagnostic(
+                        "mqtt",
+                        attempted=len(live_features),
+                        yielded=len(live_features),
+                        reason_if_zero="stale_cached",
+                        notes=f"broker connected, nothing heard for {silent / 3600:.1f} h",
+                    )
+                    return live_features
                 if live_features:
                     logger.debug(f"MQTT live: {len(live_features)} nodes with position")
                     self._record_diagnostic(

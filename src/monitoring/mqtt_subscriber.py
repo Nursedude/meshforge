@@ -127,6 +127,7 @@ class MQTTNodelessSubscriber(MQTTMessageDecoderMixin):
         self._config = config or self._load_config()
         self._client = None
         self._connected = False
+        self._heard_mono: Optional[float] = None   # silent_for_s
         self._stop_event = threading.Event()
         self._reconnect_thread = None
         self._atexit_registered = False  # register the exit handler only once
@@ -404,6 +405,8 @@ class MQTTNodelessSubscriber(MQTTMessageDecoderMixin):
         """MQTT connection callback."""
         if rc == 0:
             self._connected = True
+            if self._heard_mono is None:
+                self._heard_mono = time.monotonic()
             with self._stats_lock:
                 self._stats["connect_time"] = datetime.now()
                 self._stats["connect_refused"] = ""
@@ -570,6 +573,7 @@ class MQTTNodelessSubscriber(MQTTMessageDecoderMixin):
             with self._stats_lock:
                 self._stats["messages_received"] += 1
                 self._stats["last_message_time"] = datetime.now()
+                self._heard_mono = time.monotonic()
 
             # Try to decode JSON payload
             if "/json/" in topic:
@@ -663,6 +667,11 @@ class MQTTNodelessSubscriber(MQTTMessageDecoderMixin):
     def is_connected(self) -> bool:
         """Check if connected to MQTT broker."""
         return self._connected
+
+    def silent_for_s(self) -> float:
+        """Seconds since the last message; before any, since the first connect.
+        An open connection alone does not show that a radio still feeds it."""
+        return 0.0 if self._heard_mono is None else time.monotonic() - self._heard_mono
 
     def get_nodes(self) -> List[MQTTNode]:
         """Get all discovered nodes."""

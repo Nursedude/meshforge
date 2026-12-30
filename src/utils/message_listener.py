@@ -111,10 +111,13 @@ class ListenerStatus:
 
 
 def _tell_local_subscriber(what: str, subscriber) -> None:
-    """The map and the metrics ask monitoring.mqtt_subscriber for "the" local
+    """This process's map asks monitoring.mqtt_subscriber for "the" local
     subscriber: it must be the one connected here."""
-    from monitoring import mqtt_subscriber
-    getattr(mqtt_subscriber, what)(subscriber)
+    try:
+        from monitoring import mqtt_subscriber
+        getattr(mqtt_subscriber, what)(subscriber)
+    except Exception as e:  # noqa: BLE001 (the inbox must not die for this)
+        logger.warning("the map cannot see this broker connection: %s", e)
 
 
 class MessageListener:

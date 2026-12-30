@@ -390,11 +390,17 @@ def test_the_map_asks_the_broker_connection_its_own_listener_holds(tmp_path, mon
     broker connection (the inbox listener's) and its page said "unreachable". It
     asked a second subscriber that nothing ever starts."""
     import monitoring.mqtt_subscriber as ms
+    import utils._map_collector_trackers as trackers
+    import utils.map_source_reasons as reasons
     import utils.message_listener as ml
-    from utils.map_data_collector import MapDataCollector
+    from utils.map_data_collector import FIRMWARE_ONLINE_WINDOW_S, MapDataCollector
+    assert trackers.MQTT_SILENT_S == FIRMWARE_ONLINE_WINDOW_S
 
     class Live:
-        up = True
+        up, silent = True, 5.0
+
+        def silent_for_s(self):
+            return self.silent
 
         def register_message_callback(self, cb):
             pass
@@ -427,8 +433,27 @@ def test_the_map_asks_the_broker_connection_its_own_listener_holds(tmp_path, mon
     lis._running = True
     lis._run_mqtt_mode()
     assert says() == "no_data"                # connected, nobody with a position yet
+    live.silent = trackers.MQTT_SILENT_S + 1
+    assert says() == "stale_cached"           # open, but the radio behind it is gone
+    assert reasons.all_dark_reason({"mqtt": c.get_source_diagnostics()["mqtt"]}, ["mqtt"])
+    live.silent = 5.0
     live.up = False
     assert says() == "unreachable"            # the broker went away
     live.up = True
     lis.stop()
     assert ms.get_local_subscriber() is not live
+
+
+def test_a_broker_connection_counts_its_silence_from_the_last_message(monkeypatch):
+    import monitoring.mqtt_subscriber as ms
+    from types import SimpleNamespace as NS
+    now = [1000.0]
+    monkeypatch.setattr(ms.time, "monotonic", lambda: now[0])
+    s = ms.create_local_subscriber()
+    assert s.silent_for_s() == 0.0            # never connected: is_connected() says that
+    s._on_connect(None, None, None, 0)
+    now[0] += 60
+    s._on_connect(None, None, None, 0)        # a reconnect alone is not a message
+    assert s.silent_for_s() == 60.0
+    s._on_message(None, None, NS(topic="msh/US/2/json/LongFast/!0000002a", payload=b"{}"))
+    assert s.silent_for_s() == 0.0
