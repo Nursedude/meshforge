@@ -24,7 +24,8 @@ def _legs(radio, mqtt, **more):
     (("deferred_to_gateway", 0), ("ok", 32), de.OK),               # moc, a gateway
     (("deferred_to_gateway", 0), ("unreachable", 0), de.BLIND),
     (("stale_cached", 9), ("unreachable", 0), de.BLIND),           # held, not heard
-    (("deferred_to_gateway", 0), ("no_data", 0), de.BAD),          # empty, says "fine"
+    (("deferred_to_gateway", 0), ("no_data", 0), de.QUIET),        # a new gateway
+    (("auth_failed", 9), ("unreachable", 0), de.BAD),              # a word nobody knows
     ((None, 0), ("unreachable", 0), de.BAD),                       # no reason given
 ])
 def test_only_this_boxs_own_mesh_counts(radio, mqtt, want):
@@ -40,7 +41,12 @@ def test_a_wrong_page_or_no_diagnosis_is_bad(page, props):
 
 def test_every_reason_the_map_knows_is_placed():
     says_fine = {r for r, state in SOURCE_REASON_STATE.items() if state == "ok"}
+    assert de.SAYS_FINE == says_fine
     assert de.SAYS_BLIND == set(SOURCE_REASON_STATE) - says_fine
+
+
+def test_an_old_picture_is_not_a_working_map():
+    assert de.judge_map(PAGE, _legs(("ok", 5), ("ok", 5)), 901, 900)[0] == de.BAD
 
 
 def test_a_map_that_does_not_answer_is_bad(monkeypatch):
@@ -54,6 +60,7 @@ def test_a_map_that_does_not_answer_is_bad(monkeypatch):
     ([("a", "x\nTraceback (most recent call last):\n")], de.BAD),
     ([("a", "Traceback (most recent call last):\nBrokenPipeError: [Errno 32]\n")], de.OK),
     ([("a", "Traceback (most recent call last):\n" * 2 + "BrokenPipeError: [Errno 32]\n")], de.BAD),
+    ([("a", "Traceback (most recent call last):\nKeyError: 1\nBrokenPipeError: [Errno 32]\n")], de.BAD),
 ])
 def test_a_running_service_without_a_readable_log_is_not_fine(rows, want):
     assert de.judge_logs(rows)[0] == want

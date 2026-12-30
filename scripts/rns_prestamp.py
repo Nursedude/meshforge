@@ -282,7 +282,7 @@ def main(argv=None) -> int:
         print(f"  {did or 'FAILED'} {h.hex()} {name}  {time.monotonic() - t:.0f} s{why}", flush=True)
         for x in lost:
             print(f"  FAILED to copy to {x}")
-    if unjudged:
+    if unjudged and todo:
         print("UNKNOWN: the address book has none of this box's addresses, so only NomadNet's "
               "message address was chosen. For the rest try --all.")
     if not a.apply:

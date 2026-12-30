@@ -235,9 +235,13 @@ jobs:
           docker exec box ps -eo user,args > processes.log 2>&1
           MAP_RC=$(end "map 180" end_map.log)
           LOGS_RC=$(end logs end_logs.log)
-          docker exec box systemctl stop mf-drill-sim-radio mosquitto
-          docker exec box systemctl restart meshforge-map
-          DARK_RC=$(end "map 60" end_map_no_radio.log)
+          # The map unit Wants= the broker and the radio: a plain restart would
+          # start them again. Its broker leg also reads a file for 5 minutes.
+          docker exec box systemctl stop meshforge-map mf-drill-sim-radio mosquitto
+          docker exec box rm -f /home/ham/.local/share/meshforge/mqtt_nodes.json
+          docker exec box systemctl --job-mode=ignore-dependencies start meshforge-map
+          DARK_RC=$(end "map 180" end_map_no_radio.log)
+          DARK_BROKER=$(docker exec box systemctl is-active mosquitto mf-drill-sim-radio | paste -sd' ')
           docker exec box systemctl stop meshforge-map
           GONE_RC=$(end "map 0" end_map_stopped.log)
           docker exec box systemd-run --unit=meshforge-drill-silent sleep 600
@@ -262,11 +266,11 @@ jobs:
             echo "| **END: in the RUNNING NomadNet** | **rc=$INNN_RC** (0 ARRIVED · 1 NOT ARRIVED · 2 UNKNOWN) |"
             echo "| stop NomadNet for the probe | rc=$STOP_RC |"
             echo "| **END: validate_mesh_to_rns.py** | **rc=$PROBE_RC** (0 ARRIVED · 1 NOT ARRIVED · 2 UNKNOWN · 3 REFUSED · 124 timeout) — $(grep -m1 -E '^(ARRIVED|NOT ARRIVED|UNKNOWN|REFUSED)' gw_probe.log) |"
-            echo "| **END: the map** | **rc=$MAP_RC** (0 own node · 3 none, says so · 1 bad · 2 unknown) $(tail -1 end_map.log) |"
+            echo "| **END: the map** | **rc=$MAP_RC** (0 own node · 3 says it is blind · 4 nobody heard yet · 1 bad · 2 unknown) $(tail -1 end_map.log) |"
             echo "| **END: a log per service** | **rc=$LOGS_RC** (0 good) $(grep -E '^(BAD|UNKNOWN)' end_logs.log | paste -sd';') |"
-            echo "| planted: no radio, no broker | rc=$DARK_RC (want 3) |"
+            echo "| planted: no radio, no broker | rc=$DARK_RC (want 3) $(tail -1 end_map_no_radio.log) — broker, radio: $DARK_BROKER |"
             echo "| planted: map stopped | rc=$GONE_RC (want 1) |"
-            echo "| planted: a service without a log | rc=$SILENT_RC (want 1) |"
+            echo "| planted: a service without a log | rc=$SILENT_RC (want 1) $(grep meshforge-drill-silent end_logs_silent.log) |"
             echo "| gateway 'Bridge Mesh→RNS' lines | $(grep -c 'Bridge Mesh→RNS' gw_journal_after.log) |"
           } >> "$GITHUB_STEP_SUMMARY"
 

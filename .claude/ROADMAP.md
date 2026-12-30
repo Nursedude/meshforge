@@ -167,7 +167,7 @@ Operator's order. **Cut 12-16 until the v0.8.0 tag** (MAP-H back 12-21). Product
   `plans/moc4_real_pi_test_2026_12_28.md` + `plans/moc4_real_pi_checklist_2026_12_28.md`
 - **SEC-3** [MF][MA] S+F twin→MA — security slice gating REL-1's v0.8.0 tag (= gate 10): every high finding fixed or named in known issues
   Op 12-03 "go with your take in order"; absorbs SEC-2 + MQTT-SEC. Findings, order A→B→C: provenance 12-03.
-  Bot chain DONE 12-24 (provenance 12-20). Security screen + radio off root DONE + drilled 12-25. Left: MA rnsd: `plans/off_root_2026_12_25.md`.
+  Bot chain DONE 12-24 (provenance 12-20). Security screen + radio off root DONE + drilled 12-25. Left: old root rnsd, orchestrator: `plans/off_root_2026_12_25.md`.
 - **BIC-2** [MF][MA] S+F twin→MA — per-leg delivery truth, shown per message, UNKNOWN first-class (= 1.0 gate 3)
   Left: rc1 30-day soak. MA bridged legs deployed, live drill passed 12-26 (provenance). 11-10 scope: provenance § BIC-2.
   Observe before alarming: counters first, then a soak baseline (pass rule: gate 3).
@@ -183,7 +183,7 @@ Operator's order. **Cut 12-16 until the v0.8.0 tag** (MAP-H back 12-21). Product
 - **PUB-TEST** [MF] F — one isolated client on a public RNS network, messages both ways with a stock client we do not run. BEFORE the v0.8.0 tag, after the whole fleet is on 1.6.2; ask before connecting (op 12-30); provenance 12-30
 - **REPLY-1** [MF][MA] S+F — FIRST after v0.8.0 (op 12-30): a broadcast never turns the next plain RNS message private unseen; the broadcast address answers unknown words; one TUI action allows an RNS sender both ways. Provenance 12-30
 - **DRILL-END** [MF] S — both drills judge the map page and the logs, not "service active"; a planted failure each (op 12-28)
-  Arrival judged since 12-29; map + logs measured since 12-30 (`scripts/drill_end.py`). Left: judge them after a first run; upgrade drill; reply direction; control tied to the first nonce.
+  Arrival judged since 12-29; map + logs measured since 12-30 (`scripts/drill_end.py`). Left: judge them; upgrade drill; reply direction; control tied to the first nonce.
 GS Mesh Link audit (operator 12-21 "then yes please"); detail + links: provenance 12-21 GS-AUDIT. Ideas only, no licence.
 
 - **MAP-OFF** [MF][MA][maps] S+F twin→MA maps:both — the live map draws pins with no internet

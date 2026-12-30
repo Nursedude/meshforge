@@ -5,11 +5,13 @@ For the install drills, and for anyone after an install. Read-only.
 
     sudo python3 scripts/drill_end.py map     the map page opens, and shows this
                                               box's own mesh or says it is blind
-    sudo python3 scripts/drill_end.py logs    every running service of ours has a
-                                              log a person can read, no Traceback
+    sudo python3 scripts/drill_end.py logs    every running SYSTEM service of ours
+                                              has a log to read, no Traceback
+                                              (not looked at: user services)
 
-map:  0 it has nodes from THIS box's radio or broker / 3 it has none and SAYS so
-      / 1 it does not answer, or has none and does not say so / 2 UNKNOWN
+map:  0 it has nodes from THIS box's radio or broker / 3 it has none and SAYS it
+      is blind / 4 it is connected and has heard nobody yet (a new box) / 1 it does
+      not answer, its picture is old, or it does not say why / 2 UNKNOWN
 logs: 0 all good / 1 a service left no log, or a Traceback / 2 UNKNOWN
 
 Public map sources never count: with internet they alone bring thousands of
@@ -21,15 +23,17 @@ import re
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
 URL = "http://127.0.0.1:5000"
-OK, BAD, UNKNOWN, BLIND = 0, 1, 2, 3
+OK, BAD, UNKNOWN, BLIND, QUIET = 0, 1, 2, 3, 4
 # The two legs that can only bring what THIS box hears.
 OWN_LEGS = ("meshtasticd", "mqtt")
-# A reason that says "cannot see". Not here: "no_data" and "no_positions", which
-# say the leg works. A test holds this against utils.map_source_reasons.
+# What a leg can say: it works, or it cannot see. A word in neither list never
+# passes. A test holds both against utils.map_source_reasons.
+SAYS_FINE = {"ok", "no_data", "no_positions"}
 SAYS_BLIND = {"stale_cached", "unreachable", "collect_timeout", "lock_contended",
               "slow_sysinfo", "sysinfo_error", "neighbors_unread",
               "deferred_to_gateway", "not_configured", "source_disabled"}
@@ -39,25 +43,33 @@ LOG_FILES = {"rnsd.service": ("/etc/reticulum/logfile",),
              "mosquitto.service": ("/var/log/mosquitto/mosquitto.log",)}
 
 
-def judge_map(page: str, props) -> tuple:
-    """(code, words) from the page and the properties of /api/nodes/geojson."""
+def judge_map(page: str, props, age_s=0.0, stale_after_s=900.0) -> tuple:
+    """(code, words) from the page and the properties of /api/nodes/geojson.
+
+    The broker leg also reads a file another program of ours keeps, for up to
+    5 minutes: the words then say "cached", with its age."""
     if "<title>" not in page or "MeshForge" not in page:
         return BAD, "the map page is not ours"
     legs = props.get("source_diagnostics") if isinstance(props, dict) else None
     if not isinstance(legs, dict) or not any(x in legs for x in OWN_LEGS):
         return BAD, "the map does not say what it heard from this box's own mesh"
-    said, blind = [], True
+    if age_s > stale_after_s:
+        return BAD, f"the map shows a picture that is {age_s:.0f} s old"
+    said, reasons = [], []
     for name in OWN_LEGS:
         d = legs.get(name) or {}
         reason, n = d.get("reason_if_zero"), d.get("attempted")
         # "stale_cached" also carries a count: held from before, not heard now
-        if reason not in SAYS_BLIND and isinstance(n, int) and n > 0:
-            return OK, f"{name} brought {n} node(s)"
+        if reason in SAYS_FINE and isinstance(n, int) and n > 0:
+            return OK, f"{name} brought {n} node(s), {d.get('notes') or 'no note'}"
         said.append(f"{name}: {reason}")
-        blind = blind and reason in SAYS_BLIND
-    if blind:
-        return BLIND, "no node, and it says why (" + ", ".join(said) + ")"
-    return BAD, "no node, and it does not say it is blind (" + ", ".join(said) + ")"
+        reasons.append(reason)
+    words = " (" + ", ".join(said) + ")"
+    if not set(reasons) <= SAYS_FINE | SAYS_BLIND:
+        return BAD, "no node, and it does not say why" + words
+    if set(reasons) <= SAYS_BLIND:
+        return BLIND, "no node, and it says it cannot see" + words
+    return QUIET, "connected, and nobody heard yet" + words
 
 
 def judge_logs(rows) -> tuple:
@@ -74,10 +86,13 @@ def judge_logs(rows) -> tuple:
             code = BAD
         else:
             # A browser that leaves before a slow answer makes one too: not a fault.
+            # Threads mix their lines, so ANY other error name beside one counts.
             faults = text.count("Traceback (most recent call last)")
-            left = len(re.findall(r"^(?:BrokenPipeError|ConnectionResetError)\b", text, re.M))
-            if faults > left:
-                out.append(f"BAD     {unit}: {faults - left} Traceback(s) in its log")
+            names = re.findall(r"^([A-Za-z_][\w.]*(?:Error|Exception|Expired|Exit|Interrupt))\b", text, re.M)
+            left = sum(x in ("BrokenPipeError", "ConnectionResetError") for x in names)
+            if faults and (faults > left or any(
+                    x not in ("BrokenPipeError", "ConnectionResetError", "Exception") for x in names)):
+                out.append(f"BAD     {unit}: Traceback in its log")
                 code = BAD
             else:
                 out.append(f"ok      {unit}: {len(text.splitlines())} line(s)"
@@ -85,24 +100,40 @@ def judge_logs(rows) -> tuple:
     return code, out
 
 
-def get(path: str) -> bytes:
+def get(path: str) -> tuple:
     with urllib.request.urlopen(URL + path, timeout=30) as r:
-        return r.read()
+        return r.read(), r.headers
+
+
+def ask() -> tuple:
+    """One look at the map: (code, words)."""
+    try:
+        page = get("/")[0].decode("utf-8", "replace")
+        body, head = get("/api/nodes/geojson")
+        return judge_map(page, json.loads(body).get("properties"),
+                         float(head.get("X-Snapshot-Age", 0)),
+                         float(head.get("X-Snapshot-Stale-After", 900)))
+    except urllib.error.HTTPError as e:
+        try:
+            said = json.loads(e.read())
+        except (OSError, ValueError):
+            said = {}
+        if isinstance(said, dict) and said.get("state") == "blind":
+            return BLIND, f"no picture, and it says why ({said.get('reason')})"
+        return BAD, f"the map answers {e.code}: no picture yet"
+    except (OSError, ValueError, AttributeError) as e:
+        return BAD, f"no usable answer from {URL}: {type(e).__name__}: {e}"
 
 
 def check_map(wait_s: float) -> int:
     """Asks again until it has nodes or the time is up: a first pass is slow."""
     end, code, words = time.monotonic() + wait_s, UNKNOWN, "never asked"
     while True:
-        try:
-            code, words = judge_map(get("/").decode("utf-8", "replace"),
-                                    json.loads(get("/api/nodes/geojson")).get("properties"))
-        except (OSError, ValueError, AttributeError) as e:
-            code, words = BAD, f"no usable answer from {URL}: {type(e).__name__}: {e}"
+        code, words = ask()
         if code == OK or time.monotonic() >= end:
             break
         time.sleep(5)
-    print(f"map: {('OK', 'BAD', 'UNKNOWN', 'BLIND')[code]}: {words}")
+    print(f"map: {('OK', 'BAD', 'UNKNOWN', 'BLIND', 'QUIET')[code]}: {words}")
     return code
 
 
