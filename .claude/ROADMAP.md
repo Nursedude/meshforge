@@ -182,6 +182,8 @@ Operator's order. **Cut 12-16 until the v0.8.0 tag** (MAP-H back 12-21). Product
 
 - **PUB-TEST** [MF] F — one isolated client on a public RNS network, messages both ways with a stock client we do not run. BEFORE the v0.8.0 tag, after the whole fleet is on 1.6.2; ask before connecting (op 12-30); provenance 12-30
 - **REPLY-1** [MF][MA] S+F — FIRST after v0.8.0 (op 12-30): a broadcast never turns the next plain RNS message private unseen; the broadcast address answers unknown words; one TUI action allows an RNS sender both ways. Provenance 12-30
+- **MOVE-1** [MF][MA] S+F — an old version that cannot be upgraded says so first; export, fresh install, import, same identities. After v0.8.0 (op 12-30): `plans/move1_comp1_2026_12_30.md`
+- **COMP-1** [MF][MA] F — one small part in compiled code, beside the Python one, for a measured gain. After MOVE-1 (op 12-30); same plan
 - **DRILL-END** [MF] S — both drills judge the map page and the logs, not "service active"; a planted failure each (op 12-28)
   Arrival judged since 12-29; map + logs measured since 12-30 (`scripts/drill_end.py`). Left: judge them; upgrade drill; reply direction; control tied to the first nonce.
 GS Mesh Link audit (operator 12-21 "then yes please"); detail + links: provenance 12-21 GS-AUDIT. Ideas only, no licence.
@@ -252,8 +254,8 @@ PARKED 11-04, revisit 12-04:
 - **SEC-URL3** [MF] F — urllib3 GHSA-vxq7/8988, apt copies (moc2, lehua, moc4): ACCEPTED to 2027-01-31 (`dep_advisory_accepted`).
 - **OS-MOC4** [MF] F — moc4 bookworm → trixie, maybe as the new moc3, after the v0.8.0 tag, by 2027-03-31 (op 12-28): closes 8 advisories. `plans/os_moc4_trixie_2026_12_28.md`
 - **SEC-KRN** [MF] F — kernel CVE-2026-98432 roll 2/9; order: provenance 11-13. Session-added.
-- **PARITY-1** [MF][MA] S+F — copy, then match or beat (operator 11-11): each copied feature ships with a parity test run against the reference on the SAME radios + traffic; where they disagree on one packet, one is wrong. List: per-message delivery (MeshMonitor; = BIC-2) · mesh-problem rules (MeshMonitor; = M1) · named routing faults (mesh-client) · one machine-readable diagnose command (Meshtastic tools) · key/impersonation views · coverage planning (Site Planner) · multi-observer trace (CoreScope). References run in the lab only. Session-added 11-13.
-- **TRUTH-1** [MF][MA][maps][bot] S+F maps:both — claimed / wired / proven per capability, every part (MF TUI, MA, maps, meshing-around, Pilina, cloud): claim = where it is said; wired = a caller from the TUI; proven = a test ending at the END, or a dated drill. Unproven = says so in-app. Grill first. Session-added. First slice = the half-done fence (operator 11-14): ◐ / Beta / never-live-checked rows (82 of 122 actions) get an in-app "unproven" label from `capability_index`; Traffic Inspector stays "feed: NONE" until the feed decision.
+- **PARITY-1** [MF][MA] S+F — copy, then match or beat (operator 11-11): each copied feature ships with a parity test against the reference, on the SAME radios + traffic. References run in the lab only. List: provenance 12-30
+- **TRUTH-1** [MF][MA][maps][bot] S+F maps:both — claimed / wired / proven per capability, every part. Unproven = says so in-app. Grill first. First slice = the half-done fence (operator 11-14): an in-app "unproven" label from `capability_index`. Detail: provenance 12-30
   + provenance 12-21 GS-AUDIT
 - **BT-USER** [MF][MA] F — `box_truth` reads SYSTEM units only (`systemctl show meshforge-*.service`, no `--user`): a user-scope unit (mini, dream, echo) is invisible to every NOC read. Session-added 11-13 (EVAL-PF Q14).
 - **INBOX-T** [MF] S+F — `/inbox` + leg-counter truth, F1–F13 (echo fold hides a stranger's row; one id in two terminal buckets): same doc §C–D. Before BIC-2's view. Session-added.

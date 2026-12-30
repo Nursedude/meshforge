@@ -300,6 +300,15 @@ Re-measured against `2956c6a6` on 2026-12-24:
 - **The "Meshtastic Broadcast" address ignores words it does not know.** It understands `subscribe`, `unsubscribe`,
   `channels` and `help`. Anything else shows as delivered, but goes nowhere and gets no answer.
 
+**Operator 2026-12-30: "lets go with your recommendations" (list both, fix after the release; `plans/off_root_2026_12_25.md`).
+Under "Security gaps":**
+
+- **On an older install, Reticulum (rnsd) may still run as root.** New installs run it as your normal user; an update does
+  not change an old one. To see it, open **System > Security Check** in the app. Do not change the user by hand: with the
+  wrong file owners, rnsd can come back with a new identity. A safe switch in the app is planned after this release.
+- **The main service (`meshforge` or `meshanchor`) runs as root,** also on a new install, because it starts and stops the
+  radio and Reticulum services. Narrower rights are planned after this release.
+
 ### The 12-08 rulings below were for the OLD X. Do not paste them.
 
 Checked 2026-12-25 with `git merge-base --is-ancestor <fix> 2956c6a6`: all four KEEP

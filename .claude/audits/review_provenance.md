@@ -6089,3 +6089,10 @@ Not ticked by the operator, not added: RNS-ANY, in-app settings restore, listen-
 - **moc rnsd, one error since its 12-14 start:** 12-26 01:40, a local program left while rnsd wrote to it; rnsd went on.
 - **Fable r3** on `bcdee1ac` (drill judge, first read; folds of r2): folds CLEAN; judge NOT CLEAN, 2 must-fix (the "no broker" plant restarted the broker through the map unit's `Wants=`; the broker leg reads a file for 5 minutes) and 6 should-fix, all folded (NOT re-read: test tooling, one round; the drill run is the judge).
 - **SEC-3, read 12-30:** MA's installer has made rnsd for the operator since `f5607d3e` (12-26); the roadmap still listed it. Left + proposal: `plans/off_root_2026_12_25.md`.
+
+**MOVE-1 + COMP-1 added (operator 12-30, "yes go").** COMP-1 measures memory, SD writes and install; the October ADR measured bugs and stands.
+**Moved verbatim from the roadmap to make room (MF012):**
+
+> - **PARITY-1** [MF][MA] S+F — copy, then match or beat (operator 11-11): each copied feature ships with a parity test run against the reference on the SAME radios + traffic; where they disagree on one packet, one is wrong. List: per-message delivery (MeshMonitor; = BIC-2) · mesh-problem rules (MeshMonitor; = M1) · named routing faults (mesh-client) · one machine-readable diagnose command (Meshtastic tools) · key/impersonation views · coverage planning (Site Planner) · multi-observer trace (CoreScope). References run in the lab only. Session-added 11-13.
+>
+> - **TRUTH-1** [MF][MA][maps][bot] S+F maps:both — claimed / wired / proven per capability, every part (MF TUI, MA, maps, meshing-around, Pilina, cloud): claim = where it is said; wired = a caller from the TUI; proven = a test ending at the END, or a dated drill. Unproven = says so in-app. Grill first. Session-added. First slice = the half-done fence (operator 11-14): ◐ / Beta / never-live-checked rows (82 of 122 actions) get an in-app "unproven" label from `capability_index`; Traffic Inspector stays "feed: NONE" until the feed decision.
