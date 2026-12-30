@@ -110,6 +110,13 @@ class ListenerStatus:
         self.channels_seen[key] = self.channels_seen.get(key, 0) + 1
 
 
+def _tell_local_subscriber(what: str, subscriber) -> None:
+    """The map and the metrics ask monitoring.mqtt_subscriber for "the" local
+    subscriber: it must be the one connected here."""
+    from monitoring import mqtt_subscriber
+    getattr(mqtt_subscriber, what)(subscriber)
+
+
 class MessageListener:
     """
     Lightweight Meshtastic message listener.
@@ -264,6 +271,7 @@ class MessageListener:
                     self._mqtt_subscriber.stop()
                 except Exception as e:
                     logger.debug(f"Cleanup: MQTT stop: {e}")
+                _tell_local_subscriber("forget_local_subscriber", self._mqtt_subscriber)
                 self._mqtt_subscriber = None
         else:
             # TCP mode cleanup
@@ -314,6 +322,8 @@ class MessageListener:
                 port=self.mqtt_port,
                 ack_witness=True,   # BIC-2: DM delivery acks, every channel
             )
+
+            _tell_local_subscriber("set_local_subscriber", self._mqtt_subscriber)
 
             # Register callback for text messages
             self._mqtt_subscriber.register_message_callback(self._on_mqtt_message)

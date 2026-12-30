@@ -1111,6 +1111,23 @@ def get_local_subscriber() -> MQTTNodelessSubscriber:
     return _local_subscriber
 
 
+def set_local_subscriber(subscriber: MQTTNodelessSubscriber) -> None:
+    """Make a RUNNING subscriber the one this process answers with.
+
+    The inbox listener holds the map's broker connection. Before 2026-12-30 the
+    map and the metrics asked a second one that nothing started, and said
+    "unreachable" beside an open connection (moc4, fresh-install drill)."""
+    global _local_subscriber
+    _local_subscriber = subscriber
+
+
+def forget_local_subscriber(subscriber: MQTTNodelessSubscriber) -> None:
+    """The listener stopped: drop its subscriber, never somebody else's."""
+    global _local_subscriber
+    if _local_subscriber is subscriber:
+        _local_subscriber = None
+
+
 def start_local_subscriber() -> bool:
     """
     Start the local MQTT subscriber.

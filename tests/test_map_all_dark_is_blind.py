@@ -383,3 +383,52 @@ def test_rnsd_down_is_unreachable_when_rns_is_installed(tmp_path, monkeypatch, h
     c = MapDataCollector(cache_dir=tmp_path, config_dir=tmp_path, enable_history=False)
     assert c._collect_rns_direct() == []
     assert c._source_diagnostics["rns_direct"]["reason_if_zero"] == reason
+
+
+def test_the_map_asks_the_broker_connection_its_own_listener_holds(tmp_path, monkeypatch):
+    """moc4 and the fresh-install drill, 2026-12-30: the map process held an open
+    broker connection (the inbox listener's) and its page said "unreachable". It
+    asked a second subscriber that nothing ever starts."""
+    import monitoring.mqtt_subscriber as ms
+    import utils.message_listener as ml
+    from utils.map_data_collector import MapDataCollector
+
+    class Live:
+        up = True
+
+        def register_message_callback(self, cb):
+            pass
+
+        def start(self):
+            return True
+
+        def stop(self):
+            self.up = False
+
+        def is_connected(self):
+            return self.up
+
+        def get_geojson(self):
+            return {"type": "FeatureCollection", "features": []}
+
+    live = Live()
+    monkeypatch.setattr(ms, "_local_subscriber", None)
+    monkeypatch.setattr(ml, "create_local_subscriber", lambda **kw: live)
+    monkeypatch.setattr(ml, "_HAS_MQTT_SUBSCRIBER", True)
+    c = MapDataCollector(cache_dir=tmp_path, config_dir=tmp_path, enable_history=False)
+
+    def says():
+        c._collect_mqtt()
+        return c.get_source_diagnostics()["mqtt"]["reason_if_zero"]
+
+    assert says() == "unreachable"            # asked before the listener is up
+    lis = ml.MessageListener(mode=ml.MODE_MQTT)
+    lis._stop_event.set()                     # one pass, no loop
+    lis._running = True
+    lis._run_mqtt_mode()
+    assert says() == "no_data"                # connected, nobody with a position yet
+    live.up = False
+    assert says() == "unreachable"            # the broker went away
+    live.up = True
+    lis.stop()
+    assert ms.get_local_subscriber() is not live
