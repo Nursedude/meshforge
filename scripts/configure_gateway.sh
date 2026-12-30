@@ -9,8 +9,8 @@
 #                                 previous gateway.json.
 #
 # Per Issue #31 (no silent persistent system changes), only runs on explicit
-# operator action. Safe to re-run — existing files are backed up with a
-# .bak.<timestamp> suffix if they differ, untouched if already correct.
+# operator action. A re-run writes gateway.json new from the template: anything
+# added by hand is only in the .bak.<timestamp> copy it leaves beside it.
 #
 # Usage:
 #   sudo scripts/configure_gateway.sh                # configure for $SUDO_USER

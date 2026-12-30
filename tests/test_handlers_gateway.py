@@ -562,3 +562,24 @@ class TestDownlinkRowsRound3:
         h = _make_gateway()
         rows = h._wrap_downlink_body(("a" * 25) + " · " + ("b" * 25))
         assert all(len(r) <= 56 for r in rows), rows
+
+
+def test_audit_shows_the_address_people_write_to(tmp_path):
+    """It showed the identity hash (moc, 2026-12-30: 89a8f07d for 3dfbdb5d), an
+    address nobody can write to, and never starred the gateway's conversation."""
+    RNS = pytest.importorskip("RNS")
+    ident = RNS.Identity()
+    key = tmp_path / ".config" / "meshforge" / "gateway_identity"
+    key.parent.mkdir(parents=True)
+    ident.to_file(str(key))
+    address = RNS.Destination.hash_from_name_and_identity("lxmf.delivery", ident).hex()
+    talk = tmp_path / ".nomadnetwork" / "storage" / "conversations" / address
+    talk.mkdir(parents=True)
+    (talk / "message").write_bytes(b"x")
+    h = _make_gateway()
+    h.ctx.dialog = MagicMock()
+    with patch("handlers.gateway.get_real_user_home", return_value=tmp_path):
+        h._show_delivery_audit(None)
+    shown = h.ctx.dialog.msgbox.call_args[0][1]
+    assert address in shown and ident.hash.hex() not in shown
+    assert f"* {address[:16]}" in shown

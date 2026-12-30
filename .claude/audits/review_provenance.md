@@ -6076,3 +6076,14 @@ Not ticked by the operator, not added: RNS-ANY, in-app settings restore, listen-
 > - **PULSE** [MF][MA] S+F twin→MA — traffic_pulse residual defects (reviewer B, tri-state adopter #3): #4 `_mqtt_node_facts` freshness gate; #6 negative clock deltas clamp to "fresh"; #7 lifetime `circuit_open` drives a present-tense ALERT; #8 `_diag_seen` ignores watchdog coverage; #9 `installed:false`+`read_error` reads "not installed"; #10 "0 duplicates" on zero ingress should read QUIET; #11 unobservable queue vanishes; handler cosmetics.
 >
 > - **CAP-1** [MF][MA] S+F twin→MA — capture / topology truth residuals (09-26): TUI Export refuses on every box (never runs the tracker) — redirect to the map service's data or retire; `5c61ba30` redelivery dedupe disproven — keep or remove; flaky wall-clock test `test_spawner_returns_fast`; MA twin gaps (`graph_observable`, shared-DB header, coverage `source_origin`, tile-cache wording)
+
+### 2026-12-30 midday: NomadNet's stamp, the new-user guide, the drills' map and log judge
+
+- **Written, reviewed, no box changed.** `rns_prestamp.py` always chooses NomadNet's `lxmf.delivery` address and says so. Red first. NOT run with a real RNS 1.6: the next NomadNet box is that test; look at its plan before `--apply`.
+- **Guide:** `docs/howto/nomadnet_user.md` (also in the app). A new user has not walked it; moc4 test row 17 will.
+- **Found by writing it, fixed:** Gateway > Delivery Audit showed the gateway's identity hash (moc: `89a8f07d`) as its address; the real one is `3dfbdb5d`, by its journal. It also said mesh texts start with `[Mesh:xxxx]`: 0 of 40 on moc2 do; the sender is in the title.
+- **Found, documented, NOT fixed (for REPLY-1 b):** `configure_gateway.sh` renders `gateway.json` from the template again and drops addresses added by hand (backup kept). As installed, a mesh user who writes privately to the gateway's radio is not told it went nowhere.
+- **Fable, non-author, by running.** r1 on the stamp tool: no must-fix, 1 should-fix, folded. r2 on folds + screen + guide: NOT CLEAN, 1 must-fix (the guide's JSON example stopped the gateway from starting) and 3 should-fix, all folded.
+- **DRILL-END:** `scripts/drill_end.py map|logs`. Public map sources never count, or it would pass with the radio dead. Tried on VolcanoAI, moc, moc4 (read-only): own nodes seen on 3 of 3. A planted fault for each is in `stranger_drill.yml`, recorded, not judged yet.
+- **Operator, live, 12:20 to 12:21:** moc2's `leaderboard` through moc went privately to `!851a9fe7` (`reply:memory`), no bot answer; through moc3 the bot answered in 6 s and 3 parts reached moc2. REPLY-1's first fault, seen again.
+- **moc rnsd, one error since its 12-14 start:** 12-26 01:40, a local program left while rnsd wrote to it; rnsd went on.

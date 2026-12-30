@@ -1,0 +1,68 @@
+"""scripts/drill_end.py: the drills judge the map and the logs (DRILL-END)."""
+import importlib.util
+from pathlib import Path
+
+import pytest
+
+from src.utils.map_source_reasons import SOURCE_REASON_STATE
+
+ROOT = Path(__file__).resolve().parent.parent
+_SPEC = importlib.util.spec_from_file_location("drill_end", ROOT / "scripts" / "drill_end.py")
+de = importlib.util.module_from_spec(_SPEC)
+_SPEC.loader.exec_module(de)
+PAGE = "<title>Network Map - MeshForge</title>"
+
+
+def _legs(radio, mqtt, **more):
+    d = {k: {"reason_if_zero": r, "attempted": n, "yielded": n}
+         for k, (r, n) in {"meshtasticd": radio, "mqtt": mqtt, **more}.items()}
+    return {"source_diagnostics": d}
+
+
+@pytest.mark.parametrize("radio,mqtt,want", [
+    (("ok", 242), ("unreachable", 0), de.OK),                      # moc4, 2026-12-30
+    (("deferred_to_gateway", 0), ("ok", 32), de.OK),               # moc, a gateway
+    (("deferred_to_gateway", 0), ("unreachable", 0), de.BLIND),
+    (("stale_cached", 9), ("unreachable", 0), de.BLIND),           # held, not heard
+    (("deferred_to_gateway", 0), ("no_data", 0), de.BAD),          # empty, says "fine"
+    ((None, 0), ("unreachable", 0), de.BAD),                       # no reason given
+])
+def test_only_this_boxs_own_mesh_counts(radio, mqtt, want):
+    public = {"meshcore_public": ("ok", 80940)}                    # never enough
+    assert de.judge_map(PAGE, _legs(radio, mqtt, **public))[0] == want
+
+
+@pytest.mark.parametrize("page,props", [("<title>nginx</title>", _legs(("ok", 5), ("ok", 5))),
+                                        (PAGE, None), (PAGE, {}), (PAGE, {"source_diagnostics": {}})])
+def test_a_wrong_page_or_no_diagnosis_is_bad(page, props):
+    assert de.judge_map(page, props)[0] == de.BAD
+
+
+def test_every_reason_the_map_knows_is_placed():
+    says_fine = {r for r, state in SOURCE_REASON_STATE.items() if state == "ok"}
+    assert de.SAYS_BLIND == set(SOURCE_REASON_STATE) - says_fine
+
+
+def test_a_map_that_does_not_answer_is_bad(monkeypatch):
+    monkeypatch.setattr(de, "URL", "http://127.0.0.1:9")
+    assert de.main(["map", "0"]) == de.BAD
+
+
+@pytest.mark.parametrize("rows,want", [
+    ([("a", "started\n")], de.OK), ([], de.UNKNOWN), ([("a", "x"), ("b", None)], de.UNKNOWN),
+    ([("a", "x"), ("b", " \n")], de.BAD), ([("a", None), ("b", "")], de.BAD),
+    ([("a", "x\nTraceback (most recent call last):\n")], de.BAD),
+    ([("a", "Traceback (most recent call last):\nBrokenPipeError: [Errno 32]\n")], de.OK),
+    ([("a", "Traceback (most recent call last):\n" * 2 + "BrokenPipeError: [Errno 32]\n")], de.BAD),
+])
+def test_a_running_service_without_a_readable_log_is_not_fine(rows, want):
+    assert de.judge_logs(rows)[0] == want
+
+
+def test_a_fault_from_before_this_start_is_not_its_own():
+    """moc, 2026-12-30: rnsd's file held Tracebacks from August, rnsd ran since 12-14."""
+    at = de.time.mktime((2026, 12, 14, 20, 59, 55, 0, 0, -1))
+    old = "[2026-08-15 12:21:20] [Error] Traceback (most recent call last):\n"
+    assert de.since(old, at) == ""
+    assert de.since(old + "[2026-12-14 20:59:55] [Notice] up\nmore\n", at) == "[2026-12-14 20:59:55] [Notice] up\nmore\n"
+    assert de.since(f"{int(at) - 9}: old\n{int(at)}: new\n", at) == f"{int(at)}: new\n"

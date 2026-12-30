@@ -954,7 +954,7 @@ class GatewayHandler(BaseHandler):
 
         lines.extend([
             "",
-            "Gateway LXMF source hash (conversation key):",
+            "This gateway's address (write to it from NomadNet):",
             f"  {gateway_hash}  ({hash_source})",
             "",
             "NomadNet conversations (most recently touched first):",
@@ -965,8 +965,8 @@ class GatewayHandler(BaseHandler):
                 lines.append(f"{marker}{conv_hash[:16]}...  {mtime}  ({count} msgs)")
             lines.append("")
             lines.append("  * = your gateway; open this conversation in NomadNet to see")
-            lines.append("      messages bridged FROM your mesh. Text is prefixed with")
-            lines.append("      [Mesh:xxxx] where xxxx is the sender's last 4 node-id hex.")
+            lines.append("      messages bridged FROM your mesh. The title says who wrote:")
+            lines.append("      Name (!node id) via Meshtastic.")
         else:
             lines.append(f"  (none found under {nomadnet_conv_dir})")
 
@@ -1024,9 +1024,10 @@ class GatewayHandler(BaseHandler):
 
     @staticmethod
     def _resolve_gateway_lxmf_hash(conv_dir: Path) -> tuple:
-        """Best-effort resolve the gateway's LXMF source hash.
+        """Best-effort resolve the gateway's LXMF (lxmf.delivery) address.
 
-        Preferred: load via RNS.Identity.from_file on gateway_identity.
+        Preferred: from the gateway_identity key file. The address is NOT the
+        identity's own hash, which nobody can write to.
         Fallback: pick the conversation dir with the most files — gateway
         bridging aggregates all mesh->RNS traffic under its own hash, so
         that conversation has the highest file count on a typical NOC box.
@@ -1038,8 +1039,9 @@ class GatewayHandler(BaseHandler):
             try:
                 import RNS  # type: ignore
                 ident = RNS.Identity.from_file(str(identity_path))
-                if ident is not None and hasattr(ident, "hash"):
-                    return ident.hash.hex(), "from gateway_identity"
+                if ident is not None:
+                    return RNS.Destination.hash_from_name_and_identity(
+                        "lxmf.delivery", ident).hex(), "from gateway_identity"
             except Exception as e:
                 logger.debug("Audit: could not load identity via RNS: %s", e)
         if conv_dir.is_dir():

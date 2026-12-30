@@ -20,15 +20,19 @@ look (utils.rns_init), and changes nothing else. RNS checks every stamp again
 when it loads it. A stamp already there and good enough is kept.
 
 Which addresses: every live identity file (lxmf_identity_census.py) under the
-names in NAMES, if this box's own address book has heard it announce. Not
+names in NAMES, if this box's own address book has heard it announce, and
+NomadNet's message address always: the book of a box where it had run for days
+did not hold it (moc2, 2026-12-30). NomadNet is known by its folder
+under the home directory; one in /etc/nomadnetwork is not searched. Not
 heard = left out, and live message addresses among them are named (--all
 includes everything). An unreadable address book stops it: --all would then
 mean hours of work on a Pi. A place that may hold an identity it has not
 read is printed as BLIND.
 
-Exit: 0 = every planned stamp is there (or the plan was shown);
+Exit: 0 = every planned stamp is there (or the plan was shown and nothing is UNKNOWN);
       1 = a stamp could not be made or saved; 2 = UNKNOWN, could not look
-      (also when a folder was BLIND: the stamps that could be made are made).
+      (also when a folder was BLIND, or the address book has none of this
+      box's addresses: the stamps that could be made are made).
 """
 import argparse
 import importlib.util
@@ -48,6 +52,9 @@ NAMES = ("lxmf.delivery", "lxmf.propagation", "nomadnetwork.node",
          "meshforge.linktest")
 # ~/.config/<app>/rns_stamps = each repo's ReticulumPaths.lasting_stamp_dir().
 APPS = ("meshforge", "meshanchor")
+# The census's word for a program whose lxmf.delivery address may be missing from
+# the book though it is in use, so "not heard" says nothing about it.
+STARTS_ONLY_APP = "NomadNet"
 
 
 def _census():
@@ -108,6 +115,12 @@ def candidates(rows: Iterable[dict], load: Callable, address: Callable) -> List[
                 seen.add(h)
                 out.append((h, name, row["path"], ident))
     return out
+
+
+def starts_only(rows: Iterable[dict]) -> Set[bytes]:
+    """Message addresses to stamp whether or not they were heard."""
+    return {bytes.fromhex(r["lxmf_delivery"]) for r in rows
+            if r["app"] == STARTS_ONLY_APP and not r["copy"]}
 
 
 def blind_spots(census, roots: Iterable[Path], read: Iterable[str]) -> List[str]:
@@ -234,8 +247,12 @@ def main(argv=None) -> int:
     if heard is None and not a.all:
         print("UNKNOWN: cannot tell which addresses announce. --all makes a stamp for every one.")
         return 2
-    todo, left = plan(candidates(rows, lambda p: rns.Identity.from_file(p),
-                                 rns.Destination.hash_from_name_and_identity), heard, a.all)
+    cands = candidates(rows, lambda p: rns.Identity.from_file(p),
+                       rns.Destination.hash_from_name_and_identity)
+    forced = starts_only(rows) - (heard or set())
+    todo, left = plan(cands, (heard or set()) | forced, a.all)
+    # A book with none of our addresses cannot say what else announces.
+    unjudged = not a.all and not any(c[0] in heard for c in cands)
     print(f"RNS {rns.__version__}, value {rns.Transport.DESTINATION_VALUE:g}: "
           f"{len(todo)} address(es) to stamp, {len(left)} not heard announcing and left out")
     for h, name, path, _ in left:
@@ -254,19 +271,23 @@ def main(argv=None) -> int:
     print(f"  copied for the programs of: {', '.join(apps) or 'none, no app folder in ' + str(a.home / '.config')}")
     bad = 0
     for h, name, path, ident in todo:
+        why = "  (not heard: chosen because it is NomadNet's)" if h in forced and not a.all else ""
         if not a.apply:
-            print(f"  would stamp {h.hex()} {name}  {path}")
+            print(f"  would stamp {h.hex()} {name}  {path}{why}")
             continue
         t = time.monotonic()
         did = stamp_one(rns, h, name, ident)
         lost = share(h, a.storage, a.home) if did else []
         bad += not did or bool(lost)
-        print(f"  {did or 'FAILED'} {h.hex()} {name}  {time.monotonic() - t:.0f} s", flush=True)
+        print(f"  {did or 'FAILED'} {h.hex()} {name}  {time.monotonic() - t:.0f} s{why}", flush=True)
         for x in lost:
             print(f"  FAILED to copy to {x}")
+    if unjudged:
+        print("UNKNOWN: the address book has none of this box's addresses, so only NomadNet's "
+              "message address was chosen. For the rest try --all.")
     if not a.apply:
         print("plan only; add --apply")
-    return 1 if bad else 2 if blind else 0
+    return 1 if bad else 2 if blind or unjudged else 0
 
 
 if __name__ == "__main__":

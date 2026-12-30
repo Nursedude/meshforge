@@ -20,8 +20,11 @@ def _addr(name, ident):
     return f"{ident}:{name}".encode()
 
 
-ROWS = [{"path": "echo", "copy": False}, {"path": "echo", "copy": False},
-        {"path": "backup", "copy": True}, {"path": "broken", "copy": False}]
+def _row(path, app="lab-echo", copy=False):
+    return {"path": path, "app": app, "copy": copy, "lxmf_delivery": _addr("lxmf.delivery", path).hex()}
+
+
+ROWS = [_row("echo"), _row("echo"), _row("backup", copy=True), _row("broken")]
 
 
 def _cands():
@@ -77,6 +80,38 @@ def test_plan_makes_nothing_and_apply_stamps_only_the_heard_one(box):
     assert box.calls == []
     assert ps.main(box.argv + ["--apply"]) == 0
     assert box.calls == ["lxmf.delivery"]
+
+
+def test_nomadnet_is_stamped_though_never_heard(box, capsys):
+    """The address book of a box where it had run for days did not hold its
+    message address (moc2, 2026-12-30)."""
+    box.rows = [_row("echo"), _row("nn", "NomadNet"), _row("nn-old", "NomadNet", copy=True)]
+    assert ps.main(box.argv + ["--apply"]) == 0
+    out = capsys.readouterr().out
+    assert box.calls == ["lxmf.delivery"] * 2        # not its node address: that one must be heard
+    said = [x for x in out.splitlines() if "not heard: chosen" in x]
+    assert len(said) == 1 and _addr("lxmf.delivery", "nn").hex() in said[0]     # says why it chose it
+    assert ps.starts_only(box.rows[2:]) == set()     # a backup's address is not live
+    box.heard.add(_addr("lxmf.delivery", "nn"))
+    for heard_or_all in ([], ["--all"]):
+        assert ps.main(box.argv + heard_or_all) == 0
+        assert "not heard: chosen" not in capsys.readouterr().out
+        box.heard.discard(_addr("lxmf.delivery", "nn"))
+
+
+def test_nomadnet_alone_does_not_hide_an_address_book_without_us(box, capsys):
+    """Its stamp is made, but nothing else could be judged: not a success."""
+    box.rows, box.heard = [_row("echo"), _row("nn", "NomadNet")], set()
+    assert ps.main(box.argv + ["--apply"]) == 2
+    assert box.calls == ["lxmf.delivery"]
+    assert "UNKNOWN: the address book has none" in capsys.readouterr().out
+    assert ps.main(box.argv + ["--all"]) == 0        # everything is planned: nothing left to judge
+
+
+@pytest.mark.parametrize("folder", [".nomadnetwork", ".config/nomadnetwork"])
+def test_the_census_names_nomadnet(folder):
+    assert ps._census()._app(f"{folder}/storage/identity") == ps.STARTS_ONLY_APP
+    assert ps._census()._app(".config/sideband/nomadnetwork_peer_identity") == "Sideband"
 
 
 def test_our_own_programs_find_the_stamp(box, tmp_path, monkeypatch):

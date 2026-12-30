@@ -317,7 +317,9 @@ python3 src/standalone.py
 </p>
 
 After the install above, on a box with a Meshtastic radio running under
-`meshtasticd`. Steps 1, 3 and 4 are safe to re-run; step 2's `psk random`
+`meshtasticd`. Steps 1 and 3 are safe to re-run. Step 4 writes `gateway.json`
+from its template: anything you added by hand is only in the backup it leaves
+beside it. Step 2's `psk random`
 makes a NEW key — run it once, on your first gateway only (re-running it
 cuts off every radio already sharing the old key).
 
@@ -351,7 +353,9 @@ it arrives in NomadNet; reply from NomadNet and it reaches the mesh. A clean
 log is not proof. To check the gateway's mesh→RNS half without a second
 radio, stop NomadNet and run `python3 scripts/validate_mesh_to_rns.py`
 (exit 0 = a test text arrived over LXMF; it does not test your radio's
-uplink or the reply direction). Gotchas and multi-radio setups:
+uplink or the reply direction). Letting other NomadNet users write to the mesh
+and get answers: [docs/howto/nomadnet_user.md](docs/howto/nomadnet_user.md).
+Gotchas and multi-radio setups:
 [docs/GATEWAY_DEPLOYMENT.md](docs/GATEWAY_DEPLOYMENT.md).
 
 **Full instructions — hardware, install, first run, upgrades: [docs/install.md](docs/install.md)**
@@ -435,7 +439,7 @@ it is not shown yet.
 | [Capabilities](docs/capabilities.md) | Full feature inventory, AI tiers, coverage maps |
 | [Architecture](docs/architecture.md) | How the pieces fit; where the code lives |
 | [Configuration](docs/configuration.md) | Every knob and its file |
-| [How-to guides](docs/howto/) | Step by step through the TUI's multi-step screens (MQTT settings, channels and keys, LoRa pins, node DB) — also in the TUI: About → How-to Guides |
+| [How-to guides](docs/howto/) | Step by step through the TUI's multi-step screens (MQTT settings, channels and keys, LoRa pins, node DB) and for a new NomadNet user — also in the TUI: About → How-to Guides |
 | [Development](docs/development.md) | Tests, gates, contributing |
 | [The Lab](docs/the-lab.md) | The dev fleet, live demo, research foundation |
 

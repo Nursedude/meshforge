@@ -441,6 +441,8 @@ trade-off we picked; this section names it explicitly.
 
 ## Verifying end-to-end
 
+A new NomadNet user, step by step: [howto/nomadnet_user.md](howto/nomadnet_user.md).
+
 From a NomadNet client:
 
 ```

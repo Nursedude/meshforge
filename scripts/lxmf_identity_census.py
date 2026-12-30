@@ -47,6 +47,7 @@ APP_HINTS = [
     (".config/meshanchor/", "MeshAnchor (component)"),
     ("transport_identity", "rnsd transport identity (not an LXMF inbox)"),
     (".nomadnetwork", "NomadNet"),
+    (".config/nomadnetwork/", "NomadNet"),
     (".lxmd/", "lxmd (propagation node)"),
     ("meshchat", "MeshChat / MeshChatX"),
     (".config/sideband", "Sideband"),
