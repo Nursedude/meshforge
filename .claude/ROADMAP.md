@@ -155,7 +155,8 @@ Operator's order. **Cut 12-16 until the v0.8.0 tag** (MAP-H back 12-21). Product
 --days 7`, logged in each handoff; a measure, not a gate; operator 11-14).
 
 - **BIC-4** [MF][fork] S+F — our patches onto RNS 1.6.2, so current stock clients hear us, both ways. Gates v0.8.0 (op 12-29: first)
-  1.6.2 refuses our announces + direct sends (0 of 4); 1.6.1 works. Stopgap for new installs: `requirements/nomadnet.txt`. Fleet roll = ask the operator. Provenance 12-29.
+  1.6.2 refuses our announces + direct sends (0 of 4); 1.6.1 works. Stopgap for new installs: `requirements/nomadnet.txt`. Provenance 12-29.
+  Canary moc5 12-29: stock 1.6.2 hears it and delivers. NEXT: deploy stamp fix `47e0e468`, re-measure, pins + tags. Each further box = ask.
   public: Prove MeshForge's pinned Reticulum talks to stock Reticulum in both directions on real radios.
   status: planned
 - **SEND-2** [MF][MA] S+F twin→MA — a lost radio reply ends as UNKNOWN: never sent twice, never called "not sent". Gates v0.8.0 (op 12-29)
@@ -261,10 +262,10 @@ PARKED 11-04, revisit 12-04:
 - **DAI-0** [MF] S — `offline_oracle.py` corpus reads the operator's `~/.claude/.../memory` (VERIFIED 11-11): a public corpus first
 - **CLAW-1** [MF] S+F — DudeClaw: honest 24/7 RF witnesses, fleet then one ham: `plans/claw1_grilling_2026_11_11.md`
 - **PATIENT-1** [MF] S+F — `kumu`, the patient: moc3's old Pi 3B, broken on purpose, Watchkeeper as witness (op 12-28 "yes"). After the tag + CM5 swap. `plans/patient_box_2026_12_28.md`
-- **WATCH-1** [MF] S — Watchkeeper, prototype hardware: time, power, climate. Public repo `watchkeeper-genesis` (12-28), private plan; MF owes only a read-only TUI pane, after unplug tests. Own product once a stranger builds one and it helps without MF; small until v0.8.0 (op 12-23 "agreed")
-  public: Watchkeeper, a small separate instrument that records time, power and climate, built to say what is missing rather than guess: github.com/Nursedude/watchkeeper-genesis
-  status: testing
-  help: an Axiometa Genesis One with its sensor modules — build it from the README, unplug things one at a time, and report anything it showed that was not true
+- **WATCH-1** [MF] S — Watchkeeper, prototype hardware: time, power, climate. v0.6 public 12-29; v0.7 (readings saved on the board) on the bench. Owner: the lab session; we review each release. MF owes only a read-only TUI pane, after v0.8.0
+  No call for testers until stable (op 12-29); the bar is proposed, NOT agreed (private HANDOFF.md). Own product once a stranger builds one and it helps without MF
+  public: Watchkeeper, a small separate instrument that records time, power and climate, built to say what is missing rather than guess. The code is public; we are still testing it ourselves before asking others to build one: github.com/Nursedude/watchkeeper-genesis
+  status: planned
 - **MQTT-ARCH** [MF] S+F — local broker per box, kiai the one public uplink (op 11-17): `plans/mqtt_arch_2026_11_17.md`
 - **SRC-1** [MF] S — repo is SoT, pages are the library's dated views (op 11-16/11-18): extend loop_gate TOPIC — source@sha + stale check, generated pages, catalog, `library_publish.py`. `plans/src1_library_2026_11_18.md`
   +11-17 (op): stamps both ways, stale derived from the sha; each page finding gets adopt/refute/drop. `audits/artifact_audit_2026_11_17.md`
