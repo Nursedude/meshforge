@@ -2781,7 +2781,7 @@
 
         container.innerHTML = state.receivedMessages.slice(0, 10).map(msg => {
             const time = msg.timestamp ? new Date(msg.timestamp).toLocaleTimeString() : '';
-            const from = msg.from_id || 'Unknown';
+            const from = String(msg.from_id || 'Unknown');
             const content = String(msg.content || '');
             const preview = content.substring(0, 30) + (content.length > 30 ? '...' : '');
             const snrInfo = msg.snr != null ? ` SNR:${Number(msg.snr)}` : '';
@@ -3059,6 +3059,8 @@
             .replace(/'/g, '&#39;');
     }
     // JS string escape for values embedded inside '...' in inline handlers.
+    // Inside an onclick="..." use BOTH: escHtml(escJsString(v)). The browser
+    // undoes the HTML escape first, then runs what is left as script.
     function escJsString(v) {
         if (v === null || v === undefined) return '';
         return String(v)
@@ -3200,7 +3202,7 @@
         // conservative alnum/underscore slice to prevent attribute/JS breakout.
         const rawId = props.id === null || props.id === undefined ? '' : String(props.id);
         const idForDom = rawId.replace(/[^a-zA-Z0-9]/g, '_').slice(0, 64);
-        // escJsString covers the inline handler; escHtml covers all other HTML text.
+        // The inline handler needs escHtml(escJsString()); all other HTML text needs escHtml.
         const nameSafe = escHtml(props.name || props.id || 'Unknown');
         const networkSafe = escHtml(props.network || 'mesh');
         const roleSafe = props.role ? escHtml(props.role) : '';
@@ -3236,7 +3238,7 @@
                     <div class="info-label">Position</div>
                     <div class="info-value" style="font-size:11px">${latText}, ${lonText}</div>
                 </div>
-                <button class="btn-trail" onclick="toggleNodeTrail('${escJsString(rawId)}', event)" id="trail-btn-${idForDom}">
+                <button class="btn-trail" onclick="toggleNodeTrail('${escHtml(escJsString(rawId))}', event)" id="trail-btn-${idForDom}">
                     Show Trail (24h)
                 </button>
             </div>`;
@@ -4983,7 +4985,7 @@
             linksHtml.push(`
                 <div class="sim-link-item">
                     <div class="link-quality" style="background: ${color}"></div>
-                    <span class="node-name">${name}</span>
+                    <span class="node-name">${escHtml(name)}</span>
                     <span class="link-info">${link.distance.toFixed(1)}km · ${losInfo}</span>
                 </div>
             `);
@@ -5079,7 +5081,7 @@
         if (criticalNodes.length > 0) {
             detailsHtml = '<div style="margin-top: 6px;"><strong>Critical nodes:</strong></div>';
             criticalNodes.forEach(cn => {
-                detailsHtml += `<div style="color: #ef5350;">⚠ ${cn.name} (${cn.dependents} dependent)</div>`;
+                detailsHtml += `<div style="color: #ef5350;">⚠ ${escHtml(cn.name)} (${cn.dependents} dependent)</div>`;
 
                 // Highlight critical node on map
                 const marker = state.markers.get(cn.id);
@@ -5108,7 +5110,7 @@
         if (isolatedNodes.length > 0) {
             detailsHtml += `<div style="margin-top: 6px;"><strong>Weakly connected:</strong></div>`;
             isolatedNodes.slice(0, 5).forEach(n => {
-                detailsHtml += `<div style="color: #ffa726;">⚡ ${n.name} (1 link)</div>`;
+                detailsHtml += `<div style="color: #ffa726;">⚡ ${escHtml(n.name)} (1 link)</div>`;
             });
             if (isolatedNodes.length > 5) {
                 detailsHtml += `<div style="color: #888;">...and ${isolatedNodes.length - 5} more</div>`;
@@ -5803,8 +5805,8 @@
             const notesTxt = d.notes ? ` · ${d.notes}` : '';
             const tooltip = `${reason}${notesTxt}`;
             html += `<div class="source-row" title="${escapeHtml(tooltip)}">`
-                + `<span class="source-name"><span class="source-dot ${dotKey}"></span>${src}</span>`
-                + `<span class="source-meta">${yieldedTxt} · ${lat}</span>`
+                + `<span class="source-name"><span class="source-dot ${dotKey}"></span>${escapeHtml(src)}</span>`
+                + `<span class="source-meta">${escapeHtml(yieldedTxt)} · ${escapeHtml(lat)}</span>`
                 + `</div>`;
         }
         list.innerHTML = html || '<span style="color:#6e7e8e">no diagnostics</span>';
@@ -5888,7 +5890,7 @@
             const wit = peerWitnessText(p);
             return `<div style="display:flex;justify-content:space-between;align-items:center;padding:2px 0 0;font-size:10px;">
                 <span><span style="color:${statusColor};">●</span> ${escapeHtml(p.hostname)}${errBadge}</span>
-                <span style="color:#888;">${p.last_count || 0} · ${lastSync}</span>
+                <span style="color:#888;">${Number(p.last_count) || 0} · ${lastSync}</span>
             </div>
             <div style="padding:0 0 2px 12px;font-size:9px;color:${wit.ok ? '#4caf50' : '#888'};" title="${escapeHtml(wit.title)}">${escapeHtml(wit.text)}</div>`;
         });
