@@ -194,6 +194,8 @@ Cut from 60 rows to 21 (op 12-30). A new row takes the place of one; else it goe
 **First after the tag: what a person at the keyboard notices**
 
 - **REPLY-1** [MF][MA] S+F — FIRST after v0.8.0 (op 12-30): a broadcast never turns the next plain RNS message private unseen; the broadcast address answers unknown words; one TUI action allows an RNS sender both ways. Provenance 12-30
+  Step 2, the next design after v0.8.0 (op 12-30), paper before code: the channel and private messages are separate conversations in NomadNet,
+  one address each, so where you type decides who sees it. Same for a MeshCore channel. Open: two gateways must not show it twice; how users move over.
 - **CFG-VERIFY** [MF] S — config saves read back what the radio stored. BUILT 12-30 (`utils/radio_config_write.py`): MQTT, broker apply, region, power, preset, template, replay. LEFT, named in `UNREAD_WRITERS`: channel name+key+role, owner, restore, old wizard; MA twin
 - **INBOX-T** [MF] S+F — `/inbox` + leg-counter truth, F1–F13 (echo fold hides a stranger's row; one id in two terminal buckets): same doc §C–D. Before BIC-2's view. Session-added.
 - **SD-SHOW** [MF][MA] S — the app shows this box's GB a day written, beside our measured figure for the same board. After v0.8.0 (op 12-30)
