@@ -241,7 +241,7 @@ class NomadNetInstallUtilsMixin:
     # Bump alongside the ``Version:`` marker in
     # ``templates/python/nomadnet_wrapper.py``. Bumping here forces every
     # box's wrapper to be regenerated on the next install/refresh.
-    _WRAPPER_VERSION = "8"
+    _WRAPPER_VERSION = "9"
 
     # Path to the shared wrapper template — same source of truth used by
     # ``scripts/install_nomadnet.sh`` so bash and Python install paths
@@ -254,7 +254,7 @@ class NomadNetInstallUtilsMixin:
     def _create_nomadnet_wrapper(self) -> Optional[Path]:
         """Copy the canonical wrapper template into the user config dir.
 
-        The wrapper guards two failure modes:
+        The wrapper guards three failure modes:
 
         1. **Transient RPC failure**: rnsd briefly unreachable. Swallow
            ConnectionRefusedError / BrokenPipeError / OSError on
@@ -262,6 +262,9 @@ class NomadNetInstallUtilsMixin:
         2. **Authkey mismatch (Issue #41/#46)**: refuse-loud on the first
            AuthenticationError, exit 87. The unit's StartLimitBurst caps
            retries so the journal carries one clear diagnostic line.
+        3. **Drawing from two threads**: a message arriving while the
+           screen is drawn made NomadNet exit. Draws from other threads
+           are handed to the main loop.
 
         Returns the wrapper path, or None on failure.
         """

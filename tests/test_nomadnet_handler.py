@@ -1802,24 +1802,131 @@ class TestNomadnetWrapperHardening:
             "AuthenticationError must NOT be in the transient swallow tuple"
         )
 
-    def test_wrapper_version_bumped_to_8(self, tmp_path):
+    def test_wrapper_version_matches_template(self, tmp_path):
         """Version marker forces re-creation on existing fleet hosts.
 
-        Bumped to 8 alongside the canonical-installer (Issue #46) work
-        so every box's wrapper is regenerated from the new shared
-        template after fleet_sync.
+        8: canonical installer (Issue #46). 9: drawing stays on one thread.
         """
         from handlers._nomadnet_install_utils import (
             NomadNetInstallUtilsMixin,
         )
-        assert NomadNetInstallUtilsMixin._WRAPPER_VERSION == "8"
+        assert NomadNetInstallUtilsMixin._WRAPPER_VERSION == "9"
         # Template file matches the version marker — drift between
         # ``_WRAPPER_VERSION`` and the docstring would let the wrapper
         # silently stay stale on already-installed fleet boxes.
         template_text = (
             NomadNetInstallUtilsMixin._WRAPPER_TEMPLATE.read_text()
         )
-        assert "Version: 8" in template_text
+        assert "Version: 9" in template_text
+
+    def test_a_draw_from_another_thread_happens_on_the_main_loop(self, tmp_path):
+        """moc2, 2026-12-31: NomadNet drew from its delivery thread while the
+        main loop was drawing the same widget, and exited.
+
+        Runs the whole shipped wrapper in its own process, on a real urwid.
+        The widget stops half-way through its layout, where urwid's cache is
+        half filled, and only then does the other thread ask for a draw.
+        """
+        pytest.importorskip("urwid")
+        import subprocess as _sp
+        import sys as _sys
+
+        (tmp_path / "RNS.py").write_text(
+            "class Reticulum:\n    def get_interface_stats(self): return {}\n")
+        (tmp_path / "nomadnet").mkdir()
+        (tmp_path / "nomadnet" / "__init__.py").write_text("")
+        (tmp_path / "nomadnet" / "nomadnet.py").write_text(_DRAW_RACE_APP)
+        env = dict(os.environ, PYTHONPATH=os.pathsep.join(
+            [str(tmp_path), *(p for p in _sys.path if p)]))
+        from handlers._nomadnet_install_utils import (
+            NomadNetInstallUtilsMixin,
+        )
+        proc = _sp.run(
+            [_sys.executable, str(NomadNetInstallUtilsMixin._WRAPPER_TEMPLATE)],
+            env=env, capture_output=True, text=True, timeout=25,
+        )
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        assert "other thread: no error" in proc.stdout, proc.stdout
+        assert "drawn by: ['MainThread']" in proc.stdout, proc.stdout
+        assert "last text on screen: after" in proc.stdout, proc.stdout
+
+
+# Stands in for nomadnet.nomadnet in the test above.
+_DRAW_RACE_APP = '''
+import threading
+import time
+import urwid
+
+
+class Screen(urwid.display.common.BaseScreen):
+    """No terminal; remembers what was painted."""
+    painted = ""
+
+    def get_cols_rows(self):
+        return (20, 3)
+
+    def draw_screen(self, size, canvas):
+        self.painted = b"".join(canvas.text).decode()
+
+    def hook_event_loop(self, event_loop, callback):
+        pass
+
+    def unhook_event_loop(self, event_loop):
+        pass
+
+
+half_way, asked = threading.Event(), threading.Event()
+drawers, errors = set(), []
+
+
+class SlowLayout(urwid.StandardTextLayout):
+    def layout(self, *args):
+        drawers.add(threading.current_thread().name)
+        if not half_way.is_set():
+            half_way.set()
+            asked.wait(5)
+        return super().layout(*args)
+
+
+def main():
+    text = urwid.Text("before", layout=SlowLayout())
+    screen = Screen()
+    loop = urwid.MainLoop(urwid.Filler(text), screen=screen,
+                          handle_mouse=False)
+
+    def deliver():
+        half_way.wait(5)
+        try:
+            loop.draw_screen()
+        except Exception as e:
+            errors.append(repr(e))
+        asked.set()
+        done.wait(5)
+        # Let the alarm's own redraw finish, so that only the request below
+        # can put "after" on the screen.
+        time.sleep(0.4)
+        text.set_text("after")
+        try:
+            loop.draw_screen()
+        except Exception as e:
+            errors.append(repr(e))
+
+    done = threading.Event()
+    loop.set_alarm_in(0.3, lambda *_: done.set())
+
+    def stop(*_):
+        raise urwid.ExitMainLoop
+
+    loop.set_alarm_in(1.5, stop)
+    worker = threading.Thread(target=deliver, name="delivery", daemon=True)
+    worker.start()
+    loop.run()
+    worker.join(5)
+    print("other thread:", errors or "no error")
+    print("drawn by:", sorted(drawers))
+    print("last text on screen:", screen.painted.split()[0])
+    return 0
+'''
 
 
 class TestCanonicalNomadnetInstaller:
