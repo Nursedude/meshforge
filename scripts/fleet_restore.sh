@@ -211,7 +211,9 @@ if [[ -n "$PULL_FROM" ]]; then
         fi
     done
 
-    SSH_OPTS=(-o ConnectTimeout=15 -o BatchMode=yes -o StrictHostKeyChecking=no)
+    # A changed key is refused: this archive is unpacked as root. A box never
+    # seen before is still accepted, so compare its key on a fresh install.
+    SSH_OPTS=(-o ConnectTimeout=15 -o BatchMode=yes -o StrictHostKeyChecking=accept-new)
     if [[ -n "$SSH_KEY" ]]; then
         SSH_OPTS+=(-i "$SSH_KEY")
     fi
@@ -219,8 +221,8 @@ if [[ -n "$PULL_FROM" ]]; then
     REMOTE_PATH=".meshforge-fleet-backups/${RESTORE_HOSTNAME}/latest.tar.gz"
     ARCHIVE_PATH="/tmp/${RESTORE_HOSTNAME}-restore.tar.gz"
 
-    if ! scp "${SSH_OPTS[@]}" "${TARGET_USER}@${PULL_FROM}:~/${REMOTE_PATH}" "$ARCHIVE_PATH" 2>/dev/null; then
-        echo -e "${RED}Error: Could not pull backup from ${PULL_FROM}${NC}"
+    if ! scp "${SSH_OPTS[@]}" "${TARGET_USER}@${PULL_FROM}:~/${REMOTE_PATH}" "$ARCHIVE_PATH"; then
+        echo -e "${RED}Error: Could not pull backup from ${PULL_FROM}${NC} (reason above)"
         echo "  Tried: ~/${REMOTE_PATH}"
         echo "  Make sure the peer Pi has a backup for ${RESTORE_HOSTNAME}"
         exit 1

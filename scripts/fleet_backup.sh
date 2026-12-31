@@ -1048,6 +1048,7 @@ do_push() {
     fi
     local push_ok=0
     local push_fail=0
+    local push_refused=0
 
     log_header "Pushing to peer Pis..."
 
@@ -1069,17 +1070,20 @@ do_push() {
         # Note: ssh/scp need stdin redirected from /dev/null; otherwise
         # they consume the while-read loop's input and only the first
         # peer is processed.
-        if ssh -n -i "$ssh_key" \
+        # accept-new: a peer whose key changed is REFUSED. The archive holds
+        # this box's identity keys, unencrypted (SEC-3, 2026-12-30).
+        local ssh_err
+        if ssh_err=$(ssh -n -i "$ssh_key" \
                -o ConnectTimeout=10 \
                -o BatchMode=yes \
-               -o StrictHostKeyChecking=no \
+               -o StrictHostKeyChecking=accept-new \
                "$REAL_USER@$peer_ip" \
-               "mkdir -p ~/${remote_dir}" 2>/dev/null; then
+               "mkdir -p ~/${remote_dir}" 2>&1 >/dev/null); then
 
             if scp -i "$ssh_key" \
                    -o ConnectTimeout=10 \
                    -o BatchMode=yes \
-                   -o StrictHostKeyChecking=no \
+                   -o StrictHostKeyChecking=accept-new \
                    "$archive_path" \
                    "$REAL_USER@$peer_ip:~/${remote_dir}/${archive_name}" </dev/null 2>/dev/null; then
 
@@ -1087,7 +1091,7 @@ do_push() {
                 [[ "$archive_name" == *-gap.tar.gz ]] || ssh -n -i "$ssh_key" \
                     -o ConnectTimeout=10 \
                     -o BatchMode=yes \
-                    -o StrictHostKeyChecking=no \
+                    -o StrictHostKeyChecking=accept-new \
                     "$REAL_USER@$peer_ip" \
                     "cd ~/${remote_dir} && ln -sf '${archive_name}' latest.tar.gz" 2>/dev/null || true
 
@@ -1105,7 +1109,7 @@ do_push() {
                 remote_out=$(ssh -n -i "$ssh_key" \
                     -o ConnectTimeout=10 \
                     -o BatchMode=yes \
-                    -o StrictHostKeyChecking=no \
+                    -o StrictHostKeyChecking=accept-new \
                     "$REAL_USER@$peer_ip" "$remote_rotate" 2>&1) || remote_rc=$?
                 if [[ $remote_rc -eq 0 && "$remote_out" == *" ignored "* ]]; then
                     log_warn "${peer_name} — ${remote_out} (ignored = future/invalid stamps, never pruned)"
@@ -1119,6 +1123,13 @@ do_push() {
                 log_warn "${peer_name} (${peer_ip}) — SCP failed"
                 push_fail=$((push_fail + 1))
             fi
+        elif [[ "$ssh_err" == *"Host key verification failed"* \
+                || "$ssh_err" == *"IDENTIFICATION HAS CHANGED"* ]]; then
+            # On stderr even under --quiet: a retry never cures this one.
+            echo "push: REFUSED ${peer_name} (${peer_ip}): its SSH key is not the one saved here." \
+                 "Reinstalled? Check that box, then, as $(id -un): ssh-keygen -R ${peer_ip}" >&2
+            push_fail=$((push_fail + 1))
+            push_refused=$((push_refused + 1))
         else
             log_warn "${peer_name} (${peer_ip}) — unreachable"
             push_fail=$((push_fail + 1))
@@ -1128,8 +1139,8 @@ do_push() {
     if [[ $push_ok -gt 0 ]]; then
         log_info "Pushed to ${push_ok} peer(s)"
     fi
-    if [[ $push_fail -gt 0 ]]; then
-        log_warn "${push_fail} peer(s) unreachable (will retry next backup)"
+    if [[ $push_fail -gt $push_refused ]]; then
+        log_warn "$((push_fail - push_refused)) peer(s) unreachable (will retry next backup)"
     fi
     # machine-readable, even under --quiet (commands/fleet_backup.py reads it)
     echo "push: pushed ${push_ok} failed ${push_fail}" >&2
