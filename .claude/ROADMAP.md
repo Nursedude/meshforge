@@ -205,7 +205,7 @@ Cut from 60 rows to 21 (op 12-30). A new row takes the place of one; else it goe
   public: Watchkeeper, a small separate instrument that records time, power and climate, built to say what is missing rather than guess. The code is public; we are still testing it ourselves before asking others to build one: github.com/Nursedude/watchkeeper-genesis
   status: planned
 - **REACH-1** [MF] S — who can I reach, and how do I know: last proven message per person, on the map; one storm check. After LOG-309 (op 12-30); provenance 12-30
-- **NN-PRUNE** [MF] F — NomadNet chats written by our gateways: remove after 30 days, automatically; never chats with people. After moc2's night. Provenance 12-30
+- **NN-PRUNE** [MF] S+F — old gateway chats make NomadNet slow: delete after 30 days, automatically, and on demand in its menu; never chats with people. After v0.8.0 (op 12-31). Provenance 12-31
 - **DOC-1** [MF][MA] S twin→MA — in-app how-tos, risky flows first
   `plans/doc1_in_app_howtos_2026_11_03.md`
   + provenance 12-21 GS-AUDIT
