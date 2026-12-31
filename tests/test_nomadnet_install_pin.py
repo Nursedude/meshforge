@@ -53,6 +53,7 @@ def test_no_versions_file_installs_nothing(tmp_path):
 
 def test_a_reinstall_is_pinned_and_removes_nothing_it_cannot_replace(tmp_path):
     stubs = "WIPE_IDENTITY=no; IDENTITY_DIR=x; ensure_pipx() { :; }; pipx_uninstall_nomadnet() { echo GONE; }\n"
+    stubs += "set_aside_foreign_launcher() { :; }; owe_restart() { :; }; SET_ASIDE=\n"
     pins = str(ROOT / "requirements/nomadnet.txt")
     ok = sh(tmp_path, stubs + "do_reinstall", NN_CONSTRAINTS=pins, MF_NOMADNET_NEWEST="0")
     assert "GONE" in ok.stdout and f"--constraint {pins}" in ok.stdout
@@ -169,3 +170,102 @@ def test_an_unfinished_file_is_not_arrival(tmp_path):
     (tmp_path / "c").mkdir()
     (tmp_path / "c/m.tmp.1").write_bytes(b"NONCE")
     assert v.nonce_in_conversations(tmp_path, "NONCE") == (False, 0)
+
+
+def whole_script(tmp_path, *args, launcher="pip-user", pipx_ok=True, aligned=True, restart_ok=True):
+    """The real script, start to end, on a pretend home. pipx is a stand-in with
+    the one rule that matters: it never replaces a file it did not make."""
+    home, stub = tmp_path / "home", tmp_path / "stub"
+    for d in (home / ".local/bin", home / ".config/meshforge", stub):
+        d.mkdir(parents=True, exist_ok=True)
+    nn, venv = home / ".local/bin/nomadnet", home / ".local/share/pipx/venvs/nomadnet/bin"
+    if launcher == "pip-user":
+        nn.write_text("#!/usr/bin/python3\n# old one\n")
+    elif launcher in ("own-venv", "other-pipx"):
+        own = home / ("myvenv/bin" if launcher == "own-venv" else "old/pipx/venvs/nomadnet/bin")
+        own.mkdir(parents=True)
+        for f in ("nomadnet", "python3"):
+            (own / f).write_text("#!/bin/sh\n# old one\n")
+            (own / f).chmod(0o755)
+        nn.symlink_to(own / "nomadnet")
+    elif launcher == "pipx":
+        venv.mkdir(parents=True, exist_ok=True)
+        for f in ("nomadnet", "python3"):
+            (venv / f).write_text("#!/bin/sh\necho 1.6.1\n")
+            (venv / f).chmod(0o755)
+        if not nn.is_symlink():
+            nn.symlink_to(venv / "nomadnet")
+    log = tmp_path / "calls"
+    log.write_text("")
+    for name, body in {
+        "getent": f'echo "u:x:1:1::{home}:/bin/sh"',
+        "pipx": f"""echo "pipx $1" >>{log}
+[ "$1" = install ] || exit 0
+{"exit 1" if not pipx_ok else ""}
+mkdir -p {venv}; for f in nomadnet python3; do printf '#!/bin/sh\\necho 1.6.1\\n' >{venv}/$f; chmod +x {venv}/$f; done
+[ -e {nn} ] || ln -s {venv}/nomadnet {nn}""",
+        "systemctl": f'echo "systemctl $*" >>{log}\ncase "$*" in *restart*) exit {0 if restart_ok else 1};; esac',
+        "sudo": "exit 0", "loginctl": "exit 0", "tmux": "exit 0",
+        "python3": "exit 0" if aligned else "exit 1", "sleep": "exit 0",
+    }.items():
+        (stub / name).write_text("#!/bin/sh\n" + body + "\n")
+        (stub / name).chmod(0o755)
+    r = subprocess.run(["bash", str(INSTALLER), *args], capture_output=True, text=True, timeout=25,
+                       env={"PATH": f"{stub}:/usr/bin:/bin", "HOME": str(home)})
+    unit = home / ".config/systemd/user/nomadnet.service"
+    return r, nn, unit, log.read_text()
+
+
+@pytest.mark.parametrize("launcher", ["pip-user", "own-venv", "other-pipx"])
+def test_a_nomadnet_pipx_did_not_install_can_be_reinstalled(tmp_path, launcher):
+    """2026-12-31: the script told pip-user people to run --reinstall,
+    and pipx then left their old launcher in place, so no unit could be written."""
+    r, nn, unit, calls = whole_script(tmp_path, "--reinstall", launcher=launcher)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert ".local/share/pipx/venvs/nomadnet" in str(nn.resolve())
+    assert ".local/share/pipx/venvs/nomadnet/bin/python3" in unit.read_text()
+    # the old one is kept, and the person is told where
+    kept = nn.with_name("nomadnet.before-pipx")
+    assert "old one" in kept.read_text() and str(kept) in r.stdout
+    # NomadNet was running: "start" would leave the old program up
+    assert "systemctl --user restart nomadnet" in calls
+
+
+def test_a_failed_reinstall_puts_the_old_nomadnet_back(tmp_path):
+    r, nn, unit, calls = whole_script(tmp_path, "--reinstall", pipx_ok=False)
+    assert r.returncode != 0 and "old one" in nn.read_text()
+    assert not unit.exists() and "restart" not in calls
+    assert not list(tmp_path.rglob("*.restart-owed"))
+
+
+def test_a_plain_run_on_pip_user_changes_nothing_and_says_what_to_do(tmp_path):
+    r, nn, unit, calls = whole_script(tmp_path)
+    assert r.returncode != 0 and "--reinstall" in r.stderr and "Nothing was changed" in r.stderr
+    assert "old one" in nn.read_text() and not unit.exists() and calls == ""
+    assert not (tmp_path / "home/.config/meshforge/nomadnet_wrapper.py").exists()
+    # the app's "Reinstall NomadNet" reads this line to pick what to run
+    r = whole_script(tmp_path, "--check")[0]
+    assert re.search(r"install method:\s+(\S+)", r.stdout).group(1) == "pip-user"
+
+
+def test_a_refresh_restarts_nomadnet_only_when_something_changed(tmp_path):
+    _, _, _, first = whole_script(tmp_path, "--refresh", launcher="pipx")
+    assert "systemctl --user restart nomadnet" in first
+    r, _, _, second = whole_script(tmp_path, "--refresh", launcher="pipx")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "restart" not in second and "systemctl --user start nomadnet" in second
+    # nothing differs on disk after a reinstall, but the program is a new one
+    _, _, _, third = whole_script(tmp_path, "--reinstall", launcher="pipx")
+    assert "systemctl --user restart nomadnet" in third
+
+
+def test_a_reinstall_that_stopped_half_way_still_restarts_on_the_next_run(tmp_path):
+    whole_script(tmp_path, "--refresh", launcher="pipx")
+    r, _, _, calls = whole_script(tmp_path, "--reinstall", launcher="pipx", aligned=False)
+    assert r.returncode == 3 and "restart" not in calls and "--refresh" in r.stderr
+    # a restart that failed is still owed
+    assert whole_script(tmp_path, "--refresh", launcher="pipx", restart_ok=False)[0].returncode != 0
+    r, _, _, calls = whole_script(tmp_path, "--refresh", launcher="pipx")
+    assert r.returncode == 0 and "systemctl --user restart nomadnet" in calls
+    _, _, _, calls = whole_script(tmp_path, "--refresh", launcher="pipx")
+    assert "restart" not in calls

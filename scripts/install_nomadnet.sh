@@ -267,6 +267,29 @@ pipx_uninstall_nomadnet() {
     run_as_user_with_path pipx uninstall nomadnet || true
 }
 
+# A restart is owed from the first change until one has worked. A file, because
+# a run can stop in between (exit 3) and the next one finds nothing to change.
+RESTART_OWED="${WRAPPER_DEST}.restart-owed"
+owe_restart() {
+    run_as_user mkdir -p "$(dirname "${RESTART_OWED}")"
+    run_as_user touch "${RESTART_OWED}"
+}
+
+# pipx never replaces a file it did not make. A launcher from pip --user would
+# stay in ~/.local/bin, and the unit could not be written (seen 2026-12-31).
+# Runs after pipx uninstall, which removes pipx's own launcher: whatever is still
+# there is not from this pipx (pip, a hand-made venv, another pipx home).
+# Sets SET_ASIDE to where the old launcher went, or leaves it empty.
+SET_ASIDE=""
+set_aside_foreign_launcher() {
+    [[ -e "${NN_BIN}" || -L "${NN_BIN}" ]] || return 0
+    local kept="${NN_BIN}.before-pipx"
+    [[ ! -e "${kept}" && ! -L "${kept}" ]] || kept="${kept}.$(date +%Y%m%d-%H%M%S)"
+    run_as_user mv -n "${NN_BIN}" "${kept}"
+    SET_ASIDE="${kept}"
+    echo "The old launcher is kept: ${kept}"
+}
+
 # --------------------------------------------------------------------
 # Step 5: write canonical wrapper
 # --------------------------------------------------------------------
@@ -370,7 +393,14 @@ activate_unit() {
     fi
     run_user_systemctl daemon-reload
     run_user_systemctl enable nomadnet
-    run_user_systemctl start nomadnet
+    if [[ -e "${RESTART_OWED}" ]]; then
+        # "start" does nothing to a running NomadNet: the old one would stay up
+        echo "  (re)starting NomadNet; an open NomadNet screen closes"
+        run_user_systemctl restart nomadnet
+        run_as_user rm -f "${RESTART_OWED}"
+    else
+        run_user_systemctl start nomadnet
+    fi
 }
 
 # --------------------------------------------------------------------
@@ -442,6 +472,7 @@ do_install() {
         missing)
             echo "NomadNet not installed — installing via pipx..."
             ensure_pipx
+            owe_restart
             pipx_install_nomadnet
             ;;
         pipx)
@@ -450,15 +481,12 @@ do_install() {
             ;;
         pip-user|apt|unknown)
             cat >&2 <<EOF
-WARN: NomadNet appears to be installed via '${method}', not pipx.
-  This script standardizes on pipx for predictable venv layout.
-  Migrate with:
-      $0 --reinstall
-  (preserves ~/.nomadnetwork/ identity by default; add
-  --wipe-identity to clear that too)
-  Continuing with refresh only — the unit will reference the
-  existing binary, which may break after future "major fix" runs.
+ERROR: NomadNet is installed via '${method}', not pipx, and this script can
+  only set up a pipx install. Nothing was changed. To move to pipx:
+      bash $0 --reinstall
+  This keeps your identity and messages (~/.nomadnetwork/).
 EOF
+            return 1
             ;;
     esac
 }
@@ -479,8 +507,18 @@ do_reinstall() {
     fi
 
     ensure_pipx
+    owe_restart
     pipx_uninstall_nomadnet
-    pipx_install_nomadnet
+    set_aside_foreign_launcher
+    # pipx also exits 0 when it did not make the launcher: look for it
+    if ! pipx_install_nomadnet || [[ ! -e "${NN_BIN}" ]]; then
+        if [[ -n "${SET_ASIDE}" && ! -e "${NN_BIN}" && ! -L "${NN_BIN}" ]]; then
+            run_as_user mv -n "${SET_ASIDE}" "${NN_BIN}"
+            echo "ERROR: pipx install failed; the old launcher is back in place" >&2
+            run_as_user rm -f "${RESTART_OWED}"
+        fi
+        return 1
+    fi
 }
 
 # --------------------------------------------------------------------
@@ -504,6 +542,7 @@ esac
 echo
 echo "=== Refreshing wrapper + unit ==="
 ensure_tmux
+if ! wrapper_is_current || ! unit_is_current; then owe_restart; fi
 write_wrapper
 write_unit
 
