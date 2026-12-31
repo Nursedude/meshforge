@@ -138,6 +138,8 @@ local-only (LAN/localhost) with CORS enabled for browser access.
 
 #### Config API (port 8081)
 
+Only root and the account that runs it get an answer; web pages never do.
+
 | Method | Endpoint | Purpose |
 |--------|----------|---------|
 | GET | `/config[/<path>]` | Read config value(s) |

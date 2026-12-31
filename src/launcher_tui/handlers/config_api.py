@@ -85,7 +85,9 @@ class ConfigAPIHandler(BaseHandler):
                         "  PUT /config/<path> - Set config value\n"
                         "  DELETE /config/<path> - Remove value\n"
                         "  GET /config/_paths - List all paths\n"
-                        "  GET /config/_audit - Audit log"
+                        "  GET /config/_audit - Audit log\n\n"
+                        "Answers only root and the account that runs it,\n"
+                        "and never a web page."
                     )
                 else:
                     self.ctx.dialog.msgbox(

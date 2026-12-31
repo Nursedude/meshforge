@@ -66,6 +66,8 @@ DEFAULT_MESHANCHOR = "/opt/meshanchor"
 # shape tier (symbol presence) instead.
 BYTE_IDENTICAL = (
     "src/utils/rns_init.py",
+    # Who may use the local config API (SEC-3, 2026-12-30)
+    "src/utils/local_api_gate.py",
     # The truth-path result type (2026-10-02, ADR plans/adr_truth_kernel_2026_10_02.md)
     # and the per-process substrate probe both repos' rnsd restart order now
     # measures its client set with. Two copies of either that drift = two

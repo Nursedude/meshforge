@@ -59,6 +59,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple, Union
 
 from utils.http_listener import LISTEN_BACKLOG
+from utils.local_api_gate import refusal
 
 logger = logging.getLogger(__name__)
 
@@ -932,6 +933,18 @@ class ConfigAPIHandler(BaseHTTPRequestHandler):
     """
 
     api: ConfigurationAPI = None  # Set by server
+
+    def parse_request(self) -> bool:
+        """Every verb and every path passes the gate here, before any handler."""
+        if not super().parse_request():
+            return False
+        why = refusal(self.client_address, self.connection.getsockname(), self.headers)
+        if why is None:
+            return True
+        logger.warning("Config API %s (%s)", why, self.command)
+        self.close_connection = True
+        self._send_error_json(403, why)
+        return False
 
     def log_message(self, format, *args):
         """Override to use our logger."""

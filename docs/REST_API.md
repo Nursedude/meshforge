@@ -190,6 +190,6 @@ curl http://<box>:5000/api/status
 # live nodes as GeoJSON
 curl http://<box>:5000/api/nodes/geojson
 
-# one gateway setting, from the box itself
+# one gateway setting, from the box itself, as root or the account that runs it
 curl http://127.0.0.1:8081/config/rns.port
 ```
