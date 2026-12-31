@@ -375,8 +375,14 @@ write_unit() {
     run_as_user mkdir -p "$(dirname "${UNIT_DEST}")"
     local rendered
     rendered="$(sed "s|__MESHCHATX_EXEC__|${exec_cmd}|" "${UNIT_TEMPLATE}")"
-    printf '%s\n' "${rendered}" | install -o "${REAL_USER}" \
-        -g "${REAL_USER}" -m 0644 /dev/stdin "${UNIT_DEST}"
+    # From a file, not /dev/stdin: the Rust install(1) of Ubuntu 26.04 fails on
+    # a pipe when the unit is already there (CI, 2026-12-31).
+    local tmp rc=0
+    tmp="$(mktemp)" || return 1
+    { printf '%s\n' "${rendered}" >"${tmp}" && install -o "${REAL_USER}" \
+        -g "${REAL_USER}" -m 0644 "${tmp}" "${UNIT_DEST}"; } || rc=$?
+    rm -f "${tmp}"
+    [[ ${rc} -eq 0 ]] || return "${rc}"
     echo "  unit:      ${UNIT_DEST}"
     echo "  ExecStart: ${exec_cmd}"
 }

@@ -198,6 +198,10 @@ def whole_script(tmp_path, *args, launcher="pip-user", pipx_ok=True, aligned=Tru
     log = tmp_path / "calls"
     log.write_text("")
     for name, body in {
+        "install": """# as Ubuntu 26.04's Rust install(1): no pipe over a file that is there
+for last; do :; done
+case " $* " in *" /dev/stdin "*) [ ! -e "$last" ] || { echo "install: No such file or directory" >&2; exit 1; };; esac
+exec /usr/bin/install "$@\"""",
         "getent": f'echo "u:x:1:1::{home}:/bin/sh"',
         "pipx": f"""echo "pipx $1" >>{log}
 [ "$1" = install ] || exit 0
