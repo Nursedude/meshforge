@@ -397,7 +397,11 @@ that first, and publish no details of an unfixed hole.
 
 **Belongs in the upgrade notes, not here:** things an UPDATE does not change on an existing box: a radio service that already
 runs as root (System > Radio Off Root), a bot under your account (Secure the Bot), an old Mosquitto file that listens on
-every interface, the radio's MQTT switch.
+every interface, the radio's MQTT switch. Added 2026-12-31 (upgrade drill 53025496247, 4 of 4 boxes):
+- **After an update, NomadNet may stop hearing the gateway.** This is so when NomadNet carries a plain Reticulum 1.6.2 of its
+  own (NomadNet 1.5.2 does). An update does not touch NomadNet. In MeshForge: NomadNet Client > Service Control > Reinstall
+  NomadNet, then **Full** if it asks (its "Repair" does not cure it). If it asks for "Repair RNS alignment" first, do that, then
+  come back. Your address and conversations stay. (Goes away once BIC-4 is in the pins.)
 
 **Depends on what the new X contains** (written, not committed; my advice: put both in):
 - Without the MQTT-on fix: "messages from the mesh may never reach NomadNet on a new radio" (words above).

@@ -92,6 +92,27 @@ def test_both_drills_look_at_what_the_user_gets(name):
         assert need in text, need
 
 
+@pytest.mark.parametrize("gateway, given, want", [
+    ("yes", "", "--force-native"), ("yes", "--role noc", "--role noc --force-native"),
+    ("yes", "--force-native", "--force-native"), ("", "", ""), ("", "--role noc", "--role noc")])
+def test_a_gateway_drill_always_installs_the_real_radio_program(tmp_path, gateway, given, want):
+    """The install step as it runs: a gateway drill without --force-native can only fail."""
+    import subprocess
+    import yaml
+    steps = yaml.safe_load((ROOT / ".github/workflows/stranger_drill.yml").read_text())["jobs"]["drill"]["steps"]
+    step, = [s for s in steps if "scripts/install_noc.sh" in s.get("run", "")]
+    inputs = {"installer_args": given, "gateway": gateway}
+    fill = lambda t: de.re.sub(r"\$\{\{ inputs\.(\w+) \}\}", lambda m: inputs[m[1]], t)  # noqa: E731
+    (tmp_path / "docker").write_text('#!/bin/sh\nfor a; do last=$a; done\necho "RAN $last"\n')
+    (tmp_path / "docker").chmod(0o755)
+    env = {"PATH": f"{tmp_path}:/usr/bin:/bin", "GITHUB_ENV": str(tmp_path / "env"),
+           **{k: fill(v) for k, v in step.get("env", {}).items()}}
+    subprocess.run(["bash", "-e", "-c", fill(step["run"])], cwd=tmp_path, env=env, check=True,
+                   capture_output=True, timeout=30)
+    ran = (tmp_path / "install.log").read_text()
+    assert ran.split("install_noc.sh", 1)[1].split("</dev/null")[0].split() == want.split()
+
+
 def test_the_drill_radio_reads_its_config_and_never_runs_on_a_real_box():
     """With -s meshtasticd reads no config: no web server, so no reply could go out."""
     sh = (ROOT / "scripts/drill_sim_radio.sh").read_text()

@@ -24,7 +24,7 @@ on:
   workflow_dispatch:
     inputs:
       installer_args:
-        description: "Extra args after the README's install command (empty = literal README)"
+        description: "Extra args after the README's install command (empty = literal README; gateway=yes adds --force-native itself)"
         required: false
         default: ""
       profile:
@@ -88,10 +88,22 @@ jobs:
              && git -C meshforge checkout -q ${{ github.sha }}"
 
       - name: README step 3 — sudo bash scripts/install_noc.sh (no TTY, stdin closed)
+        env:
+          INSTALLER_ARGS: ${{ inputs.installer_args }}
+          GATEWAY: ${{ inputs.gateway }}
         run: |
           set +e
+          # The gateway leg needs the real meshtasticd; without a radio the
+          # installer leaves it out. Forgotten by hand three times.
+          if [ "$GATEWAY" = yes ]; then
+            case " $INSTALLER_ARGS " in
+              *" --force-native "*) ;;
+              *) INSTALLER_ARGS="${INSTALLER_ARGS:+$INSTALLER_ARGS }--force-native" ;;
+            esac
+          fi
+          echo "INSTALLER_ARGS_USED=$INSTALLER_ARGS" >> "$GITHUB_ENV"
           docker exec -u ham -w /home/ham/meshforge box bash -lc \
-            "timeout 1800 sudo bash scripts/install_noc.sh ${{ inputs.installer_args }} </dev/null" \
+            "timeout 1800 sudo bash scripts/install_noc.sh $INSTALLER_ARGS </dev/null" \
             > install.log 2>&1
           echo "INSTALL_RC=$?" >> "$GITHUB_ENV"
           tail -40 install.log
@@ -131,7 +143,7 @@ jobs:
             echo
             echo "| step | result |"
             echo "|---|---|"
-            echo "| install_noc.sh (literal README, no TTY) | rc=${INSTALL_RC:-unset} |"
+            echo "| install_noc.sh (no TTY), args: ${INSTALLER_ARGS_USED:-none, the literal README} | rc=${INSTALL_RC:-unset} |"
             echo "| verify_post_install.sh | rc=$VERIFY_RC (0 ok / 1 critical / 2 warnings) |"
             echo "| standalone.py --help | rc=$STANDALONE_RC |"
             echo "| failed systemd units | $(grep -c . failed_units.log) |"
@@ -163,8 +175,8 @@ jobs:
         # no radio, so it stands in for one with meshtasticd's SIMULATED radio
         # (the real firmware; nothing transmits — drill 46822809424: without a
         # listening meshtasticd the gateway's pre-flight refuses to start).
-        # That needs the native package: dispatch with
-        # installer_args=--force-native (the installer's own flag). Every
+        # That needs the native package: the install step above adds the
+        # installer's own --force-native when gateway=yes. Every
         # command below is the README's own line — tests/test_validate_mesh_
         # to_rns.py pins that each README gateway command appears here.
         # END = scripts/validate_mesh_to_rns.py exit 0: a meshtasticd-shaped
@@ -194,7 +206,7 @@ jobs:
             docker exec box bash /home/ham/meshforge/scripts/drill_sim_radio.sh > gw_simradio.log 2>&1
             RADIO=$(tail -1 gw_simradio.log)
           else
-            RADIO="no /usr/bin/meshtasticd — dispatch with installer_args=--force-native"
+            RADIO="no /usr/bin/meshtasticd, though the install ran with --force-native: read install.log"
           fi
           docker exec box bash -c 'dpkg -l meshtasticd 2>&1 | tail -1; systemctl status mf-drill-sim-radio --no-pager; journalctl -u mf-drill-sim-radio --no-pager -n 60' >> gw_simradio.log 2>&1
           NN_RC=$(gx "MF_NOMADNET_NEWEST=${{ inputs.nomadnet_newest == 'yes' && '1' || '0' }} bash scripts/install_nomadnet.sh" gw_nomadnet.log)

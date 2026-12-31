@@ -13,7 +13,7 @@
 set -u
 [ "$(id -u)" = 0 ] || { echo "run as root, on a drill box"; exit 2; }
 [ -f /.dockerenv ] || { echo "REFUSED: not a drill container (it stops meshtasticd)"; exit 3; }
-[ -x /usr/bin/meshtasticd ] || { echo "no /usr/bin/meshtasticd: dispatch with installer_args=--force-native"; exit 1; }
+[ -x /usr/bin/meshtasticd ] || { echo "no /usr/bin/meshtasticd: the install must run with --force-native"; exit 1; }
 
 CFG=/etc/mf-drill-sim DATA=/var/lib/mf-drill-sim UNIT=mf-drill-sim-radio
 listening() { timeout 2 bash -c "</dev/tcp/127.0.0.1/$1" >/dev/null 2>&1; }

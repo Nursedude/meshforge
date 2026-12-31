@@ -137,7 +137,7 @@ Rows `fc9aac4c` … `198cae5c` were written 2026-12-06 (NOT the deploying sessio
    (`756429e9` WILL appear and is a REAL K entry: X carried the 8 raw apt copies, e.g. radio_menu pipx at 60 s —
    ham wording: "Installing a package from the TUI can time out and leave apt locked; fixed on main by 756429e9").
 4. Release commit = X + `src/__version__.py` + changelog → CI green for that SHA → candidate tag →
-   `gh workflow run stranger_drill.yml --ref <candidate> -f gateway=yes -f installer_args=--force-native`.
+   `gh workflow run stranger_drill.yml --ref <candidate> -f gateway=yes`.
 5. Tag + GitHub Release = **ASK THE OPERATOR FIRST**.
 6. Right after the tag: `git merge --no-ff <tag>` into `main`, push, then `git merge-base --is-ancestor <tag> origin/main` (operator 2026-12-28; `docs/compatibility.md` step 6). Without it, boxes installed from the tag cannot update.
 

@@ -500,7 +500,7 @@ fresh nonce and exits 0 only when it ARRIVES over LXMF at NomadNet's address
 (1 not arrived, 2 unknown, 3 refused). It receives as NomadNet's identity and
 announces exactly as NomadNet would (name, stamp cost, its own ratchets).
 Start NomadNet again afterwards. The fresh-install stranger drill runs it:
-`gh workflow run stranger_drill.yml -f gateway=yes -f installer_args=--force-native`.
+`gh workflow run stranger_drill.yml -f gateway=yes`.
 
 **Trap #40 — R→M bytes + wrong downlink topic.** The RNS→Mesh leg was silently
 dead because LXMF `message.content` arrives as **bytes** (crashed the str path)
