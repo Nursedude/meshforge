@@ -1283,29 +1283,23 @@ class BrokerHandler(BaseHandler):
         from remediation import RemediationAction, propose_remediation
 
         def _apply():
-            import subprocess
-            for cmd in argv_cmds:
-                # cmd[0] is the literal 'meshtastic'; run via the resolved CLI.
-                full = [cli] + list(cmd[1:])
-                try:
-                    r = subprocess.run(full, capture_output=True, text=True,
-                                       timeout=_APPLY_CLI_TIMEOUT_S)
-                except subprocess.TimeoutExpired:
-                    # never str(e): TimeoutExpired embeds the whole argv,
-                    # password included (r2, CONFIRMED)
-                    return (False, f"Radio command timed out after "
-                                   f"{_APPLY_CLI_TIMEOUT_S} s (the radio did not answer).")
-                except subprocess.SubprocessError as e:
-                    return (False, f"Radio command failed to run: {type(e).__name__}")
-                except OSError as e:
-                    return (False, f"Radio command failed to run: {e}")
-                if r.returncode != 0:
-                    # the CLI echoes "Set mqtt.password to <value>" (r3)
-                    detail = scrub_secret((r.stderr or r.stdout or "").strip(),
-                                          profile.password)[:200]
-                    return (False,
-                            f"Radio rejected: {scrub_secret(' '.join(cmd[3:6]), profile.password)}…\n{detail}")
-            return (True, f"Radio MQTT settings applied — the radio will "
+            from utils.radio_config_write import argv_runner, write_channel, write_prefs
+            run = argv_runner([cli, *argv_cmds[0][1:3]], timeout=_APPLY_CLI_TIMEOUT_S)
+
+            def pairs(flag):
+                return [(cmd[i + 1], cmd[i + 2]) for cmd in argv_cmds
+                        for i, tok in enumerate(cmd) if tok == flag]
+            try:
+                # the channel first: the radio restarts 7 s after the MQTT save
+                results = [w for w in (
+                    pairs("--ch-set") and write_channel(run, 0, pairs("--ch-set")),
+                    write_prefs(run, pairs("--set"))) if w]
+            except OSError as e:
+                return (False, f"Radio command failed to run: {e}")
+            bad = [w.text() for w in results if not w.stored]
+            if bad:
+                return (False, "\n\n".join(bad))
+            return (True, f"The radio has the MQTT settings (read back) and will "
                           f"connect to the broker at {target}.")
 
         propose_remediation(

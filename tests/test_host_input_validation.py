@@ -23,19 +23,10 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'src', 'launche
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'src'))
 sys.path.insert(0, os.path.dirname(__file__))
 
-from handler_test_utils import FakeDialog, make_handler_context  # noqa: E402
+from handler_test_utils import EchoRadio, FakeDialog, make_handler_context  # noqa: E402
 from handlers.meshtasticd_mqtt import MeshtasticdDeviceMQTTHandler  # noqa: E402
 from handlers.propagation import PropagationHandler  # noqa: E402
 from commands.propagation import DataSource  # noqa: E402
-
-
-def _ok_run(*_args, **_kwargs):
-    """A subprocess.run result whose radio write succeeded (returncode 0)."""
-    res = MagicMock()
-    res.returncode = 0
-    res.stdout = ""
-    res.stderr = ""
-    return res
 
 
 def _last_msgbox_says_invalid(dialog):
@@ -59,7 +50,7 @@ class TestMqttBrokerHostValidation(unittest.TestCase):
     def _drive(self, broker):
         # inputbox returns the (in)valid broker the operator typed.
         self.dialog._inputbox_returns = [broker]
-        run_mock = MagicMock(side_effect=_ok_run)
+        run_mock = MagicMock(side_effect=EchoRadio())
         with patch('handlers.meshtasticd_mqtt.subprocess.run', run_mock), \
              patch.object(type(self.ctx), 'wait_for_enter', lambda *a, **k: None):
             self.handler._mqtt_set_broker()
@@ -83,8 +74,7 @@ class TestMqttBrokerHostValidation(unittest.TestCase):
             "valid host must not trigger the Invalid Host dialog",
         )
         run_mock.assert_called()
-        # The broker is the last positional in the argv list.
-        argv = run_mock.call_args.args[0]
+        argv = run_mock.call_args_list[0].args[0]
         self.assertIn("mqtt.meshtastic.org", argv)
 
 

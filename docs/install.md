@@ -44,10 +44,23 @@ to select your HAT if SPI is detected.
 ```bash
 sudo bash scripts/install_noc.sh --skip-meshtasticd   # Don't install meshtasticd
 sudo bash scripts/install_noc.sh --skip-rns            # Don't install Reticulum
-sudo bash scripts/install_noc.sh --client-only         # MeshForge only (no daemons)
+sudo bash scripts/install_noc.sh --client-only         # No radio daemon, no Reticulum (the map still runs)
+sudo bash scripts/install_noc.sh --role full-gateway   # Services by role, see below
 sudo bash scripts/install_noc.sh --force-native        # Force SPI mode
 sudo bash scripts/install_noc.sh --force-python        # Force USB mode
 ```
+
+**A box with a role.** `--role NAME` says what the box is for. The installer
+saves it in `~/.config/meshforge/deployment.json` and installs only the services
+that role lists in `docs/fleet_roles.yaml`: `full-gateway`, for example, gets the
+map, mosquitto, both daemons and the watchdog; `field-node` gets the radio daemon
+and little else. Run the installer again later without `--role` and it reads the
+saved one. It never stops a service that already runs; to make a box match its
+role: `sudo python3 scripts/provision_role.py --apply`.
+
+Without a role you get everything except the watchdog, a root service that checks
+the others and restarts nothing by itself. See what any choice does, with nothing
+changed: `bash scripts/install_noc.sh --role NAME --dry-run` (no sudo).
 
 ### MeshAnchor (MeshCore-Primary Sister App)
 

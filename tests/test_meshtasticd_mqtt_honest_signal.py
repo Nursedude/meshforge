@@ -24,17 +24,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'src', 'launche
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'src'))
 sys.path.insert(0, os.path.dirname(__file__))
 
-from handler_test_utils import FakeDialog, make_handler_context  # noqa: E402
+from handler_test_utils import EchoRadio, FakeDialog, make_handler_context  # noqa: E402
 from handlers.meshtasticd_mqtt import MeshtasticdDeviceMQTTHandler  # noqa: E402
-
-
-def _ok_run(*_args, **_kwargs):
-    """A subprocess.run result whose radio write succeeded (returncode 0)."""
-    res = MagicMock()
-    res.returncode = 0
-    res.stdout = ""
-    res.stderr = ""
-    return res
 
 
 class _Base(unittest.TestCase):
@@ -49,7 +40,7 @@ class _Base(unittest.TestCase):
     # The setters end with wait_for_enter(); make it a no-op in tests.
     def _patches(self, save_return):
         return (
-            patch('handlers.meshtasticd_mqtt.subprocess.run', side_effect=_ok_run),
+            patch('handlers.meshtasticd_mqtt.subprocess.run', side_effect=EchoRadio()),
             patch.object(type(self.ctx), 'wait_for_enter', lambda *a, **k: None),
         )
 
@@ -60,7 +51,7 @@ class TestMqttEnabledPersistenceHonest(_Base):
     def _drive(self, save_return):
         # yesno() confirms the enable/disable prompt.
         self.dialog._yesno_returns = [True]
-        with patch('handlers.meshtasticd_mqtt.subprocess.run', side_effect=_ok_run), \
+        with patch('handlers.meshtasticd_mqtt.subprocess.run', side_effect=EchoRadio()), \
              patch.object(type(self.ctx), 'wait_for_enter', lambda *a, **k: None), \
              patch('utils.device_config_store.save_device_setting',
                    return_value=save_return):
@@ -95,7 +86,7 @@ class TestMqttTopicPersistenceHonest(_Base):
         fake_cli = MagicMock()
         fake_cli.get_pref.return_value = "msh/US/HI"
         with patch('core.meshtastic_cli.get_cli', return_value=fake_cli), \
-             patch('handlers.meshtasticd_mqtt.subprocess.run', side_effect=_ok_run), \
+             patch('handlers.meshtasticd_mqtt.subprocess.run', side_effect=EchoRadio()), \
              patch.object(type(self.ctx), 'wait_for_enter', lambda *a, **k: None), \
              patch('utils.device_config_store.save_device_setting',
                    return_value=save_return):

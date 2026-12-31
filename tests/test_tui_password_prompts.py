@@ -206,7 +206,7 @@ from unittest.mock import MagicMock, patch  # noqa: E402
 
 from backend import ARGV_SECRET_POSTURE  # noqa: E402
 from utils.secret_scrub import redact_password_lines, scrub_secret  # noqa: E402
-from handler_test_utils import make_handler_context  # noqa: E402
+from handler_test_utils import EchoRadio, make_handler_context  # noqa: E402
 
 
 def test_the_posture_names_the_tools_and_the_reader():
@@ -329,14 +329,14 @@ def test_apply_failure_never_shows_the_password(outcome):
     with patch("subprocess.run", side_effect=run):
         ok, msg = seen["act"].apply()
     assert ok is False and "s3cret" not in msg, msg
-    assert got == [b._APPLY_CLI_TIMEOUT_S]
+    assert set(got) == {b._APPLY_CLI_TIMEOUT_S}
     if outcome == "timeout":
         assert f"{b._APPLY_CLI_TIMEOUT_S} s" in msg
 
 
 def test_a_cli_timeout_never_prints_the_password(capsys):
     """r2 CONFIRMED: the screen showed `'mqtt.password', 's3cret'` in clear."""
-    from handlers.meshtasticd_mqtt import MeshtasticdDeviceMQTTHandler, _CREDS_CLI_TIMEOUT_S
+    from handlers.meshtasticd_mqtt import MeshtasticdDeviceMQTTHandler, _CLI_TIMEOUT_S
     h = MeshtasticdDeviceMQTTHandler()
     ctx = make_handler_context()
     h.set_context(ctx)
@@ -348,8 +348,8 @@ def test_a_cli_timeout_never_prints_the_password(capsys):
                       subprocess.TimeoutExpired(cmd, kw["timeout"]))), \
             patch("builtins.input", return_value=""):
         h._mqtt_set_credentials()
-    out = capsys.readouterr().out
-    assert "s3cret" not in out and f"Timed out after {_CREDS_CLI_TIMEOUT_S} s" in out, out
+    out = capsys.readouterr().out + repr(ctx.dialog.calls[-1])
+    assert "s3cret" not in out and f"timed out after {_CLI_TIMEOUT_S} s" in out, out
 
 
 def test_a_cli_failure_stderr_is_scrubbed(capsys):
@@ -361,10 +361,10 @@ def test_a_cli_failure_stderr_is_scrubbed(capsys):
     with patch.object(type(ctx), "get_meshtastic_cli", return_value="meshtastic"), \
             patch("handlers.meshtasticd_mqtt.clear_screen"), \
             patch("handlers.meshtasticd_mqtt.subprocess.run",
-                  return_value=MagicMock(returncode=1, stderr="bad value s3cret")), \
+                  return_value=MagicMock(returncode=1, stdout="", stderr="bad value s3cret")), \
             patch("builtins.input", return_value=""):
         h._mqtt_set_credentials()
-    out = capsys.readouterr().out
+    out = capsys.readouterr().out + repr(ctx.dialog.calls[-1])
     assert "s3cret" not in out and "<password>" in out, out
 
 
@@ -537,7 +537,7 @@ def _creds_ok(store):
     with patch.object(type(ctx), "get_meshtastic_cli", return_value="meshtastic"), \
             patch("handlers.meshtasticd_mqtt.clear_screen"), \
             patch("handlers.meshtasticd_mqtt.subprocess.run",
-                  return_value=MagicMock(returncode=0, stderr="")), \
+                  side_effect=EchoRadio()), \
             patch("builtins.input", return_value=""):
         h._mqtt_set_credentials()
     return {c[1][0]: c[1][1] for c in ctx.dialog.calls if c[0] == "msgbox"}
@@ -707,12 +707,6 @@ def test_a_save_never_overwrites_a_damaged_store(store, save, damage):
     ok = (dcs.save_device_setting("mqtt", "address", "m") if save == "one"
           else dcs.save_device_settings({"mqtt": {"address": "m"}}))
     assert ok is False and store.read_bytes() == before
-
-
-def test_the_success_box_claims_only_what_exit_0_shows(store):
-    """r2 nit: no readback, so never 'the radio keeps them'."""
-    boxes = _creds_ok(store)
-    assert "exited 0" in boxes["Success"] and "keeps them" not in boxes["Success"]
 
 
 # ---- channel keys: the same posture (operator 11-24: "yes posture line for

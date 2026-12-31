@@ -13,14 +13,15 @@ import subprocess
 
 from handler_protocol import BaseHandler
 from backend import ARGV_SECRET_POSTURE, blank_secret, clear_screen
-from utils.secret_scrub import redact_password_lines, scrub_secret
+from utils.radio_config_write import argv_runner, write_channel, write_prefs
+from utils.secret_scrub import redact_password_lines
 logger = logging.getLogger(__name__)
 
 from utils.broker_profiles import get_active_profile as _get_active_profile
 
 
 #: ONE number for the CLI's timeout= AND the timeout message it shows (hfm #5)
-_CREDS_CLI_TIMEOUT_S = 15
+_CLI_TIMEOUT_S = 15
 
 
 class MeshtasticdDeviceMQTTHandler(BaseHandler):
@@ -108,6 +109,48 @@ class MeshtasticdDeviceMQTTHandler(BaseHandler):
             print("\nAborted.")
         self.ctx.wait_for_enter()
 
+    def _write_radio(self, heading: str, write, note=None):
+        """Save to the radio, read it back, show which of the three it was.
+
+        ``write``: runner -> RadioWrite. ``note``: called ONLY when the radio has
+        the setting; returns a line to add (a refused value must not be saved
+        for the replay after a restart)."""
+        clear_screen()
+        print(f"=== {heading} ===\n")
+        print("Sending, then reading it back from the radio (up to about two minutes)...")
+        try:
+            result = write(argv_runner(
+                [self.ctx.get_meshtastic_cli(), '--host', 'localhost'],
+                timeout=_CLI_TIMEOUT_S))
+        except FileNotFoundError:
+            self.ctx.dialog.msgbox("Error", "meshtastic CLI not found, nothing was "
+                                            "sent. Install it from Radio Tools.")
+            return
+        except KeyboardInterrupt:
+            self.ctx.dialog.msgbox("Unknown", "Stopped before the radio was read back: "
+                                              "the setting may or may not be there.")
+            return
+        except Exception as e:  # never str(e): it can carry the argv, a password in it
+            logger.warning("radio config write failed: %s", type(e).__name__)
+            self.ctx.dialog.msgbox("Unknown", f"Stopped by an error ({type(e).__name__}): "
+                                              "the setting may or may not be there.")
+            return
+        text = result.text()
+        if result.stored and note:
+            text += "\n\n" + note()
+        self.ctx.dialog.msgbox(result.title, text)
+
+    @staticmethod
+    def _keep_for_restart(name: str, value):
+        """A ``note``: save one mqtt setting for the replay after a restart."""
+        def note():
+            from utils.device_config_store import save_device_setting
+            if save_device_setting('mqtt', name, value):
+                return "Saved for restart persistence."
+            return ("WARNING: Failed to save for restart persistence. This setting "
+                    "will be lost if meshtasticd comes back with its old settings.")
+        return note
+
     def _mqtt_set_enabled(self, enabled: bool):
         """Enable or disable MQTT."""
         if not self.ctx.dialog.yesno(
@@ -117,36 +160,10 @@ class MeshtasticdDeviceMQTTHandler(BaseHandler):
         ):
             return
 
-        cli = self.ctx.get_meshtastic_cli()
-        clear_screen()
-        print(f"=== {'Enabling' if enabled else 'Disabling'} MQTT ===\n")
-        try:
-            result = subprocess.run(
-                [cli, '--host', 'localhost', '--set', 'mqtt.enabled', str(enabled).lower()],
-                capture_output=True, text=True, timeout=15
-            )
-            if result.returncode == 0:
-                state_word = 'enabled' if enabled else 'disabled'
-                print(f"\nMQTT {state_word} successfully.")
-                from utils.device_config_store import save_device_setting
-                saved = save_device_setting('mqtt', 'enabled', enabled)
-                if saved:
-                    self.ctx.dialog.msgbox("Success",
-                        f"MQTT {state_word} on device.\n\n"
-                        "Saved for restart persistence.")
-                else:
-                    self.ctx.dialog.msgbox("Partial Success",
-                        f"MQTT {state_word} on device.\n\n"
-                        "WARNING: Failed to save for restart persistence. "
-                        "This setting will be lost on next meshtasticd "
-                        "restart.")
-            else:
-                print("\nCommand failed.")
-                if result.stderr:
-                    print(result.stderr.strip()[:500])
-        except Exception as e:
-            print(f"\nError: {e}")
-        self.ctx.wait_for_enter()
+        self._write_radio(
+            f"{'Enabling' if enabled else 'Disabling'} MQTT",
+            lambda run: write_prefs(run, [('mqtt.enabled', str(enabled).lower())]),
+            note=self._keep_for_restart('enabled', enabled))
 
     def _mqtt_set_broker(self):
         """Set MQTT broker address."""
@@ -178,35 +195,11 @@ class MeshtasticdDeviceMQTTHandler(BaseHandler):
             )
             return
 
-        cli = self.ctx.get_meshtastic_cli()
-        clear_screen()
-        print("=== Setting MQTT Broker ===\n")
-        try:
-            result = subprocess.run(
-                [cli, '--host', 'localhost', '--set', 'mqtt.address', broker.strip()],
-                capture_output=True, text=True, timeout=15
-            )
-            if result.returncode == 0:
-                print(f"\nMQTT broker set to: {broker}")
-                from utils.device_config_store import save_device_setting
-                saved = save_device_setting('mqtt', 'address', broker.strip())
-                if saved:
-                    self.ctx.dialog.msgbox("Success",
-                        f"MQTT broker set to: {broker}\n\n"
-                        "Saved for restart persistence.")
-                else:
-                    self.ctx.dialog.msgbox("Partial Success",
-                        f"MQTT broker set to: {broker} on device.\n\n"
-                        "WARNING: Failed to save for restart persistence. "
-                        "This setting will be lost on next meshtasticd "
-                        "restart.")
-            else:
-                print("\nCommand failed.")
-                if result.stderr:
-                    print(result.stderr.strip()[:500])
-        except Exception as e:
-            print(f"\nError: {e}")
-        self.ctx.wait_for_enter()
+        broker = broker.strip()
+        self._write_radio(
+            "Setting MQTT Broker",
+            lambda run: write_prefs(run, [('mqtt.address', broker)]),
+            note=self._keep_for_restart('address', broker))
 
     def _mqtt_set_credentials(self):
         """Set MQTT username and password."""
@@ -230,56 +223,35 @@ class MeshtasticdDeviceMQTTHandler(BaseHandler):
         # The CLI takes the password in argv (no stdin form): SAID once, in this
         # menu's header (ARGV_SECRET_POSTURE, operator 11-24).
 
-        cli = self.ctx.get_meshtastic_cli()
-        clear_screen()
-        print("=== Setting MQTT Credentials ===\n")
-        try:
-            cmd = [cli, '--host', 'localhost']
-            if username:
-                cmd.extend(['--set', 'mqtt.username', username])
-            if password:
-                cmd.extend(['--set', 'mqtt.password', password])
+        prefs = [(f"mqtt.{k}", v) for k, v in
+                 (("username", username), ("password", password)) if v]
+        if not prefs:
+            self.ctx.dialog.msgbox("MQTT Credentials",
+                                   "Both were blank: nothing was sent to the radio.")
+            return
+        self._write_radio("Setting MQTT Credentials",
+                          lambda run: write_prefs(run, prefs),
+                          note=self._drop_saved_credentials)
 
-            if len(cmd) > 3:
-                result = subprocess.run(cmd, capture_output=True, text=True,
-                                        timeout=_CREDS_CLI_TIMEOUT_S)
-                if result.returncode == 0:
-                    print("\nMQTT credentials updated.")
-                    # MeshForge keeps NO copy (review r2, 11-24): the saved one
-                    # was never re-applied after a restart (apply_saved_config
-                    # replays only mqtt.enabled/address) — a plaintext password
-                    # stored for no consumer, whose only reader showed it.
-                    from utils.device_config_store import (
-                        DeviceConfigUnreadable, forget_device_settings)
-                    try:
-                        gone = forget_device_settings("mqtt", ["username", "password"])
-                        kept = ("\n\nMeshForge removed the copy an older version "
-                                "had saved." if gone else "")
-                    except DeviceConfigUnreadable as e:
-                        # unknown contents are never "no copy" (r1)
-                        kept = (f"\n\nWARNING: the saved-settings file could not be "
-                                f"read ({e}); an older copy of the password may "
-                                f"still be in it.")
-                    except OSError as e:
-                        kept = (f"\n\nWARNING: an older saved copy could not be "
-                                f"removed ({type(e).__name__}).")
-                    self.ctx.dialog.msgbox(
-                        "Success",
-                        "MQTT credentials sent to the radio (the CLI exited 0).\n\n"
-                        "MeshForge stores no copy." + kept)   # r2: no readback, so no "keeps"
-                else:
-                    print("\nCommand failed.")
-                    if result.stderr:
-                        print(scrub_secret(result.stderr.strip(), password)[:500])
-            else:
-                print("No credentials to set.")
-        except subprocess.TimeoutExpired:
-            # never str(e): TimeoutExpired embeds the whole argv, password
-            # included (review r2, CONFIRMED)
-            print(f"\nTimed out after {_CREDS_CLI_TIMEOUT_S} s — the radio did not answer.")
-        except Exception as e:
-            print(f"\nError: {scrub_secret(str(e), password)}")   # never a raw argv (r1)
-        self.ctx.wait_for_enter()
+    @staticmethod
+    def _drop_saved_credentials() -> str:
+        """MeshForge keeps NO copy (review r2, 11-24): the saved one was never
+        re-applied after a restart (apply_saved_config replays only
+        mqtt.enabled/address), a plaintext password stored for no consumer."""
+        from utils.device_config_store import (
+            DeviceConfigUnreadable, forget_device_settings)
+        text = "MeshForge stores no copy."
+        try:
+            if forget_device_settings("mqtt", ["username", "password"]):
+                text += "\n\nMeshForge removed the copy an older version had saved."
+        except DeviceConfigUnreadable as e:
+            # unknown contents are never "no copy" (r1)
+            text += (f"\n\nWARNING: the saved-settings file could not be read ({e}); "
+                     f"an older copy of the password may still be in it.")
+        except OSError as e:
+            text += (f"\n\nWARNING: an older saved copy could not be removed "
+                     f"({type(e).__name__}).")
+        return text
 
     def _mqtt_set_topic(self):
         """Set MQTT root topic.
@@ -316,35 +288,10 @@ class MeshtasticdDeviceMQTTHandler(BaseHandler):
                 default_no=True):
             return
 
-        cli = self.ctx.get_meshtastic_cli()
-        clear_screen()
-        print("=== Setting MQTT Topic ===\n")
-        try:
-            result = subprocess.run(
-                [cli, '--host', 'localhost', '--set', 'mqtt.root', topic.strip()],
-                capture_output=True, text=True, timeout=15
-            )
-            if result.returncode == 0:
-                print(f"\nMQTT root topic set to: {topic}")
-                from utils.device_config_store import save_device_setting
-                saved = save_device_setting('mqtt', 'root_topic', topic.strip())
-                if saved:
-                    self.ctx.dialog.msgbox("Success",
-                        f"MQTT root topic set to: {topic}\n\n"
-                        "Saved for restart persistence.")
-                else:
-                    self.ctx.dialog.msgbox("Partial Success",
-                        f"MQTT root topic set to: {topic} on device.\n\n"
-                        "WARNING: Failed to save for restart persistence. "
-                        "This setting will be lost on next meshtasticd "
-                        "restart.")
-            else:
-                print("\nCommand failed.")
-                if result.stderr:
-                    print(result.stderr.strip()[:500])
-        except Exception as e:
-            print(f"\nError: {e}")
-        self.ctx.wait_for_enter()
+        self._write_radio(
+            "Setting MQTT Topic",
+            lambda run: write_prefs(run, [('mqtt.root', topic)]),
+            note=self._keep_for_restart('root_topic', topic))
 
     def _mqtt_set_encryption(self):
         """Configure MQTT encryption key (Public Key Cryptography)."""
@@ -376,46 +323,12 @@ class MeshtasticdDeviceMQTTHandler(BaseHandler):
         if choice is None or choice == "back":
             return
 
-        cli = self.ctx.get_meshtastic_cli()
-        clear_screen()
-
-        if choice == "json":
-            print("=== Setting JSON Mode ===\n")
-            try:
-                result = subprocess.run(
-                    [cli, '--host', 'localhost',
-                     '--set', 'mqtt.json_enabled', 'true',
-                     '--set', 'mqtt.encryption_enabled', 'false'],
-                    capture_output=True, text=True, timeout=15
-                )
-                if result.returncode == 0:
-                    print("\nMQTT set to JSON mode (plaintext).")
-                else:
-                    print("\nCommand failed.")
-                    if result.stderr:
-                        print(result.stderr.strip()[:500])
-            except Exception as e:
-                print(f"\nError: {e}")
-        else:
-            print("=== Setting Encrypted Mode ===\n")
-            try:
-                result = subprocess.run(
-                    [cli, '--host', 'localhost',
-                     '--set', 'mqtt.json_enabled', 'false',
-                     '--set', 'mqtt.encryption_enabled', 'true'],
-                    capture_output=True, text=True, timeout=15
-                )
-                if result.returncode == 0:
-                    print("\nMQTT set to encrypted mode (PKC).")
-                    print("Messages will be encrypted with channel PSK.")
-                else:
-                    print("\nCommand failed.")
-                    if result.stderr:
-                        print(result.stderr.strip()[:500])
-            except Exception as e:
-                print(f"\nError: {e}")
-
-        self.ctx.wait_for_enter()
+        json_on = choice == "json"
+        self._write_radio(
+            "Setting JSON Mode" if json_on else "Setting Encrypted Mode",
+            lambda run: write_prefs(run, [
+                ('mqtt.json_enabled', str(json_on).lower()),
+                ('mqtt.encryption_enabled', str(not json_on).lower())]))
 
     def _mqtt_configure_uplink(self):
         """Configure which channels uplink to MQTT."""
@@ -433,24 +346,9 @@ class MeshtasticdDeviceMQTTHandler(BaseHandler):
             "Enable MQTT uplink on primary channel (index 0)?",
             default_no=True
         ):
-            cli = self.ctx.get_meshtastic_cli()
-            clear_screen()
-            print("=== Enabling Uplink ===\n")
-            try:
-                result = subprocess.run(
-                    [cli, '--host', 'localhost',
-                     '--ch-index', '0', '--ch-set', 'uplink_enabled', 'true'],
-                    capture_output=True, text=True, timeout=15
-                )
-                if result.returncode == 0:
-                    print("\nUplink enabled on primary channel.")
-                else:
-                    print("\nCommand failed.")
-                    if result.stderr:
-                        print(result.stderr.strip()[:500])
-            except Exception as e:
-                print(f"\nError: {e}")
-            self.ctx.wait_for_enter()
+            self._write_radio(
+                "Enabling Uplink",
+                lambda run: write_channel(run, 0, [('uplink_enabled', 'true')]))
 
     def _mqtt_configure_downlink(self):
         """Configure which channels downlink from MQTT."""
@@ -468,21 +366,6 @@ class MeshtasticdDeviceMQTTHandler(BaseHandler):
             "Enable MQTT downlink on primary channel (index 0)?",
             default_no=True
         ):
-            cli = self.ctx.get_meshtastic_cli()
-            clear_screen()
-            print("=== Enabling Downlink ===\n")
-            try:
-                result = subprocess.run(
-                    [cli, '--host', 'localhost',
-                     '--ch-index', '0', '--ch-set', 'downlink_enabled', 'true'],
-                    capture_output=True, text=True, timeout=15
-                )
-                if result.returncode == 0:
-                    print("\nDownlink enabled on primary channel.")
-                else:
-                    print("\nCommand failed.")
-                    if result.stderr:
-                        print(result.stderr.strip()[:500])
-            except Exception as e:
-                print(f"\nError: {e}")
-            self.ctx.wait_for_enter()
+            self._write_radio(
+                "Enabling Downlink",
+                lambda run: write_channel(run, 0, [('downlink_enabled', 'true')]))

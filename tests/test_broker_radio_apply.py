@@ -17,6 +17,8 @@ SRC = Path(__file__).resolve().parent.parent / "src"
 sys.path.insert(0, str(SRC))
 sys.path.insert(0, str(SRC / "launcher_tui"))
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from handler_test_utils import EchoRadio  # noqa: E402
 from utils.broker_profiles import (  # noqa: E402
     get_meshtastic_mqtt_setup_argv,
     host_needs_lan_ip,
@@ -98,14 +100,13 @@ class TestApplyMqttToRadio:
         with patch("remediation.propose_remediation",
                    side_effect=lambda c, t, f, a: captured.update(action=a[0])):
             h._apply_mqtt_to_radio(p)
-        with patch("subprocess.run",
-                   return_value=MagicMock(returncode=0, stdout="", stderr="")) as sr:
+        with patch("subprocess.run", side_effect=EchoRadio()) as sr:
             ok, msg = captured["action"].apply()
         assert ok is True
         # cmd[0] 'meshtastic' replaced by the resolved CLI path
         assert sr.call_args_list[0][0][0][0] == "/usr/bin/meshtastic"
-        # ran one invocation per argv command (set + channel)
-        assert sr.call_count == 2
+        # one write per argv command (channel + set), each read back
+        assert sr.call_count == 4
 
     def test_apply_reports_failure_on_nonzero_exit(self):
         h = self._handler()
@@ -119,4 +120,4 @@ class TestApplyMqttToRadio:
                    return_value=MagicMock(returncode=1, stdout="", stderr="radio busy")):
             ok, msg = captured["action"].apply()
         assert ok is False
-        assert "radio busy" in msg or "rejected" in msg.lower()
+        assert "radio busy" in msg and "UNKNOWN" in msg

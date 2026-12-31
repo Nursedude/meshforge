@@ -1016,58 +1016,30 @@ class ServiceMenuHandler(BaseHandler):
         clear_screen()
         print("=== Configuring meshtasticd for Local MQTT ===\n")
 
-        cli = shutil.which('meshtastic') or 'meshtastic'
-        success = True
-
+        from utils.radio_config_write import argv_runner, write_channel, write_prefs
+        run = argv_runner([shutil.which('meshtastic') or 'meshtastic',
+                           '--host', 'localhost'])
         try:
-            print("Enabling MQTT...")
-            result = subprocess.run(
-                [cli, '--host', 'localhost', '--set', 'mqtt.enabled', 'true'],
-                timeout=15
-            )
-            if result.returncode != 0:
-                success = False
-
-            print("Setting broker to localhost...")
-            result = subprocess.run(
-                [cli, '--host', 'localhost', '--set', 'mqtt.address', 'localhost'],
-                timeout=15
-            )
-            if result.returncode != 0:
-                success = False
-
-            print("Enabling JSON mode...")
-            result = subprocess.run(
-                [cli, '--host', 'localhost', '--set', 'mqtt.json_enabled', 'true'],
-                timeout=15
-            )
-            if result.returncode != 0:
-                success = False
-
-            print("Enabling uplink on primary channel...")
-            result = subprocess.run(
-                [cli, '--host', 'localhost',
-                 '--ch-index', '0', '--ch-set', 'uplink_enabled', 'true'],
-                timeout=15
-            )
-            if result.returncode != 0:
-                success = False
-
+            print("Sending the settings, then reading them back from the radio")
+            print("(it may restart in between: up to about two minutes)...\n")
+            # the channel first: the radio restarts 7 s after the MQTT save
+            results = [
+                write_channel(run, 0, [('uplink_enabled', 'true')]),
+                write_prefs(run, [('mqtt.address', 'localhost'),
+                                  ('mqtt.json_enabled', 'true'),
+                                  ('mqtt.enabled', 'true')]),
+            ]
+            success = all(r.stored for r in results)
+            for r in results:
+                print(r.text() + "\n")
             if success:
-                print(f"\n\033[0;32m✓\033[0m Configuration complete!")
+                print("\033[0;32m✓\033[0m Configuration complete!")
                 if channel_name:
                     print(f"  Channel: {channel_name}")
-                print(f"  Broker: localhost:1883")
-                print(f"  JSON mode: enabled")
-                print(f"  Uplink: enabled (channel 0)")
             else:
-                print("\n\033[0;33mWarning:\033[0m Some settings may have failed.")
-                print("Check meshtasticd is running (Service Control).")
-
-            self.ctx.wait_for_enter()
-            return success
-
-        except Exception as e:
+                print("\033[0;33mWarning:\033[0m the radio does not have every setting.")
+        except (OSError, subprocess.SubprocessError) as e:
             print(f"\n\033[0;31mError:\033[0m {e}")
-            self.ctx.wait_for_enter()
-            return False
+            success = False
+        self.ctx.wait_for_enter()
+        return success

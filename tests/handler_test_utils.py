@@ -4,6 +4,7 @@ Shared test utilities for TUI handler unit tests.
 Import FakeDialog and make_handler_context from here rather than conftest.
 """
 
+from types import SimpleNamespace
 import os
 import sys
 
@@ -134,3 +135,27 @@ def make_handler_context(**overrides):
     )
     defaults.update(overrides)
     return TUIContext(**defaults)
+
+
+class EchoRadio:
+    """``subprocess.run`` for the meshtastic CLI: keeps what is --set and gives
+    it back on --get / --info. ``deaf``: exit 0, keeps nothing. For tests of
+    WORDING; tests/test_radio_config_write.py drives the real CLI's code."""
+
+    def __init__(self, deaf=False):
+        self.deaf, self.values, self.calls = deaf, {}, []
+
+    def __call__(self, argv, **kw):
+        self.calls.append(list(argv))
+        out = []
+        for i, tok in enumerate(argv):
+            if tok in ("--set", "--ch-set") and not self.deaf:
+                self.values[argv[i + 1]] = argv[i + 2]
+            elif tok == "--get":
+                out.append(f"{argv[i + 1]}: {self.values.get(argv[i + 1], 'old')}")
+            elif tok == "--info":
+                flags = ", ".join(
+                    f'"{n}Enabled": {self.values.get(n + "_enabled", "false")}'
+                    for n in ("uplink", "downlink"))
+                out += ["Channels:", "  Index 0: PRIMARY psk=default {" + flags + "}"]
+        return SimpleNamespace(returncode=0, stdout="\n".join(out), stderr="")

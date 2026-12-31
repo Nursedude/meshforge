@@ -28,7 +28,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'src', 'launche
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'src'))
 sys.path.insert(0, os.path.dirname(__file__))
 
-from handler_test_utils import make_handler_context  # noqa: E402
+from handler_test_utils import EchoRadio, make_handler_context  # noqa: E402
 import utils.broker_profiles as bp  # noqa: E402
 import utils.mosquitto_conf_scan as sc  # noqa: E402
 from utils.broker_profiles import (  # noqa: E402
@@ -243,8 +243,7 @@ def test_local_broker_apply_uses_localhost_asks_nothing_saves_nothing(make):
 def test_apply_success_text_never_says_wifi():
     p = create_private_profile(name="meshforge_private", password="pw")
     _, _, seen, _ = _apply(p)
-    with patch("subprocess.run",
-               return_value=MagicMock(returncode=0, stdout="", stderr="")):
+    with patch("subprocess.run", side_effect=EchoRadio()):
         ok, msg = seen["action"].apply()
     assert ok is True
     assert "wifi" not in msg.lower()

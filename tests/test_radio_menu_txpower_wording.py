@@ -31,7 +31,7 @@ def _drive(menu_choice="17"):
     h.ctx = SimpleNamespace(dialog=SimpleNamespace(menu=menu, yesno=yesno,
                                                    msgbox=lambda *a, **k: None),
                             get_meshtastic_cli=lambda: "meshtastic")
-    h._radio_run = lambda *a, **k: seen["ran"].append(a)
+    h._radio_save = lambda *a, **k: seen["ran"].append(a)
     h._radio_set_tx_power()
     return seen
 

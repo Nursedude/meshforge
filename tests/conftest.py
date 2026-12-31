@@ -503,6 +503,13 @@ def pytest_collection_modifyitems(config, items):
 
 
 @pytest.fixture(autouse=True)
+def _no_radio_restart_waits(monkeypatch):
+    """A radio config save waits for a restarting radio (up to a minute); in a
+    test there is none. 2026-12-30: 6 minutes of real sleep in 8 files."""
+    monkeypatch.setattr("utils.radio_config_write._pause", lambda seconds: None)
+
+
+@pytest.fixture(autouse=True)
 def _reset_journal_scan_memo():
     """Clear the watchdog's incremental journal-scan memo between tests.
 

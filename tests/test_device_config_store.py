@@ -146,55 +146,6 @@ class TestLoadDeviceConfig:
             load_device_config()
 
 
-class TestVerifySetting:
-    """Test verify_setting()."""
-
-    def test_verify_success(self, mock_config_path):
-        from utils.device_config_store import verify_setting
-
-        mock_cli = MagicMock()
-        mock_cli.run.return_value = MagicMock(
-            success=True,
-            output='lora.modem_preset: LONG_FAST\nlora.region: US'
-        )
-
-        result = verify_setting(mock_cli, 'lora.modem_preset', 'LONG_FAST')
-        assert result is True
-
-    def test_verify_failure_wrong_value(self, mock_config_path):
-        from utils.device_config_store import verify_setting
-
-        mock_cli = MagicMock()
-        mock_cli.run.return_value = MagicMock(
-            success=True,
-            output='lora.modem_preset: SHORT_FAST'
-        )
-
-        result = verify_setting(mock_cli, 'lora.modem_preset', 'LONG_FAST')
-        assert result is False
-
-    def test_verify_failure_cli_error(self, mock_config_path):
-        from utils.device_config_store import verify_setting
-
-        mock_cli = MagicMock()
-        mock_cli.run.return_value = MagicMock(success=False, output='')
-
-        result = verify_setting(mock_cli, 'lora.modem_preset', 'LONG_FAST')
-        assert result is False
-
-    def test_verify_case_insensitive(self, mock_config_path):
-        from utils.device_config_store import verify_setting
-
-        mock_cli = MagicMock()
-        mock_cli.run.return_value = MagicMock(
-            success=True,
-            output='lora.modem_preset: long_fast'
-        )
-
-        result = verify_setting(mock_cli, 'lora.modem_preset', 'LONG_FAST')
-        assert result is True
-
-
 class TestApplySavedConfig:
     """Test apply_saved_config()."""
 
@@ -205,21 +156,6 @@ class TestApplySavedConfig:
         ok, msg = apply_saved_config(mock_cli)
         assert ok is True
         assert "No saved" in msg
-
-    def test_apply_lora_settings(self, mock_config_path):
-        from utils.device_config_store import save_device_settings, apply_saved_config
-
-        save_device_settings({
-            'lora': {'modem_preset': 'LONG_FAST', 'channel_num': 12}
-        })
-
-        mock_cli = MagicMock()
-        mock_cli.run.return_value = MagicMock(success=True, output='OK')
-
-        ok, msg = apply_saved_config(mock_cli)
-        assert ok is True
-        assert 'modem_preset=LONG_FAST: OK' in msg
-        assert 'channel_num=12: OK' in msg
 
     def test_apply_owner_settings(self, mock_config_path):
         from utils.device_config_store import save_device_settings, apply_saved_config
@@ -235,43 +171,6 @@ class TestApplySavedConfig:
         assert ok is True
         assert 'long_name=TestNode: OK' in msg
         assert 'short_name=TEST: OK' in msg
-
-    def test_apply_partial_failure(self, mock_config_path):
-        from utils.device_config_store import save_device_settings, apply_saved_config
-
-        save_device_settings({
-            'lora': {'modem_preset': 'LONG_FAST', 'region': 'US'}
-        })
-
-        mock_cli = MagicMock()
-        # modem_preset succeeds (1 call), region fails on both attempts (2 calls)
-        mock_cli.run.side_effect = [
-            MagicMock(success=True, output='OK'),    # set modem_preset (attempt 1 - success)
-            MagicMock(success=False, output='ERR'),   # set region (attempt 1 - fail)
-            MagicMock(success=False, output='ERR'),   # set region (attempt 2 - fail)
-        ]
-
-        with patch('utils.device_config_store.time.sleep'):
-            ok, msg = apply_saved_config(mock_cli)
-
-        # At least one setting failed
-        assert 'FAILED' in msg
-        assert ok is False
-
-    def test_apply_mqtt_settings(self, mock_config_path):
-        from utils.device_config_store import save_device_settings, apply_saved_config
-
-        save_device_settings({
-            'mqtt': {'enabled': True, 'address': 'mqtt.example.com'}
-        })
-
-        mock_cli = MagicMock()
-        mock_cli.run.return_value = MagicMock(success=True, output='OK')
-
-        ok, msg = apply_saved_config(mock_cli)
-        assert ok is True
-        assert 'mqtt.enabled=true: OK' in msg
-        assert 'mqtt.address=mqtt.example.com: OK' in msg
 
 
 class TestPathCompliance:
@@ -307,50 +206,3 @@ class TestTcpReadinessCheck:
             with patch('utils.service_check.time.sleep'):
                 result = _wait_for_tcp_ready(4403, max_wait=2)
                 assert result is False
-
-
-class TestSetWithVerify:
-    """Test MeshtasticCLI.set_with_verify()."""
-
-    def test_set_with_verify_success(self):
-        from core.meshtastic_cli import MeshtasticCLI, CLIResult
-
-        cli = MeshtasticCLI(cli_path='/usr/bin/meshtastic')
-
-        with patch.object(cli, 'run') as mock_run:
-            mock_run.side_effect = [
-                CLIResult(success=True, output='Set modem_preset to LONG_FAST'),
-                CLIResult(success=True, output='lora.modem_preset: LONG_FAST'),
-            ]
-            with patch('core.meshtastic_cli.time.sleep'):
-                result = cli.set_with_verify('lora.modem_preset', 'LONG_FAST')
-
-            assert result.success is True
-            assert '[verified]' in result.output
-
-    def test_set_with_verify_unverified(self):
-        from core.meshtastic_cli import MeshtasticCLI, CLIResult
-
-        cli = MeshtasticCLI(cli_path='/usr/bin/meshtastic')
-
-        with patch.object(cli, 'run') as mock_run:
-            mock_run.side_effect = [
-                CLIResult(success=True, output='Set modem_preset'),
-                CLIResult(success=True, output='lora.modem_preset: SHORT_FAST'),
-            ]
-            with patch('core.meshtastic_cli.time.sleep'):
-                result = cli.set_with_verify('lora.modem_preset', 'LONG_FAST')
-
-            assert result.success is True
-            assert '[unverified]' in result.output
-
-    def test_set_with_verify_set_fails(self):
-        from core.meshtastic_cli import MeshtasticCLI, CLIResult
-
-        cli = MeshtasticCLI(cli_path='/usr/bin/meshtastic')
-
-        with patch.object(cli, 'run') as mock_run:
-            mock_run.return_value = CLIResult(success=False, error='Connection refused')
-            result = cli.set_with_verify('lora.modem_preset', 'LONG_FAST')
-
-            assert result.success is False

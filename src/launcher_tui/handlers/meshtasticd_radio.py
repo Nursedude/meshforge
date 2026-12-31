@@ -17,7 +17,8 @@ from handlers.meshtasticd_config import (
 )
 
 # Direct imports for first-party modules (MF006: no safe_import for first-party)
-from core.meshtastic_cli import CLIResult, get_cli as _get_cli
+from core.meshtastic_cli import get_cli as _get_cli
+from utils.radio_config_write import cli_runner, write_prefs
 
 logger = logging.getLogger(__name__)
 
@@ -338,55 +339,31 @@ class MeshtasticdRadioHandler(BaseHandler):
         try:
             cli = _get_cli()
 
-            result = cli.set_lora_preset(preset)
-            if not result.success:
-                self.ctx.dialog.msgbox("Error",
-                    f"Failed to set modem preset:\n{result.error}\n\n"
-                    "Ensure meshtastic CLI is installed and\n"
-                    "meshtasticd is running with region set.")
-                return
-
-            verified = '[verified]' in (result.output or '')
-
+            # One write for both: the radio restarts after it. A slot it already
+            # holds is not rewritten.
+            prefs = [('lora.modem_preset', preset)]
+            if not slot_unchanged:
+                prefs.append(('lora.channel_num', str(freq_slot)))
+            write = write_prefs(cli_runner(cli), prefs, wait_for_radio=True)
+            text = write.text()
             if slot_unchanged:
-                # Same slot the radio already holds — do not rewrite it.
-                slot_result = CLIResult(success=True)
-                slot_msg = f"\nFrequency slot: {freq_slot} (unchanged)"
-            else:
-                slot_result = cli.set_channel_num(freq_slot)
-                slot_msg = ""
-                if not slot_result.success:
-                    slot_msg = f"\nFrequency slot: FAILED ({slot_result.error})"
+                text += f"\n\nFrequency slot: {freq_slot} (unchanged)"
+            title = write.title
+            if write.stored:
+                # only a value the radio took is replayed after a restart
+                from utils.device_config_store import save_device_settings
+                if save_device_settings({'lora': {'modem_preset': preset,
+                                                  'channel_num': freq_slot}}):
+                    text += ("\n\nSettings saved for restart persistence.\n"
+                             "Will be re-applied if meshtasticd restarts.")
                 else:
-                    slot_msg = f"\nFrequency slot: {freq_slot}"
-
-            from utils.device_config_store import save_device_settings
-            saved = save_device_settings({
-                'lora': {
-                    'modem_preset': preset,
-                    'channel_num': freq_slot,
-                }
-            })
-
-            verify_note = " (verified)" if verified else " [UNVERIFIED — readback not confirmed]"
-            persistence_note = (
-                "Settings saved for restart persistence.\n"
-                "Will be re-applied if meshtasticd restarts."
-                if saved else
-                "WARNING: Failed to save for restart persistence.\n"
-                "Settings will be lost on next meshtasticd restart."
-            )
-            # The preset call already succeeded (we'd have returned earlier
-            # otherwise). "Success" also requires the readback to confirm
-            # (verified) AND the channel slot + persistence save — an
-            # unverified apply is Partial, not a clean Success (#74-#77).
-            fully_ok = slot_result.success and saved and verified
-            self.ctx.dialog.msgbox(
-                "Success" if fully_ok else "Partial Success",
-                f"{preset} preset applied!{verify_note}\n\n"
-                f"Modem preset: {preset}{slot_msg}\n\n"
-                f"{persistence_note}",
-            )
+                    title = "Partial Success"
+                    text += ("\n\nWARNING: Failed to save for restart persistence.\n"
+                             "Settings will be lost on next meshtasticd restart.")
+            self.ctx.dialog.msgbox(title, text)
+        except KeyboardInterrupt:
+            self.ctx.dialog.msgbox("Unknown", "Stopped before the radio was read back: "
+                                              "the setting may or may not be there.")
         except Exception as e:
             self.ctx.dialog.msgbox("Error", f"Failed to apply preset:\n{e}")
 

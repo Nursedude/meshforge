@@ -26,7 +26,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'src', 'launche
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'src'))
 sys.path.insert(0, os.path.dirname(__file__))
 
-from handler_test_utils import FakeDialog, make_handler_context  # noqa: E402
+from handler_test_utils import EchoRadio, FakeDialog, make_handler_context  # noqa: E402
 
 
 # =========================================================================
@@ -108,7 +108,7 @@ class TestLoraTxRxNonIntegerPin:
 # =========================================================================
 
 class TestGatewayTemplatePresetFailure:
-    """Preset CLI exits nonzero, channel name succeeds -> honest Error, not Success.
+    """The radio does not take the preset (exit 0), channel name succeeds -> honest Error, not Success.
 
     RED-FIRST: the pre-fix code did
     ``if name_result.success: msgbox("Success", "... Radio: {preset} ...")``
@@ -133,16 +133,15 @@ class TestGatewayTemplatePresetFailure:
         handler = self._make_handler(fd)
         fd._yesno_returns = [True]  # confirm "Apply ... template?"
 
-        preset_run = Mock(returncode=1, stderr=b"boom: preset rejected")
         name_ok = Mock(success=True, message="channel set")
 
-        with patch('subprocess.run', return_value=preset_run), \
+        with patch('subprocess.run', side_effect=EchoRadio(deaf=True)), \
              patch('commands.meshtastic.set_channel_name', return_value=name_ok):
             handler._apply_gateway_template("standard")
 
         assert fd.last_msgbox_title == "Error"
         text = fd.last_msgbox_text.lower()
-        assert "did not apply" in text or "preset" in text
+        assert "did not take this" in text and "preset" in text
         # Must NOT have claimed success.
         assert "ready for rns bridging" not in text
 
@@ -152,10 +151,9 @@ class TestGatewayTemplatePresetFailure:
         handler = self._make_handler(fd)
         fd._yesno_returns = [True]
 
-        preset_run = Mock(returncode=0, stderr=b"")
         name_ok = Mock(success=True, message="channel set")
 
-        with patch('subprocess.run', return_value=preset_run), \
+        with patch('subprocess.run', side_effect=EchoRadio()), \
              patch('commands.meshtastic.set_channel_name', return_value=name_ok):
             handler._apply_gateway_template("standard")
 

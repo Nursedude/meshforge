@@ -46,6 +46,7 @@ UDEV_RULES_FILE="/etc/udev/rules.d/99-meshtastic.rules"  # real path in BOTH mod
 FORCE_NATIVE=false
 FORCE_PYTHON=false
 DRY_RUN=false
+ROLE=""
 
 # Architecture detection
 ARCH=$(dpkg --print-architecture 2>/dev/null || uname -m)
@@ -77,8 +78,15 @@ Usage:  sudo bash scripts/install_noc.sh [options]
 Options:
   --skip-meshtasticd   Do not install/configure meshtasticd (the Meshtastic daemon)
   --skip-rns           Do not install Reticulum (RNS/rnsd)
-  --client-only        Neither of the above — client tooling only.
+  --client-only        Neither of the above: no radio daemon, no Reticulum.
                        Use this on a laptop/desktop with no radio attached.
+                       The map server and mosquitto are still installed, unless
+                       the role below leaves them out.
+  --role NAME          What this box is for. Saved, and it decides which services
+                       are installed: map, mosquitto, watchdog, meshtasticd,
+                       Reticulum. Names and services: docs/fleet_roles.yaml.
+                       Without it a role saved earlier counts; with none at all
+                       you get everything except the watchdog.
   --force-native       Force the native meshtasticd package (OBS repo)
   --force-python       Force the Python meshtastic path instead of native
   -n, --dry-run        Preview every change WITHOUT making any. MUST run
@@ -125,6 +133,11 @@ while [[ $# -gt 0 ]]; do
             INSTALL_MESHTASTICD=false
             INSTALL_RNS=false
             shift
+            ;;
+        --role)
+            ROLE="${2:-}"
+            [[ -n "$ROLE" ]] || { echo "--role needs a name (docs/fleet_roles.yaml)" >&2; exit 1; }
+            shift 2
             ;;
         --force-native)
             FORCE_NATIVE=true
@@ -194,6 +207,16 @@ fi
 MF_SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib/install_common.sh
 source "$MF_SCRIPT_DIR/lib/install_common.sh"
+
+# A role name that does not exist stops here, before anything is touched.
+if [[ -n "$ROLE" ]]; then
+    ROLES="$(awk '/^roles:/{on=1; next} /^[^ #]/{on=0} on && /^  [a-z][a-z-]*:/{sub(/:.*/, ""); print $1}' \
+             "$MF_SCRIPT_DIR/../docs/fleet_roles.yaml")"
+    if ! grep -qxF -- "$ROLE" <<< "$ROLES"; then
+        echo "There is no role '$ROLE'. Roles: $(tr '\n' ' ' <<< "$ROLES")" >&2
+        exit 1
+    fi
+fi
 mf_log_init
 
 if [[ "$DRY_RUN" == "true" ]]; then
@@ -759,6 +782,45 @@ if ! $MESHTASTICD_EXISTS && ! $RNS_EXISTS && ! $MESHFORGE_EXISTS; then
 fi
 
 # ─────────────────────────────────────────────────────────────────
+# What this box is for: its ROLE decides which services it gets. Read before
+# anything is installed. No role = everything, except the watchdog.
+# ─────────────────────────────────────────────────────────────────
+# >>> role
+MF_ROLE="$ROLE"
+MF_DEPLOYMENT_JSON="$(getent passwd "$(resolve_operator_user)" | cut -d: -f6)/.config/meshforge/deployment.json"
+if [[ -n "$ROLE" || -e "$MF_DEPLOYMENT_JSON" ]] && ! python3 -c 'import yaml' 2>/dev/null; then
+    { apt-get update -qq && mf_apt_install python3 python3-yaml; } || true   # the role file is YAML
+fi
+WANT_MOSQUITTO=true
+WANT_WATCHDOG=false
+for role_unit in meshtasticd rnsd mosquitto meshforge-map meshforge-watchdog; do
+    verdict="$(mf_role_verdict "$role_unit")"
+    case "$verdict" in
+        refuse:*)
+            echo -e "  ${RED}✗ This box's role is not clear (${verdict#refuse:}): the install stops here.${NC}" >&2
+            echo -e "  ${YELLOW}  Correct $MF_DEPLOYMENT_JSON (or move it away), then run this again.${NC}" >&2
+            exit 1 ;;
+        keep-off:*) echo -e "  ${CYAN}role: ${role_unit} is left out (${verdict#keep-off:})${NC}" ;;
+    esac
+    case "$role_unit:$verdict" in
+        meshtasticd:keep-off:*) INSTALL_MESHTASTICD=false ;;
+        rnsd:keep-off:*)        INSTALL_RNS=false ;;
+        mosquitto:keep-off:*)   WANT_MOSQUITTO=false ;;
+        meshforge-map:*)              MAP_VERDICT="$verdict" ;;
+        # a root service: only where a role or the box's own file asks for it
+        meshforge-watchdog:arm:role-enabled|meshforge-watchdog:arm:waived-enabled) WANT_WATCHDOG=true ;;
+    esac
+done
+if [[ -n "$ROLE" ]]; then
+    if [[ "$DRY_RUN" == "true" ]]; then
+        mf_dry_note "save role '$ROLE' in $MF_DEPLOYMENT_JSON"
+    else
+        python3 "$MF_SCRIPT_DIR/provision_role.py" --set-role "$ROLE" || exit 1
+    fi
+fi
+# <<< role
+
+# ─────────────────────────────────────────────────────────────────
 # Handle existing meshtasticd
 # ─────────────────────────────────────────────────────────────────
 if $MESHTASTICD_EXISTS && $INSTALL_MESHTASTICD; then
@@ -841,8 +903,8 @@ if mf_apt_install \
     unattended-upgrades \
     git wget curl gnupg \
     libusb-1.0-0 \
-    mosquitto mosquitto-clients \
-    tmux dialog; then
+    $($WANT_MOSQUITTO && echo mosquitto mosquitto-clients) \
+    sqlite3 tmux dialog; then
     echo -e "  ${GREEN}✓ System dependencies installed${NC}"
 else
     echo -e "  ${RED}✗ System dependency install failed (see ${MF_INSTALL_LOG:-console})${NC}" >&2
@@ -1925,7 +1987,9 @@ ln -sfn /opt/meshforge/scripts/meshforge-launcher.sh /usr/local/bin/meshforge-ma
 # ~/.config/meshforge/map_settings.json + ~/.local/share/meshforge/node_history.db
 # — same paths the TUI (sudo, $SUDO_USER) uses, eliminating drift.
 MESHFORGE_MAP_USER="$(resolve_operator_user)"
-if [[ -f "$INSTALL_DIR/scripts/meshforge-map.service" ]]; then
+if [[ "$MAP_VERDICT" == keep-off:*absent ]]; then
+    echo -e "  ${CYAN}role: no map server on this box${NC}"
+elif [[ -f "$INSTALL_DIR/scripts/meshforge-map.service" ]]; then
     sed "s/__MESHFORGE_USER__/${MESHFORGE_MAP_USER}/g" \
         "$INSTALL_DIR/scripts/meshforge-map.service" \
         | mf_write_stdin /etc/systemd/system/meshforge-map.service
@@ -1986,7 +2050,21 @@ Environment=PYTHONUNBUFFERED=1
 WantedBy=multi-user.target
 MESHFORGE_SERVICE
 
+# The watchdog: the same file provision_role.py --apply writes.
+if $WANT_WATCHDOG; then
+    mf_write_stdin /etc/systemd/system/meshforge-watchdog.service \
+        < "$MF_SCRIPT_DIR/../templates/systemd/meshforge-watchdog.service"
+fi
+
 systemctl daemon-reload
+
+if $WANT_WATCHDOG; then
+    if systemctl enable --now meshforge-watchdog.service; then
+        echo -e "  ${GREEN}✓ watchdog installed and started (this box's role asks for it)${NC}"
+    else
+        echo -e "  ${YELLOW}⚠ the watchdog did not start (check: journalctl -u meshforge-watchdog)${NC}"
+    fi
+fi
 
 echo -e "  ${GREEN}✓ System integration complete${NC}"
 
@@ -2095,7 +2173,9 @@ if $INSTALL_RNS; then
     echo -e "  ${GREEN}✓${NC} Reticulum (RNS)"
 fi
 echo -e "  ${GREEN}✓${NC} MeshForge NOC"
-echo -e "  ${GREEN}✓${NC} MeshForge Map Server (port 5000)"
+if [[ "$MAP_VERDICT" == arm:* ]]; then
+    echo -e "  ${GREEN}✓${NC} MeshForge Map Server (port 5000)"
+fi
 echo ""
 echo -e "${CYAN}Configuration:${NC}"
 echo -e "  NOC Mode:    ${BOLD}$NOC_MODE${NC}"
@@ -2123,8 +2203,10 @@ echo -e "  ${GREEN}meshforge-noc --stop${NC}         - Stop NOC services"
 echo ""
 echo -e "${CYAN}Systemd Services:${NC}"
 echo -e "  ${GREEN}sudo systemctl enable meshforge${NC}       - Enable NOC on boot"
-echo -e "  ${GREEN}sudo systemctl enable meshforge-map${NC}   - Enable Map Server on boot"
-echo -e "  ${GREEN}sudo systemctl start meshforge-map${NC}    - Start Map Server now"
+if [[ "$MAP_VERDICT" == arm:* ]]; then
+    echo -e "  ${GREEN}sudo systemctl enable meshforge-map${NC}   - Enable Map Server on boot"
+    echo -e "  ${GREEN}sudo systemctl start meshforge-map${NC}    - Start Map Server now"
+fi
 echo -e "  ${GREEN}sudo systemctl status meshtasticd${NC}     - Check meshtasticd"
 echo ""
 
@@ -2201,16 +2283,22 @@ else
     echo -e "${YELLOW}  Skipping verification${NC}"
 fi
 
-# Enable and start MeshForge Map Server (NOC web UI)
+# Enable and start MeshForge Map Server (NOC web UI), unless the role says no
 echo ""
-echo -e "${CYAN}Enabling MeshForge Map Server...${NC}"
-systemctl daemon-reload
-systemctl enable meshforge-map 2>/dev/null || true
-systemctl start meshforge-map 2>/dev/null || true
-
-# Check if map server started
-sleep 2
-if systemctl is-active --quiet meshforge-map; then
+if [[ "$MAP_VERDICT" == arm:* ]]; then
+    echo -e "${CYAN}Enabling MeshForge Map Server...${NC}"
+    systemctl daemon-reload
+    systemctl enable meshforge-map 2>/dev/null || true
+    systemctl start meshforge-map 2>/dev/null || true
+    sleep 2
+fi
+if [[ "$MAP_VERDICT" != arm:* ]]; then
+    echo -e "  ${CYAN}role: the map server was not started (${MAP_VERDICT#keep-off:})${NC}"
+    # never stopped here: an installer that stops services surprises someone
+    if systemctl is-active --quiet meshforge-map; then
+        echo -e "  ${YELLOW}⚠ but it is running. To follow the role: sudo python3 $REAL_INSTALL_DIR/scripts/provision_role.py --apply${NC}"
+    fi
+elif systemctl is-active --quiet meshforge-map; then
     LOCAL_IP=$(hostname -I 2>/dev/null | awk '{print $1}' || echo "localhost")
     echo -e "  ${GREEN}✓ Map Server running: http://${LOCAL_IP}:5000/${NC}"
 else

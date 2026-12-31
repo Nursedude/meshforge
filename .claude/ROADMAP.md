@@ -213,7 +213,7 @@ PARKED 11-04, revisit 12-04:
 - **FW28-0** [MF] S — 2 m / fw 2.8 / sensors Phase 0, no new edge (artifact S3q4BVaULGGQbRFYvsaWAV): amateur band view hides 2 m; slot formula lacks ham padding. Red first. ⚠️ Never roll 2.8.2 without upstream #12337. Rest: provenance 12-30
 - **MIG-1** [MF][MA] S+F — node identity on the PUBLIC KEY, not the node number (fw 2.8): census of stores keyed on node num. Op order 3, 12-03
 - **CATCHUP-1** [MF][MA] S+F — store-and-forward per box, set in the TUI: Meshtastic S&F (meshtasticd builds it, fw 2.8.3), MeshCore room server, LXMF propagation; digest for a returning node. OPEN operator call vs shelved propagation; BR-T2 #3 first. Provenance 12-08
-- **CFG-VERIFY** [MF] S — config saves: send, read back, resend only what did not take; never "Success" unread (`049f7aaf` class; MeshMonitor). Provenance 12-20
+- **CFG-VERIFY** [MF] S — config saves read back what the radio stored. BUILT 12-30 (`utils/radio_config_write.py`): MQTT, broker apply, region, power, preset, template, replay. LEFT, named in `UNREAD_WRITERS`: channel name+key+role, owner, restore, old wizard; MA twin
 - **AUTO-1** [MF] S — set Meshtastic `is_automation` on every bot, alert and Pilina send (MeshMonitor ignores flagged senders on new rules). Provenance 12-08
 - **MC-119** [MA] S+F — MeshCore fw 1.19.0 vs MA's pinned `meshcore==2.3.7` (PyPI 2.3.24): read companion-protocol changes, parity vs a stock 1.19 companion. Provenance 12-08
 - **R2** [MF][MA] F — moc3 antenna baseline → swap (it stays SMALL) → repeat R2 with n≥5 per size, interference logged on every run
@@ -240,7 +240,7 @@ PARKED 11-04, revisit 12-04:
 - **ORC-1** [MF] S+F — oracle-leg residuals: (1) id-less fallback dedup — decide from the gateway journal (recipe: provenance 2026-11-14, moved verbatim, MF012); (3) reply channel by name (low); a real multi-hop query via moc3's tap after a reconnect is unwitnessed. Reminder `oracle-leg-hardening-arc-2026-07-05`. (4) tap is fromId-first → `wire_ids`.
 - **TUI-OWES** [MF][MA] S+F twin→MA — the TUI must not fall behind what we can do (hfm #11; operator 10-03). Open rows:
   #4 SDR, #6 RNS ingress pane (highest value) … #14: `plans/tui_owes_open_rows.md`. Read-only, local-box-only, 2 reviewers before first deploy.
-- **INST-1** [MF] S — installer is not role-aware (gate 7): `install_noc.sh --client-only` starts meshforge-map + installs mosquitto (absent for `lab`), installs no watchdog; map's stop hook needs `sqlite3`. Read the role, or document `provision_role --apply` as the step.
+- **INST-1** [MF] S — the installer reads the box's role. BUILT 12-30 (`install_noc.sh --role`, or the saved one): map, mosquitto, watchdog, meshtasticd, RNS; no role = as before. No role = no watchdog, it runs as root (12-30); look again once it does not
   + journald drop-in only via `update.sh` (10-22): provenance 12-08 (moved verbatim).
 - **ECOMM** [MF] F — ECOMM kit (OpenWrt One + USB MeshToad + Starlink Mini) hot-swap made real (operator 09-15: in and out of the fleet). Reminder `ecomm-kit-hotswap-posture`.
 - **REV-SEC** [MF][MA] S+F — non-author reads owed (security-relevant): BIC-3 N1–N3 (MF `security(web): BIC-3 non-author N1-N3` + MA); the 10-07 identity arc fixes (MF `fix(identity)` + MA); the :4403 LISTEN fix (MF `fix(radio)`; MA port decision open)

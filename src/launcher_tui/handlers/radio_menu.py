@@ -379,6 +379,28 @@ class RadioMenuHandler(BaseHandler):
 
         self._radio_run(cmd, "Sending Message")
 
+    def _radio_save(self, key: str, value: str, title: str):
+        """Save one radio setting and show what the radio has after it."""
+        from utils.radio_config_write import argv_runner, write_prefs
+        clear_screen()
+        print(f"=== {title} ===\n")
+        print("Sending, then reading it back from the radio (up to about two minutes)...")
+        try:
+            result = write_prefs(
+                argv_runner([self.ctx.get_meshtastic_cli(), '--host', 'localhost'],
+                            timeout=30), [(key, value)])
+        except FileNotFoundError:
+            self._offer_install_meshtastic_cli()
+            return
+        except OSError as e:
+            self.ctx.dialog.msgbox("Error", f"The meshtastic program could not run: {e}")
+            return
+        except KeyboardInterrupt:
+            self.ctx.dialog.msgbox("Unknown", "Stopped before the radio was read back: "
+                                              "the setting may or may not be there.")
+            return
+        self.ctx.dialog.msgbox(result.title, result.text())
+
     def _radio_set_region(self):
         """Set LoRa region via meshtastic CLI."""
         choices = [
@@ -410,10 +432,7 @@ class RadioMenuHandler(BaseHandler):
 
         if self.ctx.dialog.yesno("Confirm", f"Set region to {choice}?\n\nRadio will restart.",
                                  default_no=True):
-            self._radio_run(
-                [self.ctx.get_meshtastic_cli(), '--host', 'localhost', '--set', 'lora.region', choice],
-                f"Setting Region: {choice}"
-            )
+            self._radio_save('lora.region', choice, f"Setting Region: {choice}")
 
     def _radio_set_tx_power(self):
         """Set LoRa TX power via meshtastic CLI."""
@@ -479,10 +498,7 @@ class RadioMenuHandler(BaseHandler):
             "Ensure this complies with your region's regulations.",
             default_no=True,
         ):
-            self._radio_run(
-                [self.ctx.get_meshtastic_cli(), '--host', 'localhost', '--set', 'lora.tx_power', str(power)],
-                f"Setting TX Power: {power} dBm"
-            )
+            self._radio_save('lora.tx_power', str(power), f"Setting TX Power: {power} dBm")
 
     def _radio_set_name(self):
         """Set node name — delegates to the ONE owner writer.

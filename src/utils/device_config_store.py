@@ -238,28 +238,20 @@ def apply_saved_config(cli=None) -> Tuple[bool, str]:
     results = []
     all_ok = True
 
-    # Apply LoRa settings
+    # LoRa and MQTT in ONE write, read back: a second write would land in the
+    # radio's own restart. (result line, radio key, value)
+    prefs = []
     lora, ok = _replay_section(config, 'lora', results)
     all_ok = all_ok and ok
-    if lora.get('modem_preset'):
-        ok = _apply_setting(cli, 'lora.modem_preset', str(lora['modem_preset']))
-        results.append(f"modem_preset={lora['modem_preset']}: {'OK' if ok else 'FAILED'}")
-        all_ok = all_ok and ok
-
-    if 'channel_num' in lora:
-        ok = _apply_setting(cli, 'lora.channel_num', str(lora['channel_num']))
-        results.append(f"channel_num={lora['channel_num']}: {'OK' if ok else 'FAILED'}")
-        all_ok = all_ok and ok
-
-    if lora.get('region'):
-        ok = _apply_setting(cli, 'lora.region', str(lora['region']))
-        results.append(f"region={lora['region']}: {'OK' if ok else 'FAILED'}")
-        all_ok = all_ok and ok
-
-    if 'hop_limit' in lora:
-        ok = _apply_setting(cli, 'lora.hop_limit', str(lora['hop_limit']))
-        results.append(f"hop_limit={lora['hop_limit']}: {'OK' if ok else 'FAILED'}")
-        all_ok = all_ok and ok
+    for name in ('modem_preset', 'channel_num', 'region', 'hop_limit'):
+        if name in lora and (lora[name] or name in ('channel_num', 'hop_limit')):
+            prefs.append((name, f'lora.{name}', str(lora[name])))
+    mqtt, ok = _replay_section(config, 'mqtt', results)
+    all_ok = all_ok and ok
+    if 'enabled' in mqtt:
+        prefs.append(('mqtt.enabled', 'mqtt.enabled', 'true' if mqtt['enabled'] else 'false'))
+    if mqtt.get('address'):
+        prefs.append(('mqtt.address', 'mqtt.address', str(mqtt['address'])))
 
     # Apply owner settings
     owner, ok = _replay_section(config, 'owner', results)
@@ -274,59 +266,24 @@ def apply_saved_config(cli=None) -> Tuple[bool, str]:
         results.append(f"short_name={owner['short_name']}: {'OK' if ok else 'FAILED'}")
         all_ok = all_ok and ok
 
-    # Apply MQTT settings
-    mqtt, ok = _replay_section(config, 'mqtt', results)
-    all_ok = all_ok and ok
-    if 'enabled' in mqtt:
-        val = 'true' if mqtt['enabled'] else 'false'
-        ok = _apply_setting(cli, 'mqtt.enabled', val)
-        results.append(f"mqtt.enabled={val}: {'OK' if ok else 'FAILED'}")
-        all_ok = all_ok and ok
-
-    if mqtt.get('address'):
-        ok = _apply_setting(cli, 'mqtt.address', mqtt['address'])
-        results.append(f"mqtt.address={mqtt['address']}: {'OK' if ok else 'FAILED'}")
-        all_ok = all_ok and ok
+    if prefs:
+        from utils.radio_config_write import NOT_STORED, STORED, cli_runner, write_prefs
+        try:
+            write = write_prefs(cli_runner(cli), [(key, value) for _, key, value in prefs],
+                                wait_for_radio=True)
+        except KeyboardInterrupt:
+            results.append("Stopped: the LoRa and MQTT settings may or may not be on the radio")
+            return False, "\n".join(results)
+        word = {STORED: "OK", NOT_STORED: "FAILED (the radio has something else)"}
+        for (label, _, value), row in zip(prefs, write.rows):
+            results.append(f"{label}={value}: "
+                           f"{word.get(row.state, 'UNKNOWN (could not be read back)')}")
+        if write.error and not write.stored:
+            results.append(f"The meshtastic program said: {write.error}")
+        all_ok = all_ok and write.stored
 
     summary = "\n".join(results) if results else "No settings to apply"
     return all_ok, summary
-
-
-def verify_setting(cli, key: str, expected: str) -> bool:
-    """Verify a setting took effect by reading it back.
-
-    Args:
-        cli: MeshtasticCLI instance
-        key: Full setting key (e.g., 'lora.modem_preset')
-        expected: Expected value string
-
-    Returns:
-        True if the expected value was found in the readback.
-    """
-    section = key.split('.')[0] if '.' in key else key
-    try:
-        result = cli.run(['--get', section])
-        if result.success and expected.lower() in result.output.lower():
-            return True
-        logger.debug("Verify failed for %s: expected '%s' in output", key, expected)
-        return False
-    except Exception as e:
-        logger.debug("Verify exception for %s: %s", key, e)
-        return False
-
-
-def _apply_setting(cli, key: str, value: str) -> bool:
-    """Apply a single --set setting with retry."""
-    for attempt in range(2):
-        result = cli.run(['--set', key, value])
-        if result.success:
-            # Brief pause to let device process
-            time.sleep(0.3)
-            return True
-        if attempt == 0:
-            time.sleep(1)
-    logger.warning("Failed to apply %s=%s after 2 attempts", key, value)
-    return False
 
 
 def _apply_owner(cli, name: str, short: bool = False) -> bool:

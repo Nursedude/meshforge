@@ -544,6 +544,28 @@ mf_install_failed_report() {
     printf '  not clear it, please report the transcript rather than hand-patching.\n\n'
 }
 
+# mf_role_verdict UNIT — may this box run UNIT? One line on stdout:
+#   arm:<why> | keep-off:<state> | refuse:<why>
+# provision_role.py decides (deployment.json + docs/fleet_roles.yaml); this only
+# carries the answer. Reads MF_ROLE (--role, may not be written yet) and
+# MF_DEPLOYMENT_JSON. No role anywhere = arm:no-role WITHOUT asking python: a new
+# user's install must not depend on it. No answer is never a yes.
+mf_role_verdict() {
+    local out args=()
+    if [[ -n "${MF_ROLE:-}" ]]; then
+        args=(--role "$MF_ROLE")
+    elif [[ ! -e "$MF_DEPLOYMENT_JSON" ]]; then
+        echo "arm:no-role"; return 0
+    fi
+    out="$(PYTHONDONTWRITEBYTECODE=1 timeout 30 python3 "$MF_SCRIPT_DIR/provision_role.py" \
+           "${args[@]}" --arm-decision "$1" 2>/dev/null)" || out=""
+    out="${out##*$'\n'}"
+    case "$out" in
+        arm:?*|keep-off:?*|refuse:?*) echo "$out" ;;
+        *) echo "refuse:the role tool gave no answer" ;;
+    esac
+}
+
 # mf_mkdir_for_user USER HOME DIR — `mkdir -p DIR` (DIR strictly under HOME),
 # then hand USER every ROOT-OWNED real directory from DIR up to — NOT
 # including — HOME, not only the leaf. A fresh account has no ~/.config:

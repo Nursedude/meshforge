@@ -309,46 +309,8 @@ class MeshtasticCLI:
         return self.run(['--factory-reset'], timeout=30)
 
     # ─────────────────────────────────────────────────────────────
-    # Radio Configuration
+    # Radio Configuration (to SAVE a setting: utils.radio_config_write)
     # ─────────────────────────────────────────────────────────────
-
-    def set_with_verify(
-        self,
-        key: str,
-        value: str,
-        verify_section: Optional[str] = None,
-    ) -> CLIResult:
-        """Set a device config value and verify it took effect.
-
-        Sends --set, waits briefly for the device to process, then
-        reads back via --get to confirm the value was applied.
-
-        Args:
-            key: Full config key (e.g., 'lora.modem_preset')
-            value: Value to set
-            verify_section: Config section to read back (default: derived from key)
-
-        Returns:
-            CLIResult with '[verified]' or '[unverified]' appended to output
-        """
-        result = self.run(['--set', key, value])
-        if not result.success:
-            return result
-
-        # Allow device to process the AdminMessage
-        time.sleep(0.5)
-
-        # Read back to verify
-        section = verify_section or key.split('.')[0]
-        check = self.run(['--get', section], retries=1)
-        if check.success and value.lower() in check.output.lower():
-            result.output = (result.output or '') + "\n[verified]"
-            logger.debug("Verified %s = %s", key, value)
-        else:
-            result.output = (result.output or '') + "\n[unverified]"
-            logger.warning("Could not verify %s = %s", key, value)
-
-        return result
 
     def configure(self, yaml_path: str) -> CLIResult:
         """Apply a configuration YAML file via meshtastic --configure.
@@ -377,47 +339,6 @@ class MeshtasticCLI:
             if line.strip().startswith(prefix):
                 return line.strip()[len(prefix):].strip()
         return None
-
-    def set_lora_region(self, region: str) -> CLIResult:
-        """Set LoRa region (e.g., US, EU_868)."""
-        return self.set_with_verify('lora.region', region)
-
-    def set_lora_preset(self, preset: str) -> CLIResult:
-        """Set LoRa modem preset (e.g., LONG_FAST, MEDIUM_SLOW)."""
-        return self.set_with_verify('lora.modem_preset', preset)
-
-    def set_channel_num(self, channel_num: int) -> CLIResult:
-        """Set LoRa frequency slot (channel_num)."""
-        return self.set_with_verify('lora.channel_num', str(channel_num))
-
-    def set_hop_limit(self, hops: int) -> CLIResult:
-        """Set hop limit for messages."""
-        return self.set_with_verify('lora.hop_limit', str(hops))
-
-    # ─────────────────────────────────────────────────────────────
-    # MQTT Configuration
-    # ─────────────────────────────────────────────────────────────
-
-    def configure_mqtt(
-        self,
-        enabled: bool = True,
-        address: str = "mqtt.meshtastic.org",
-        username: str = "",
-        password: str = "",
-        root_topic: str = "msh",
-    ) -> CLIResult:
-        """Configure MQTT settings."""
-        args = [
-            '--set', f'mqtt.enabled', str(enabled).lower(),
-            '--set', f'mqtt.address', address,
-            '--set', f'mqtt.root_topic', root_topic,
-        ]
-        if username:
-            args.extend(['--set', 'mqtt.username', username])
-        if password:
-            args.extend(['--set', 'mqtt.password', password])
-
-        return self.run(args)
 
     # ─────────────────────────────────────────────────────────────
     # Output Parsing
