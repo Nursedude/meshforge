@@ -319,6 +319,10 @@ Webserver:
 
     def _serve_radio_info(self):
         """Serve radio device information."""
+        # All four: each call opens a client on the radio and throws the
+        # others off, so only this box and its own LAN may ask (SEC-3).
+        if self._reject_if_untrusted():
+            return
         conn = self._get_radio_connection()
         if not conn:
             self._serve_json({"error": "meshtastic library not available"}, status=500)
@@ -334,6 +338,8 @@ Webserver:
 
     def _serve_radio_nodes(self):
         """Serve nodes from directly connected radio."""
+        if self._reject_if_untrusted():
+            return
         conn = self._get_radio_connection()
         if not conn:
             self._serve_json({"error": "meshtastic library not available"}, status=500)
@@ -363,6 +369,8 @@ Webserver:
         connection lock cannot serialise them (#17/#75). Channels change
         rarely; the answer says how old it is. An error is never cached.
         """
+        if self._reject_if_untrusted():
+            return
         now = time.monotonic()
         with _CHANNELS_CACHE_LOCK:
             cached = type(self)._radio_channels_cache
@@ -402,6 +410,8 @@ Webserver:
 
     def _serve_radio_status(self):
         """Serve radio connection status."""
+        if self._reject_if_untrusted():
+            return
         conn = self._get_radio_connection()
         if not conn:
             self._serve_json({

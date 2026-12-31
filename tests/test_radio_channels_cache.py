@@ -85,3 +85,28 @@ def test_an_error_is_never_cached_as_an_answer(server, monkeypatch):
     s1, _, _ = _req(server, "GET", "/api/radio/channels")
     s2, _, _ = _req(server, "GET", "/api/radio/channels")
     assert (s1, s2) == (500, 500) and conn.calls == 2
+
+
+@pytest.mark.parametrize("page", ["info", "nodes", "channels", "status"])
+@pytest.mark.parametrize("client,allowed", [("10.99.1.28", False), ("10.50.0.9", True),
+                                            ("127.0.0.1", True)])
+def test_radio_pages_answer_only_this_box_and_its_lan(page, client, allowed, monkeypatch):
+    """Each call opens a client on the radio and throws the others off, and any
+    network that reached the port could ask (SEC-3, 2026-12-30)."""
+    asked, sent = [], []
+
+    class Conn:
+        mode = type("Mode", (), {"value": "tcp"})
+        host = port = serial_port = None
+
+        def __getattr__(self, name):
+            return lambda *a, **k: asked.append(name) or ("tcp" if name == "get_mode" else {})
+
+    h = MapRequestHandler.__new__(MapRequestHandler)
+    h.client_address, h.headers, h.path = (client, 50000), {}, f"/api/radio/{page}"
+    monkeypatch.setattr(MapRequestHandler, "allowed_origins", ["http://10.50.0."])
+    monkeypatch.setattr(MapRequestHandler, "_radio_channels_cache", None, raising=False)
+    _conn(monkeypatch, Conn())
+    h._serve_json = lambda body, status=200: sent.append((status, body))
+    getattr(h, f"_serve_radio_{page}")()
+    assert (sent[0][0] == 403) is not allowed and bool(asked) is allowed
