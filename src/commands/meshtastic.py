@@ -218,7 +218,7 @@ def _run_command(args: List[str], timeout: int = 60, auto_detect: bool = True) -
     if not cli_path:
         return CommandResult.not_available(
             "Meshtastic CLI not installed",
-            fix_hint="pip install meshtastic"
+            fix_hint="pip install 'meshtastic<2.8'"
         )
 
     # RF egress chokepoint at the RUNNER, so a new transmitting call site is
@@ -306,7 +306,7 @@ def _run_command(args: List[str], timeout: int = 60, auto_detect: bool = True) -
     except FileNotFoundError:
         return CommandResult.not_available(
             "Meshtastic CLI not found",
-            fix_hint="pip install meshtastic"
+            fix_hint="pip install 'meshtastic<2.8'"
         )
     except Exception as e:
         return CommandResult.fail(
@@ -1206,7 +1206,7 @@ def ble_scan() -> CommandResult:
     if not cli_path:
         return CommandResult.not_available(
             "Meshtastic CLI not installed",
-            fix_hint="pip install meshtastic"
+            fix_hint="pip install 'meshtastic<2.8'"
         )
 
     try:
@@ -1257,7 +1257,7 @@ def get_cli_help() -> CommandResult:
     if not cli_path:
         return CommandResult.not_available(
             "Meshtastic CLI not installed",
-            fix_hint="pip install meshtastic"
+            fix_hint="pip install 'meshtastic<2.8'"
         )
 
     try:

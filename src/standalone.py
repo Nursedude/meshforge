@@ -99,7 +99,7 @@ class DependencyStatus:
         # Meshtastic - for device communication
         self.available['meshtastic'] = _HAS_MESHTASTIC
         self.messages['meshtastic'] = (
-            "Meshtastic library available" if _HAS_MESHTASTIC else "pip install meshtastic"
+            "Meshtastic library available" if _HAS_MESHTASTIC else "pip install 'meshtastic<2.8'"
         )
 
         # Check root

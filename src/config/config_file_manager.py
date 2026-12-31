@@ -1176,7 +1176,7 @@ Logging:
             cli_path = find_meshtastic_cli()
             if not cli_path:
                 console.print("[red]meshtastic CLI not found[/red]")
-                console.print("[dim]Install with: pipx install meshtastic[cli][/dim]")
+                console.print("[dim]Install with: pipx install 'meshtastic[cli]<2.8'[/dim]")
                 return False
 
             cmd = [cli_path, '--host', 'localhost', '--setlat', str(latitude), '--setlon', str(longitude)]
@@ -1196,12 +1196,12 @@ Logging:
                     console.print(f"[dim]{result.stderr.strip()}[/dim]")
                 console.print("\n[yellow]Troubleshooting:[/yellow]")
                 console.print("  - Is meshtasticd running? Check: systemctl status meshtasticd")
-                console.print("  - Is meshtastic CLI installed? pipx install meshtastic[cli]")
+                console.print("  - Is meshtastic CLI installed? pipx install 'meshtastic[cli]<2.8'")
                 return False
 
         except FileNotFoundError:
             console.print("[red]meshtastic CLI not found[/red]")
-            console.print("[dim]Install with: pipx install meshtastic[cli][/dim]")
+            console.print("[dim]Install with: pipx install 'meshtastic[cli]<2.8'[/dim]")
             return False
         except subprocess.TimeoutExpired:
             console.print("[red]Command timed out (30s)[/red]")

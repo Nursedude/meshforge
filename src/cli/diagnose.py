@@ -269,7 +269,7 @@ def check_cli():
             pass
     else:
         print_status("meshtastic CLI", False, "not found")
-        print("    Install with: pipx install meshtastic")
+        print("    Install with: pipx install 'meshtastic<2.8'")
 
 
 def check_rns_config():

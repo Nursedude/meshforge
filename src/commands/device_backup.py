@@ -138,7 +138,7 @@ def create_backup(
         cli_path = find_meshtastic_cli()
 
         if not cli_path:
-            result['error'] = "meshtastic CLI not found - install with: pipx install meshtastic[cli]"
+            result['error'] = "meshtastic CLI not found - install with: pipx install 'meshtastic[cli]<2.8'"
             return result
 
         # Determine connection args
@@ -266,7 +266,7 @@ def create_backup(
     except subprocess.TimeoutExpired:
         result['error'] = "Command timed out - device may be unresponsive"
     except FileNotFoundError:
-        result['error'] = "meshtastic CLI not found - install with: pip install meshtastic"
+        result['error'] = "meshtastic CLI not found - install with: pip install 'meshtastic<2.8'"
     except Exception as e:
         result['error'] = str(e)
         logger.error(f"Backup error: {e}")
@@ -352,7 +352,7 @@ def restore_backup(
         cli_path = find_meshtastic_cli()
 
         if not cli_path:
-            result['error'] = "meshtastic CLI not found - install with: pipx install meshtastic[cli]"
+            result['error'] = "meshtastic CLI not found - install with: pipx install 'meshtastic[cli]<2.8'"
             return result
 
         # Determine connection args

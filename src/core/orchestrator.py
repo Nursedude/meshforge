@@ -47,6 +47,7 @@ from utils.service_check import (
     unit_boot_history,
 )
 from utils.pip_install import RNS_INSTALL_CMD
+from utils.requirements_floor import meshtastic_spec
 
 from core.startup_hold import hold_decision, hold_summary
 
@@ -140,7 +141,7 @@ class ServiceOrchestrator:
             # pipx, not pip3: meshtastic is a CLI, raw `pip3 install`
             # fails outright on a PEP 668 box, and this repo's canonical
             # form (updates/version_checker.py) already uses pipx.
-            install_command=['pipx', 'install', 'meshtastic'],
+            install_command=['pipx', 'install', meshtastic_spec()],
         ),
         'rnsd': ServiceConfig(
             name='rnsd',
@@ -327,7 +328,7 @@ class ServiceOrchestrator:
                 # pipx, not pip3: meshtastic is a CLI, raw `pip3 install`
             # fails outright on a PEP 668 box, and this repo's canonical
             # form (updates/version_checker.py) already uses pipx.
-            install_command=['pipx', 'install', 'meshtastic'],
+            install_command=['pipx', 'install', meshtastic_spec()],
             )
             logger.info("Configured for Python meshtastic CLI (USB radio)")
 

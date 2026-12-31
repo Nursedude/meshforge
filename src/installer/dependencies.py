@@ -13,6 +13,7 @@ except ImportError:
 from utils.system import run_command, check_package_installed
 from utils.logger import log, log_command
 from utils.pip_install import ensure_pip, pip_install
+from utils.requirements_floor import meshtastic_spec
 
 console = Console()
 
@@ -199,11 +200,12 @@ class DependencyManager:
             if check_result['success'] and package.lower() in check_result['stdout'].lower():
                 console.print(f"  [green]{package} already installed[/green]")
                 # Upgrade instead
-                result = run_command(f'pipx upgrade {package}')
+                result = run_command(f"pipx install --force '{meshtastic_spec()}'"
+                                     if package == 'meshtastic' else f'pipx upgrade {package}')
                 log_command(f'pipx upgrade {package}', result)
             else:
                 # Install with [cli] extras for meshtastic
-                pkg_spec = f'"{package}[cli]"' if package == 'meshtastic' else package
+                pkg_spec = f'"{meshtastic_spec("cli")}"' if package == 'meshtastic' else package
                 result = run_command(f'pipx install {pkg_spec} --force')
                 log_command(f'pipx install {pkg_spec}', result)
 

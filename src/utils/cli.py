@@ -141,7 +141,7 @@ def run_meshtastic_command(args, connection_args=None, capture=True, timeout=60)
     cli_path = find_meshtastic_cli()
     if not cli_path:
         console.print("[red]Meshtastic CLI not found![/red]")
-        console.print("[cyan]Install with: sudo apt install pipx && pipx install 'meshtastic[cli]'[/cyan]")
+        console.print("[cyan]Install with: sudo apt install pipx && pipx install 'meshtastic[cli]<2.8'[/cyan]")
         return None
 
     full_args = [cli_path]
@@ -173,7 +173,7 @@ def get_meshtastic_install_instructions():
     Returns:
         str: Installation instructions
     """
-    return "sudo apt install pipx && pipx install 'meshtastic[cli]' && eval \"$(pipx ensurepath)\""
+    return "sudo apt install pipx && pipx install 'meshtastic[cli]<2.8' && eval \"$(pipx ensurepath)\""
 
 
 def create_progress():

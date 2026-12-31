@@ -19,6 +19,7 @@ from handler_protocol import BaseHandler
 logger = logging.getLogger(__name__)
 
 from utils.paths import get_real_user_home, ReticulumPaths
+from utils.requirements_floor import meshtastic_spec
 from backend import clear_screen
 
 
@@ -639,7 +640,7 @@ class RNSConfigHandler(BaseHandler):
                 print("  Installing meshtastic Python module...")
                 from utils.pip_install import pip_install
                 pip_result = pip_install(
-                    ['meshtastic'], python=str(venv_pip.parent / 'python'),
+                    [meshtastic_spec()], python=str(venv_pip.parent / 'python'),
                     extra_args=['-q'], timeout=120,
                 )
                 meshtastic_installed = pip_result.ok

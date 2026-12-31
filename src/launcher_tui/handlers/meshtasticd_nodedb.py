@@ -226,7 +226,7 @@ class MeshtasticdNodeDBHandler(BaseHandler):
                 "Your meshtastic CLI version doesn't support\n"
                 "individual node removal.\n\n"
                 "Options:\n"
-                "  - Upgrade: pip install --upgrade meshtastic\n"
+                "  - Upgrade: pip install --upgrade 'meshtastic<2.8'\n"
                 "  - Reset entire node DB (re-discovers all)\n\n"
                 "Reset entire node database now?",
                 default_no=True

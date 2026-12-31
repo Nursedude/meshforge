@@ -252,7 +252,7 @@ class ProfileManager:
         if not cli_path:
             return {
                 'success': False,
-                'message': "meshtastic CLI not found. Install with: pipx install meshtastic[cli]",
+                'message': "meshtastic CLI not found. Install with: pipx install 'meshtastic[cli]<2.8'",
                 'command': None
             }
 
@@ -304,7 +304,7 @@ class ProfileManager:
         except FileNotFoundError:
             return {
                 'success': False,
-                'message': "meshtastic CLI not found. Install with: pip install meshtastic",
+                'message': "meshtastic CLI not found. Install with: pip install 'meshtastic<2.8'",
                 'command': cmd
             }
         except (subprocess.SubprocessError, OSError) as e:

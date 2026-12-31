@@ -1249,7 +1249,7 @@ class MQTTBridgeHandler(BaseMessageHandler):
 
         cli = self._find_cli()
         if not cli:
-            logger.error("meshtastic CLI not found. Install with: pip install meshtastic")
+            logger.error("meshtastic CLI not found. Install with: pip install 'meshtastic<2.8'")
             return False
 
         try:

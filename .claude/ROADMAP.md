@@ -210,7 +210,7 @@ PARKED 11-04, revisit 12-04:
 - **BOT-PLUGIN** [MF] S — bot plugin clones upstream, not our fork
 - **MA-DIAG** [MA] S+F — MA meshcore public collect: failed ≠ empty `plans/ma_bread_2026_12_08.md`
 - **BR-T2** [MF][MA] S+F twin→MA — `mesh_bridge` residuals after BR-T: provenance 12-21 BR-T2 (moved verbatim, MF012)
-- **FW28-0** [MF] S — 2 m / fw 2.8 / sensors Phase 0, no new edge (artifact S3q4BVaULGGQbRFYvsaWAV): amateur band view hides 2 m; slot formula lacks ham padding. Red first. ⚠️ Never roll 2.8.2 without upstream #12337. Rest: provenance 12-30
+- **FW28-0** [MF] S — 2 m / fw 2.8 / sensors Phase 0, no new edge (artifact S3q4BVaULGGQbRFYvsaWAV): amateur band view hides 2 m; slot formula lacks ham padding. Red first. ⚠️ Never roll 2.8.2 without upstream #12337. Library held below 2.8 since 12-30 (`requirements/core.txt`). Rest: provenance 12-30
 - **MIG-1** [MF][MA] S+F — node identity on the PUBLIC KEY, not the node number (fw 2.8): census of stores keyed on node num. Op order 3, 12-03
 - **CATCHUP-1** [MF][MA] S+F — store-and-forward per box, set in the TUI: Meshtastic S&F (meshtasticd builds it, fw 2.8.3), MeshCore room server, LXMF propagation; digest for a returning node. OPEN operator call vs shelved propagation; BR-T2 #3 first. Provenance 12-08
 - **CFG-VERIFY** [MF] S — config saves read back what the radio stored. BUILT 12-30 (`utils/radio_config_write.py`): MQTT, broker apply, region, power, preset, template, replay. LEFT, named in `UNREAD_WRITERS`: channel name+key+role, owner, restore, old wizard; MA twin
@@ -245,7 +245,6 @@ PARKED 11-04, revisit 12-04:
 - **ECOMM** [MF] F — ECOMM kit (OpenWrt One + USB MeshToad + Starlink Mini) hot-swap made real (operator 09-15: in and out of the fleet). Reminder `ecomm-kit-hotswap-posture`.
 - **REV-SEC** [MF][MA] S+F — non-author reads owed (security-relevant): BIC-3 N1–N3 (MF `security(web): BIC-3 non-author N1-N3` + MA); the 10-07 identity arc fixes (MF `fix(identity)` + MA); the :4403 LISTEN fix (MF `fix(radio)`; MA port decision open)
   Provenance § QUEUED 2026-10-15 ×3. `code-review medium <range>` from the main session.
-- **DET-DCS** [MF] F — `delivery_confirmation_stall` goes blind for DAYS after every gateway restart on a low-traffic box: the `recent_terminal` ring (`delivery_counters.py`) is in-memory and needs 20 confirmable terminals (10-22, moc3); cure: `research/landscape_2026_11_09.md` appendix.
 - **DET-WEDGE** [MF] F — `probe_lxmf_process_wedge` (`watchdog_probes_rns.py`) calls a lab load-run's own transient `unix_wait_for_peer` an rnsd wedge, and its cure text says "restart rnsd" (the #69 race; 10-22, moc); cure: same appendix.
   OWED: no `main_thread_wedge` fire at moc :08 / moc3 :x0 through 10-30; the unit leg `probe_main_thread_wedge` still judges one snapshot.
 - **Q-CLAIM** [MF][MA] S+F twin→MA — persistent-queue claim races (late `mark_failed`/`mark_delivered` resolve a row they no longer own); cure = per-claim token, grill first. `plans/q_claim_2026_10_23.md`
@@ -278,7 +277,6 @@ PARKED 11-04, revisit 12-04:
 - **SRC-1** [MF] S — repo is SoT, pages are the library's dated views (op 11-16/11-18): extend loop_gate TOPIC — source@sha + stale check, generated pages, catalog, `library_publish.py`. `plans/src1_library_2026_11_18.md`
   +11-17 (op): stamps both ways, stale derived from the sha; each page finding gets adopt/refute/drop. `audits/artifact_audit_2026_11_17.md`
 - **CI-2** [MF] S — shard the suite ONLY if `Test Suite` > 30 min again (26.7 after CI-1); add the missing 3.13 leg; never a cap raise. `plans/ci_suite_cost_2026_11_18.md`
-- **FENCE-1** [MF] S — /tmp held 917 `mf-host-fence-*` dirs (910 > 24 h); prune at start
 - **CLK-1** [MF] S+F — meshtasticd re-rates its clock after a fail-open boot, no human (4 hits in 47 d)
   Shipped `e0cf00b8`, armed on 9/9 radios 12-25. Left: one real late-clock boot seen cured. `plans/clk1_ntp_rerate_2026_11_18.md`
   public: After a boot without network time, MeshForge restarts the radio service once the clock syncs, so the node list never freezes.

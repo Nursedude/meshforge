@@ -293,7 +293,7 @@ def run_cli_async(
             cli_path = find_meshtastic_cli()
 
         if not cli_path:
-            callback(False, "", "Meshtastic CLI not found. Install with: pipx install meshtastic[cli]")
+            callback(False, "", "Meshtastic CLI not found. Install with: pipx install 'meshtastic[cli]<2.8'")
             return
 
         cmd = [cli_path, '--host', host] + args

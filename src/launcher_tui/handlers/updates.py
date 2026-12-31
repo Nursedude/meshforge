@@ -12,7 +12,7 @@ from handler_protocol import BaseHandler
 from utils.safe_import import safe_import
 from utils import dependency_repair
 from utils.pip_install import pip_install
-from utils.requirements_floor import read_floor
+from utils.requirements_floor import meshtastic_spec, read_floor
 from updates.meshtasticd_apt import (
     apt_update,
     disable_repo_lines,
@@ -705,7 +705,7 @@ class UpdatesHandler(BaseHandler):
                 "refusing a blind upgrade past the reviewed pin"
             )
         else:
-            spec = 'meshtastic'
+            spec = meshtastic_spec()
 
         # Primary install into MeshForge's interpreter (venv if present, else
         # system pip with --break-system-packages auto-applied).

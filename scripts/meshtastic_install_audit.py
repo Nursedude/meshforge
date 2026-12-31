@@ -48,7 +48,7 @@ _SRC_DIR = _SCRIPT_DIR.parent / "src"
 if str(_SRC_DIR) not in sys.path:
     sys.path.insert(0, str(_SRC_DIR))
 
-from utils.requirements_floor import read_floor, version_below  # noqa: E402
+from utils.requirements_floor import meshtastic_spec, read_floor, version_below  # noqa: E402
 from utils.watchdog_probe_core import (  # noqa: E402
     SERVICE_ENV_LABELS,
     env_site_globs,
@@ -206,22 +206,22 @@ def _reconcile_commands(report: AuditReport) -> List[str]:
         if r.label == "venv":
             venv_bin = str(Path(r.path).parents[3] / "bin" / "pip") if len(Path(r.path).parents) >= 4 else "<venv>/bin/pip"
             cmds.append(f"# venv (service consumer): {r.path}")
-            cmds.append(f"{venv_bin} install --upgrade 'meshtastic>={floor}'")
+            cmds.append(f"{venv_bin} install --upgrade '{meshtastic_spec()}'")
         elif r.label == "system-dist":
             cmds.append(f"# system-wide (TUI-as-root reads this): {r.path}")
             cmds.append(
                 f"sudo /usr/bin/python3 -m pip install --break-system-packages "
-                f"--upgrade 'meshtastic>={floor}'"
+                f"--upgrade '{meshtastic_spec()}'"
             )
         elif r.label in ("root-pipx", "user-pipx"):
             who = "sudo " if r.label == "root-pipx" else f"sudo -u {r.owner} -H " if r.owner not in ("?", "") else ""
             cmds.append(f"# pipx CLI ({r.label}, owner {r.owner}): {r.path}")
-            cmds.append(f"{who}pipx upgrade meshtastic")
+            cmds.append(f"{who}pipx install --force '{meshtastic_spec()}'")
         elif r.label == "user-site":
             cmds.append(f"# user-site (owner {r.owner}): {r.path}")
             cmds.append(
                 f"sudo -u {r.owner} -H python3 -m pip install --user "
-                f"--break-system-packages --upgrade 'meshtastic>={floor}'"
+                f"--break-system-packages --upgrade '{meshtastic_spec()}'"
             )
     cmds.append("# then re-run this audit to confirm OK.")
     return cmds

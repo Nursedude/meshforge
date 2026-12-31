@@ -673,7 +673,7 @@ class MeshtasticPresetBridge(MeshBridgeDrainMixin):
         if not _HAS_MESHTASTIC or not _HAS_MESHTASTIC_SERIAL or not _HAS_PUBSUB:
             logger.error(
                 "meshtastic library or serial_interface not importable; "
-                "install with: pip install meshtastic"
+                "install with: pip install 'meshtastic<2.8'"
             )
             return None, False
         device = config.serial_device or None

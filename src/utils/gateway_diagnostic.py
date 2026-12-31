@@ -379,7 +379,7 @@ class GatewayDiagnostic:
             name="Meshtastic Library",
             status=CheckStatus.FAIL,
             message="meshtastic library not installed",
-            fix_hint="pip3 install --user meshtastic"
+            fix_hint="pip3 install --user 'meshtastic<2.8'"
         )
 
     def check_meshtastic_interface(self) -> CheckResult:
@@ -450,7 +450,7 @@ class GatewayDiagnostic:
                     name="Meshtastic Module (for rnsd)",
                     status=CheckStatus.FAIL,
                     message="meshtastic not importable by root's Python (rnsd will fail!)",
-                    fix_hint="sudo pip3 install --break-system-packages --ignore-installed meshtastic",
+                    fix_hint="sudo pip3 install --break-system-packages --ignore-installed 'meshtastic<2.8'",
                     details="The Meshtastic_Interface.py plugin requires meshtastic to be installed "
                             "in root's Python path. pipx or --user installs won't work. "
                             "Use --break-system-packages --ignore-installed on Debian 12+ / Pi OS Bookworm."

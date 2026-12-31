@@ -11,6 +11,7 @@ except ImportError:
 
 from utils.meshtastic_modem import firmware_params
 from utils.cli import find_meshtastic_cli
+from utils.requirements_floor import meshtastic_spec
 
 console = Console()
 
@@ -821,13 +822,13 @@ class LoRaConfigurator:
             # Install meshtastic CLI - run as real user if we're under sudo
             try:
                 if run_as_user:
-                    console.print(f"[dim]Running: pipx install 'meshtastic[cli]' (as {run_as_user})[/dim]")
+                    console.print(f"[dim]Running: pipx install 'meshtastic[cli]<2.8' (as {run_as_user})[/dim]")
                     # Use -i to simulate login shell - sets HOME correctly
                     # Without -i, HOME stays as /root and pipx installs there
-                    pipx_cmd = ['sudo', '-i', '-u', run_as_user, 'pipx', 'install', 'meshtastic[cli]']
+                    pipx_cmd = ['sudo', '-i', '-u', run_as_user, 'pipx', 'install', meshtastic_spec('cli')]
                 else:
-                    console.print("[dim]Running: pipx install 'meshtastic[cli]'[/dim]")
-                    pipx_cmd = ['pipx', 'install', 'meshtastic[cli]']
+                    console.print("[dim]Running: pipx install 'meshtastic[cli]<2.8'[/dim]")
+                    pipx_cmd = ['pipx', 'install', meshtastic_spec('cli')]
 
                 result = subprocess.run(
                     pipx_cmd,
@@ -857,7 +858,7 @@ class LoRaConfigurator:
                 return False
         else:
             console.print("\n[yellow]Cannot save configuration without meshtastic CLI.[/yellow]")
-            console.print("[dim]Install manually: pipx install 'meshtastic[cli]'[/dim]")
+            console.print("[dim]Install manually: pipx install 'meshtastic[cli]<2.8'[/dim]")
             return False
 
     def _apply_channel_config(self, channels):

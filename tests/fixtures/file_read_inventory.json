@@ -2159,6 +2159,11 @@
   "class": "other",
   "count": 1
  },
+ "src/utils/requirements_floor.py::meshtastic_spec::read_text": {
+  "audited": "requirements/core.txt: the meshtastic library's version range",
+  "class": "other",
+  "count": 1
+ },
  "src/utils/requirements_floor.py::read_requirement_floors::open": {
   "audited": "r12 2026-11-22 module never names the RNS config (marker scan) \u2014 not line-audited",
   "class": "other",

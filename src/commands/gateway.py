@@ -622,7 +622,7 @@ def check_prerequisites() -> CommandResult:
         if _HAS_MESHTASTIC:
             checks['meshtastic_package'] = True
         else:
-            issues.append("meshtastic package not installed (pip install meshtastic)")
+            issues.append("meshtastic package not installed (pip install 'meshtastic<2.8')")
     except (SystemExit, KeyboardInterrupt, GeneratorExit):
         raise
     except BaseException as e:

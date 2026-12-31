@@ -29,7 +29,7 @@ from utils.cli import find_meshtastic_cli
 # parser + below-floor test the watchdog dep_version_drift probe uses, so the
 # TUI badge and the watchdog page can never disagree about the baseline
 # (honest_failure_modes item 5; feedback_version_env_rigor).
-from utils.requirements_floor import read_floor, version_below
+from utils.requirements_floor import meshtastic_spec, read_floor, version_below
 
 # Cache for version checks to avoid hitting APIs too frequently
 _version_cache: Dict[str, Any] = {}
@@ -597,8 +597,8 @@ def check_all_versions() -> Dict[str, VersionInfo]:
         cli.update_command = f'pipx install --force meshtastic=={cli.fleet_floor}'
         cli.install_command = f'pipx install meshtastic=={cli.fleet_floor}'
     else:
-        cli.update_command = 'pipx install --force meshtastic'
-        cli.install_command = 'pipx install meshtastic'
+        cli.update_command = f"pipx install --force '{meshtastic_spec()}'"
+        cli.install_command = f"pipx install '{meshtastic_spec()}'"
     results['cli'] = cli
 
     # Meshtastic Python Library (protobuf definitions) — fleet-floor gated.
@@ -612,7 +612,7 @@ def check_all_versions() -> Dict[str, VersionInfo]:
     # also handles venv + the rnsd dual-install, #24); this string is the
     # display/manual-copy form.
     _lib_spec = (f'meshtastic=={lib.fleet_floor}' if lib.fleet_floor
-                 else 'meshtastic')
+                 else f"'{meshtastic_spec()}'")
     lib.update_command = f'pip3 install --break-system-packages --upgrade {_lib_spec}'
     lib.install_command = f'pip3 install --break-system-packages {_lib_spec}'
     results['meshtastic_lib'] = lib

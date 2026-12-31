@@ -427,7 +427,7 @@ class MQTTHandler(MQTTConfigFormMixin, BaseHandler):
             if not stats['available']:
                 lines.append("")
                 lines.append("Requires: meshing_around_meshforge at /opt/")
-                lines.append("  and: pip install cryptography meshtastic")
+                lines.append("  and: pip install cryptography 'meshtastic<2.8'")
             self.ctx.dialog.msgbox("Encryption Status", "\n".join(lines))
         except Exception as e:
             self.ctx.dialog.msgbox("Encryption", f"Crypto module not available:\n{e}")

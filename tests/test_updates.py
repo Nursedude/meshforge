@@ -606,7 +606,7 @@ class TestPipInstallMeshtasticFloorPinned:
         assert 'baseline' in msg.lower()
         pi.assert_not_called()
 
-    def test_bootstrap_install_without_floor_proceeds_unpinned(self):
+    def test_bootstrap_install_without_floor_stays_below_the_next_major(self):
         h = _handler()
         pi = MagicMock(side_effect=[PipResult(True, stdout='ok', verified=True)])
         with patch.object(pathlib.Path, "exists", _path_exists(False)), \
@@ -614,7 +614,7 @@ class TestPipInstallMeshtasticFloorPinned:
                 patch("handlers.updates.pip_install", pi):
             success, _ = h._pip_install_meshtastic(upgrade=False)
         assert success is True
-        assert pi.call_args_list[0].args[0] == ['meshtastic']
+        assert pi.call_args_list[0].args[0] == ['meshtastic>=2.7.11,<2.8']
 
 
 class TestCheckAllVersionsMeshtasticdApt:

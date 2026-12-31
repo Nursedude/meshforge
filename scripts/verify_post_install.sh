@@ -223,7 +223,7 @@ if [[ -f "$RNSD_IFACE" ]]; then
     else
         check_fail "meshtastic for rnsd (root import)" \
             "Meshtastic_Interface.py installed but meshtastic not importable by root (rnsd will fail)" \
-            "sudo python3 -m pip install --break-system-packages --ignore-installed meshtastic"
+            "sudo python3 -m pip install --break-system-packages --ignore-installed 'meshtastic<2.8'"
     fi
 else
     check_skip "meshtastic for rnsd (root import)" "Meshtastic_Interface.py not installed"
@@ -319,7 +319,7 @@ fi
 if command -v meshtastic &>/dev/null; then
     check_pass "meshtastic CLI" "Python CLI available"
 elif ! $MESHTASTICD_INSTALLED; then
-    check_warn "meshtastic CLI" "Neither native daemon nor Python CLI found" "Install: pip3 install meshtastic"
+    check_warn "meshtastic CLI" "Neither native daemon nor Python CLI found" "Install: pip3 install 'meshtastic<2.8'"
 fi
 
 # Check systemd service file

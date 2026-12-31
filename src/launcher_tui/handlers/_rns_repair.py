@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 from utils.paths import get_real_user_home, ReticulumPaths
+from utils.requirements_floor import meshtastic_spec
 from utils.service_check import (
     check_rns_shared_instance, get_rns_shared_instance_info,
     get_udp_port_owner, start_service, stop_service,
@@ -706,14 +707,14 @@ def _handle_rnsd_crash(ctx, hold: ClientHold = None, name: str = None) -> bool:
             "The Meshtastic_Interface.py plugin requires the\n"
             "meshtastic Python module, which is not installed.\n\n"
             "Install it now?\n\n"
-            "  pip install meshtastic (into MeshForge venv)",
+            "  pip install 'meshtastic<2.8' (into MeshForge venv)",
         ):
             print("  Installing meshtastic module...")
             # Route through the hardened helper into the venv's interpreter
             # (ensure_pip + return-code check + conflict-retry are all internal).
             from utils.pip_install import pip_install
             venv_python = venv_pip.parent / 'python'
-            pip_r = pip_install(['meshtastic'], python=str(venv_python), timeout=120)
+            pip_r = pip_install([meshtastic_spec()], python=str(venv_python), timeout=120)
             if pip_r.ok:
                 print("  meshtastic installed. Restarting rnsd...")
                 subprocess.run(

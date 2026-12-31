@@ -606,8 +606,8 @@ ensure_meshtastic_cli() {
     if command -v meshtastic &>/dev/null || [[ -n "$home" && -x "$home/.local/bin/meshtastic" ]]; then
         echo -e "  ${GREEN}✓ meshtastic command already installed${NC}"
     elif [[ "${DRY_RUN:-false}" == "true" ]]; then
-        mf_dry_note "install the meshtastic command (pip: meshtastic paho-mqtt)"
-    elif mf_pip_install python3 $PIP_ARGS --ignore-installed -q meshtastic paho-mqtt 'cryptography>=50.0.1,<51' 'pyopenssl>=26.4.0'; then
+        mf_dry_note "install the meshtastic command (pip: '$(mf_meshtastic_spec)' paho-mqtt)"
+    elif mf_pip_install python3 $PIP_ARGS --ignore-installed -q "$(mf_meshtastic_spec)" paho-mqtt 'cryptography>=50.0.1,<51' 'pyopenssl>=26.4.0'; then
         echo -e "  ${GREEN}✓ meshtastic command installed${NC}"
     else
         echo -e "  ${YELLOW}⚠ The meshtastic command could not be installed (see ${MF_INSTALL_LOG:-console}).${NC}"
@@ -1156,7 +1156,7 @@ UDEV_RULES
                 if ! $NATIVE_INSTALLED; then
                     echo -e "  ${YELLOW}Native meshtasticd required for SPI radios${NC}"
                     echo -e "  ${YELLOW}Install from: https://meshtastic.org/docs/software/linux-native/${NC}"
-                    if ! mf_pip_install python3 $PIP_ARGS --ignore-installed -q meshtastic paho-mqtt 'cryptography>=50.0.1,<51' 'pyopenssl>=26.4.0'; then
+                    if ! mf_pip_install python3 $PIP_ARGS --ignore-installed -q "$(mf_meshtastic_spec)" paho-mqtt 'cryptography>=50.0.1,<51' 'pyopenssl>=26.4.0'; then
                         echo -e "  ${RED}✗ meshtastic CLI install failed (see ${MF_INSTALL_LOG:-console})${NC}" >&2
                         exit 1
                     fi
@@ -1527,7 +1527,7 @@ SPI_CONFIG
             # required"). An existing meshtasticd install is left untouched.
             echo -e "  ${CYAN}Installing for a USB Meshtastic node...${NC}"
 
-            if ! mf_pip_install python3 $PIP_ARGS --ignore-installed -q meshtastic paho-mqtt 'cryptography>=50.0.1,<51' 'pyopenssl>=26.4.0'; then
+            if ! mf_pip_install python3 $PIP_ARGS --ignore-installed -q "$(mf_meshtastic_spec)" paho-mqtt 'cryptography>=50.0.1,<51' 'pyopenssl>=26.4.0'; then
                 echo -e "  ${RED}✗ meshtastic CLI install failed (see ${MF_INSTALL_LOG:-console})${NC}" >&2
                 exit 1
             fi
@@ -1548,7 +1548,7 @@ SPI_CONFIG
             echo -e "  ${YELLOW}⚠ No radio detected${NC}"
             echo -e "  ${YELLOW}  Installing Python meshtastic CLI tools${NC}"
 
-            if ! mf_pip_install python3 $PIP_ARGS --ignore-installed -q meshtastic paho-mqtt 'cryptography>=50.0.1,<51' 'pyopenssl>=26.4.0'; then
+            if ! mf_pip_install python3 $PIP_ARGS --ignore-installed -q "$(mf_meshtastic_spec)" paho-mqtt 'cryptography>=50.0.1,<51' 'pyopenssl>=26.4.0'; then
                 echo -e "  ${RED}✗ meshtastic CLI install failed (see ${MF_INSTALL_LOG:-console})${NC}" >&2
                 exit 1
             fi

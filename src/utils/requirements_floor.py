@@ -68,6 +68,24 @@ def read_floor(pkg: str, requirements_path=None) -> Optional[str]:
     return read_requirement_floors([pkg], path).get(pkg.lower())
 
 
+#: when core.txt cannot be read: any 2.7 library, never the next major step
+_MESHTASTIC_FALLBACK = "<2.8"
+
+
+def meshtastic_spec(extra: str = "", path=None) -> str:
+    """What to give pip or pipx to install the meshtastic library: core.txt's
+    own range, e.g. ``meshtastic[cli]>=2.7.11,<2.8``. Never a bare name."""
+    name = f"meshtastic[{extra}]" if extra else "meshtastic"
+    try:
+        for line in Path(path or default_core_requirements()).read_text().splitlines():
+            line = line.split("#")[0].replace(" ", "")
+            if line.startswith(("meshtastic>", "meshtastic=", "meshtastic~", "meshtastic<")):
+                return name + line[len("meshtastic"):]
+    except OSError:
+        pass
+    return name + _MESHTASTIC_FALLBACK
+
+
 def _dotted_tuple(v) -> Optional[tuple]:
     """``2.7.9`` → ``(2, 7, 9)``; missing segments → 0. None if no dotted core."""
     m = _DOTTED_RE.match(str(v).lstrip("vV").strip())

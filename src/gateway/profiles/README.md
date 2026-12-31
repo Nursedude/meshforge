@@ -133,7 +133,7 @@ modules:
 
 1. Install meshtastic CLI:
    ```bash
-   pip install meshtastic
+   pip install 'meshtastic<2.8'
    ```
 
 2. Add user to dialout group:

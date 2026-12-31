@@ -447,12 +447,12 @@ module import failures:
 
 ```bash
 # Force reinstall (use with caution on managed Python)
-pip install meshtastic --break-system-packages --ignore-installed
+pip install 'meshtastic<2.8' --break-system-packages --ignore-installed
 
 # Alternative: virtual environment
 python3 -m venv ~/.meshforge-venv
 source ~/.meshforge-venv/bin/activate
-pip install meshtastic
+pip install 'meshtastic<2.8'
 ```
 
 The `--break-system-packages` flag bypasses PEP 668 protections. Only use

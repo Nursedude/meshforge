@@ -49,6 +49,15 @@ mf_log_init() {
         # `| tee`, so the script keeps its own exit status and `set -e` still
         # trips on real failures.
         exec > >(tee -a "$MF_INSTALL_LOG") 2>&1
+        # keep the newest 20: nothing else ever removes them from the SD card.
+        # Names carry the time (UTC), and only names we make are touched.
+        # Never this run's own: a Pi without a clock battery can date it oldest.
+        # A preview removes nothing.
+        local old
+        [[ "${DRY_RUN:-false}" == "true" ]] || for old in $(cd "$dir" && ls -1 2>/dev/null \
+                     | grep -E '^install-[0-9]{8}T[0-9]{6}Z\.log$' | sort -r | tail -n +21); do
+            [[ "$dir/$old" == "$MF_INSTALL_LOG" ]] || rm -f -- "$dir/$old"
+        done
         # Remember the tee's pid so mf_log_flush can WAIT for it. Without this
         # the shell exits while tee is still draining the pipe, so the very last
         # thing written — the EXIT trap's failure report / dry-run summary —
@@ -542,6 +551,14 @@ mf_install_failed_report() {
     printf '  HONEST LIMIT: re-run-to-recover is the designed path, not a\n'
     printf '  guarantee proven from every one of the 8 phases. If a re-run does\n'
     printf '  not clear it, please report the transcript rather than hand-patching.\n\n'
+}
+
+# mf_meshtastic_spec — what to give pip for the meshtastic library: the range in
+# requirements/core.txt, never the bare name (that takes the newest, tested or not).
+mf_meshtastic_spec() {
+    local s
+    s="$(sed -n 's/#.*//; s/ //g; /^meshtastic[<>=~]/{p;q}' "$MF_SCRIPT_DIR/../requirements/core.txt" 2>/dev/null)" || s=""
+    echo "${s:-meshtastic<2.8}"
 }
 
 # mf_role_verdict UNIT — may this box run UNIT? One line on stdout:

@@ -348,6 +348,60 @@
    "topic": "noct-allstar-comparison",
    "role": "authoritative",
    "ungrounded_verified_baseline": null
+  },
+  "W44JXfYdHGqddWwzXzc9V6": {
+   "title": "MeshForge domain map",
+   "topic": "domain-map",
+   "role": "authoritative",
+   "ungrounded_verified_baseline": null
+  },
+  "1CXigWZPyPLVnMgmxST2ve": {
+   "title": "MeshForge → Meshtastic 2.8 adoption roadmap",
+   "topic": "meshtastic-2-8-adoption",
+   "role": "authoritative",
+   "ungrounded_verified_baseline": null
+  },
+  "6zyMf6trHhEmM2PqDGQWYW": {
+   "title": "MeshForge MOC node: hardware research",
+   "topic": "moc-node-hardware",
+   "role": "authoritative",
+   "ungrounded_verified_baseline": null
+  },
+  "4VV5sxsJvck1WZSD9kz1aS": {
+   "title": "MeshForge critical review",
+   "topic": "critical-review-2026-12-29",
+   "role": "authoritative",
+   "ungrounded_verified_baseline": null
+  },
+  "NggL4vkJaYVVC8d8TX9Uo6": {
+   "title": "Reticulum worldwide and MeshForge: what holds up",
+   "topic": "reticulum-worldwide",
+   "role": "authoritative",
+   "ungrounded_verified_baseline": null
+  },
+  "PUdUqSwsXkKk2rVQeMK9de": {
+   "title": "Axiometa and MeshForge: review and next steps",
+   "topic": "axiometa-review-2026-12-29",
+   "role": "authoritative",
+   "ungrounded_verified_baseline": null
+  },
+  "NfV2BfLUzc6UwiNa1JqcKM": {
+   "title": "From Axiometa modules to a device",
+   "topic": "watchkeeper-stable-levels",
+   "role": "authoritative",
+   "ungrounded_verified_baseline": null
+  },
+  "LpjDCUtPRDyWA3uF4RrAjR": {
+   "title": "MeshForge v0.8.0-beta release notes (draft)",
+   "topic": "v0-8-0-release-notes",
+   "role": "authoritative",
+   "ungrounded_verified_baseline": null
+  },
+  "KzhqchgLLoaEGjFDLkMvZj": {
+   "title": "The Pi Is a Guest",
+   "topic": "moc-node-essay",
+   "role": "authoritative",
+   "ungrounded_verified_baseline": null
   }
  }
 }

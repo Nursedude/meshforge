@@ -79,7 +79,7 @@ class DeviceConfigurator:
 
         if not _HAS_MESHTASTIC or not _HAS_SERIAL or not _HAS_TCP:
             console.print("[bold red]Meshtastic Python library not installed[/bold red]")
-            console.print("Install with: [cyan]pip3 install meshtastic[/cyan]")
+            console.print("Install with: [cyan]pip3 install 'meshtastic<2.8'[/cyan]")
             return False
 
         try:

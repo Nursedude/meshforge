@@ -14,6 +14,7 @@ from backend import clear_screen
 from ._send_target_prompt import ask_send_target
 from handler_protocol import BaseHandler
 from utils.paths import get_real_user_home
+from utils.requirements_floor import meshtastic_spec
 from utils.tx_guard import DEFAULT_MESH_TCP_PORT, assert_tx_allowed
 
 logger = logging.getLogger(__name__)
@@ -320,11 +321,11 @@ class RadioMenuHandler(BaseHandler):
                 print(f"\nInstalling meshtastic CLI via pipx (as {run_as_user})...\n")
             else:
                 print("\nInstalling meshtastic CLI via pipx...\n")
-            result = run_pipx_cmd(['pipx', 'install', 'meshtastic[cli]', '--force'])
+            result = run_pipx_cmd(['pipx', 'install', meshtastic_spec('cli'), '--force'])
 
             if result.returncode != 0:
                 print("\nRetrying without [cli] extras...\n")
-                result = run_pipx_cmd(['pipx', 'install', 'meshtastic', '--force'])
+                result = run_pipx_cmd(['pipx', 'install', meshtastic_spec(), '--force'])
 
             if result.returncode == 0:
                 # Clear cached path so it gets re-resolved
