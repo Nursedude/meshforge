@@ -285,11 +285,21 @@ Re-measured against `2956c6a6` on 2026-12-24:
 
 ## Known issues to add by hand (X = `2956c6a6`)
 
-- **MeshForge still writes a lot to the SD card.** Measured on our own boxes on
-  2026-12-24, as an average over about 13 days that include our frequent updates and some
-  older versions: 2.2 to 10.4 GB a day (Pi Zero 2 W 2.5, Pi 3B 6.7, two Pi 4s 2.2 and 6.6,
-  Pi 5 10.4). Our target is 1 to 2 GB a day, planned for v0.8.1. For a box that must last,
-  use an SSD or a high-endurance card.
+- **MeshForge still writes a lot to the SD card.** Our own boxes, read 2026-12-24. Each number is that box's average since
+  it started, about 13 days, with our frequent updates in it, so you may see less:
+
+  | Board | What it runs | Written to the SD card |
+  |---|---|---|
+  | Pi Zero 2 W (512 MB) | radio, bot, small watcher; not the NOC | 2.5 GB a day |
+  | Pi 3B (1 GB) | radio, gateway, watchdog; no map | 6.7 GB a day |
+  | Pi 4 (4 GB) | radio, live map, watchdog | 2.2 GB a day |
+  | Pi 4 (4 GB) | radio, gateway, both maps, watchdog | 6.6 GB a day |
+  | Pi 5 (4 GB) | radio, both maps, watchdog | 10.4 GB a day |
+
+  What a box runs matters, not only the board: see the two Pi 4s. Memory use is in the README ("What it costs your Pi").
+  Our target is 1 to 2 GB a day, planned for v0.8.1. For a box that must last, use an SSD or a high-endurance card.
+  (operator 12-30, publish the whole table: "geeks like real data and seeing how their hardware matches up with our tests";
+  before the tag: new readings for ALL rows on one day, here and in the README together)
   (operator 12-20: ship with the measured rate; numbers: README on `main`, `fa266ddf`)
 
 **Operator 2026-12-30: "yes agreed, list both and fix them first after release" (roadmap REPLY-1). For any X that does not have the fix:**
@@ -299,6 +309,8 @@ Re-measured against `2956c6a6` on 2026-12-24:
   reached you, for up to 24 hours. To choose who gets it, start with `@!` and their node id, for example `@!1234abcd hello`.
 - **The "Meshtastic Broadcast" address ignores words it does not know.** It understands `subscribe`, `unsubscribe`,
   `channels` and `help`. Anything else shows as delivered, but goes nowhere and gets no answer.
+- **Sending the same text again within a minute does nothing.** The gateway takes it for a copy and drops it, while
+  NomadNet shows it as delivered. Wait a minute, or change a word. (Added by the session 12-30, same REPLY-1 fix.)
 
 **Operator 2026-12-30: "lets go with your recommendations" (list both, fix after the release; `plans/off_root_2026_12_25.md`).
 Under "Security gaps":**
@@ -308,6 +320,71 @@ Under "Security gaps":**
   wrong file owners, rnsd can come back with a new identity. A safe switch in the app is planned after this release.
 - **The main service (`meshforge` or `meshanchor`) runs as root,** also on a new install, because it starts and stops the
   radio and Reticulum services. Narrower rights are planned after this release.
+
+## NEW SINCE X = `2956c6a6`, for the next X (session 2026-12-30, from commit titles + records; no reviewer yet)
+
+Fold into the sections above once the new X is named. All of these are fixes the old X does not have.
+
+- **A new NomadNet user can talk to the gateway.** We install a NomadNet version that hears it, and the setup turns off the
+  puzzle that made each message take minutes. A guide: `docs/howto/nomadnet_user.md`. (c3653ca5, 0c8ba75a, bcdee1ac)
+- **A lost radio reply is "unknown",** never sent twice and never called "not sent". (71fa1900)
+- **A mistyped destination, or Cancel, no longer sends a private message to everyone.** (325cd657)
+- **The map draws with no internet,** with a coastline, and maps saved to a file open offline. (ae7e3147, 7d4fdca2, 199306ea)
+- **The map says "blind" when nothing feeds it,** and no longer when its broker is fine. (951b8ce9, 53833fc6)
+- **Space weather, DX, AREDN, callsign and VOACAP screens show what the source really said.** (b3b4a3a7, af1460f1, 121877bd)
+- **Repair and reinstall really repair,** and no install stops on a hidden question. (d9efea5a, c95bec19, dc4a97e6)
+- **Security Check:** which services run as root and what the network can reach. New installs no longer run the radio
+  service as root. (cb311de4, 9c0ba2d7, 22fabfc8)
+- **Channel and radio screens no longer show another channel, or the radio's private key.** (fc31cd2c, 6e9f3a4b, d4214dc1)
+- **The backup carries Reticulum 1.6's address book.** (e88829d9)
+
+**Written, not committed (patch `next-after-deploy-20261230.patch`): the gateway setup switches the radio's MQTT on.** A new
+radio has it off, and then nothing from the mesh reaches NomadNet. If the new X does NOT have it, this is a known issue:
+- **Messages from the mesh may never reach NomadNet on a new radio.** Run `meshtastic --host localhost --get mqtt.enabled`. If it
+  says `False`, run `meshtastic --host localhost --set mqtt.address localhost --set mqtt.json_enabled true --set mqtt.enabled true`.
+  An UPDATE does not change the radio either, so this line belongs in the upgrade notes in both cases.
+
+**More known issues, same REPLY-1 (found by a test 2026-12-30):** two wrong names within a minute: only the first gets a
+"Not sent". `@ NAME hello`, with a space after the `@`, goes to everyone (on purpose; the guide says so now).
+
+### The shorter known-issues list for the new X (session 2026-12-30, for the operator's ruling; no reviewer yet)
+
+Method: each fix named in the 12-26 rulings and under "Security gaps" was tested with `git merge-base --is-ancestor <fix>
+f351b59a`. All 17 are in it, none is in the old X. So these old entries GO: 1, 6, 7, 8, 9, 10, 11, 12 of the rulings; the six
+"as the script prints them"; and the first four security gaps (bot under your account, root radio service, private key in
+Radio Info, wifi password in View Channel). If the new X is a later commit, this still holds.
+
+**What is left for a new user to know:**
+
+| # | Known issue | Where its words are |
+|---|---|---|
+| 1 | A lot is written to the SD card (table) | "Known issues to add by hand" |
+| 2 | A plain message to the gateway can go to one person | same, REPLY-1 |
+| 3 | The broadcast address ignores words it does not know | same |
+| 4 | The same text within a minute does nothing | same |
+| 5 | Two wrong names within a minute: only the first is answered; `@ NAME`, with a space, is public | above |
+| 6 | A MeshCore message whose radio reply was lost reads "refused", though it may have gone out (SEND-3) | new, one line |
+| 7 | A gateway that is killed between sending and noting it can send that message again | new, one line (SEND-2 limits) |
+
+**Security gaps that stay:** the map answers on the whole LAN (by design); a gateway's own log holds message text; Radio Info
+still shows the channel keys; an old root `rnsd` stays root on a box updated from an older version; the main service runs as root.
+
+**Belongs in the upgrade notes, not here:** things an UPDATE does not change on an existing box: a radio service that already
+runs as root (System > Radio Off Root), a bot under your account (Secure the Bot), an old Mosquitto file that listens on
+every interface, the radio's MQTT switch.
+
+**Depends on what the new X contains** (written, not committed; my advice: put both in):
+- Without the MQTT-on fix: "messages from the mesh may never reach NomadNet on a new radio" (words above).
+- Without CFG-VERIFY (patch `cfg-verify-inst-1-20261230.patch`): **a screen can say "Success" for a radio setting the radio did
+  not take,** and an MQTT password that reads as a number, or as yes or no, is stored changed (`007` becomes `7`). Look at
+  the setting again after saving, and choose a password with letters in it.
+
+**NEEDS THE OPERATOR'S RULING before the tag:**
+1. The new X: which commit, after moc2's night and the fleet's move to the new Reticulum. Then the 7-day soak starts again.
+2. The nine old rulings were for X = `2956c6a6`. Most named faults are fixed since: rule again on the new, shorter list.
+3. MQTT-on fix: in the new X (my advice: yes, every new gateway user meets it), or a known issue?
+4. PUB-TEST: when one isolated test client may join a public Reticulum network.
+5. ANSWERED 12-30: publish the whole table, per board.
 
 ### The 12-08 rulings below were for the OLD X. Do not paste them.
 
