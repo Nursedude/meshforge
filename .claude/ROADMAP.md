@@ -200,6 +200,10 @@ Cut from 60 rows to 21 (op 12-30). A new row takes the place of one; else it goe
 - **INBOX-T** [MF] S+F — `/inbox` + leg-counter truth, F1–F13 (echo fold hides a stranger's row; one id in two terminal buckets): same doc §C–D. Before BIC-2's view. Session-added.
 - **SD-SHOW** [MF][MA] S — the app shows this box's GB a day written, beside our measured figure for the same board. After v0.8.0 (op 12-30)
 - **LOG-309** [MF] S — ICS-309 radio log from the inbox: each message received, delivered, failed or unknown. After v0.8.0 (op 12-30); provenance 12-30
+- **WATCH-1** [MF] S+F — Watchkeeper + its web app Genesis Bench (the lab session builds both; we review releases) shown in MF: TUI pane + fleet line, then its GPS clock used (REACH-1). After LOG-309 (op 12-31, order agreed)
+  Slices: `plans/watch1_bench_in_meshforge_2026_12_31.md`. No call for testers until stable (op 12-29)
+  public: Watchkeeper, a small separate instrument that records time, power and climate, built to say what is missing rather than guess. The code is public; we are still testing it ourselves before asking others to build one: github.com/Nursedude/watchkeeper-genesis
+  status: planned
 - **REACH-1** [MF] S — who can I reach, and how do I know: last proven message per person, on the map; one storm check. After LOG-309 (op 12-30); provenance 12-30
 - **NN-PRUNE** [MF] F — NomadNet chats written by our gateways: remove after 30 days, automatically; never chats with people. After moc2's night. Provenance 12-30
 - **DOC-1** [MF][MA] S twin→MA — in-app how-tos, risky flows first
@@ -224,10 +228,6 @@ Cut from 60 rows to 21 (op 12-30). A new row takes the place of one; else it goe
 - **Q-CLAIM** [MF][MA] S+F twin→MA — persistent-queue claim races (late `mark_failed`/`mark_delivered` resolve a row they no longer own); cure = per-claim token, grill first. `plans/q_claim_2026_10_23.md`
 - **SEC-POS** [MF] S+F — security posture (op 12-02). `plans/restore1_secpos_2026_12_02.md`
 - **OS-MOC4** [MF] F — moc4 bookworm → trixie, maybe as the new moc3, after the v0.8.0 tag, by 2027-03-31 (op 12-28): closes 8 advisories. `plans/os_moc4_trixie_2026_12_28.md`
-- **WATCH-1** [MF] S — Watchkeeper, prototype hardware: time, power, climate. v0.6 public 12-29; v0.7 (readings saved on the board) on the bench. Owner: the lab session; we review each release. MF owes only a read-only TUI pane, after v0.8.0
-  No call for testers until stable; three levels agreed (op 12-29, private STABLE.md). Own product once a stranger builds one and it helps without MF
-  public: Watchkeeper, a small separate instrument that records time, power and climate, built to say what is missing rather than guess. The code is public; we are still testing it ourselves before asking others to build one: github.com/Nursedude/watchkeeper-genesis
-  status: planned
 
 ### LATER
 
