@@ -28,6 +28,7 @@ systemctl bridging and works on every fleet box (Issue #45).
 import logging
 import os
 import pwd
+import re
 import shlex
 import shutil
 import subprocess
@@ -375,7 +376,7 @@ class NomadNetServiceOpsMixin:
             choices.append(("repair_align",
                             "Repair RNS alignment   audit + sudo normalize"))
             choices.append(("reinstall_nomadnet",
-                            "Reinstall NomadNet (idempotent)"))
+                            "Reinstall NomadNet"))
             choices.append(("back", "Back"))
 
             choice = self.ctx.dialog.menu(
@@ -483,7 +484,7 @@ class NomadNetServiceOpsMixin:
         repair_rns_alignment(self.ctx, Path(__file__).resolve().parents[3])
 
     def _reinstall_nomadnet(self) -> None:
-        """Run the canonical pipx-first installer (idempotent).
+        """Run the canonical pipx-first installer the way this box needs it.
 
         Companion to ``_repair_rns_alignment`` for the install-method
         side of the equation (Issue #46 sister concern). Refuses to run
@@ -513,21 +514,6 @@ class NomadNetServiceOpsMixin:
             )
             return
 
-        # Confirm
-        if not self.ctx.dialog.yesno(
-            "Reinstall NomadNet (idempotent)",
-            "Run the canonical installer:\n\n"
-            "  bash /opt/meshforge/scripts/install_nomadnet.sh\n\n"
-            "This refreshes the pipx install (if needed), the wrapper,\n"
-            "and the systemd user unit. Identity at ~/.nomadnetwork/\n"
-            "is preserved.\n\n"
-            "Run a no-op when the install is already canonical.\n\n"
-            "Proceed?",
-        ):
-            return
-
-        # Locate + run the installer. The script handles the sudo→user
-        # bridging itself, so we shell it directly.
         repo_root = Path(__file__).resolve().parents[3]
         installer = repo_root / 'scripts' / 'install_nomadnet.sh'
         if not installer.is_file():
@@ -537,19 +523,66 @@ class NomadNetServiceOpsMixin:
             )
             return
 
-        from ._service_ops_common import run_command_report
-        rc = run_command_report(self.ctx, ['bash', str(installer)],
-                                "NomadNet reinstall")
+        from ._service_ops_common import run_command_report, run_script_captured
 
-        # On success, surface a follow-up offer to restart so the new
-        # unit definition replaces any prior tmux session cleanly.
-        if rc == 0:
-            if self.ctx.dialog.yesno(
-                "Restart service?",
-                "Installer succeeded. Restart the nomadnet user service\n"
-                "now to pick up the refreshed unit?",
-            ):
-                self._run_systemctl_and_report("restart")
+        # The installer knows how NomadNet got here; ask it (read-only)
+        # instead of judging that a second time.
+        self.ctx.dialog.infobox("Reinstall NomadNet",
+                                "Looking at the NomadNet on this box...")
+        _rc, audit = run_script_captured(
+            ['bash', str(installer), '--check'], timeout=60)
+        found = re.search(r"install method:\s+(\S+)", audit)
+        if not found:
+            self.ctx.dialog.msgbox(
+                "Could not check NomadNet",
+                "Could not find out how NomadNet is installed, so nothing\n"
+                f"was changed.\n\n{audit or '(no output)'}",
+            )
+            return
+
+        # the installer's own words (warn_if_deaf); a test runs the real script
+        deaf = "which refuses messages from ours" in audit
+        flags = self._ask_reinstall_flags(found.group(1), deaf)
+        if flags is None:
+            return
+        run_command_report(self.ctx, ['bash', str(installer), *flags],
+                           "NomadNet reinstall")
+
+    def _ask_reinstall_flags(self, method: str,
+                             deaf: bool = False) -> Optional[List[str]]:
+        """What to run for a NomadNet installed by ``method``; None = cancelled.
+
+        ``--reinstall`` also puts NomadNet's own Reticulum back to the version
+        in requirements/nomadnet.txt, so it is never the silent choice on a
+        pipx install: a box may carry another one on purpose.
+        """
+        kept = ("Your identity and messages (~/.nomadnetwork/) are kept.\n"
+                "An open NomadNet screen closes.\n\n")
+        if method == "missing":
+            ok = self.ctx.dialog.yesno(
+                "Install NomadNet",
+                "NomadNet is not installed for this user.\n\nInstall it now?")
+            return [] if ok else None
+        if method != "pipx":
+            ok = self.ctx.dialog.yesno(
+                "Reinstall NomadNet",
+                f"This NomadNet was installed another way ({method}).\n"
+                "MeshForge can only run and repair one it installed itself\n"
+                "(with pipx), so it will install its own.\n\n"
+                + kept + "Reinstall now?")
+            return ["--reinstall"] if ok else None
+        repair = ("repair", "Repair: startup files only, same version")
+        full = ("full", "Full: NomadNet and its own Reticulum, tested versions")
+        if deaf:
+            text = ("This NomadNet cannot hear MeshForge: its own Reticulum\n"
+                    "refuses our messages. Choose Full; Repair does not cure that.\n\n")
+            items = [full, repair]
+        else:
+            text = "How much should be redone?\n\n"
+            items = [repair, full]
+        choice = self.ctx.dialog.menu(
+            "Reinstall NomadNet", text + kept, [*items, ("back", "Back")])
+        return {"repair": ["--refresh"], "full": ["--reinstall"]}.get(choice)
 
     def _attach_tmux_session(self) -> None:
         """Drop the operator into ``tmux attach -t nomadnet``.
@@ -695,9 +728,9 @@ class NomadNetServiceOpsMixin:
                 "Cannot derive a canonical ExecStart — pipx venv python\n"
                 "is missing next to ~/.local/bin/nomadnet.\n\n"
                 "Repair with:\n"
-                "  bash /opt/meshforge/scripts/install_nomadnet.sh\n\n"
-                "That installer writes the unit on its own, so re-running\n"
-                "this menu after it succeeds is not strictly required.",
+                "  NomadNet > Service Control > Reinstall NomadNet\n"
+                "or: bash /opt/meshforge/scripts/install_nomadnet.sh --reinstall\n\n"
+                "That writes the unit on its own; you need not come back here.",
             )
             return
         exec_str = shlex.join(argv)

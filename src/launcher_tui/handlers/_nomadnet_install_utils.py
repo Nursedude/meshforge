@@ -52,7 +52,7 @@ class NomadNetInstallUtilsMixin:
                 "Already Installed",
                 "NomadNet is already installed.\n\n"
                 "To refresh or repair it, use:\n"
-                "  Service Control > Reinstall NomadNet (idempotent)",
+                "  Service Control > Reinstall NomadNet",
             )
             return
 
@@ -205,9 +205,9 @@ class NomadNetInstallUtilsMixin:
             "NomadNet not canonically installed",
             "NomadNet is not installed via pipx in the canonical layout.\n\n"
             "Install/repair with:\n"
-            "  bash /opt/meshforge/scripts/install_nomadnet.sh\n\n"
+            "  bash /opt/meshforge/scripts/install_nomadnet.sh --reinstall\n\n"
             "Or via TUI:\n"
-            "  NomadNet > Service Control > Reinstall NomadNet (idempotent)",
+            "  NomadNet > Service Control > Reinstall NomadNet",
         )
         return None
 

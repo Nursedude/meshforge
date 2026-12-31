@@ -2048,11 +2048,22 @@ class TestCanonicalNomadnetInstaller:
         template_bytes = NomadNetInstallUtilsMixin._WRAPPER_TEMPLATE.read_bytes()
         assert wrapper.read_bytes() == template_bytes
 
-    def test_reinstall_menu_dispatches_to_install_script(self, tmp_path):
-        """``Reinstall NomadNet`` shells ``bash install_nomadnet.sh``."""
+    @pytest.mark.parametrize("method, menu, yes, want", [
+        ("pip-user", None, True, ["--reinstall"]),   # a plain run refuses these
+        ("unknown", None, True, ["--reinstall"]),
+        ("pip-user", None, False, None),
+        ("missing", None, True, []),
+        ("missing", None, False, None),
+        ("pipx", "repair", None, ["--refresh"]),
+        ("pipx", "full", None, ["--reinstall"]),     # never without being chosen
+        ("pipx", "back", None, None),
+        ("pipx", None, None, None),
+        (None, "full", True, None),                  # the check said nothing
+    ])
+    def test_reinstall_menu_runs_what_this_install_needs(self, method, menu, yes, want):
+        """It ran the plain installer for everyone: a person whose NomadNet came
+        from pip was told to type a command (2026-12-31)."""
         h = _make_nomadnet()
-
-        # Simulate aligned RNS so the precondition passes.
         from utils.rns_alignment import (
             CANONICAL_CONFIGDIR, ConfigFileFacts, RNSAlignmentState,
         )
@@ -2069,29 +2080,45 @@ class TestCanonicalNomadnetInstaller:
             nomadnet_unit_installed=True,
             nomadnet_unit_rnsconfig=CANONICAL_CONFIGDIR,
         )
-
-        captured_argv = []
+        runs = []
 
         def fake_run(argv, **kwargs):
-            captured_argv.append(argv)
-            class R:
-                returncode = 0
-                stdout = "alignment OK\nnomadnet.service: ACTIVE\n"
-                stderr = ""
-            return R()
+            if argv[0] == 'bash':
+                assert argv[1].endswith('scripts/install_nomadnet.sh')
+                runs.append(argv[2:])
+            out = f"  install method:   {method}\n" if method else "no idea\n"
+            return MagicMock(returncode=1 if '--check' in argv else 0,
+                             stdout=out, stderr="")
 
-        h.ctx.dialog._yesno_returns = [True, False]  # confirm, decline restart
-
+        h.ctx.dialog._yesno_returns = [yes] if yes is not None else []
+        h.ctx.dialog._menu_returns = [menu] if menu else []
         with patch('utils.rns_alignment.probe_local', return_value=aligned):
             with patch('subprocess.run', side_effect=fake_run):
                 h._reinstall_nomadnet()
+        assert runs == [["--check"]] + ([want] if want is not None else [])
 
-        assert any(
-            isinstance(argv, list)
-            and argv[0] == 'bash'
-            and argv[1].endswith('scripts/install_nomadnet.sh')
-            for argv in captured_argv
-        ), f"expected bash install_nomadnet.sh invocation, got {captured_argv}"
+    @pytest.mark.parametrize("version, first", [("1.6.2", "full"), ("1.6.1", "repair")])
+    def test_a_nomadnet_that_cannot_hear_us_is_steered_to_full(self, tmp_path, version, first):
+        """Reads the REAL installer's words: Repair would end in "OK" plus a shell
+        command, with the cure one line down in this very menu."""
+        import re as _re
+        import subprocess as _sp
+        text = (self._repo_root() / "scripts" / "install_nomadnet.sh").read_text()
+        words = _re.search(r"^warn_if_deaf\(\) \{\n.*?^\}$", text, _re.M | _re.S).group(0)
+        state = ("deaf " if version == "1.6.2" else "ok ") + version
+        audit = _sp.run(
+            ["bash"], input=f"nomadnet_rns_state() {{ echo '{state}'; }}\n{words}\n"
+            "echo '  install method:   pipx'; warn_if_deaf || true\n",
+            capture_output=True, text=True, timeout=10).stdout
+        h = _make_nomadnet()
+        aligned = MagicMock(aligned=True, drift_reasons=[])
+        with patch('utils.rns_alignment.probe_local', return_value=aligned), \
+                patch('utils.rns_alignment.analyze_drift', return_value=[]), \
+                patch('subprocess.run', return_value=MagicMock(returncode=1, stdout=audit, stderr="")):
+            h._reinstall_nomadnet()
+        _title, shown, choices = [c for c in h.ctx.dialog.calls if c[0] == 'menu'][-1][1]
+        assert choices[0][0] == first
+        assert ("cannot hear" in shown) is (first == "full")
 
     def test_reinstall_blocks_on_drifted_alignment(self):
         """Drifted RNS → menu refuses, never invokes the installer."""

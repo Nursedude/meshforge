@@ -129,9 +129,9 @@ class NomadNetHandler(NomadNetSubmenusMixin, NomadNetIOOpsMixin,
             "NomadNet's pipx venv layout is missing or non-canonical, so\n"
             "MeshForge refuses to launch it (Issue #46 wrapper-bypass guard).\n\n"
             "Repair with the canonical installer:\n"
-            "  bash /opt/meshforge/scripts/install_nomadnet.sh\n\n"
+            "  bash /opt/meshforge/scripts/install_nomadnet.sh --reinstall\n\n"
             "Or via TUI:\n"
-            "  NomadNet > Service Control > Reinstall NomadNet (idempotent)",
+            "  NomadNet > Service Control > Reinstall NomadNet",
         )
 
     def _get_rnsd_user(self) -> Optional[str]:
