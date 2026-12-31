@@ -311,6 +311,29 @@ pipx_uninstall_meshchatx() {
         || true
 }
 
+# A restart is owed from the first change until one has worked. A file, because
+# a run can stop in between (exit 3) and the next one finds nothing to change.
+RESTART_OWED="${WRAPPER_DEST}.restart-owed"
+owe_restart() {
+    run_as_user mkdir -p "$(dirname "${RESTART_OWED}")"
+    run_as_user touch "${RESTART_OWED}"
+}
+
+# pipx never replaces a file it did not make: a launcher from pip --user would
+# stay, and the wrapper would go on starting the OLD version (2026-12-31).
+# Runs after pipx uninstall, which removes pipx's own launcher: whatever is still
+# there is not from this pipx (pip, a hand-made venv, another pipx home).
+# Sets SET_ASIDE to where the old launcher went, or leaves it empty.
+SET_ASIDE=""
+set_aside_foreign_launcher() {
+    [[ -e "${MCX_BIN}" || -L "${MCX_BIN}" ]] || return 0
+    local kept="${MCX_BIN}.before-pipx"
+    [[ ! -e "${kept}" && ! -L "${kept}" ]] || kept="${kept}.$(date +%Y%m%d-%H%M%S)"
+    run_as_user mv -n "${MCX_BIN}" "${kept}"
+    SET_ASIDE="${kept}"
+    echo "The old launcher is kept: ${kept}"
+}
+
 # --------------------------------------------------------------------
 # Step 5: write canonical wrapper (shell)
 # --------------------------------------------------------------------
@@ -410,7 +433,13 @@ activate_unit() {
     fi
     run_user_systemctl daemon-reload
     run_user_systemctl enable meshchatx
-    run_user_systemctl start meshchatx
+    if [[ -e "${RESTART_OWED}" ]]; then
+        # "start" does nothing to a running MeshChatX: the old one would stay up
+        run_user_systemctl restart meshchatx
+        run_as_user rm -f "${RESTART_OWED}"
+    else
+        run_user_systemctl start meshchatx
+    fi
 }
 
 # --------------------------------------------------------------------
@@ -481,6 +510,7 @@ do_install() {
         missing)
             echo "MeshChatX not installed — installing via pipx..."
             ensure_pipx
+            owe_restart
             pipx_install_meshchatx
             ;;
         pipx)
@@ -512,8 +542,18 @@ do_reinstall() {
     fi
 
     ensure_pipx
+    owe_restart
     pipx_uninstall_meshchatx
-    pipx_install_meshchatx
+    set_aside_foreign_launcher
+    # pipx also exits 0 when it did not make the launcher: look for it
+    if ! pipx_install_meshchatx || [[ ! -e "${MCX_BIN}" ]]; then
+        if [[ -n "${SET_ASIDE}" && ! -e "${MCX_BIN}" && ! -L "${MCX_BIN}" ]]; then
+            run_as_user mv -n "${SET_ASIDE}" "${MCX_BIN}"
+            echo "ERROR: install failed; the old launcher is back in place" >&2
+            run_as_user rm -f "${RESTART_OWED}"
+        fi
+        return 1
+    fi
 }
 
 # --------------------------------------------------------------------
@@ -532,6 +572,7 @@ do_uninstall() {
         run_as_user rm -f "${UNIT_DEST}"
         echo "  removed ${UNIT_DEST}"
     fi
+    run_as_user rm -f "${RESTART_OWED}"
     run_user_systemctl daemon-reload 2>/dev/null || true
     pipx_uninstall_meshchatx
     # Verify the two things that would crashloop, never assume them.
@@ -571,6 +612,7 @@ esac
 echo
 echo "=== Refreshing storage dir, wrapper, unit ==="
 ensure_storage_dir
+if ! wrapper_is_current || ! unit_is_current; then owe_restart; fi
 write_wrapper
 write_unit
 
