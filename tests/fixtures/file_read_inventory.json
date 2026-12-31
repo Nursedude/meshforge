@@ -1989,6 +1989,11 @@
   "class": "other",
   "count": 1
  },
+ "src/utils/local_api_gate.py::peer_uid::open": {
+  "audited": "2026-12-31 line-audited: /proc/net/tcp{,6} kernel socket table, not the RNS config",
+  "class": "other",
+  "count": 1
+ },
  "src/utils/map_data_service.py::_apply_extra_trusted_networks::open": {
   "audited": "r12 2026-11-22 module never names the RNS config (marker scan) \u2014 not line-audited",
   "class": "other",
