@@ -344,6 +344,28 @@ radio has it off, and then nothing from the mesh reaches NomadNet. If the new X 
   says `False`, run `meshtastic --host localhost --set mqtt.address localhost --set mqtt.json_enabled true --set mqtt.enabled true`.
   An UPDATE does not change the radio either, so this line belongs in the upgrade notes in both cases.
 
+**Security fixes, for v0.8.0 (operator 2026-12-30: "yes, fix all five before v0.8.0", then "yes" to the radio pages in MeshAnchor
+and MeshForge). Written, tested, reviewed by a non-author; full suites, CI and soak still to come. Commit ids: add at landing.
+They count only if the new X contains them. Words for "Security":**
+
+- **The map shows names and messages as plain text.** A node name written as web code could run in your browser when you
+  used Network Resilience or the simulator. In MeshAnchor a received message could do it too, with no click. Reload any
+  map page you have open after the update.
+- **The settings service on port 8081 answers only you and root,** and never a web page. Before, any account on the box
+  could read and change the gateway's settings, passwords included. If `curl` to it says "refused", use the account that
+  runs MeshForge, or `sudo`.
+- **The map's radio pages (`/api/radio/...`) answer only the box and its own LAN.** Each read could throw another program
+  off the radio. To read them from another of your networks, add that network to `/etc/meshforge/trusted_networks`.
+- **A backup is no longer sent to a box whose SSH key changed.** The backup holds this box's identity keys, unencrypted.
+
+For the upgrade notes (only if you back up to other boxes):
+- **If you reinstalled one of those boxes, backups to it stop after this update,** and the backup log says `REFUSED` and names
+  the box. Make sure it is really your box, then run the `ssh-keygen -R` line from that message as the account it names.
+  For the nightly backup that is root, so put `sudo` in front.
+
+For MeshAnchor's own notes: the same map, port 8081 and radio page fixes, and message text on the map page (port 5002) now
+answers only the box and its own LAN. Its trust file is `/etc/meshanchor/trusted_networks`.
+
 **More known issues, same REPLY-1 (found by a test 2026-12-30):** two wrong names within a minute: only the first gets a
 "Not sent". `@ NAME hello`, with a space after the `@`, goes to everyone (on purpose; the guide says so now).
 
@@ -368,6 +390,10 @@ Radio Info, wifi password in View Channel). If the new X is a later commit, this
 
 **Security gaps that stay:** the map answers on the whole LAN (by design); a gateway's own log holds message text; Radio Info
 still shows the channel keys; an old root `rnsd` stays root on a box updated from an older version; the main service runs as root.
+Added 2026-12-30 by the security review (SECURITY.md has the checks): the optional daemon and `lxmd` also run as root; backups are
+not encrypted; the optional passwordless sudo rule equals full root; opening the map can start a node collection that uses the
+radio, at most once in 30 seconds. Without the security fixes above in the new X, each of them is a known issue instead: rule on
+that first, and publish no details of an unfixed hole.
 
 **Belongs in the upgrade notes, not here:** things an UPDATE does not change on an existing box: a radio service that already
 runs as root (System > Radio Off Root), a bot under your account (Secure the Bot), an old Mosquitto file that listens on
