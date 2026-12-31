@@ -180,55 +180,76 @@ Operator's order. **Cut 12-16 until the v0.8.0 tag** (MAP-H back 12-21). Product
 
 ### NEXT
 
+Cut from 60 rows to 21 (op 12-30). A new row takes the place of one; else it goes to LATER.
+
+**Before the v0.8.0 tag**
+
 - **PUB-TEST** [MF] F — one isolated client on a public RNS network, messages both ways with a stock client we do not run. BEFORE the v0.8.0 tag, after the whole fleet is on 1.6.2; ask before connecting (op 12-30); provenance 12-30
-- **REPLY-1** [MF][MA] S+F — FIRST after v0.8.0 (op 12-30): a broadcast never turns the next plain RNS message private unseen; the broadcast address answers unknown words; one TUI action allows an RNS sender both ways. Provenance 12-30
-- **MOVE-1** [MF][MA] S+F — an old version that cannot be upgraded says so first; export, fresh install, import, same identities. After v0.8.0 (op 12-30): `plans/move1_comp1_2026_12_30.md`
-- **COMP-1** [MF][MA] F — one small part in compiled code, beside the Python one, for a measured gain. After MOVE-1 (op 12-30); same plan
-- **SD-SHOW** [MF][MA] S — the app shows this box's GB a day written, beside our measured figure for the same board. After v0.8.0 (op 12-30)
 - **DRILL-END** [MF] S — both drills judge the map page and the logs, not "service active"; a planted failure each (op 12-28)
   Arrival judged since 12-29; map + logs judged since 12-30 (`scripts/drill_end.py`). Left: upgrade drill; reply direction; control tied to the first nonce.
-GS Mesh Link audit (operator 12-21 "then yes please"); detail + links: provenance 12-21 GS-AUDIT. Ideas only, no licence.
+- **REV-SEC** [MF][MA] S+F — non-author reads owed (security-relevant): BIC-3 N1–N3 (MF `security(web): BIC-3 non-author N1-N3` + MA); the 10-07 identity arc fixes (MF `fix(identity)` + MA); the :4403 LISTEN fix (MF `fix(radio)`; MA port decision open)
+  Provenance § QUEUED 2026-10-15 ×3. `code-review medium <range>` from the main session.
+- **SEC-KRN** [MF] F — kernel CVE-2026-98432 roll 2/9; order: provenance 11-13. Session-added.
+
+**First after the tag: what a person at the keyboard notices**
+
+- **REPLY-1** [MF][MA] S+F — FIRST after v0.8.0 (op 12-30): a broadcast never turns the next plain RNS message private unseen; the broadcast address answers unknown words; one TUI action allows an RNS sender both ways. Provenance 12-30
+- **CFG-VERIFY** [MF] S — config saves read back what the radio stored. BUILT 12-30 (`utils/radio_config_write.py`): MQTT, broker apply, region, power, preset, template, replay. LEFT, named in `UNREAD_WRITERS`: channel name+key+role, owner, restore, old wizard; MA twin
+- **INBOX-T** [MF] S+F — `/inbox` + leg-counter truth, F1–F13 (echo fold hides a stranger's row; one id in two terminal buckets): same doc §C–D. Before BIC-2's view. Session-added.
+- **SD-SHOW** [MF][MA] S — the app shows this box's GB a day written, beside our measured figure for the same board. After v0.8.0 (op 12-30)
+- **LOG-309** [MF] S — ICS-309 radio log from the inbox: each message received, delivered, failed or unknown. After v0.8.0 (op 12-30); provenance 12-30
+- **REACH-1** [MF] S — who can I reach, and how do I know: last proven message per person, on the map; one storm check. After LOG-309 (op 12-30); provenance 12-30
+- **NN-PRUNE** [MF] F — NomadNet chats written by our gateways: remove after 30 days, automatically; never chats with people. After moc2's night. Provenance 12-30
+- **DOC-1** [MF][MA] S twin→MA — in-app how-tos, risky flows first
+  `plans/doc1_in_app_howtos_2026_11_03.md`
+  + provenance 12-21 GS-AUDIT
+- **TUI-OWES** [MF][MA] S+F twin→MA — the TUI must not fall behind what we can do (hfm #11; operator 10-03). Open rows:
+  #4 SDR, #6 RNS ingress pane (highest value) … #14: `plans/tui_owes_open_rows.md`. Read-only, local-box-only, 2 reviewers before first deploy.
+
+**The bigger steps**
+
+- **MOVE-1** [MF][MA] S+F — an old version that cannot be upgraded says so first; export, fresh install, import, same identities. After v0.8.0 (op 12-30): `plans/move1_comp1_2026_12_30.md`
+- **MIG-1** [MF][MA] S+F — node identity on the PUBLIC KEY, not the node number (fw 2.8): census of stores keyed on node num. Op order 3, 12-03
+- **BIC-6** [MF] S+F — best-available-route: the router uses measured leg health so a flaky RF leg cannot own paths (1.1, not a 1.0 gate)
+  Breaker on the hand-off witness first (an rnsd wedge kills all cross-mesh traffic). Needs BIC-2's measurements.
+  Design: `research/measured_routing_2026_12_29.md`. Step 1 only logs.
+  public: Pick the best working route between meshes from measured link health, not just hop count.
+  status: planned
+- **R8** [MF] S+F — one RF-leg pane: airtime against budget, per-hop success (never aggregate), dead-hop events — the operator never leaves the app to learn whether RF carries RNS (MF018)
+  With R7 (capture header). Reminder `rf-leg-view-r8`.
+  public: One screen that shows whether the radio link is actually carrying traffic: airtime used, per-hop success, dead hops.
+  status: planned
+- **Q-CLAIM** [MF][MA] S+F twin→MA — persistent-queue claim races (late `mark_failed`/`mark_delivered` resolve a row they no longer own); cure = per-claim token, grill first. `plans/q_claim_2026_10_23.md`
+- **SEC-POS** [MF] S+F — security posture (op 12-02). `plans/restore1_secpos_2026_12_02.md`
+- **OS-MOC4** [MF] F — moc4 bookworm → trixie, maybe as the new moc3, after the v0.8.0 tag, by 2027-03-31 (op 12-28): closes 8 advisories. `plans/os_moc4_trixie_2026_12_28.md`
+- **WATCH-1** [MF] S — Watchkeeper, prototype hardware: time, power, climate. v0.6 public 12-29; v0.7 (readings saved on the board) on the bench. Owner: the lab session; we review each release. MF owes only a read-only TUI pane, after v0.8.0
+  No call for testers until stable; three levels agreed (op 12-29, private STABLE.md). Own product once a stranger builds one and it helps without MF
+  public: Watchkeeper, a small separate instrument that records time, power and climate, built to say what is missing rather than guess. The code is public; we are still testing it ourselves before asking others to build one: github.com/Nursedude/watchkeeper-genesis
+  status: planned
+
+### LATER
+
+FROM NEXT 12-30 (operator "yes"; back only by taking a place there):
 
 - **MAP-OFF** [MF][MA][maps] S+F twin→MA maps:both — the live map draws pins with no internet
   Slices 1 (libraries), 2 (coastline), 3 (maps saved to a file), 4 (line-of-sight notice, saved maps name gaps), 5 (page policy, 12-28), MF + MA. Left: maps repo; provenance 12-27, 12-28.
-
-MOVED from NOW 12-16 (operator; back only by operator word):
-
 - **COMPUTE-1** [MF] S+F — distribute compute: VolcanoAI coordinates, radio-less workers compute, radios stay production; a result counts only for its tree + env (op 12-06)
   Phases 0-4, failover drill = END, evidence: provenance 12-06 COMPUTE-1.
   `compute_job.py suite`, both repos, on the TUI: built 12-25.
 - **EVAL-PF** [MF][MA] F — planted-fault benchmark per model, END-graded: the evidence for the harness's second purpose (README "How it's built")
   CAPPED at slice 1 (op 11-14). ACCEPT + grilling: provenance 12-16 EVAL-PF (moved verbatim, MF012).
 - **DOC-SHOW** [MF][MA] S twin→MA — README shows the product `plans/doc_show_grilling_2026_12_08.md`
-
-PARKED 11-04, revisit 12-04:
-
-- **DOC-1** [MF][MA] S twin→MA — in-app how-tos, risky flows first
-  `plans/doc1_in_app_howtos_2026_11_03.md`
-  + provenance 12-21 GS-AUDIT
 - **DOC-HW-SIZE** [MF] S — Pi sizing, measured: `plans/doc_show_2026_11_30.md`
 - **BOT-PLUGIN** [MF] S — bot plugin clones upstream, not our fork
 - **MA-DIAG** [MA] S+F — MA meshcore public collect: failed ≠ empty `plans/ma_bread_2026_12_08.md`
 - **BR-T2** [MF][MA] S+F twin→MA — `mesh_bridge` residuals after BR-T: provenance 12-21 BR-T2 (moved verbatim, MF012)
-- **FW28-0** [MF] S — 2 m / fw 2.8 / sensors Phase 0, no new edge (artifact S3q4BVaULGGQbRFYvsaWAV): amateur band view hides 2 m; slot formula lacks ham padding. Red first. ⚠️ Never roll 2.8.2 without upstream #12337. Library held below 2.8 since 12-30 (`requirements/core.txt`). Rest: provenance 12-30
-- **MIG-1** [MF][MA] S+F — node identity on the PUBLIC KEY, not the node number (fw 2.8): census of stores keyed on node num. Op order 3, 12-03
 - **CATCHUP-1** [MF][MA] S+F — store-and-forward per box, set in the TUI: Meshtastic S&F (meshtasticd builds it, fw 2.8.3), MeshCore room server, LXMF propagation; digest for a returning node. OPEN operator call vs shelved propagation; BR-T2 #3 first. Provenance 12-08
-- **CFG-VERIFY** [MF] S — config saves read back what the radio stored. BUILT 12-30 (`utils/radio_config_write.py`): MQTT, broker apply, region, power, preset, template, replay. LEFT, named in `UNREAD_WRITERS`: channel name+key+role, owner, restore, old wizard; MA twin
 - **AUTO-1** [MF] S — set Meshtastic `is_automation` on every bot, alert and Pilina send (MeshMonitor ignores flagged senders on new rules). Provenance 12-08
 - **MC-119** [MA] S+F — MeshCore fw 1.19.0 vs MA's pinned `meshcore==2.3.7` (PyPI 2.3.24): read companion-protocol changes, parity vs a stock 1.19 companion. Provenance 12-08
 - **R2** [MF][MA] F — moc3 antenna baseline → swap (it stays SMALL) → repeat R2 with n≥5 per size, interference logged on every run
   RNode pair moc3↔VolcanoAI, RNode-only path, operator present, baseline first, a control that can fail. Method: provenance 12-30. Reminder `rnode-pair-measure-r2`. Feeds R8.
-- **BIC-6** [MF] S+F — best-available-route: the router uses measured leg health so a flaky RF leg cannot own paths (1.1, not a 1.0 gate)
-  Breaker on the hand-off witness first (an rnsd wedge kills all cross-mesh traffic). Needs BIC-2's measurements.
-  Design: `research/measured_routing_2026_12_29.md`. Step 1 only logs.
-  public: Pick the best working route between meshes from measured link health, not just hop count.
-  status: planned
 - **BIC-15** [MF][MA] S+F twin→MA — operator line: an LXMF address with an allowlisted read-only oracle + pages over RNS
   CODE LANDED 10-14, OFF everywhere (unreadable identity quarantined, never recreated). Gate-10 PASS `578bcbdf`; pane read PASS-with-notes `bd5141d3`. OWED before any box enables it: those notes + 4-leg live acceptance on one box. Spec `.claude/plans/bic15_operator_line_2026_10_14.md`.
-- **R8** [MF] S+F — one RF-leg pane: airtime against budget, per-hop success (never aggregate), dead-hop events — the operator never leaves the app to learn whether RF carries RNS (MF018)
-  With R7 (capture header). Reminder `rf-leg-view-r8`.
-  public: One screen that shows whether the radio link is actually carrying traffic: airtime used, per-hop success, dead hops.
-  status: planned
 - **POS-4** [MF] F — fleet posture P4: UPS auto-trigger (posture by REASON, `plans/fleet_posture_controls_2026_10_05.md`)
   Waits for cabling (operator 10-05). Physics + power map: provenance 2026-11-14 (moved verbatim, MF012).
 - **NRG** [MF][MA] S+F twin→MA — NOC read grant + `box_truth/v1` export: any center reads any box once the box GRANTS it a restricted ssh key (`restrict,command=<export>`)
@@ -238,30 +259,17 @@ PARKED 11-04, revisit 12-04:
 - **R4** [MA][MF] S+F twin→MF — RNS over MeshCore (R3 decided GO 10-05): radio ownership solved in the MA supervisor, then the SMCI transport
   Candidate `afit21/Reticulum-Smart-MeshCore-Interface` 1.0.0; lands MA-first (its radio), contract shared; R5 containment BEFORE it ships to anyone. Reminder `smci-gates-r4-r5` (paused to 12-14; decide by a WRITTEN test: GO only with a named adopter or a live SMCI upstream, else park R3/R4/R6).
 - **ORC-1** [MF] S+F — oracle-leg residuals: (1) id-less fallback dedup — decide from the gateway journal (recipe: provenance 2026-11-14, moved verbatim, MF012); (3) reply channel by name (low); a real multi-hop query via moc3's tap after a reconnect is unwitnessed. Reminder `oracle-leg-hardening-arc-2026-07-05`. (4) tap is fromId-first → `wire_ids`.
-- **TUI-OWES** [MF][MA] S+F twin→MA — the TUI must not fall behind what we can do (hfm #11; operator 10-03). Open rows:
-  #4 SDR, #6 RNS ingress pane (highest value) … #14: `plans/tui_owes_open_rows.md`. Read-only, local-box-only, 2 reviewers before first deploy.
-- **INST-1** [MF] S — the installer reads the box's role. BUILT 12-30 (`install_noc.sh --role`, or the saved one): map, mosquitto, watchdog, meshtasticd, RNS; no role = as before. No role = no watchdog, it runs as root (12-30); look again once it does not
-  + journald drop-in only via `update.sh` (10-22): provenance 12-08 (moved verbatim).
 - **ECOMM** [MF] F — ECOMM kit (OpenWrt One + USB MeshToad + Starlink Mini) hot-swap made real (operator 09-15: in and out of the fleet). Reminder `ecomm-kit-hotswap-posture`.
-- **REV-SEC** [MF][MA] S+F — non-author reads owed (security-relevant): BIC-3 N1–N3 (MF `security(web): BIC-3 non-author N1-N3` + MA); the 10-07 identity arc fixes (MF `fix(identity)` + MA); the :4403 LISTEN fix (MF `fix(radio)`; MA port decision open)
-  Provenance § QUEUED 2026-10-15 ×3. `code-review medium <range>` from the main session.
 - **DET-WEDGE** [MF] F — `probe_lxmf_process_wedge` (`watchdog_probes_rns.py`) calls a lab load-run's own transient `unix_wait_for_peer` an rnsd wedge, and its cure text says "restart rnsd" (the #69 race; 10-22, moc); cure: same appendix.
   OWED: no `main_thread_wedge` fire at moc :08 / moc3 :x0 through 10-30; the unit leg `probe_main_thread_wedge` still judges one snapshot.
-- **Q-CLAIM** [MF][MA] S+F twin→MA — persistent-queue claim races (late `mark_failed`/`mark_delivered` resolve a row they no longer own); cure = per-claim token, grill first. `plans/q_claim_2026_10_23.md`
 - **GATE-REPLAY** [MF] S — every PreToolUse gate replays real traffic before/after through ONE harness (`bench_guard_replay` generalised, not copied; loop_gate, privacy, provenance check join it); counts first, alert after a soak. REPLACES per-gate replay tools (op 11-18)
 - **CS-1** [MA][MF] S+F twin→MF — MeshCore observer on meshanchor-server: companion 0x88 → meshcoretomqtt shape → local mosquitto → OUR CoreScope (upstream image, pinned) AND corescope.hawaiimesh.net (outward leg default OFF, TUI-switched); MOC reads CoreScope's API, never rebuilds its UI; MA TUI add/remove (op 11-18: both, no co-dependence). Replaces MC-OBS/HI-OBS/CS-READ (`research/landscape_2026_11_04.md`)
 - **LOG-1** [MF][MA] S+F — the first `get_logger()` in a process clears root handlers a host configured another way (`setup_logging` `_initialized` guard). Provenance § QUEUED 2026-10-18.
 - **SEC-URL3** [MF] F — urllib3 GHSA-vxq7/8988, apt copies (moc2, lehua, moc4): ACCEPTED to 2027-01-31 (`dep_advisory_accepted`).
-- **OS-MOC4** [MF] F — moc4 bookworm → trixie, maybe as the new moc3, after the v0.8.0 tag, by 2027-03-31 (op 12-28): closes 8 advisories. `plans/os_moc4_trixie_2026_12_28.md`
-- **SEC-KRN** [MF] F — kernel CVE-2026-98432 roll 2/9; order: provenance 11-13. Session-added.
 - **PARITY-1** [MF][MA] S+F — copy, then match or beat (operator 11-11): each copied feature ships with a parity test against the reference, on the SAME radios + traffic. References run in the lab only. List: provenance 12-30
 - **TRUTH-1** [MF][MA][maps][bot] S+F maps:both — claimed / wired / proven per capability, every part. Unproven = says so in-app. Grill first. First slice = the half-done fence (operator 11-14): an in-app "unproven" label from `capability_index`. Detail: provenance 12-30
   + provenance 12-21 GS-AUDIT
 - **BT-USER** [MF][MA] F — `box_truth` reads SYSTEM units only (`systemctl show meshforge-*.service`, no `--user`): a user-scope unit (mini, dream, echo) is invisible to every NOC read. Session-added 11-13 (EVAL-PF Q14).
-- **INBOX-T** [MF] S+F — `/inbox` + leg-counter truth, F1–F13 (echo fold hides a stranger's row; one id in two terminal buckets): same doc §C–D. Before BIC-2's view. Session-added.
-- **LOG-309** [MF] S — ICS-309 radio log from the inbox: each message received, delivered, failed or unknown. After v0.8.0 (op 12-30); provenance 12-30
-- **REACH-1** [MF] S — who can I reach, and how do I know: last proven message per person, on the map; one storm check. After LOG-309 (op 12-30); provenance 12-30
-- **NN-PRUNE** [MF] F — NomadNet chats written by our gateways: remove after 30 days, automatically; never chats with people. After moc2's night. Provenance 12-30
 - **PUB-LINK** [MF] S+F — optional link to a public RNS network, OFF by default, one border box. After v0.8.0, once sender rules + an announce filter are tested (op 12-30); provenance 12-30
 - **TRH-1** [MF] S — traceroute history on the web map: the data is in `traceroute_history.db`, TUI-only today (capabilities: Live NOC map)
 - **BASE-1** [MF][MA] S+F — ONE repo, MeshAnchor = an install profile (end-state (b), operator 11-14; was "shared base, two repos")
@@ -269,10 +277,6 @@ PARKED 11-04, revisit 12-04:
 - **DAI-0** [MF] S — `offline_oracle.py` corpus reads the operator's `~/.claude/.../memory` (VERIFIED 11-11): a public corpus first
 - **CLAW-1** [MF] S+F — DudeClaw: honest 24/7 RF witnesses, fleet then one ham: `plans/claw1_grilling_2026_11_11.md`
 - **PATIENT-1** [MF] S+F — `kumu`, the patient: moc3's old Pi 3B, broken on purpose, Watchkeeper as witness (op 12-28 "yes"). After the tag + moc3 swap. `plans/patient_box_2026_12_28.md`
-- **WATCH-1** [MF] S — Watchkeeper, prototype hardware: time, power, climate. v0.6 public 12-29; v0.7 (readings saved on the board) on the bench. Owner: the lab session; we review each release. MF owes only a read-only TUI pane, after v0.8.0
-  No call for testers until stable; three levels agreed (op 12-29, private STABLE.md). Own product once a stranger builds one and it helps without MF
-  public: Watchkeeper, a small separate instrument that records time, power and climate, built to say what is missing rather than guess. The code is public; we are still testing it ourselves before asking others to build one: github.com/Nursedude/watchkeeper-genesis
-  status: planned
 - **MQTT-ARCH** [MF] S+F — local broker per box, kiai the one public uplink (op 11-17): `plans/mqtt_arch_2026_11_17.md`
 - **SRC-1** [MF] S — repo is SoT, pages are the library's dated views (op 11-16/11-18): extend loop_gate TOPIC — source@sha + stale check, generated pages, catalog, `library_publish.py`. `plans/src1_library_2026_11_18.md`
   +11-17 (op): stamps both ways, stale derived from the sha; each page finding gets adopt/refute/drop. `audits/artifact_audit_2026_11_17.md`
@@ -281,10 +285,10 @@ PARKED 11-04, revisit 12-04:
   Shipped `e0cf00b8`, armed on 9/9 radios 12-25. Left: one real late-clock boot seen cured. `plans/clk1_ntp_rerate_2026_11_18.md`
   public: After a boot without network time, MeshForge restarts the radio service once the clock syncs, so the node list never freezes.
   status: planned
-
-- **SEC-POS** [MF] S+F — security posture (op 12-02). `plans/restore1_secpos_2026_12_02.md`
-
-### LATER
+- **FW28-0** [MF] S — 2 m / fw 2.8 / sensors Phase 0, no new edge (artifact S3q4BVaULGGQbRFYvsaWAV): amateur band view hides 2 m; slot formula lacks ham padding. Red first. ⚠️ Never roll 2.8.2 without upstream #12337. Library held below 2.8 since 12-30 (`requirements/core.txt`). Rest: provenance 12-30
+- **INST-1** [MF] S — the installer reads the box's role. BUILT 12-30 (`install_noc.sh --role`, or the saved one): map, mosquitto, watchdog, meshtasticd, RNS; no role = as before. No role = no watchdog, it runs as root (12-30); look again once it does not
+  + journald drop-in only via `update.sh` (10-22): provenance 12-08 (moved verbatim).
+- **COMP-1** [MF][MA] F — one small part in compiled code, beside the Python one, for a measured gain. After MOVE-1 (op 12-30); same plan
 
 - **STABLE-1** [MF] S — a stable branch that moves only at releases, after v0.8.0 (op 12-28)
 - **SER-TX** [MF] S+F — RNS→mesh via a meshtasticd-less USB node on mesh_bridge's serial leg; why/END: provenance 12-19
