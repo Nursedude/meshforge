@@ -119,14 +119,16 @@ In the conversation with the gateway:
 | `hello all` | everyone on the gateway's mesh channel (`meshforge` as installed) |
 | `@!1234abcd hello` | one node only, by its id |
 | `@BORG hello` | one node only, by its short name |
+| `@everyone hello` | everyone, whatever came before |
 
 A line that starts with `@` and a name is private. **No space after the `@`:**
 `@ BORG hello` goes to everyone. If the gateway knows no such node, or
 more than one, the message goes nowhere and a "Not sent" reply says why.
 
-**If the gateway has `reply_routing_enabled` on** (it is off as installed): a
-plain message goes only to the mesh node that last reached you, for up to 24
-hours, and nothing tells you. Start with `@!` and an id to choose the person.
+**If the gateway has `reply_routing_enabled` on** (it is off as installed): when
+someone on the mesh wrote to you ALONE, your next plain message goes back to
+them alone, for up to 24 hours, and the gateway tells you so. A message you heard
+on the channel does not do this. Start with `@everyone` to write to all.
 
 ## 6. What happened to my message?
 
@@ -136,7 +138,8 @@ hours, and nothing tells you. Start with `@!` and an id to choose the person.
 | an answer from the mesh | it got there |
 | "Not sent: this gateway only accepts messages from senders on its list" | you are not in `bridge_source_identities`. It is said at most once a day |
 | "Not sent: this gateway did not have your key yet" | send it again |
-| another "Not sent" | the reply says why. At most one a minute, so a second failure can be silent |
+| another "Not sent" | the reply says why. At most three an hour, and the third says that it is the last |
+| "... is not a command here, and your message did not go to the mesh" | you wrote to the address that only sends you the channel. Write to the gateway's own address |
 | nothing at all | cannot tell. Ask the operator whether your address is in `default_lxmf_destination`. Then restart NomadNet: it tells the network your address when it starts, and the gateway cannot answer an address it never heard |
 
 A message from the mesh has the sender in its title: `Name (!node id) via

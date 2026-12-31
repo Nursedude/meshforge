@@ -43,7 +43,7 @@ def clock(monkeypatch):
 class TestCorrelationCore:
 
     def test_record_lookup_roundtrip(self, store):
-        assert store.record(MESH_A, PEER_A, direction="m2r") is True
+        assert store.record(MESH_A, PEER_A, direction="private") is True
         assert store.lookup_reply_token(PEER_A) == TOKEN_A
 
     def test_lookup_missing_returns_none(self, store):
@@ -55,18 +55,18 @@ class TestCorrelationCore:
         loses on restart."""
         path = str(tmp_path / "corr.db")
         s1 = BridgeCorrelationStore(db_path=path)
-        assert s1.record(MESH_A, PEER_A, direction="m2r") is True
+        assert s1.record(MESH_A, PEER_A, direction="private") is True
         # Simulate a bridge restart: brand-new object, same file.
         s2 = BridgeCorrelationStore(db_path=path)
         assert s2.lookup_reply_token(PEER_A) == TOKEN_A
 
     def test_latest_m2r_wins(self, store, clock):
-        store.record(MESH_A, PEER_A, direction="m2r")
+        store.record(MESH_A, PEER_A, direction="private")
         clock[0] = 1010.0
-        store.record(MESH_B, PEER_A, direction="m2r")  # B last messaged peer A
+        store.record(MESH_B, PEER_A, direction="private")  # B last messaged peer A
         assert store.lookup_reply_token(PEER_A) == TOKEN_B
         clock[0] = 1020.0
-        store.record(MESH_A, PEER_A, direction="m2r")  # A again — most recent
+        store.record(MESH_A, PEER_A, direction="private")  # A again — most recent
         assert store.lookup_reply_token(PEER_A) == TOKEN_A
 
     def test_direction_isolation(self, store):
@@ -75,7 +75,7 @@ class TestCorrelationCore:
         assert store.lookup_reply_token(PEER_A) is None
 
     def test_ttl_expiry(self, store, clock):
-        store.record(MESH_A, PEER_A, direction="m2r")
+        store.record(MESH_A, PEER_A, direction="private")
         clock[0] = 1000.0 + DEFAULT_TTL_SEC + 1
         assert store.lookup_reply_token(PEER_A) is None  # lazy TTL in WHERE
         assert store.expire_idle() == 1                  # physically pruned
@@ -83,11 +83,11 @@ class TestCorrelationCore:
 
     def test_max_rows_oldest_evicted(self, tmp_path, clock):
         s = BridgeCorrelationStore(db_path=str(tmp_path / "s.db"), max_rows=2)
-        s.record(MESH_A, PEER_A, direction="m2r")
+        s.record(MESH_A, PEER_A, direction="private")
         clock[0] = 1010.0
-        s.record(MESH_B, PEER_A, direction="m2r")
+        s.record(MESH_B, PEER_A, direction="private")
         clock[0] = 1020.0
-        s.record(MESH_A, PEER_B, direction="m2r")
+        s.record(MESH_A, PEER_B, direction="private")
         assert s.expire_idle() == 1          # cap-evict the oldest row
         assert s.active_count() == 2
 
@@ -101,19 +101,19 @@ class TestCorrelationCore:
 
     def test_normalization(self, store):
         assert store.record("!AABB0042", PEER_A.upper(),
-                            direction="m2r") is True
+                            direction="private") is True
         assert store.lookup_reply_token(PEER_A) == TOKEN_A
         assert store.lookup_reply_token(PEER_A.upper()) == TOKEN_A
 
     def test_packet_id_bool_guard(self, store):
         """bool is an int subclass — must not land in the int column."""
-        assert store.record(MESH_A, PEER_A, direction="m2r",
+        assert store.record(MESH_A, PEER_A, direction="private",
                             mesh_packet_id=True) is True
         rows = store.list_recent()
         assert rows[0]["mesh_packet_id"] is None
 
     def test_list_recent_shape(self, store):
-        store.record(MESH_A, PEER_A, direction="m2r", channel="meshforge")
+        store.record(MESH_A, PEER_A, direction="private", channel="meshforge")
         rows = store.list_recent()
         assert set(rows[0].keys()) == {
             "corr_id", "mesh_node", "mesh_packet_id", "channel",
@@ -122,8 +122,8 @@ class TestCorrelationCore:
         assert rows[0]["channel"] == "meshforge"
 
     def test_clear(self, store):
-        store.record(MESH_A, PEER_A, direction="m2r")
-        store.record(MESH_B, PEER_B, direction="m2r")
+        store.record(MESH_A, PEER_A, direction="private")
+        store.record(MESH_B, PEER_B, direction="private")
         assert store.clear() == 2
         assert store.active_count() == 0
 
@@ -139,7 +139,7 @@ class TestCorrelationSafety:
     def test_first_use_opens_db(self, tmp_path):
         path = tmp_path / "lazy.db"
         s = BridgeCorrelationStore(db_path=str(path))
-        s.record(MESH_A, PEER_A, direction="m2r")
+        s.record(MESH_A, PEER_A, direction="private")
         assert path.exists()
 
     def test_lookup_only_does_not_create_until_resolved(self, tmp_path):
@@ -152,7 +152,7 @@ class TestCorrelationSafety:
 
     def test_never_raises_on_bad_path(self):
         s = BridgeCorrelationStore(db_path="/nonexistent_dir/nope/x.db")
-        assert s.record(MESH_A, PEER_A, direction="m2r") is False
+        assert s.record(MESH_A, PEER_A, direction="private") is False
         assert s.lookup_reply_token(PEER_A) is None
         assert s.active_count() == 0
         assert s.expire_idle() == 0

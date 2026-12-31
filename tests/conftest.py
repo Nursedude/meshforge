@@ -895,6 +895,7 @@ def _isolate_node_cache_files(_per_test_isolation_dir):
 _OPERATOR_STORE_MODULES = (
     "commands.messaging",              # messages.db
     "gateway.correlation_store",       # gateway_correlation.db
+    "gateway.session_store",           # gateway_sessions.db (2026-12-30: missed until a test wrote it)
     "gateway.message_queue",           # message_queue.db
     # mesh_bridge_queues/p2s.db + s2p.db — MeshtasticPresetBridge() resolves
     # the home through ITS OWN import; only per-file fixtures covered it

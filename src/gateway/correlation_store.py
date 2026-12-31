@@ -53,7 +53,10 @@ DEFAULT_MAX_ROWS = 4096        # per-message (not per-pair) — larger than sess
 
 _MESHTASTIC_RE = re.compile(r'^!([0-9a-f]{8})$')
 _HEX32_RE = re.compile(r'^[0-9a-f]{32}$')
-_DIRECTIONS = ('m2r', 'r2m')
+#: 'private' = a mesh node wrote to this RNS peer ALONE (REPLY-1 B): only that
+#: lets a plain answer go back privately. 'm2r' = the channel reached them; it is
+#: no longer written, and an old row counts only where a session confirms it.
+_DIRECTIONS = ('m2r', 'r2m', 'private')
 
 
 class BridgeCorrelationStore:
@@ -198,8 +201,8 @@ class BridgeCorrelationStore:
             logger.warning(f"correlation record failed: {e}")
             return False
 
-    def lookup_reply_token(self, rns_peer_hash) -> Optional[str]:
-        """Latest non-expired m2r mesh node for this RNS peer, as a reply token.
+    def lookup_reply_token(self, rns_peer_hash, direction: str = 'private') -> Optional[str]:
+        """Latest non-expired ``direction`` mesh node for this RNS peer, as a reply token.
 
         Returns the canonical ``meshtastic:!hex8`` token shape so it slots
         straight into ``_resolve_reply_token`` — which re-validates the
@@ -217,10 +220,10 @@ class BridgeCorrelationStore:
                 try:
                     row = conn.execute(
                         "SELECT mesh_node FROM bridge_correlation "
-                        "WHERE rns_peer_hash = ? AND direction = 'm2r' "
+                        "WHERE rns_peer_hash = ? AND direction = ? "
                         "AND last_interaction_ts >= ? "
                         "ORDER BY last_interaction_ts DESC LIMIT 1",
-                        (p, cutoff),
+                        (p, direction, cutoff),
                     ).fetchone()
                 finally:
                     conn.close()
@@ -230,6 +233,27 @@ class BridgeCorrelationStore:
         except Exception as e:
             logger.warning(f"correlation lookup failed: {e}")
             return None
+
+    def has_row(self, mesh_node, rns_peer_hash, direction: str) -> bool:
+        """Is there a non-expired row for exactly this pair?"""
+        try:
+            m, p = self._norm_mesh(mesh_node), self._norm_rns(rns_peer_hash)
+            if m is None or p is None:
+                return False
+            path = self._ensure_db()
+            with self._lock:
+                conn = connect_tuned(path)
+                try:
+                    return conn.execute(
+                        "SELECT 1 FROM bridge_correlation WHERE mesh_node = ? AND "
+                        "rns_peer_hash = ? AND direction = ? AND "
+                        "last_interaction_ts >= ? LIMIT 1",
+                        (m, p, direction, time.time() - self._ttl)).fetchone() is not None
+                finally:
+                    conn.close()
+        except Exception as e:
+            logger.warning(f"correlation lookup failed: {e}")
+            return False
 
     def expire_idle(self) -> int:
         """Prune expired rows + enforce the row cap. Returns rows removed."""

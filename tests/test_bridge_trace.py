@@ -508,8 +508,8 @@ def test_a_receiver_never_tried_is_said(live):
     live._reply_routing_on = lambda: True
     live._reply_excluded = lambda *a, **k: False
     live._peer_gateway_hash_set = lambda: set()
-    live._reply_context = MagicMock()
-    live._reply_context.record.side_effect = RuntimeError("boom")
+    # an error after the first send: the step that follows each send raises
+    live._sessions_on = MagicMock(side_effect=[False, RuntimeError("boom")])
     _bridge_one(live, _mesh_message())
     _prove(live.made[0])
     assert len(live.made) == 1

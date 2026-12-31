@@ -256,8 +256,7 @@ class M2RAccountingMixin:
         Never raises: the message is already delivered and counted."""
         try:
             self._sessions.touch(source_id, peer_hex)
-            if reply_token is not None and self._reply_routing_on():
-                self._reply_context.record(peer_hex, reply_token)
+            self._arm_private_answer(source_id, peer_hex, reply_token)
         except Exception as e:  # noqa: BLE001 — witness, never propagate
             with self._stats_lock:
                 self._m2r_bump('m2r_session_refresh_errors')

@@ -24,6 +24,7 @@ import threading
 from typing import Optional
 
 from gateway import bridge_trace, notice_limit
+from gateway.canonical_message import format_reply_token
 from gateway.meshcore_contact_match import norm_name
 from gateway.net_prefix import incomplete_text, rns_text, split_net
 from gateway.notice_limit import NoticeLimit, reverified, route_known
@@ -196,6 +197,46 @@ class PrivateAddressMixin:
 
     def _limit(self, name: str, *args, **kw) -> NoticeLimit:
         return self.__dict__.setdefault(name, NoticeLimit(*args, **kw))
+
+    def _arm_private_answer(self, mesh_id: str, peer_hex: str, reply_token) -> None:
+        """This person got a PRIVATE message from ``mesh_id``: their next plain
+        text goes back to it. On disk too: forgotten at a restart, a private
+        talk would go on in public."""
+        if not self._reply_routing_on() or not reply_token:
+            return
+        self._reply_context.record(peer_hex, reply_token)
+        self._correlation.record(mesh_id, peer_hex, direction="private")
+
+    def _stored_private_answer(self, peer_hex: str):
+        """The reply token from before a restart, or None. Before REPLY-1 B the
+        private talks were not marked: a row of any node with a live private
+        session with this person counts then, the newest session first. The
+        newest ROW does not: that is nearly always someone on the channel."""
+        token = self._correlation.lookup_reply_token(peer_hex)
+        if token is None and self._sessions_on():
+            for s in self._sessions.list_active():
+                if (str(s.get("rns_peer_hash", "")).lower() == peer_hex
+                        and self._correlation.has_row(s["mesh_id"], peer_hex, "m2r")):
+                    return format_reply_token("meshtastic", s["mesh_id"])
+        return token
+
+    def _say_it_went_privately(self, msg, destination, route: str) -> None:
+        """The gateway chose the receiver, not the person: say so, once an hour
+        for each receiver."""
+        if not destination or not route.startswith(("memory", "contact")):
+            return
+        if not self._limit("_private_said", 3600.0, cap=1024).allow(f"{msg.source_id}>{destination}"):
+            return
+        node = self.node_tracker.get_node_by_mesh_id(destination)
+        name = str(getattr(node, "short_name", "") or "") if node else ""
+        who = f"{name} ({destination})" if name else destination
+        try:
+            self.send_to_rns(
+                f"Sent privately to {who}, as an answer to them. To write to "
+                "everyone, start with @everyone.", bytes.fromhex(msg.source_id),
+                title=TITLE, source="local")
+        except Exception as e:  # noqa: BLE001 — the message itself is on its way
+            logger.warning("private notice not sent: %s", type(e).__name__)
 
     def _tell_sender(self, source_id, text: str) -> None:
         nth = self.__dict__.setdefault("_person_notices", PersonNotices()).nth(

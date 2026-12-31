@@ -64,9 +64,14 @@ PRIVATE_NOTICE_WINDOW_S = 600.0
 # these is a human reply, so they must neither seed the reply-context memory
 # nor be auto-directed as a downlink ([RNS: is covered separately by
 # is_already_bridged).
+#: "@everyone text" is public whatever the gateway remembers. No Meshtastic short
+#: name is longer than 4 characters, so it can hide nobody's.
+EVERYONE_WORD = "@everyone"
+
 _REPLY_EXCLUDED_PREFIXES = (
     "[delivered:", "[failed:", "[timeout:", "[Mesh:", "[MC:", "[ch",
     "✗ Not sent",      # a gateway's own notice (_private_address.py)
+    "Sent privately to",   # likewise (_say_it_went_privately)
 )
 
 
@@ -325,9 +330,7 @@ class MessageTransformMixin(PrivateAddressMixin, PeerRelayMixin):
                         source=self._leg_source(msg)):
                     sent_count = 1  # on the wire: a raise below must not requeue
                     self._sessions.touch(msg.source_id, peer_hex)
-                    if self._reply_routing_on():
-                        # Keep the step-1 R→M memory warm for the peer.
-                        self._reply_context.record(peer_hex, reply_token)
+                    self._arm_private_answer(msg.source_id, peer_hex, reply_token)
                     with self._stats_lock:
                         self.stats['session_routed_m2r'] = (
                             self.stats.get('session_routed_m2r', 0) + 1)
@@ -398,17 +401,16 @@ class MessageTransformMixin(PrivateAddressMixin, PeerRelayMixin):
                     except ValueError:
                         logger.warning(f"Invalid default_lxmf_destination hex: {hex_str!r}")
 
-            # Theme-A step 1: remember which mesh node messaged each RNS
-            # peer so a stock-client reply (no @addr, no echoed fields) can
-            # be auto-directed back. Gated; never seeded by re-bridged /
-            # synthetic content, and never for peer-gateway hashes
-            # (infrastructure threads don't reply).
+            # REPLY-1 B: only a message for ONE person lets their plain answer
+            # go back privately. The channel fan-out used to do it for every
+            # receiver, so their next public words went to one node, unsaid
+            # (live 2026-12-30). Never for synthetic content or peer gateways.
             record_ok = (
-                self._reply_routing_on()
+                directed_m2r_dest is not None
                 and msg.source_id
                 and not self._reply_excluded(content, {})
+                and directed_m2r_dest.hex().lower() not in self._peer_gateway_hash_set()
             )
-            peer_gateways = self._peer_gateway_hash_set() if record_ok else set()
 
             if not destinations:
                 bridge_trace.mark("failed", "rns", reason="no RNS destination configured")
@@ -421,18 +423,8 @@ class MessageTransformMixin(PrivateAddressMixin, PeerRelayMixin):
                                     source=self._leg_source(msg)):
                     sent_count += 1
                     if record_ok:
-                        dest_hex = dest_hash.hex().lower()
-                        if dest_hex not in peer_gateways:
-                            self._reply_context.record(dest_hex, reply_token)
-                            # Thread-2: durable mirror of the reply mapping
-                            # so it survives a bridge restart (the property
-                            # the in-memory cache loses). Channel by NAME
-                            # (#77), not the box-local slot index.
-                            self._correlation.record(
-                                msg.source_id, dest_hex,
-                                channel=str(
-                                    (msg.metadata or {}).get("channel", "")),
-                                direction="m2r")
+                        self._arm_private_answer(
+                            msg.source_id, dest_hash.hex().lower(), reply_token)
                     # Theme-A step 3: a successful DIRECTED M→R DM opens/
                     # refreshes the session (broadcast fan-out never does).
                     if (self._sessions_on()
@@ -1065,7 +1057,21 @@ class MessageTransformMixin(PrivateAddressMixin, PeerRelayMixin):
             # mesh_bridge's forward of the same packet (review 2026-07-01;
             # the live 0743 shape escaped only because the name was
             # unresolved on that box).
-            if (body.lstrip().startswith('@')
+            to_everyone = False
+            words = body.split(None, 1)
+            if (words and words[0].rstrip(":,").lower() == EVERYONE_WORD and not unverified
+                    and not self._reply_excluded(original_body, lxmf_fields,
+                                                 msg.source_id or '')):
+                # the words go on without it: an older peer would refuse the name
+                if len(words) < 2:
+                    self._relay_skipped = "no text"
+                    bridge_trace.mark("not_sent", "meshtastic", reason="no text")
+                    self._tell_sender(msg.source_id, "\u2717 Not sent: write your "
+                                      "text after @everyone, in the same message.")
+                    return
+                to_everyone = True
+                original_body = body = words[1]
+            elif (body.lstrip().startswith('@')
                     and lxmf_fields.get('meshforge_source_network')
                     != 'meshtastic'):
                 address = self._address(body)
@@ -1091,7 +1097,7 @@ class MessageTransformMixin(PrivateAddressMixin, PeerRelayMixin):
             # precedence: explicit @addr (above, always wins) > echoed
             # meshforge_reply_to field > reply-context memory > identity
             # SSOT contact rung (step 2, needs its own flag too) > broadcast.
-            if (destination is None and not unverified
+            if (destination is None and not to_everyone and not unverified
                     and self._reply_routing_on()
                     and not self._reply_excluded(
                         original_body, lxmf_fields, msg.source_id or '')):
@@ -1109,7 +1115,7 @@ class MessageTransformMixin(PrivateAddressMixin, PeerRelayMixin):
                     token = self._reply_context.get(key)
                     db_hit = False
                     if token is None:
-                        token = self._correlation.lookup_reply_token(key)
+                        token = self._stored_private_answer(key)
                         if token:
                             db_hit = True
                             self._reply_context.record(key, token)
@@ -1364,6 +1370,8 @@ class MessageTransformMixin(PrivateAddressMixin, PeerRelayMixin):
                 self._maybe_touch_session_r2m(
                     msg, destination, original_body, lxmf_fields)
                 if enqueued:
+                    self._say_it_went_privately(msg, destination, reply_route)
+                if enqueued:
                     note = f", {suppressed} dup-suppressed" if suppressed else ""
                     logger.info(
                         f"Bridge RNS→Mesh (queued{tag}{multi}{note}): {shown}"
@@ -1417,6 +1425,7 @@ class MessageTransformMixin(PrivateAddressMixin, PeerRelayMixin):
                 # session (gated + excluded inside the helper).
                 self._maybe_touch_session_r2m(
                     msg, destination, original_body, lxmf_fields)
+                self._say_it_went_privately(msg, destination, reply_route)
                 if not relayed_by:
                     self._maybe_relay_to_peers(msg, relay_body)
             else:

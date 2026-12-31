@@ -161,6 +161,11 @@ def build_bridge_with_real_pipeline(*, config, mock_daemon):
     finally:
         PersistentMessageQueue.__init__ = _orig_pmq_init
 
+    # These open ~/.config/meshforge on first use: a test on 2026-12-30 wrote a
+    # session into the dev box's own file.
+    for store, name in ((bridge._sessions, "sessions.db"), (bridge._correlation, "correlation.db")):
+        store._db_path = str(Path(db_path).parent / name)
+
     if bridge._persistent_queue:
         bridge._persistent_queue.start_processing(interval=0.05)
 

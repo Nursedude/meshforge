@@ -210,7 +210,7 @@ def _surviving_bridge_threads():
 
 
 @pytest.fixture
-def bridge():
+def bridge(tmp_path):
     """Create a fully-mocked RNSMeshtasticBridge for unit testing."""
     with patch("gateway.rns_bridge.GatewayConfig") as MockConfig, \
          patch("gateway.rns_bridge.get_node_tracker") as MockTracker, \
@@ -241,6 +241,9 @@ def bridge():
 
         from gateway.rns_bridge import RNSMeshtasticBridge
         b = RNSMeshtasticBridge(config=mock_config)
+        # one test's private talk must not answer the next test's lookup
+        b._correlation._db_path = str(tmp_path / "bridge_correlation.db")
+        b._sessions._db_path = str(tmp_path / "bridge_sessions.db")
         yield b
         # Teardown: stop the bridge so any loops a start()-ing test spawned are
         # halted BEFORE this fixture's `with` exits. start() launches daemon
@@ -3400,16 +3403,6 @@ class TestReplyRoutingMeshToRNS:
 
         assert captured["fields"]["meshforge_reply_to"] == "meshtastic:!aabb0042"
 
-    def test_records_context_when_enabled(self, bridge):
-        bridge.config.rns.reply_routing_enabled = True
-        bridge.config.rns.get_lxmf_destinations.return_value = [self.DEST]
-        bridge.config.rns.get_peer_gateway_destinations.return_value = []
-
-        with patch.object(bridge, 'send_to_rns', return_value=True):
-            bridge._process_mesh_to_rns(self._msg())
-
-        assert bridge._reply_context.get(self.DEST) == "meshtastic:!aabb0042"
-
     def test_no_record_when_flag_off(self, bridge):
         bridge.config.rns.reply_routing_enabled = False
         bridge.config.rns.get_lxmf_destinations.return_value = [self.DEST]
@@ -3433,8 +3426,9 @@ class TestReplyRoutingMeshToRNS:
 
         assert len(bridge._reply_context) == 0
 
-    def test_broadcast_fanout_records_each_peer(self, bridge):
-        """The NomadNet case: fan-out to N inboxes remembers each thread."""
+    def test_the_channel_arms_nobodys_private_answer(self, bridge):
+        """REPLY-1 B: it did for every receiver, so their next public words
+        went to one node (live 2026-12-30)."""
         bridge.config.rns.reply_routing_enabled = True
         bridge.config.rns.get_lxmf_destinations.return_value = [
             self.DEST, self.DEST2,
@@ -3444,22 +3438,17 @@ class TestReplyRoutingMeshToRNS:
         with patch.object(bridge, 'send_to_rns', return_value=True):
             bridge._process_mesh_to_rns(self._msg())
 
-        assert bridge._reply_context.get(self.DEST) == "meshtastic:!aabb0042"
-        assert bridge._reply_context.get(self.DEST2) == "meshtastic:!aabb0042"
+        assert len(bridge._reply_context) == 0
 
-    def test_peer_gateway_destination_not_recorded(self, bridge):
-        """Infrastructure threads never reply — don't remember them."""
+    def test_a_message_for_one_person_arms_theirs_only(self, bridge):
         bridge.config.rns.reply_routing_enabled = True
-        bridge.config.rns.get_lxmf_destinations.return_value = [
-            self.DEST, self.DEST2,
-        ]
-        bridge.config.rns.get_peer_gateway_destinations.return_value = [self.DEST2]
-
-        with patch.object(bridge, 'send_to_rns', return_value=True):
-            bridge._process_mesh_to_rns(self._msg())
-
+        bridge.config.rns.get_peer_gateway_destinations.return_value = []
+        msg = self._msg()
+        msg.destination_id, msg.is_broadcast = self.DEST, False
+        with patch.object(bridge, 'send_to_rns', return_value=True), \
+                patch.object(bridge, '_get_rns_destination', return_value=bytes.fromhex(self.DEST)):
+            bridge._process_mesh_to_rns(msg)
         assert bridge._reply_context.get(self.DEST) == "meshtastic:!aabb0042"
-        assert bridge._reply_context.get(self.DEST2) is None
 
     def test_already_bridged_content_not_recorded(self, bridge):
         """[RNS:-tagged content is a re-bridge, not a fresh mesh thread."""
@@ -3668,7 +3657,7 @@ class TestReplyRoutingEndToEnd:
 
     PEER = "6b1a0120941444587d7d1dc1bf6d64d7"
 
-    def test_round_trip_reply_threads_back(self, bridge):
+    def test_an_answer_to_a_channel_message_goes_to_the_channel(self, bridge):
         from gateway.rns_bridge import BridgedMessage
         bridge.config.rns.reply_routing_enabled = True
         bridge.config.rns.get_lxmf_destinations.return_value = [self.PEER]
@@ -3696,9 +3685,9 @@ class TestReplyRoutingEndToEnd:
         with patch.object(bridge, 'send_to_meshtastic', side_effect=capture_send):
             bridge._process_rns_to_mesh(reply)
 
-        assert captured["destination"] == "!aabb0042"
+        assert captured["destination"] is None
         assert "copy loud and clear" in captured["content"]
-        assert bridge.stats['reply_routed_from_memory'] == 1
+        assert bridge.stats.get('reply_routed_from_memory', 0) == 0
 
 
 class TestCorrelationRestartReplyRouting:
@@ -3741,7 +3730,7 @@ class TestCorrelationRestartReplyRouting:
     def test_durable_rung_routes_after_restart(self, bridge, tmp_path):
         corr = self._enable(bridge, tmp_path)
         # M→R happened pre-restart: the durable store holds the mapping.
-        corr.record(self.NODE, self.PEER, direction="m2r")
+        corr.record(self.NODE, self.PEER, direction="private")
         # Post-restart shape: the in-memory cache is empty.
         bridge._reply_context.clear()
 
@@ -3753,9 +3742,27 @@ class TestCorrelationRestartReplyRouting:
         # The DB hit warmed the in-process cache for next time.
         assert bridge._reply_context.get(self.PEER) == "meshtastic:" + self.NODE
 
-    def test_cache_hit_skips_db(self, bridge, tmp_path):
+    @pytest.mark.parametrize("talked", [True, False])
+    def test_an_old_row_counts_only_if_they_talked_privately(self, bridge, tmp_path, talked):
+        """Written before REPLY-1 B: it may come from the channel."""
+        from gateway.session_store import SessionStore
         corr = self._enable(bridge, tmp_path)
         corr.record(self.NODE, self.PEER, direction="m2r")
+        # the newest row is nearly always the channel's: it was written for
+        # every message anyone heard (Fable 12-30)
+        corr.record("!0badf00d", self.PEER, direction="m2r")
+        bridge.config.rns.sessions_enabled = True
+        bridge._sessions = SessionStore(db_path=str(tmp_path / "s.db"))
+        if talked:
+            bridge._sessions.touch(self.NODE, self.PEER)
+        bridge._reply_context.clear()
+        with patch.object(bridge, 'send_to_rns', return_value=True):
+            captured = self._capture(bridge, self._msg())
+        assert captured["destination"] == (self.NODE if talked else None)
+
+    def test_cache_hit_skips_db(self, bridge, tmp_path):
+        corr = self._enable(bridge, tmp_path)
+        corr.record(self.NODE, self.PEER, direction="private")
         # Cache already warm — the fast path wins, route is 'memory'.
         bridge._reply_context.record(self.PEER, "meshtastic:!55556666")
 
@@ -3767,7 +3774,7 @@ class TestCorrelationRestartReplyRouting:
 
     def test_flag_off_never_touches_durable_store(self, bridge, tmp_path):
         corr = self._enable(bridge, tmp_path)
-        corr.record(self.NODE, self.PEER, direction="m2r")
+        corr.record(self.NODE, self.PEER, direction="private")
         bridge.config.rns.reply_routing_enabled = False  # flag off
         bridge._reply_context.clear()
 

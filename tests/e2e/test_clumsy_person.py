@@ -17,6 +17,7 @@ from tests.test_meshtastic_broadcast_bridge import (  # noqa: F401 — fixtures
 
 ME = "ab" * 16
 EVERYONE = 0xFFFFFFFF
+NODE = 0x1234ABCD
 reply_1 = pytest.mark.xfail(strict=True, raises=AssertionError, reason="REPLY-1, after v0.8.0")
 
 
@@ -26,6 +27,21 @@ class Person:
     def __init__(self, bridge, radio):
         self.bridge, self.radio, self.told = bridge, radio, []
         bridge.send_to_rns = lambda text, dest=None, **kw: self.told.append(text) or True
+
+    def hears(self, text, private):
+        """A mesh node writes: on the channel, or to the gateway for ME alone."""
+        from datetime import datetime
+        from gateway.rns_bridge import BridgedMessage
+        b, node = self.bridge, f"!{NODE:08x}"
+        b._own_mesh_node_id = lambda: "!0000beef"
+        b.config.rns.default_lxmf_destination = ME
+        if private:
+            b._sessions.touch(node, ME)
+        b._process_mesh_to_rns(BridgedMessage(
+            source_network="meshtastic", source_id=node, content=text,
+            destination_id="!0000beef" if private else None, is_broadcast=not private,
+            timestamp=datetime.now(), metadata={}))
+        assert self.told.pop() == text and not self.told, self.told   # they did get it
 
     def types(self, *lines):
         from gateway.rns_bridge import BridgedMessage
@@ -53,7 +69,7 @@ def person(mock_meshtasticd, gateway_identity_dir, queue_db_path):
     pytest.importorskip("meshtastic")
     cfg = make_e2e_config(gateway_identity_dir=gateway_identity_dir, queue_db_path=queue_db_path,
                           meshtasticd_url=mock_meshtasticd.url)
-    cfg.rns.reply_routing_enabled = True
+    cfg.rns.reply_routing_enabled = cfg.rns.sessions_enabled = True
     bridge = build_bridge_with_real_pipeline(config=cfg, mock_daemon=mock_meshtasticd)
     yield Person(bridge, mock_meshtasticd)
     bridge._persistent_queue.stop_processing()
@@ -103,12 +119,35 @@ def test_the_same_word_again_is_sent_or_explained(person):
     assert len(person.mesh) + len(person.told) == 2
 
 
-@reply_1
-def test_plain_text_after_hearing_someone_is_public_or_explained(person):
+def test_plain_text_after_hearing_the_channel_is_public(person):
     """Live 2026-12-30 12:20: 'leaderboard' went privately to the node heard last."""
-    person.bridge._reply_context.record(ME, "meshtastic:!1234abcd")
-    person.types("leaderboard")
-    assert person.mesh == [(EVERYONE, "leaderboard")] or person.told
+    person.hears("good morning", private=False)
+    assert person.types("leaderboard").mesh == [(EVERYONE, "leaderboard")] and not person.told
+
+
+def test_a_private_answer_stays_private_and_says_so_once(person):
+    person.hears("just for you", private=True)
+    person.types("thanks").types("see you")
+    assert person.mesh == [(NODE, "thanks"), (NODE, "see you")]
+    assert len(person.told) == 1 and "privately" in person.told[0] and "@everyone" in person.told[0]
+
+
+def test_a_private_talk_does_not_become_public_after_a_restart(person):
+    person.hears("just for you", private=True)
+    person.bridge._reply_context.clear()          # what a gateway restart forgets
+    assert person.types("my secret").mesh == [(NODE, "my secret")]
+
+
+def test_everyone_gets_it_when_they_say_so(person):
+    person.hears("just for you", private=True)
+    assert person.types("@everyone net at 8").mesh == [(EVERYONE, "net at 8")]
+    assert person.types("@Everyone: again").mesh[-1] == (EVERYONE, "again")
+
+
+def test_everyone_without_a_text_goes_to_nobody(person):
+    person.hears("just for you", private=True)
+    person.types("@everyone")
+    assert person.mesh == [] and len(person.told) == 1 and "Not sent" in person.told[0]
 
 
 @pytest.mark.parametrize("word", ["help", "channels", "subscribe", "  Help ", "", "tide", "subcribe"])
