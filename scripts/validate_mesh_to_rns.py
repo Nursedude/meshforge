@@ -166,7 +166,8 @@ def probe_plan(cfg, nonce: str) -> dict:
         "topic": f"{mq.root_topic}/2/json/{mq.channel}/{node}",
         "payload": payload,
         "text": text,
-        "dest_hex": (cfg.rns.default_lxmf_destination or "").strip().lower(),
+        # one address or a list; this box's own is looked for in main()
+        "dests": [d.strip().lower() for d in cfg.rns.get_lxmf_destinations()],
     }
 
 
@@ -353,7 +354,7 @@ def main(argv=None) -> int:
         return _verdict(REFUSED)
     nonce = secrets.token_hex(6)
     plan = probe_plan(cfg, nonce)
-    if len(plan["dest_hex"]) != 32:
+    if not any(len(d) == 32 for d in plan["dests"]):
         print("UNKNOWN — gateway.json has no rns.default_lxmf_destination "
               "(32 hex); run scripts/configure_gateway.sh", file=sys.stderr)
         return _verdict(UNKNOWN)
@@ -374,8 +375,8 @@ def main(argv=None) -> int:
         print(f"UNKNOWN — could not load the identity at {id_path}", file=sys.stderr)
         return _verdict(UNKNOWN)
     own_hex = RNS.Destination.hash(identity, "lxmf", "delivery").hex()
-    if own_hex != plan["dest_hex"]:
-        print(f"REFUSED — the gateway delivers to {plan['dest_hex']}, this identity "
+    if own_hex not in plan["dests"]:
+        print(f"REFUSED — the gateway delivers to {', '.join(plan['dests'])}, this identity "
               f"is {own_hex}; re-run scripts/configure_gateway.sh", file=sys.stderr)
         return _verdict(REFUSED)
     nn_storage = id_path.parent

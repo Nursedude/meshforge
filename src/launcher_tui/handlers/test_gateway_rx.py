@@ -100,8 +100,7 @@ class TestGatewayRxHandler(BaseHandler):
             ):
                 return
 
-        rns_dest = (config.rns.default_lxmf_destination or "").strip()
-        if not rns_dest:
+        if not config.rns.get_lxmf_destinations():
             self.ctx.dialog.msgbox(
                 "Missing LXMF Destination",
                 "rns.default_lxmf_destination is empty.\n\n"

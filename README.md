@@ -317,9 +317,8 @@ python3 src/standalone.py
 </p>
 
 After the install above, on a box with a Meshtastic radio running under
-`meshtasticd`. Steps 1 and 3 are safe to re-run. Step 4 writes `gateway.json`
-from its template: anything you added by hand is only in the backup it leaves
-beside it. Step 2's `psk random`
+`meshtasticd`. Steps 1 and 3 are safe to re-run. Step 4 keeps the settings in
+your `gateway.json`, says what it changes, and leaves a backup beside it when it changes the file. Step 2's `psk random`
 makes a NEW key — run it once, on your first gateway only (re-running it
 cuts off every radio already sharing the old key).
 

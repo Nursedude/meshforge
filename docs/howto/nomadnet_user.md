@@ -107,8 +107,9 @@ Then:
 sudo systemctl restart meshforge-gateway
 ```
 
-> **Running `configure_gateway.sh` again writes this file new** and drops the
-> addresses you added. It leaves a copy beside it, `gateway.json.bak.<date>`.
+> **Running `configure_gateway.sh` again keeps your settings** and says what it
+> changes. A single address (not a list) in `default_lxmf_destination` becomes this
+> box's own NomadNet. When it changes the file, it leaves a copy beside it, `gateway.json.bak.<date>`.
 
 ## 5. Write
 

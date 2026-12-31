@@ -158,7 +158,7 @@ def test_in_nomadnet_publishes_only_to_this_nomadnet(tmp_path, monkeypatch, dest
     monkeypatch.setattr("utils.paths.get_real_user_home", lambda: tmp_path)
     monkeypatch.setattr(v, "load_gateway_config", lambda: (SimpleNamespace(), None))
     monkeypatch.setattr(v, "nomadnet_pids", lambda: (running, 0))
-    monkeypatch.setattr(v, "probe_plan", lambda c, n: {"dest_hex": dest, "topic": "t", "payload": {}})
+    monkeypatch.setattr(v, "probe_plan", lambda c, n: {"dests": [dest], "topic": "t", "payload": {}})
     monkeypatch.setattr(v, "await_in_nomadnet",
                         lambda c, p, n, storage, t: asked.append(storage) or v.ARRIVED)
     assert v.main(["--in-nomadnet"]) == want

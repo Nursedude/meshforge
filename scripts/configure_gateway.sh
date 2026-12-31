@@ -9,8 +9,9 @@
 #                                 previous gateway.json.
 #
 # Per Issue #31 (no silent persistent system changes), only runs on explicit
-# operator action. A re-run writes gateway.json new from the template: anything
-# added by hand is only in the .bak.<timestamp> copy it leaves beside it.
+# operator action. A re-run keeps the gateway.json in use and changes only what this
+# script owns, saying each change (gateway_config_keep.py). For a new file from the
+# template, move the old one away first.
 #
 # Usage:
 #   sudo scripts/configure_gateway.sh                # configure for $SUDO_USER
@@ -200,9 +201,10 @@ for candidate in "$TARGET_HOME/.local/bin/meshtastic" "$TARGET_HOME/.local/share
 done
 
 CHANNEL_INDEX=""
+CHANNEL_GUESSED=()
 if [[ -z "$MESH_CLI" ]]; then
     warn "meshtastic CLI not found — assuming channel index 2 (fleet convention)."
-    CHANNEL_INDEX=2
+    CHANNEL_INDEX=2; CHANNEL_GUESSED=(--channel-guessed)
 else
     # Find the line "Index N: ... "name": "meshforge" ..."
     CH_INFO="$(sudo -u "$TARGET_USER" "$MESH_CLI" --host localhost --info 2>&1 | grep -E '^\s*Index [0-9]+:.*"name":\s*"meshforge"' || true)"
@@ -212,7 +214,7 @@ else
     else
         warn "No 'meshforge' channel configured in meshtasticd yet."
         warn "Create it in your mesh client or CLI, then re-run. Using 2 as placeholder."
-        CHANNEL_INDEX=2
+        CHANNEL_INDEX=2; CHANNEL_GUESSED=(--channel-guessed)
     fi
 
     # Enable MQTT uplink + downlink on that channel. Idempotent: setting an
@@ -289,7 +291,8 @@ fi
 # ---------------------------------------------------------------------------
 step "Rendering gateway.json"
 
-install -d -o "$TARGET_USER" -g "$TARGET_USER" -m 0755 "$CONFIG_DIR"
+# only when it is missing: on a folder its owner closed, this opened it again
+[[ -d "$CONFIG_DIR" ]] || install -d -o "$TARGET_USER" -g "$TARGET_USER" -m 0755 "$CONFIG_DIR"
 
 NEW_CONFIG="$(mktemp)"
 trap 'rm -f "$NEW_CONFIG"' EXIT
@@ -297,19 +300,36 @@ sed -e "s|@LXMF_DESTINATION@|$LXMF_HASH|g" \
     -e "s|@MESHFORGE_CHANNEL_INDEX@|$CHANNEL_INDEX|g" \
     "$TEMPLATE" > "$NEW_CONFIG"
 
+# The template limits nobody. A file in use stays, with what setup owns brought up to
+# date: written new, a second run opened a gateway its owner had restricted.
+if [[ -f "$CONFIG_FILE" ]]; then
+    KEEP_RC=0
+    KEEP_WHY="$("$SYS_PY" "$REPO_ROOT/scripts/gateway_config_keep.py" "${CHANNEL_GUESSED[@]}" --old "$CONFIG_FILE" --new "$NEW_CONFIG" 2>&1)" || KEEP_RC=$?
+    case "$KEEP_RC" in
+        0) ;;
+        3) die "$KEEP_WHY
+      gateway.json was not changed. Repair it, or start new, open to every sender:
+      sudo mv '$CONFIG_FILE' '$CONFIG_FILE.unreadable'   and run this again." ;;
+        *) die "$KEEP_WHY
+      gateway.json was not changed, and is not at fault: this setup script failed (rc=$KEEP_RC)." ;;
+    esac
+    [[ -z "$KEEP_WHY" ]] || sed 's/^/    /' <<<"$KEEP_WHY"
+fi
+
 if [[ -f "$CONFIG_FILE" ]] && cmp -s "$NEW_CONFIG" "$CONFIG_FILE"; then
-    echo "    gateway.json already matches template — no change."
+    echo "    gateway.json needs no change."
+    [[ "$DRY_RUN" = "1" ]] || { chown "$TARGET_USER:$TARGET_USER" "$CONFIG_FILE"; chmod 0600 "$CONFIG_FILE"; }
 elif [[ "$DRY_RUN" = "1" ]]; then
     echo "    (dry-run) would render to: $CONFIG_FILE"
-    echo "    diff vs current:"
-    diff -u "${CONFIG_FILE:-/dev/null}" "$NEW_CONFIG" | head -30 || true
+    # no diff here: it showed passwords
 else
     if [[ -f "$CONFIG_FILE" ]]; then
         BACKUP="$CONFIG_FILE.bak.$(date +%Y%m%d-%H%M%S)"
-        cp "$CONFIG_FILE" "$BACKUP"
+        install -m 0600 -o "$TARGET_USER" -g "$TARGET_USER" "$CONFIG_FILE" "$BACKUP"
         echo "    previous config backed up to $BACKUP"
     fi
-    install -m 0644 -o "$TARGET_USER" -g "$TARGET_USER" "$NEW_CONFIG" "$CONFIG_FILE"
+    # it can hold the MQTT password: its owner reads it, and root, nobody else
+    install -m 0600 -o "$TARGET_USER" -g "$TARGET_USER" "$NEW_CONFIG" "$CONFIG_FILE"
     echo "    wrote $CONFIG_FILE"
 fi
 
