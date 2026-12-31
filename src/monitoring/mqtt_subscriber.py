@@ -97,6 +97,7 @@ from monitoring._mqtt_types import (
     VALID_RSSI_RANGE,
     VALID_SNR_RANGE,
 )
+from monitoring._mqtt_own_key_leg import heard_someone
 from monitoring._mqtt_message_decoder import MQTTMessageDecoderMixin
 
 
@@ -561,7 +562,12 @@ class MQTTNodelessSubscriber(MQTTMessageDecoderMixin):
                     # witness-only: the old handler's scope AND its stats stay
                     # what they were (Fable r2 #9: other channels' /e/ kept
                     # last_message_time fresh for the old subscription)
+                    # silent_for_s is not one of those stats: a radio that
+                    # hears another channel is not blind (Fable R2-1)
+                    heard = heard_someone(payload)
                     with self._stats_lock:
+                        if heard:
+                            self._heard_mono = time.monotonic()
                         self._stats["witness_only_envelopes"] = \
                             self._stats.get("witness_only_envelopes", 0) + 1
                     # inbox slice 1: a channel THIS radio holds still files
@@ -669,7 +675,8 @@ class MQTTNodelessSubscriber(MQTTMessageDecoderMixin):
         return self._connected
 
     def silent_for_s(self) -> float:
-        """Seconds since the last message; before any, since the first connect.
+        """Seconds since the last message (on other channels: since a radio last
+        reported someone else); before any, since the first connect.
         An open connection alone does not show that a radio still feeds it."""
         return 0.0 if self._heard_mono is None else time.monotonic() - self._heard_mono
 

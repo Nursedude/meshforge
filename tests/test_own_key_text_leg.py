@@ -20,6 +20,7 @@ import base64
 import logging
 import os
 import sys
+import time
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -1287,3 +1288,25 @@ class TestR13RfRangeGate:
         sub = _local()
         m = _feed(sub, _with_rx(_text_env(), snr=-0.25, rssi=-120))[0]
         assert (m.snr, m.rssi) == (-0.25, -120)
+
+
+@pytest.mark.parametrize("what, heard", [
+    ("another node's packet", True), ("the radio's own packet", False),
+    ("a message our own gateway injected", False), ("not an envelope", False)])
+def test_other_channels_count_as_heard_only_when_a_radio_heard_someone(what, heard):
+    """Fable R2-1, 2026-12-30: a mesh that is busy on other channels only read as
+    silent, so the map said blind. Our gateway injects on these topics too (never
+    counted here; on the subscriber's own channel they still are)."""
+    from gateway.mqtt_downlink_inject import build_downlink_envelope
+    payload = {"another node's packet": _text_env(),
+               "the radio's own packet": _text_env(frm=ME),
+               "a message our own gateway injected":
+                   build_downlink_envelope("meshforge", SECRET * 2, P5, "from RNS")[1],
+               "not an envelope": b"\xff\x00garbage"}[what]
+    sub = _local()                                      # no key registry: witness only
+    sub._heard_mono = time.monotonic() - 9000
+    before = sub.get_stats().get("last_message_time")
+    _feed(sub, payload)
+    assert sub.get_stats().get("witness_only_envelopes") == 1
+    assert (sub.silent_for_s() < 60) is heard
+    assert sub.get_stats().get("last_message_time") == before

@@ -191,9 +191,8 @@ jobs:
           # meshtasticd.service: with no radio that stays a placeholder (drill
           # 46823810729: restarting it only echoed again).
           if docker exec box test -x /usr/bin/meshtasticd; then
-            docker exec box bash -c 'systemctl stop meshtasticd; mkdir -p /etc/mf-drill-sim /var/lib/mf-drill-sim && printf -- "---\nLora:\n  Module: sim\nWebserver:\n  Port: 9443\nLogging:\n  LogLevel: info\nGeneral:\n  MaxNodes: 50\n  MaxMessageQueue: 100\n" > /etc/mf-drill-sim/config.yaml && systemd-run --unit=mf-drill-sim-radio /usr/bin/meshtasticd -s -c /etc/mf-drill-sim/config.yaml -d /var/lib/mf-drill-sim' > gw_simradio.log 2>&1
-            for i in $(seq 1 60); do listening 4403 && break; sleep 1; done
-            RADIO=$(listening 4403 && echo "sim radio listening on :4403" || echo "sim meshtasticd did NOT listen on :4403")
+            docker exec box bash /home/ham/meshforge/scripts/drill_sim_radio.sh > gw_simradio.log 2>&1
+            RADIO=$(tail -1 gw_simradio.log)
           else
             RADIO="no /usr/bin/meshtasticd — dispatch with installer_args=--force-native"
           fi
@@ -227,7 +226,17 @@ jobs:
           STAMP=$(gx 'python3 scripts/nomadnet_stamp_cost.py --dry-run --home "$HOME"' gw_stamp_read.log)
           echo "$STAMP" > gw_stamp.log  # 0 = NomadNet asks senders for none
           echo "$PROBE_RC" > gw_probe_rc.log  # the shell exit code itself, kept as evidence
+          # the reply: NomadNet's own send() to the gateway, and the RADIO reports it.
+          # Then the same with the gateway stopped: the check must say so.
+          REPLY_RC=$(gx 'timeout 240 python3 scripts/validate_nomadnet_reply.py --timeout 150' gw_reply.log)
+          echo "$REPLY_RC" > gw_reply_rc.log
+          MQTT_ON=$(docker exec -u ham box bash -lc 'meshtastic --host localhost --get mqtt.enabled' 2>&1 | grep '^mqtt.enabled' || echo "not read")
           docker exec box journalctl -u meshforge-gateway --no-pager -n 300 > gw_journal_after.log 2>&1
+          docker exec box systemctl stop meshforge-gateway
+          NOREPLY_RC=$(gx 'timeout 150 python3 scripts/validate_nomadnet_reply.py --timeout 60' gw_reply_no_gateway.log)
+          echo "$NOREPLY_RC" > gw_reply_no_gateway_rc.log
+          docker exec box systemctl start meshforge-gateway
+          docker exec box journalctl -u mf-drill-sim-radio --no-pager -n 2000 > gw_simradio_journal.log 2>&1
           # DRILL-END: the map page and the logs, judged by scripts/drill_end.py;
           # then a fault is planted for each, and the judge must see it.
           END=/home/ham/meshforge/scripts/drill_end.py
@@ -266,6 +275,9 @@ jobs:
             echo "| **END: in the RUNNING NomadNet** | **rc=$INNN_RC** (0 ARRIVED · 1 NOT ARRIVED · 2 UNKNOWN) |"
             echo "| stop NomadNet for the probe | rc=$STOP_RC |"
             echo "| **END: validate_mesh_to_rns.py** | **rc=$PROBE_RC** (0 ARRIVED · 1 NOT ARRIVED · 2 UNKNOWN · 3 REFUSED · 124 timeout) — $(grep -m1 -E '^(ARRIVED|NOT ARRIVED|UNKNOWN|REFUSED)' gw_probe.log) |"
+            echo "| **END: a reply from NomadNet** | **rc=$REPLY_RC** (0 the radio reports sending it · 1 not · 2 unknown) $(grep -hE '^(ARRIVED|NOT ARRIVED|UNKNOWN|REFUSED)' gw_reply.log | head -1) |"
+            echo "| the radio's MQTT after step 4 | $MQTT_ON (want True: off, the mesh never reaches NomadNet) |"
+            echo "| planted: the gateway stopped | reply rc=$NOREPLY_RC (want 1) |"
             echo "| **END: the map** | **rc=$MAP_RC** (0 own node · 3 says it is blind · 4 nobody heard yet · 1 bad · 2 unknown) $(tail -1 end_map.log) |"
             echo "| **END: a log per service** | **rc=$LOGS_RC** (0 good) $(grep -E '^(BAD|UNKNOWN)' end_logs.log | paste -sd';') |"
             echo "| planted: no radio, no broker | rc=$DARK_RC (want 3) $(tail -1 end_map_no_radio.log) — broker, radio: $DARK_BROKER |"

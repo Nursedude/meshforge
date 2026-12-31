@@ -118,8 +118,7 @@ jobs:
           docker exec box dpkg --force-confdef --force-confold --configure -a > old_dpkg.log 2>&1
           docker exec box dpkg --audit
           # the simulated radio: same stand-in as stranger_drill.yml
-          docker exec box bash -c 'systemctl stop meshtasticd; mkdir -p /etc/mf-drill-sim /var/lib/mf-drill-sim && printf -- "---\nLora:\n  Module: sim\nWebserver:\n  Port: 9443\nLogging:\n  LogLevel: info\nGeneral:\n  MaxNodes: 50\n  MaxMessageQueue: 100\n" > /etc/mf-drill-sim/config.yaml && systemd-run --unit=mf-drill-sim-radio /usr/bin/meshtasticd -s -c /etc/mf-drill-sim/config.yaml -d /var/lib/mf-drill-sim' > simradio.log 2>&1
-          for i in $(seq 1 60); do docker exec box timeout 2 bash -c "</dev/tcp/127.0.0.1/4403" 2>/dev/null && break; sleep 1; done
+          docker exec box bash /srv/tool/scripts/drill_sim_radio.sh > simradio.log 2>&1; tail -1 simradio.log
           echo "nomadnet rc $(gx 'bash scripts/install_nomadnet.sh' old_nomadnet.log)"
           gx 'meshtastic --host localhost --ch-add meshforge' old_chadd.log
           gx 'for i in $(seq 1 90); do [ -s ~/.nomadnetwork/storage/identity ] && exit 0; sleep 1; done; exit 1' old_identity.log
@@ -196,6 +195,41 @@ jobs:
           docker exec box systemctl list-units --all --no-legend --plain 'meshforge*' 'rnsd*' 'meshtasticd*' 'mosquitto*' > units.log 2>&1
           cat failed_units.log units.log
           docker exec box journalctl -u meshforge-gateway --no-pager -o cat | grep -oE "Started meshforge-gateway|delivery confirmed.*latency: [0-9.]+s" | sed 's/delivery confirmed.*latency/  delivered after/' > latency.log
+          # DRILL-END: the map and the logs of the upgraded box, then a planted fault
+          # for each. Recorded; judged once a run has shown what an upgrade gives.
+          # The judge is this commit's, from /srv/tool, as every probe here.
+          end() { docker exec box timeout 300 python3 /srv/tool/scripts/drill_end.py $1 > "$2" 2>&1; echo $?; }
+          # An upgrade does not touch the radio, and v0.7.0-beta left a new one's MQTT
+          # off: recorded as found (True after a repair above: that set it), then
+          # switched on with the line from the release notes.
+          E_MQTT=$(gx 'meshtastic --host localhost --get mqtt.enabled | grep ^mqtt.enabled' end_mqtt.log; cat end_mqtt.log)
+          gx 'meshtastic --host localhost --set mqtt.address localhost --set mqtt.json_enabled true --set mqtt.enabled true' end_mqtt_on.log
+          sleep 20
+          E_REPLY=$(gx 'systemctl --user stop nomadnet; timeout 240 python3 /srv/tool/scripts/validate_nomadnet_reply.py --timeout 150' end_reply.log)
+          gx 'systemctl --user start nomadnet' nn_start2.log
+          E_MAP=$(end "map 180" end_map.log)
+          E_LOGS=$(end logs end_logs.log)
+          # The map unit Wants= the broker and the radio: a plain restart would
+          # start them again. Its broker leg also reads a file for 5 minutes.
+          docker exec box systemctl stop meshforge-map mf-drill-sim-radio mosquitto
+          docker exec box rm -f /home/ham/.local/share/meshforge/mqtt_nodes.json
+          docker exec box systemctl --job-mode=ignore-dependencies start meshforge-map
+          E_DARK=$(end "map 180" end_map_no_radio.log)
+          docker exec box systemctl stop meshforge-map
+          E_GONE=$(end "map 0" end_map_stopped.log)
+          docker exec box systemd-run --unit=meshforge-drill-silent sleep 600
+          E_SILENT=$(end logs end_logs_silent.log)
+          {
+            echo "| what works at the end | result |"
+            echo "|---|---|"
+            echo "| the radio's MQTT after the upgrade | $(echo $E_MQTT) (rc, then the value) |"
+            echo "| a reply from NomadNet | rc=$E_REPLY (0 the radio reports sending it) |"
+            echo "| the map | rc=$E_MAP (want 0 or 4) $(tail -1 end_map.log) |"
+            echo "| a log per service | rc=$E_LOGS (want 0) $(grep -E '^(BAD|UNKNOWN)' end_logs.log | paste -sd';') |"
+            echo "| planted: no radio, no broker | rc=$E_DARK (want 3) $(tail -1 end_map_no_radio.log) |"
+            echo "| planted: map stopped | rc=$E_GONE (want 1) |"
+            echo "| planted: a service without a log | rc=$E_SILENT (want 1) $(grep meshforge-drill-silent end_logs_silent.log) |"
+          } > end_table.md; cat end_table.md
 
       - name: Verdict
         if: always()
@@ -207,6 +241,8 @@ jobs:
             echo "Exit codes of the upgrade: \`${UPGRADE:-unset}\`, wanted \`${WANT:-unset}\`. The old box bridged before: rc=${BASE_RC:-unset} (0 = yes), ${BASE_HOW:-not reached}."
             echo
             echo "Gateway starts and delivery times, in order: $(paste -sd';' latency.log 2>/dev/null)"
+            echo
+            cat end_table.md 2>/dev/null || echo "The map and log checks were not reached."
             echo
             echo "**END:** validate_mesh_to_rns.py rc=${PROBE_RC:-unset} (0 = ARRIVED), ${HOW:-not reached}"
           } | tee -a "$GITHUB_STEP_SUMMARY"
@@ -226,4 +262,5 @@ jobs:
           path: |
             *.log
             *.json
+            end_table.md
           retention-days: 30

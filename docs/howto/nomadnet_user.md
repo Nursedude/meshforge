@@ -120,7 +120,8 @@ In the conversation with the gateway:
 | `@!1234abcd hello` | one node only, by its id |
 | `@BORG hello` | one node only, by its short name |
 
-A line that starts with `@` is private. If the gateway knows no such node, or
+A line that starts with `@` and a name is private. **No space after the `@`:**
+`@ BORG hello` goes to everyone. If the gateway knows no such node, or
 more than one, the message goes nowhere and a "Not sent" reply says why.
 
 **If the gateway has `reply_routing_enabled` on** (it is off as installed): a

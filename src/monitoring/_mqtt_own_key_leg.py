@@ -84,6 +84,20 @@ def _channel_of(payload: bytes) -> Optional[str]:
         return None
 
 
+def heard_someone(payload: bytes) -> bool:
+    """True when a radio reports a packet that ANOTHER node sent: that radio hears
+    its mesh. gateway_id == from is no proof: a radio reporting its own packet, or
+    our gateway's injected message (``gateway.mqtt_downlink_inject``)."""
+    try:
+        from meshtastic.protobuf import mqtt_pb2
+        se = mqtt_pb2.ServiceEnvelope()
+        se.ParseFromString(payload)
+        sender = int(getattr(se.packet, "from"))
+        return sender != 0 and str(se.gateway_id).lower() not in ("", f"!{sender:08x}")
+    except Exception:
+        return False
+
+
 def open_text(payload: bytes, *, mono: Optional[float] = None) -> Tuple[str, Optional[Dict[str, Any]]]:
     """``(outcome, fields)``; fields only for :data:`TEXT`:
     ``{text, from_node, to_node, packet_id, channel_index, rx_snr, rx_rssi}``

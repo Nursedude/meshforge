@@ -229,66 +229,58 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-# Ensure meshtasticd publishes JSON to LOCAL mosquitto so the bridge can
-# subscribe (gap discovered 2026-05-02 during dual-gateway field validation
-# on moc — bridge sat at 0/0 even though everything else was correct).
+# The radio must publish JSON to the LOCAL mosquitto: that is what the gateway
+# reads. Found on moc 2026-05-02: 0 bridged with everything else right.
 #
-# Two device-level settings that the bridge requires:
+#   mqtt.address      = localhost  : another broker here starves the gateway
+#   mqtt.json_enabled = true       : without it only encrypted packets go out
+#   mqtt.enabled      = true       : off on a new radio, and then the firmware
+#                                    publishes nothing at all (found 2026-12-30)
 #
-#   mqtt.json_enabled = true   — publishes msh/.../json/<channel>/<id>
-#                                topics. Without this only encrypted
-#                                protobuf (msh/.../e/...) is published,
-#                                and the bridge subscribes to JSON.
-#   mqtt.address      = localhost
-#                              — routes publishes to LOCAL mosquitto where
-#                                the bridge is subscribed. If meshtasticd
-#                                is set to a remote MQTT broker (e.g. an
-#                                operator's external mesh-stats pipeline),
-#                                the local bridge sees nothing.
-#
-# Both are idempotent — setting an already-correct value is a no-op on
-# the device.
+# ONE --set call for all three: the radio takes them together, so it is never
+# switched on while it still points at the public server.
 # ---------------------------------------------------------------------------
 step "Ensuring meshtasticd publishes JSON to local mosquitto (bridge prereq)"
 
+MQTT_SET=(--set mqtt.address localhost --set mqtt.json_enabled true --set mqtt.enabled true)
+
+mesh_get() {  # the value the radio reports now; empty = it did not answer
+    sudo -u "$TARGET_USER" "$MESH_CLI" --host localhost --get "$1" 2>&1 | \
+        sed -n "s/^${1//./\\.}: *//p" | head -1 || true
+}
+mqtt_state() { echo "$(mesh_get mqtt.address) $(mesh_get mqtt.json_enabled) $(mesh_get mqtt.enabled)"; }
+
 if [[ -z "$MESH_CLI" ]]; then
-    warn "meshtastic CLI not found — cannot verify mqtt.json_enabled / mqtt.address."
-    warn "Set manually after install:"
-    warn "  meshtastic --host localhost --set mqtt.json_enabled true"
-    warn "  meshtastic --host localhost --set mqtt.address localhost"
+    warn "meshtastic CLI not found: the radio's MQTT settings were not checked."
+    warn "After installing it: meshtastic --host localhost ${MQTT_SET[*]}"
 elif [[ "$DRY_RUN" = "1" ]]; then
-    echo "    (dry-run) would: meshtastic --set mqtt.json_enabled true"
-    echo "    (dry-run) would: meshtastic --set mqtt.address localhost"
+    echo "    (dry-run) would: meshtastic ${MQTT_SET[*]}"
 else
-    # Read current values so we only flag changes (and don't churn the
-    # device write-cycle with no-op writes).
-    CURRENT_JSON="$(sudo -u "$TARGET_USER" "$MESH_CLI" --host localhost \
-        --get mqtt.json_enabled 2>&1 | \
-        grep -E 'mqtt\.json_enabled' | awk '{print $NF}' || true)"
-    CURRENT_ADDR="$(sudo -u "$TARGET_USER" "$MESH_CLI" --host localhost \
-        --get mqtt.address 2>&1 | \
-        grep -E 'mqtt\.address' | awk '{print $NF}' || true)"
-
-    if [[ "$CURRENT_JSON" != "True" ]]; then
-        echo "    setting mqtt.json_enabled = true (was: ${CURRENT_JSON:-unknown})"
-        sudo -u "$TARGET_USER" "$MESH_CLI" --host localhost \
-            --set mqtt.json_enabled true 2>&1 | tail -3 || \
-            warn "mqtt.json_enabled update failed — set manually if needed."
+    MQTT_NOW="$(mqtt_state)"
+    if [[ "$MQTT_NOW" = "localhost True True" ]]; then
+        echo "    the radio already publishes JSON to this box"
     else
-        echo "    mqtt.json_enabled = true (already correct)"
-    fi
-
-    if [[ "$CURRENT_ADDR" != "localhost" ]]; then
-        warn "mqtt.address is '${CURRENT_ADDR:-unknown}', not localhost"
-        warn "  The bridge subscribes to LOCAL mosquitto. Switching now —"
-        warn "  this stops meshtasticd from publishing to ${CURRENT_ADDR}."
-        warn "  If you want to keep the remote pipeline AND the local bridge,"
-        warn "  configure a mosquitto bridge instead and re-run with --skip-mqtt-addr."
-        sudo -u "$TARGET_USER" "$MESH_CLI" --host localhost \
-            --set mqtt.address localhost 2>&1 | tail -3 || \
-            warn "mqtt.address update failed — set manually if needed."
-    else
-        echo "    mqtt.address = localhost (already correct)"
+        echo "    now (address, JSON, on): ${MQTT_NOW}. Setting: localhost True True"
+        case "$MQTT_NOW" in
+            localhost*) ;;
+            *" True") warn "the radio was publishing to '${MQTT_NOW%% *}' (empty = Meshtastic's own server) and stops doing so. To feed that server"
+                      warn "as well, set up a mosquitto bridge: the radio itself knows only one." ;;
+        esac
+        sudo -u "$TARGET_USER" "$MESH_CLI" --host localhost "${MQTT_SET[@]}" 2>&1 | tail -3 || true
+        # it may restart to take it: wait, then ask until it answers
+        sleep 5
+        for _ in 1 2 3 4 5 6 7 8 9 10; do
+            MQTT_NOW="$(mqtt_state)"
+            [[ "$MQTT_NOW" = "localhost True True" ]] && break
+            sleep 3
+        done
+        if [[ "$MQTT_NOW" = "localhost True True" ]]; then
+            echo "    the radio has stored it: JSON to this box, MQTT on"
+        else
+            warn "The radio did not take it (address, JSON, on: '${MQTT_NOW}'). Until it does, nothing"
+            warn "from the mesh reaches NomadNet. Run this, then this script again:"
+            warn "  meshtastic --host localhost ${MQTT_SET[*]}"
+        fi
     fi
 fi
 

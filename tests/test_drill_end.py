@@ -73,3 +73,27 @@ def test_a_fault_from_before_this_start_is_not_its_own():
     assert de.since(old, at) == ""
     assert de.since(old + "[2026-12-14 20:59:55] [Notice] up\nmore\n", at) == "[2026-12-14 20:59:55] [Notice] up\nmore\n"
     assert de.since(f"{int(at) - 9}: old\n{int(at)}: new\n", at) == f"{int(at)}: new\n"
+
+
+@pytest.mark.parametrize("name", ["stranger_drill.yml", "upgrade_drill.yml"])
+def test_both_drills_look_at_what_the_user_gets(name):
+    """Each shell step parses; the END checks and their planted faults are all there."""
+    import subprocess
+    import yaml
+    steps = [s for j in yaml.safe_load((ROOT / ".github/workflows" / name).read_text())["jobs"].values()
+             for s in j["steps"] if "run" in s]
+    for s in steps:
+        script = de.re.sub(r"\$\{\{.*?\}\}", "X", s["run"])
+        r = subprocess.run(["bash", "-n"], input=script, capture_output=True, text=True, timeout=30)
+        assert r.returncode == 0, (s["name"], r.stderr)
+    text = "\n".join(s["run"] for s in steps)
+    for need in ("scripts/drill_sim_radio.sh", "scripts/drill_end.py", '"map 180" end_map.log', "logs end_logs.log",
+                 "end_map_no_radio.log", "end_map_stopped.log", "end_logs_silent.log", "scripts/validate_nomadnet_reply.py"):
+        assert need in text, need
+
+
+def test_the_drill_radio_reads_its_config_and_never_runs_on_a_real_box():
+    """With -s meshtasticd reads no config: no web server, so no reply could go out."""
+    sh = (ROOT / "scripts/drill_sim_radio.sh").read_text()
+    assert sh.index("start -h ") < sh.index("start -s") and "Module: sim" in sh
+    assert sh.index("[ -f /.dockerenv ]") < sh.index("systemctl stop")
