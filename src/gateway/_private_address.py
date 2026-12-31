@@ -20,6 +20,7 @@ node AND a MeshCore node have is refused too: nobody is picked for him.
 from __future__ import annotations
 
 import logging
+import threading
 from typing import Optional
 
 from gateway import bridge_trace, notice_limit
@@ -31,8 +32,13 @@ logger = logging.getLogger(__name__)
 
 NAME_SHOWN_MAX = 32
 TELL_AGAIN_S = 60.0
-"""One notice per sender per window: a bot that answers a notice with another
-``@name`` line must not start a loop."""
+"""How soon a sender's key may be asked for again."""
+SAME_NOTICE_AGAIN_S = 600.0
+NOTICES_PER_HOUR = 3
+LAST_NOTICE = " (This is the last such notice for this hour.)"
+"""Each different mistake is answered, the same one once in ten minutes, and one
+person at most three times an hour: a bot that answers a notice with another
+``@name`` line must not start a loop (REPLY-1; numbers: operator 2026-12-30)."""
 KEY_WAIT_S = 60.0
 """How long a refused message waits for its sender's key."""
 KEY_ASKS_PER_HOUR = 6
@@ -57,6 +63,33 @@ def relay_text(original: str, body: str,
     if not destination:
         return original
     return f"@{destination} {body}" if body.strip() else None
+
+
+class PersonNotices:
+    """How many notices one person may still get. In memory: a restart forgets
+    it, which costs a few more notices. At most ``cap`` people are remembered;
+    a new one beyond that is not told rather than an old one forgotten early."""
+
+    def __init__(self, cap: int = 256):
+        self._cap = cap
+        self._told: dict = {}            # person -> [(when, text)]
+        self._lock = threading.Lock()
+
+    def nth(self, who: str, text: str) -> int:
+        """1, 2, 3 = tell them, this is the nth in the hour; 0 = do not."""
+        now = notice_limit._mono()
+        with self._lock:
+            for k in list(self._told):
+                self._told[k] = [e for e in self._told[k] if now - e[0] < notice_limit.HOUR_S]
+                if not self._told[k]:
+                    del self._told[k]
+            mine = self._told.get(who, [])
+            if (not who or len(mine) >= NOTICES_PER_HOUR
+                    or any(t == text and now - ts < SAME_NOTICE_AGAIN_S for ts, t in mine)
+                    or (not mine and len(self._told) >= self._cap)):
+                return 0
+            self._told[who] = mine + [(now, text)]
+            return len(mine) + 1
 
 
 class PrivateAddressMixin:
@@ -165,8 +198,12 @@ class PrivateAddressMixin:
         return self.__dict__.setdefault(name, NoticeLimit(*args, **kw))
 
     def _tell_sender(self, source_id, text: str) -> None:
-        if not self._limit("_told_limit", TELL_AGAIN_S).allow(source_id or ""):
+        nth = self.__dict__.setdefault("_person_notices", PersonNotices()).nth(
+            source_id or "", text)
+        if not nth:
             return
+        if nth == NOTICES_PER_HOUR:
+            text += LAST_NOTICE
         try:
             self.send_to_rns(text, bytes.fromhex(source_id), title=TITLE,
                              source="local")

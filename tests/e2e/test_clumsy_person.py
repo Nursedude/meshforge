@@ -84,10 +84,16 @@ def test_a_wrong_address_is_refused_out_loud(person, line):
     assert person.mesh == [] and len(person.told) == 1 and "Not sent" in person.told[0]
 
 
-@reply_1
 def test_two_wrong_names_in_a_row_are_both_told(person):
     person.types("@nobody hello", "@noone hello")
     assert person.mesh == [] and len(person.told) == 2
+
+
+def test_notices_stop_at_three_an_hour_and_the_third_says_so(person):
+    """A bot that answers a notice with another @name must not start a loop."""
+    person.types("@a x", "@a x", "@b x", "@c x", "@d x")
+    assert person.mesh == [] and len(person.told) == 3        # the repeat of @a: one answer
+    assert "last" in person.told[2] and not any("last" in t for t in person.told[:2])
 
 
 @reply_1
@@ -105,11 +111,17 @@ def test_plain_text_after_hearing_someone_is_public_or_explained(person):
     assert person.mesh == [(EVERYONE, "leaderboard")] or person.told
 
 
-@pytest.mark.parametrize("word", ["help", "channels", "subscribe", "  Help ", "",
-                                  pytest.param("tide", marks=reply_1),
-                                  pytest.param("subcribe", marks=reply_1)])
+@pytest.mark.parametrize("word", ["help", "channels", "subscribe", "  Help ", "", "tide", "subcribe"])
 def test_the_broadcast_address_answers_every_word(tmp_path, fake_rns_lxmf, word):  # noqa: F811
     b, said = _make_bridge(tmp_path, fake_rns_lxmf), []
     b._reply = lambda who, text: said.append((who, text)) or True
     b._handle_subscription_command(ME, word)
     assert [who for who, _ in said] == [ME]
+
+
+def test_the_broadcast_address_says_it_did_not_go_out_and_never_loops(tmp_path, fake_rns_lxmf):  # noqa: F811
+    b, said = _make_bridge(tmp_path, fake_rns_lxmf), []
+    b._reply = lambda who, text: said.append(text) or True
+    for word in ("tide", "\u2717 Not sent: x", "tide", "help"):
+        b._handle_subscription_command(ME, word)
+    assert len(said) == 2 and "did not go" in said[0] and "subscribe" in said[0]

@@ -61,6 +61,7 @@ from utils.paths import get_real_user_home
 from utils.safe_import import safe_import
 
 from .config import GatewayConfig, MeshtasticBroadcastConfig
+from .notice_limit import NoticeLimit
 from utils.tx_guard import assert_rns_tx_allowed
 
 _RNS_mod, _HAS_RNS = safe_import("RNS")
@@ -588,6 +589,7 @@ class MeshtasticBroadcastBridge:
         self._stop_event = threading.Event()
         self._announce_thread: Optional[threading.Thread] = None
 
+        self._unknown_word_limit = NoticeLimit(again_s=600.0, per_hour=20)
         self._stats_lock = threading.Lock()
         self.stats: Dict[str, int] = {
             "fanouts": 0,
@@ -955,6 +957,27 @@ class MeshtasticBroadcastBridge:
                         "%s (%s) — channels %s",
                         source_hex, _who(source_hex), self._config.channels)
                 self._reply(source_hex, "Subscribed (auto).")
+            else:
+                self._answer_unknown_word(source_hex, verb, body)
+
+    def _answer_unknown_word(self, source_hex: str, verb: str, body: str) -> None:
+        """NomadNet shows it delivered, so silence reads as "sent to the mesh"
+        (live 2026-12-30: three messages lost). Once per sender in ten minutes:
+        two bridges can then never keep answering each other."""
+        from ._rns_bridge_xform import _REPLY_EXCLUDED_PREFIXES
+        with self._stats_lock:
+            self.stats["unknown_words"] = self.stats.get("unknown_words", 0) + 1
+        if (body.lstrip().startswith(_REPLY_EXCLUDED_PREFIXES)
+                or not self._unknown_word_limit.allow(source_hex)):
+            return
+        logger.info("Meshtastic broadcast: unknown word from %s (%s), help sent",
+                    source_hex, _who(source_hex))
+        self._reply(
+            source_hex,
+            f'"{verb[:24]}" is not a command here, and your message did not go '
+            "to the mesh. This address only sends you the channel. Commands: "
+            "subscribe, unsubscribe, channels, help. To write to the mesh, use "
+            "the gateway's own address: its operator knows it.")
 
     # ------------------------------------------------------------------
     # Outbound LXMF
