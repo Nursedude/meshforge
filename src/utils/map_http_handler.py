@@ -465,7 +465,7 @@ class MapRequestHandler(
             "/api/region-presets",
             "/api/settings", "/api/websocket/status", "/api/weather",
             "/fleet", "/fleet/slo", "/fleet/cascade", "/fleet/dups",
-            "/fleet/wan", "/fleet/uplink", "/fleet/delivery",
+            "/fleet/wan", "/fleet/uplink", "/fleet/delivery", "/fleet/spectrum",
             "/api/fleet/truth",
         ):
             return path_only or "/"
@@ -587,6 +587,8 @@ class MapRequestHandler(
             self._serve_fleet_wan()
         elif path_only == '/fleet/uplink':
             self._serve_fleet_uplink()
+        elif path_only == '/fleet/spectrum':
+            self._serve_fleet_spectrum()
         elif path_only == '/fleet/delivery':
             self._serve_fleet_delivery()
         elif path_only == '/fleet/logs':

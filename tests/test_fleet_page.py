@@ -343,3 +343,39 @@ def test_blind_spot_open_rows_survive_the_poll():
     assert "querySelectorAll('details[open][data-sd]')" in body
     assert 'data-sd="\' + esc(sd.id) + \'"\' + isOpen(sd.id)' in body
     assert "data-sd=\"fold:\"' + isOpen('fold:')" in body
+
+
+class TestMonitorPage:
+    """web/monitor.html: the plain-words fleet page beside /fleet (2027-01-01)."""
+
+    @pytest.fixture(scope="class")
+    def src(self):
+        return (Path(__file__).resolve().parents[1] / "web" / "monitor.html").read_text(encoding="utf-8")
+
+    def test_only_two_exact_words_are_a_verdict(self, src):
+        rule = ("const kind=c=>!c?'h':c.state==='healthy'?'o':c.state==='failed'?'x':"
+                "c.state==='dark'&&c.absent===true?'-':'h';")
+        assert src.count(rule) == 1
+        # a box counts as well only while its own reading is young
+        assert ("const main=b=>off(b)?'-':b.box_state==='healthy'&&now('truth',b.reachable.age_s)>900?'h'"
+                ":kind({state:b.box_state});") in src
+
+    def test_it_reads_only_these_feeds(self, src):
+        paths = set(re.findall(r"'(/(?:api|fleet)/[a-z/-]+)", src))
+        assert paths == {"/api/fleet/truth", "/fleet/slo", "/fleet/wan", "/fleet/uplink",
+                         "/fleet/delivery", "/fleet/tracer-fires", "/fleet/spectrum"}
+
+    def test_a_silent_feed_takes_the_verdict_away(self, src):
+        assert "const lostTruth=()=>!got.truth||mono()-at.truth>STALE;" in src
+        assert "const s=!L?sentence():" in src
+        # ages follow the page's own timer; the wall clock only notices a laptop that slept
+        assert src.count("Date.now()") == 2
+        assert "if(d>5)for(const k in at)at[k]-=d" in src
+
+    def test_the_document_verdict_outranks_healthy_boxes(self, src):
+        i, j = src.index("got.truth.fleet_state!=='healthy'"), src.index("and all is well.`")
+        assert i < j and "const E=got.truth.fanout?.error;if(E)return" in src
+
+    def test_it_works_without_internet_and_names_no_address(self, src):
+        assert not re.search(r"(?:src|href)=[\"']?https?:|@import|url\(", src)
+        assert not re.search(r"\b(?:192\.168|10\.\d+|172\.(?:1[6-9]|2\d|3[01]))\.\d+\.\d+", src)

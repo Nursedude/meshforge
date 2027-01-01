@@ -1,0 +1,378 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Fleet monitor</title>
+<style>
+/* No outside fonts or scripts: the real page must work with no internet. */
+:root{color-scheme:light dark;
+--bg:light-dark(#f4efe6,#15120f);--ink:light-dark(#1d1814,#f5ede1);--soft:light-dark(#5d5348,#b5a897);
+--line:light-dark(#d8cebf,#37302a);--pane:light-dark(#ebe4d7,#1f1b17);
+--ok:light-dark(#b9d3c6,#35594d);--okink:light-dark(#173a2e,#d4efe2);
+--bad:light-dark(#d8391b,#ff5b3a);--badink:light-dark(#fff,#1d0803);
+--look:light-dark(#8a5a00,#f0c56a);--hatch:light-dark(#8d8171,#8b7f71)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*,*::before,*::after{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);overflow-x:clip;
+font:16px/1.5 "Avenir Next","Segoe UI Variable Text","Segoe UI","Noto Sans",Roboto,system-ui,sans-serif}
+.band{padding:clamp(20px,3vw,44px) max(4vw,16px)}
+.in{max-width:1320px;margin:auto}
+h1{font-size:clamp(30px,5vw,60px);line-height:1.04;letter-spacing:-.02em;margin:0;font-weight:650;text-wrap:balance}
+h2{font-size:22px;margin:0 0 14px;font-weight:650;letter-spacing:-.01em}
+p{margin:8px 0 0;color:var(--soft);max-width:68ch}
+button{font:inherit;min-height:44px;padding:0 16px;border:1px solid var(--line);background:none;color:inherit;border-radius:6px;cursor:pointer}
+button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+:focus-visible{outline:3px solid var(--look);outline-offset:2px}
+.top{display:flex;flex-wrap:wrap;gap:14px 40px;align-items:end;justify-content:space-between;margin-bottom:26px}
+.top>div{flex:1 1 440px}
+.when{flex:0 0 auto!important;text-align:right;color:var(--soft);font-variant-numeric:tabular-nums}
+.when b{display:block;color:var(--ink);font-size:26px;line-height:1.1}
+/* the board */
+.row{display:grid;grid-template-columns:minmax(0,200px) minmax(0,1fr) 74px;gap:16px;align-items:center;padding:7px 0;border-top:1px solid var(--line);width:100%}
+.row:last-child{border-bottom:1px solid var(--line)}
+.name{font-size:19px;font-weight:600;line-height:1.15}
+.name small{display:block;font-weight:400;font-size:13px;color:var(--soft)}
+.age{text-align:right;font-variant-numeric:tabular-nums;color:var(--soft);font-size:14px}
+.cells,.heads{display:grid;grid-template-columns:repeat(10,minmax(0,1fr));gap:4px}
+.heads{font-size:13px;color:var(--soft);line-height:1.15;align-items:end}
+.c{height:38px;min-height:0;padding:0;border:0;border-radius:4px;display:grid;place-items:center;font-size:13px;font-weight:650;overflow:hidden}
+.ok{background:var(--ok);color:var(--okink)}
+.bad{background:var(--bad);color:var(--badink)}
+.blind{border:1px solid var(--hatch);background:repeating-linear-gradient(135deg,var(--hatch) 0 2px,transparent 2px 8px)}
+.none{border:1px dashed var(--line)}
+.row.trouble .name{color:var(--bad)}
+.row.unseen .name{color:var(--soft)}
+.key{display:flex;flex-wrap:wrap;gap:8px 24px;margin-top:16px;font-size:14px;color:var(--soft)}
+.key i{display:inline-block;width:30px;height:16px;border-radius:3px;vertical-align:-3px;margin-right:8px}
+.views{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px}
+#mapv[hidden],#board[hidden],.key[hidden]{display:none}
+/* airwaves and claws */
+#sky,#claws{border-top:1px solid var(--line);border-bottom:1px solid var(--line);padding:16px 0}#sky[hidden],#claws[hidden]{display:none}
+.src{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}#read{font-size:20px;font-weight:600;color:var(--ink);margin:0 0 10px;max-width:none;min-height:30px}
+.fall{display:grid;grid-template-columns:58px minmax(0,1fr);gap:4px 10px}.fall canvas{display:block;width:100%;height:440px;cursor:crosshair;border-radius:4px;touch-action:pan-y}
+.tags{grid-column:2;position:relative;height:42px;font-size:14px}.tags span{position:absolute;transform:translateX(-50%);text-align:center;line-height:1.2;white-space:nowrap}.tags small{display:block;color:var(--soft);font-size:13px}
+.hrs{display:flex;flex-direction:column;justify-content:space-between;text-align:right;font-size:14px;color:var(--soft);font-variant-numeric:tabular-nums}
+.ramp{display:flex;flex-wrap:wrap;gap:8px 20px;align-items:center;font-size:14px;color:var(--soft);margin-top:12px}.ramp i:not([class]){display:inline-block;width:130px;height:14px;border-radius:3px;vertical-align:-2px;margin:0 8px;background:linear-gradient(90deg,var(--pane),var(--ok),var(--look),var(--ink))}
+.chs{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:0 24px;margin-top:14px}.chs div{border-top:1px solid var(--line);padding:9px 0;display:flex;justify-content:space-between;gap:10px}.chs small{display:block;color:var(--soft);font-size:13px}.chs b:last-child{white-space:nowrap}
+.sw2{display:inline-block;width:30px;height:14px;border-radius:3px;vertical-align:-2px;margin-right:8px}
+#claws h3{font-size:19px;margin:0 0 4px}#claws .say{font-size:20px;color:var(--ink);margin:0 0 18px;max-width:none}
+.trio{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin-bottom:24px}.claw{background:var(--pane);border-radius:8px;padding:16px}.claw header{display:flex;gap:10px;align-items:center}.claw header i{width:28px;height:28px;border-radius:5px;flex:none}.claw p{font-size:14px;margin:4px 0 10px}
+.claw dl{margin:0;display:grid;grid-template-columns:minmax(0,1fr) auto;font-size:15px}.claw dt,.claw dd{margin:0;padding:7px 0;border-top:1px solid var(--line)}.claw dt{color:var(--soft)}.claw dd{text-align:right;font-weight:600;font-variant-numeric:tabular-nums}
+.hear{display:grid;grid-template-columns:minmax(80px,170px) repeat(3,minmax(0,1fr));gap:5px;align-items:stretch}.hear>b{font-weight:600;align-self:center}.hear .hd{font-size:14px;color:var(--soft);font-weight:400}
+.ear{border-radius:4px;padding:7px 10px;min-height:44px;font-size:14px;line-height:1.2;position:relative;overflow:hidden;display:grid;align-content:center}.ear b{font-size:15px;font-variant-numeric:tabular-nums}.ear.lv{background:var(--pane)}.ear.lv::before{content:"";position:absolute;inset:0 auto 0 0;width:var(--w);background:var(--ok)}.ear>*{position:relative}.ear.lv b,.ear.lv span{color:var(--ink)}.ear.blind span{background:var(--bg);padding:1px 5px;justify-self:start;border-radius:3px}.ear.none{color:var(--soft)}
+@media(max-width:760px){.chs{grid-template-columns:minmax(0,1fr)}.trio{grid-template-columns:minmax(0,1fr)}.fall{grid-template-columns:44px minmax(0,1fr);gap:4px 6px}.fall canvas{height:360px}.tags span:not(.w){display:none}.tags{height:20px;font-size:13px}.ear{padding:6px}.ear span{font-size:13px}}
+@media(min-width:761px){.tags .w{display:none}}
+/* the dish */
+#dish{border-top:1px solid var(--line);border-bottom:1px solid var(--line);padding:18px 0}#dish[hidden]{display:none}
+.dl{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.05fr);gap:28px 48px}.big2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}.big2 b{display:block;font-size:clamp(36px,5vw,62px);line-height:1;font-weight:650;letter-spacing:-.02em;font-variant-numeric:tabular-nums}.big2 span{color:var(--soft);font-size:15px}
+#dish h3{font-size:19px;margin:24px 0 8px}#evl{height:46px}.evt{display:flex;justify-content:space-between;font-size:13px;color:var(--soft);margin-top:4px}
+.ev{display:grid;grid-template-columns:64px minmax(0,1fr) auto;gap:10px;padding:9px 0;border-top:1px solid var(--line);font-size:15px;font-variant-numeric:tabular-nums}.ev span{color:var(--soft)}.ev .hot{color:var(--bad);font-weight:600}
+.dome{display:block;width:100%;aspect-ratio:1.3;cursor:grab;touch-action:pan-y;border-radius:8px;background:var(--pane)}
+.fl{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 24px;margin-top:6px}.fl div{border-top:1px solid var(--line);padding:9px 0;display:flex;justify-content:space-between;gap:10px;font-size:15px}.fl span{color:var(--soft)}.fl b{text-align:right}
+@media(max-width:760px){.dl,.fl{grid-template-columns:minmax(0,1fr)}}.wall .dome{height:60vh;aspect-ratio:auto}.wall #dish .fl{display:none}
+/* underneath */
+#under{border-top:1px solid var(--line);border-bottom:1px solid var(--line)}#under[hidden]{display:none}
+.lay{display:grid;grid-template-columns:minmax(0,200px) minmax(0,1fr);gap:16px;padding:18px 0;border-top:1px solid var(--line)}.lay:first-child{border:0}
+.lay>div:first-child b{font-size:19px;font-weight:600}.lay>div:first-child span{display:block;color:var(--soft);font-size:14px}
+.nets{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.net{background:var(--pane);border-radius:8px;padding:12px}.net h3{display:flex;gap:10px;align-items:center;margin:0;font-size:17px}.net h3 i{width:26px;height:26px;border-radius:5px;flex:none}
+.net p{font-size:14px;margin:6px 0 10px}.net ul{list-style:none;margin:0;padding:0;display:grid;gap:5px}.net li{display:flex;gap:9px;align-items:center;font-size:15px}.net li i{width:18px;height:18px;border-radius:4px;flex:none}
+.sq{display:flex;flex-wrap:wrap;gap:5px}.sq button{width:26px;height:26px;min-height:0;padding:0;border:0;border-radius:4px}.sq .blind{border:1px solid var(--hatch)}
+.lay p{font-size:15px}
+/* need you */
+.need{background:var(--pane)}
+.need ul{list-style:none;margin:0;padding:0;display:grid;gap:12px}
+.need li{display:grid;grid-template-columns:36px minmax(0,1fr);gap:14px;align-items:start}
+.need li i{width:36px;height:36px;border-radius:5px}
+.need b{font-size:18px}
+.need div span{display:block;color:var(--soft)}
+/* path */
+.path{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));position:relative}
+.stop{position:relative;padding-top:34px}
+.stop::before{content:"";position:absolute;top:10px;left:0;right:0;height:4px;background:var(--ok)}
+.stop:last-child::before{right:calc(100% - 12px)}
+.stop::after{content:"";position:absolute;top:0;left:0;width:24px;height:24px;border-radius:50%;background:var(--okink);border:5px solid var(--ok)}
+.stop.cut::before{height:4px;background:repeating-linear-gradient(90deg,var(--bad) 0 8px,transparent 8px 16px)}
+.stop.gone::before{background:repeating-linear-gradient(90deg,var(--hatch) 0 3px,transparent 3px 10px)}
+.stop.gone::after{background:var(--bg);border:2px dashed var(--hatch)}
+.stop b{display:block;font-size:17px}
+.stop em{font-style:normal;font-size:clamp(20px,2.4vw,30px);font-weight:650;display:block;font-variant-numeric:tabular-nums;line-height:1.2}
+.stop span{color:var(--soft);font-size:14px}
+.two{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:clamp(28px,5vw,72px)}
+.line{display:flex;gap:16px;justify-content:space-between;align-items:center;padding:11px 0;border-top:1px solid var(--line)}
+.line span{color:var(--soft);display:block;font-size:14px}
+.line>b{font-variant-numeric:tabular-nums;white-space:nowrap}
+.sw{min-width:72px}
+details{border-top:1px solid var(--line)}details:last-of-type{border-bottom:1px solid var(--line)}
+summary{min-height:48px;display:flex;align-items:center;cursor:pointer;font-weight:600}
+summary span{margin-left:auto;color:var(--soft);font-weight:400;font-size:14px}
+details p{margin:0 0 14px}
+@media(max-width:1080px){#mapv{grid-template-columns:minmax(0,1fr)}.two{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}
+/* the panel */
+.name{all:unset;box-sizing:border-box;cursor:pointer;font-size:19px;font-weight:600;line-height:1.15;min-height:40px;min-width:0}
+.name:hover{text-decoration:underline;text-underline-offset:4px;text-decoration-thickness:2px}.name small{text-decoration:none;display:inline-block;width:100%}
+dialog{border:0;padding:0;margin:0 0 0 auto;width:min(620px,100vw);height:100dvh;max-height:none;max-width:none;background:var(--bg);color:var(--ink);border-left:1px solid var(--line);overflow-y:auto;overscroll-behavior:contain}
+dialog::backdrop{background:#0009}
+.dh{position:sticky;top:0;background:var(--bg);padding:20px 24px 0;z-index:1;border-bottom:1px solid var(--line)}
+.dh header{display:flex;gap:16px;align-items:start;justify-content:space-between}
+.dh h2{font-size:30px;margin:0;line-height:1.1}.dh p{margin:4px 0 0}
+.tabs{display:flex;gap:2px;margin-top:14px;overflow-x:auto}
+.tabs button{flex:none;border:0;border-bottom:3px solid transparent;border-radius:0;padding:0 12px;color:var(--soft)}
+.tabs button[aria-selected=true]{border-color:var(--ink);color:var(--ink);font-weight:600}
+#pane{padding:20px 24px 40px}
+#pane h3{font-size:17px;margin:26px 0 4px}#pane h3:first-child{margin-top:0}
+#pane p{margin:0 0 12px;font-size:15px}
+svg{display:block;width:100%;height:170px;overflow:visible}svg text{fill:var(--soft);font-size:13px}
+.chk{display:grid;grid-template-columns:30px minmax(0,1fr) auto;gap:12px;align-items:center;padding:10px 0;border-top:1px solid var(--line)}
+.chk i{width:30px;height:22px;border-radius:4px}.chk span{display:block;color:var(--soft);font-size:14px}.chk em{font-style:normal;color:var(--soft);font-size:14px}
+.chk.hit{background:var(--pane);margin-inline:-10px;padding-inline:10px}
+.pick{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}select,input{font:16px/1 inherit;font-size:16px;min-height:44px;padding:0 10px;background:var(--pane);color:inherit;border:1px solid var(--line);border-radius:6px;flex:1 1 150px}
+@media(max-width:760px){
+.lay,.nets{grid-template-columns:minmax(0,1fr)}
+dialog{width:100vw;height:88dvh;margin:auto 0 0;border-left:0;border-top:1px solid var(--line);border-radius:14px 14px 0 0}.dh{padding:16px 16px 0}#pane{padding:16px 16px 32px}.peer{grid-template-columns:minmax(0,1.3fr) minmax(0,1fr) minmax(0,1fr)}.peer>:nth-child(4){display:none}
+.row{grid-template-columns:minmax(0,1fr) 60px;gap:6px 10px;padding:10px 0}.row .cells{grid-column:1/-1;grid-row:2}.row .age{grid-column:2;grid-row:1;align-self:start}.row.head{display:none}
+.cells{gap:3px}.c{height:30px;font-size:13px}.two{grid-template-columns:minmax(0,1fr)}.when{text-align:left}
+.path{grid-template-columns:minmax(0,1fr)}.stop{padding:0 0 18px 40px;min-height:64px}.stop::before,.stop:last-child::before{left:10px;right:auto;width:4px;height:auto;top:8px;bottom:-8px}
+.stop:last-child::before{display:none}.stop::after{top:4px}.stop em{float:right}
+.stop.cut::before{height:auto;background:repeating-linear-gradient(var(--bad) 0 8px,transparent 8px 16px)}.stop.gone::before{background:repeating-linear-gradient(var(--hatch) 0 3px,transparent 3px 10px)}}
+.views{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px}
+#board[hidden],.key[hidden],#need[hidden]{display:none}
+.lost .in>*:not(.top):not(.views){opacity:.4}.lost #say{color:var(--bad)}
+.small{font-size:14px;color:var(--soft)}.foot{display:flex;flex-wrap:wrap;gap:8px 24px}.foot a{color:inherit}
+.alert{padding:12px 0;border-top:1px solid var(--line);overflow-wrap:anywhere}.alert b{display:block}.alert span{color:var(--soft);font-size:15px}
+.old{opacity:.4}.fl b,.need b,.need span,.claw p,.lay p{overflow-wrap:anywhere}
+.volt{height:10px;border-radius:3px;background:var(--line);overflow:hidden;margin:2px 0 4px}.volt i{display:block;height:100%;background:var(--ok)}
+.sq .warn{background:var(--look)}
+.cells,.heads{grid-template-columns:repeat(var(--n,10),minmax(0,1fr))}
+@media(min-width:761px){.path{grid-template-columns:repeat(auto-fit,minmax(130px,1fr));row-gap:24px}}
+</style>
+</head>
+<body>
+<main>
+<section class="band" id="top"><div class="in">
+<div class="top"><div><h1 id="say">Reading the fleet</h1><p id="sub"></p></div><div class="when"><b id="clock"></b><span id="fresh">not read yet</span></div></div>
+<div class="views" id="views"></div>
+<div id="board"></div>
+<div id="sky" hidden><div class="src" id="src"></div><p id="read" aria-live="polite"></p>
+<div class="fall"><div class="tags" id="tags"></div><div class="hrs" id="hrs"></div><canvas id="fall" tabindex="0" role="img" aria-label="Waterfall: newest at the top, 24 hours down, brighter means more. Arrow keys read it."></canvas></div>
+<div class="ramp"><span id="ramp"></span><span><i class="bad sw2"></i>lost</span><span><i class="blind sw2"></i>not measured</span></div><p id="about"></p></div>
+<div id="claws" hidden></div>
+<div id="dish" hidden></div>
+<div id="under" hidden></div>
+<div class="key" id="key"><span><i class="ok"></i>looked at, and well</span><span><i class="bad"></i>looked at, and broken</span><span><i class="blind"></i>we cannot see it</span><span><i class="none"></i>not on this box</span><span>Tap a box or a field to look inside.</span></div>
+</div></section>
+<section class="band need" id="need" hidden><div class="in"><h2>Needs you</h2><ul id="todo"></ul></div></section>
+<section class="band"><div class="in"><h2>The way out</h2><div class="path" id="path"></div><p id="wan"></p></div></section>
+<section class="band"><div class="in"><h2>Did messages arrive?</h2><p id="mail"></p></div></section>
+<section class="band"><div class="in foot small"><span id="who"></span><a href="/fleet">Every detail: the full fleet page</a><a href="/">The map</a></div></section>
+</main>
+<dialog id="dlg" aria-labelledby="d-name"><div class="dh"><header><div><h2 id="d-name"></h2><p id="d-role"></p></div><button id="d-close">Close</button></header></div><div id="pane"></div></dialog>
+<script>{
+const $=i=>document.getElementById(i);
+const esc=t=>String(t??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+// what each feed is for, and how often it is read; the truth document alone decides the sentence and the board
+const FEEDS={truth:['/api/fleet/truth',10],slo:['/fleet/slo',60],wan:['/fleet/wan',60],dish:['/fleet/uplink',60],mail:['/fleet/delivery',60]};
+const got={},at={},bad={};
+const mono=()=>performance.now()/1000;
+const age=s=>typeof s!='number'||!isFinite(s)||s<0?'unknown':s<90?Math.round(s)+' s':s<5400?Math.round(s/60)+' min':s<172800?Math.round(s/3600)+' h':Math.round(s/86400)+' days';
+const ago=s=>age(s)=='unknown'?'at an unknown time':age(s)+' ago';
+// how old a value is NOW: its age when it was read, plus the time since
+const now=(k,s)=>typeof s=='number'?s+mono()-at[k]:NaN;
+const usable=k=>got[k]&&!bad[k]&&mono()-at[k]<=150;
+// Only the exact word 'healthy' is well and only 'failed' is broken. Everything else, new words too, is: we cannot see it.
+const kind=c=>!c?'h':c.state==='healthy'?'o':c.state==='failed'?'x':c.state==='dark'&&c.absent===true?'-':'h';
+const word={o:'well',x:'broken',h:'cannot see','-':'not on this box'},cls={o:'ok',x:'bad',h:'blind','-':'none'};
+const NAMES={radio:'Radio',rns_paths:'Mesh paths',rns_ingress:'Who may send',services:'Services',schedules:'Schedules',watchdog:'Watchdog',mini:'Mini',cascade:'Chain faults',ci:'Code tests',claw:'Claws'};
+const ROLE={'full-gateway':'gateway','gateway-only':'gateway',primary:'manager','cloud-publisher':'publishes the map','field-node':'field radio','meshanchor-noc':'MeshAnchor'};
+const boxes=()=>Array.isArray(got.truth?.boxes)?got.truth.boxes:[];
+const off=b=>b.reachable?.dormant===true;
+const offWord=b=>/declared detached/.test(b.reachable?.reason||'')?'away on purpose':'switched off on purpose';
+const main=b=>off(b)?'-':b.box_state==='healthy'&&now('truth',b.reachable.age_s)>900?'h':kind({state:b.box_state});
+const label=c=>NAMES[c]||String(c).replace(/_/g,' ');
+const cols=()=>{const k=new Set(Object.keys(NAMES));for(const b of boxes())for(const s in b.subsystems||{})k.add(s);return[...k].filter(s=>boxes().some(b=>b.subsystems?.[s]))};
+const list=a=>a.length<2?a.join(''):a.slice(0,-1).join(', ')+' and '+a[a.length-1];
+const STALE=45;
+const lostTruth=()=>!got.truth||mono()-at.truth>STALE;
+const named=b=>b.alias||'a box without a name';
+const order=()=>boxes().slice().sort((a,b)=>'xho-'.indexOf(main(a))-'xho-'.indexOf(main(b))||named(a).localeCompare(named(b)));
+const ruleName=r=>String(r||'alert').replace(/_any$/,'').replace(/_/g,' ');
+// the same alert on many boxes is one thing to do
+const flat=x=>x&&typeof x=='object'?x:{};
+// what the document says about the fleet as a whole, beyond the boxes one by one
+const wider=()=>{const T=got.truth,F=flat(T.fanout),o=[],k=Object.keys(flat(T.server_class_skew)),d=Object.keys(flat(T.posture_drift));
+ if(k.length)o.push({t:'this box runs older code than the fleet',d:'Others report faults it does not know: '+k.join(', ')+'. What it shows is not complete.',on:[T.noc_host||'this box']});
+ if(d.length)o.push({t:'answers, though it was declared off',d:'Correct the declaration, or find out why it runs.',on:d});
+ if(F.stale===true)o.push({t:'some boxes did not answer',d:`${F.hosts_answered??'?'} of ${F.hosts_declared??'?'} answered.`,on:[T.noc_host||'this box']});
+ for(const b of boxes())for(const w of Array.isArray(b.witnessed)?b.witnessed:[])o.push({t:'another box sees it as '+String(w.verdict||'in trouble').replace(/_/g,' ').toLowerCase(),d:`Seen by ${w.witness_device||'a witness'} from ${w.source_box||'another box'}${w.failover?', after a switch of the path, so less certain':''}.`,on:[named(b)]});
+ return o};
+const alerts=()=>{const m=new Map();for(const b of boxes())for(const e of Array.isArray(b.escalations)?b.escalations:[]){const k=e.rule_id||e.detail||'?';if(!m.has(k))m.set(k,{t:ruleName(k),d:e.detail,on:[]});m.get(k).on.push(named(b))}return[...m.values()].map(a=>({...a,on:a.on.sort((p,q)=>p.localeCompare(q))})).sort((a,b)=>b.on.length-a.on.length||a.t.localeCompare(b.t)).concat(wider())};
+const sentence=()=>{const B=boxes(),pick=k=>B.filter(b=>main(b)==k).map(named),x=pick('x'),h=pick('h'),o=pick('o').length,n=pick('-').length,a=alerts().length;
+ const E=got.truth.fanout?.error;if(E)return['The fleet could not be read.','That says nothing about how the boxes are: '+String(E).slice(0,160)];
+ if(!B.length)return['No box is in the list.','The fleet list is empty, so nothing is being watched.'];
+ const rest=o?`The other ${o} ${o==1?'is':'are'} well.`:'',A=a?`${a} ${a==1?'thing':'things'} to look at, below.`:'',M=n?`${n} away or switched off on purpose.`:'',say=(...p)=>p.filter(Boolean).join(' ');let N=M;
+ if(x.length)return[say(`${list(x)} ${x.length==1?'has':'have'} a fault.`,h.length?'':rest),say(h.length?`We cannot see ${list(h)}.`:'',A,N)];
+ if(h.length)return[`We cannot see ${list(h)}. That is not the same as broken.`,say(rest,A,N)];
+ if(!o)return['Every box is switched off on purpose.',A];
+ if(got.truth.fleet_state!=='healthy')return[`${o==1?'The one box we read is':`The ${o} boxes we read are`} well, but we cannot see everything.`,say(A,N)];
+ if(got.truth.fanout?.membership==='standalone')N=say(N,'This box watches only itself: no other box is in its list.');
+ const all=o==1?'The one box answers':`All ${o} boxes answer`;
+ return a?[`${all}. ${A}`,N||'No box reports a fault of its own.']:[`${all}, and all is well.`,N||'Nothing needs you right now.']};
+let view='board';
+const V={board:'Board',sky:'Waterfall',claws:'Claws',dish:'Starlink',under:'Underneath'};
+const gone=(k,what)=>`<p>${bad[k]?`${what} could not be read: ${esc(bad[k])}.`:got[k]?`${what}: the last reading is too old to trust.`:`Reading ${what.toLowerCase()}.`}</p>`;
+const put=(el,h)=>{if(el.shown===h)return;const a=document.activeElement,key=el.contains(a)&&a.attributes?[...a.attributes].filter(q=>q.name.startsWith('data-')).map(q=>`[${q.name}="${CSS.escape(q.value)}"]`).join(''):'';el.innerHTML=el.shown=h;if(key)el.querySelector(key)?.focus({preventScroll:true})};
+const board=()=>{const C=cols();$('board').style.setProperty('--n',C.length||1);
+ put($('board'),`<div class="row head"><span></span><div class="heads">${C.map(c=>`<span>${esc(label(c))}</span>`).join('')}</div><span class="age">read</span></div>`+order().map(b=>{const m=main(b),n=esc(named(b)),r=b.reachable||{},role=r.app?.role;
+ return `<div class="row ${m=='x'?'trouble':m=='h'?'unseen':''}"><button class="name" data-box="${n}">${n}<small>${m=='-'?offWord(b):esc(ROLE[role]||role||'role unknown')}</small></button><div class="cells">${C.map(c=>{const k=off(b)?'-':kind(b.subsystems?.[c]),t=esc(label(c))+': '+word[k];return `<button class="c ${cls[k]}" data-box="${n}" data-c="${esc(c)}" aria-label="${n}, ${t}" title="${t}">${k=='x'?'✕':''}</button>`}).join('')}</div><div class="age">${age(now('truth',r.age_s))}</div></div>`}).join(''))};
+let seen=null;
+const pane=(name,hit,again)=>{const b=boxes().find(q=>named(q)==name);seen=[name,hit];if(!b||lostTruth()){$('d-name').textContent=name;$('d-role').textContent=b?'This page lost touch with its own box. What is below is old and says nothing about now.':'This box is no longer in the list. What is below is old.';$('pane').classList.add('old');return}$('pane').classList.remove('old');const r=b.reachable||{},m=main(b),C=cols();
+ $('d-name').textContent=name;$('d-role').textContent=`${{o:b.escalations?.length||b.witnessed?.length?'It answers, with something to look at.':'All is well.',x:'Something is broken.',h:'We do not know how it is.','-':offWord(b)[0].toUpperCase()+offWord(b).slice(1)+'.'}[m]} Read ${ago(now('truth',r.age_s))}. ${r.app?.name||''} ${r.app?.version||''}`;
+ const E=Array.isArray(b.escalations)?b.escalations:[],v=b.coverage,src=Array.isArray(b.source_errors)?b.source_errors:[];
+ put($('pane'),(r.reason?`<div class="alert"><b>The box</b><span>${esc(r.reason)}</span></div>`:'')+E.map(e=>`<div class="alert"><b>${esc(ruleName(e.rule_id))}</b><span>${esc(e.detail)}</span></div>`).join('')+
+ `<h3>Checks</h3>`+C.map(c=>{const q=b.subsystems?.[c],k=off(b)?'-':kind(q);return `<div class="chk ${c==hit?'hit':''}"><i class="${cls[k]}"></i><div><b>${esc(label(c))}</b><span>${esc(q?.reason||(k=='o'?'nothing to report':'no reason given'))}</span></div><em>${word[k]}</em></div>`}).join('')+
+ (v?.total?`<h3>What its watchdog looks for</h3><p>${esc(v.total)} faults: ${esc(v.green)} watched and clear, ${esc(v.red)} reported, ${esc(v.dark)} it cannot judge on this box.</p>`:'')+
+ (src.length?`<h3>Readings that failed</h3>`+src.map(s=>`<div class="alert"><span>${esc(typeof s=='string'?s:JSON.stringify(s))}</span></div>`).join(''):''));if(again)return;
+ if(!$('dlg').open)$('dlg').showModal();document.querySelector('.chk.hit')?.scrollIntoView({block:'center'})};
+const rgb=v=>{const e=document.createElement('i');e.style.color=`var(--${v})`;document.body.append(e);const c=document.createElement('canvas').getContext('2d',{willReadFrequently:true});c.fillStyle=getComputedStyle(e).color;e.remove();c.fillRect(0,0,1,1);return[...c.getImageData(0,0,1,1).data].slice(0,3)};
+// --- one waterfall, any source. rows[i][c] = {v, t}: v 0 to 1, or -1 for lost; missing = not measured. i = 143 is now, 10 minutes each.
+const falls={trips:{name:'Round trips',lo:'30 ms',hi:'8 seconds',cols:[],pts:null,about:'One test message every 10 minutes from this box to each of the others. A stripe down is one slow path. A stripe across is a moment when everything was slow.'},
+ loss:{name:'Internet path',lo:'nothing lost',hi:'half lost',cols:[],pts:null,about:'Share of test packets lost on the way out, step by step from the left. The first step that colours is where to look.'}};
+let fsrc='trips',cur=null,tripsAt=-1e9,airAt=-1e9,airSay='Reading the radio band';
+// --- the radio band: every box with a receiver is one picture. A byte is half a dB above that burst's own floor; 255 was not measured
+const CH=[['Reticulum radio',903.625,.25],['Meshtastic fast',905.75,.5],['Meshtastic long range',906.875,.25],['MeshCore',910.525,.0625]];
+const loadAir=async()=>{if(mono()-airAt<280)return;airAt=mono();let d;if(lostTruth())return;
+ try{const q=await fetch('/fleet/spectrum',{headers:{Accept:'application/json'}});if(q.status==404)throw Error('this box has no such feed yet');if(!q.ok)throw Error('answer '+q.status);d=await q.json();if(!Array.isArray(d?.boxes))throw Error('not the expected answer')}
+ catch(e){airSay='The radio band could not be read: '+e.message+'.';airAt=mono()-240;if(view=='sky')sky();return}
+ const made={};try{
+ for(const b of d.boxes){const pts=[],half=b.half_mhz,win=new Set;
+  for(const[t,w]of b.rows||[])for(const k in w)if(isFinite(k))win.add(k);
+  const W=[...win].sort((a,b)=>a-b),n=b.bins||96;
+  for(const[t,w]of b.rows||[])W.forEach((k,j)=>{if(typeof w[k]!='string')return;let u;try{u=atob(w[k])}catch(e){return}if(u.length!=n)return;
+   for(let x=0;x<n;x++){const v=u.charCodeAt(x);if(v==255)continue;pts.push([t,j*n+x,{d:v,v:Math.max(0,Math.min(1,(v/2-6)/34))}])}});
+  const F={name:'Radio band, heard at '+b.box,air:1,n:W.length*n,gaps:W.length,lo:'quiet',hi:'40 dB above the noise',pts:typeof half=='number'?pts:[],cols:[],f:c=>+W[Math.floor(c/n)]-half+(c%n+.5)*2*half/n,
+   none:{absent:'This receiver has not saved a picture yet.',malformed:'This box sent a picture we cannot read.',clock:'The clock of this box was wrong when it saved its pictures.',empty:'This receiver saved nothing in the last 24 hours.',no_answer:'This box did not answer, so its picture is missing.',unreadable:'The saved picture could not be read.'}[b.state]||'This box gave no picture.',
+   about:'The receiver listens for a few seconds in every 5 minutes, so short messages in between are not seen. Bright means strong, not long. Our own radios close by shine brightest, and a very strong one can show a faint mirror image beside it. Thin steady lines are made by the receiver itself.'+(b.clock_off_s?` The clock of ${b.box} is ${Math.round(Math.abs(b.clock_off_s)/60)} min ${b.clock_off_s>0?'fast':'slow'}; the times here are put right.`:'')};
+  F.tags=[];for(const[q,f,bw]of CH)W.forEach((k,j)=>{if(Math.abs(f-k)<half)F.tags.push([(j+(f-k+half)/(2*half))/W.length,q,f.toFixed(1)+' MHz'])});
+  F.wins=W.map((k,j)=>[(j+.5)/W.length,(+k-half).toFixed(1)+' to '+(+k+half).toFixed(1)]);
+  F.at=(c,i)=>{const f=F.f(c),q=F.rows[i]?.[c],h=CH.find(z=>Math.abs(f-z[1])<=Math.max(z[2]/2,.03));return f.toFixed(2)+' MHz'+(h?', '+h[0]:'')+': '+(!q?'not measured':q.d<=12?'quiet':Math.round(q.d/2)+' dB above the noise')};
+  made['air:'+b.box]=F}}catch(e){airSay='The radio band could not be read: not the expected answer.';if(view=='sky')sky();return}
+ for(const k in falls)if(k.startsWith('air:'))delete falls[k];Object.assign(falls,made);
+ airSay=d.error?'The fleet could not be read, so receivers may be missing here.':d.unknown?.length?`${list(d.unknown)} cannot be asked about a receiver.`:d.boxes.length?'':'No box in the fleet has a radio receiver that is being read.';
+ if(!airPicked&&d.boxes.some(b=>b.rows?.length)){airPicked=true;fsrc='air:'+d.boxes.find(b=>b.rows?.length).box;cur=null}else if(!falls[fsrc])fsrc='trips';
+ if(view=='sky')sky()};
+let airPicked=false;
+// this box's clock, carried forward by time passed, never by the clock of whoever looks
+const serverNow=()=>got.truth.generated_at+mono()-at.truth;
+const slot=(t,end)=>143-Math.floor((end-t)/600),blank=()=>Array.from({length:144},()=>[]);
+// a reading every ten minutes and a bit skips a slot now and then: one empty slot after a reading is that reading, two are a gap
+const bridge=rows=>{for(let i=143;i>0;i--)rows[i-1].forEach((q,c)=>{if(q&&!q.b&&!rows[i][c])rows[i][c]={...q,b:1}});return rows};
+// pts: [time, column, {v, t}] in any order; of two in one slot the worse one stays
+const worse=(a,b)=>!a||(b.v<0)||(a.v>=0&&b.v>a.v);
+const rowsOf=(F,end)=>{const R=blank();for(const[t,c,q]of F.pts){const i=slot(t,end);if(i>=0&&i<144&&worse(R[i][c],q))R[i][c]=q}return bridge(R)};
+const loadTrips=async()=>{if(mono()-tripsAt<600||lostTruth())return;tripsAt=mono();const F=falls.trips,since=serverNow()-86400,cols=[],pts=[],fail=[],none=[];
+ for(const b of order().sort((a,b)=>named(a).localeCompare(named(b)))){let f=null,bad=false;
+  for(const p of new Set([b.reachable?.app?.host,b.alias,'meshforge-'+b.alias].filter(Boolean))){
+   try{const r=await fetch('/fleet/tracer-fires?limit=200&since='+since+'&peer='+encodeURIComponent(p));if(!r.ok){bad=true;continue}const j=await r.json();if(j.fires?.length){f=j.fires;break}}catch(e){bad=true}}
+  if(!f&&!bad){none.push(named(b));continue}
+  const c=cols.push(named(b))-1;if(!f){fail.push(named(b));continue}
+  for(const q of f)pts.push([q.fire_at_unix,c,q.result==='ok'&&typeof q.rtt_ms=='number'?{v:Math.max(.03,Math.min(1,Math.log(Math.max(30,q.rtt_ms)/30)/Math.log(270))),t:q.rtt_ms+' ms'}:{v:-1,t:'lost'}])}
+ Object.assign(F,{cols,pts,warn:fail.length?`The tests to ${list(fail)} could not be read.`:'',none:'This box sends no test messages to the others.',more:cols.length&&none.length?` No test messages go to ${list(none)}.`:''});if(fail.length)tripsAt=mono()-540;if(view=='sky')sky()};
+const loadLoss=()=>{const w=got.wan,F=falls.loss;if(!Array.isArray(w.history)||!Array.isArray(w.rungs))return;const keys=w.rungs.map(r=>r.rung+':'+r.label),pts=[];
+ for(const h of w.history)keys.forEach((k,c)=>{const v=h.r?.[k];if(typeof v=='number')pts.push([h.t,c,{v:v>=100?-1:Math.min(1,v/50),t:v+'% lost'}])});
+ Object.assign(F,{cols:w.rungs.map(r=>r.label),pts})};
+const clockOf=(F,i)=>new Date((F.end-(143-i)*600)*1000).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit',hour12:false});
+const sky=()=>{if(!falls[fsrc])fsrc='trips';const F=falls[fsrc],W=F.air?F.pts.length?F.n:0:F.cols.length,el=$('fall'),c=el.getContext('2d'),R=Math.min(2,devicePixelRatio||1),w=el.width=Math.max(1,Math.round(el.clientWidth*R)),H=el.height=Math.max(1,Math.round(el.clientHeight*R));
+ $('src').innerHTML=Object.entries(falls).map(([k,f])=>`<button data-f="${esc(k)}" aria-pressed="${k==fsrc}">${esc(f.name)}</button>`).join('')+(airSay?`<span class="small" style="align-self:center">${esc(airSay)}</span>`:'');
+ $('about').textContent=F.about+(F.more||'');$('ramp').innerHTML=F.lo+'<i></i>'+F.hi;
+ if(!F.pts||!W){$('tags').innerHTML='';$('hrs').innerHTML='';$('read').textContent=F.pts?F.none||'Nothing was measured.':fsrc=='loss'&&bad.wan?'The internet path could not be read.':'Reading the last 24 hours';return}
+ const min=Math.floor(serverNow()/60);if(F.min!==min||F.of!==F.pts){F.end=serverNow();F.rows=rowsOf(F,F.end);F.min=min;F.of=F.pts}
+ const P=['pane','ok','look','ink'].map(rgb),red=rgb('bad').join(),hat=rgb('hatch').join(),bg=rgb('bg').join(),rh=H/144;
+ // hatched first: whatever no reading covers stays hatched
+ c.fillStyle=`rgb(${bg})`;c.fillRect(0,0,w,H);c.strokeStyle=`rgb(${hat})`;c.lineWidth=2*R;for(let z=-H;z<w;z+=8*R){c.beginPath();c.moveTo(z,H);c.lineTo(z+H,0);c.stroke()}
+ for(let i=0;i<144;i++)for(let k=0;k<W;k++){const q=F.rows[i][k];if(!q)continue;const y=Math.round((143-i)*rh),x=Math.round(k*w/W),s=q.v*3*.999,a=Math.max(0,Math.floor(s)),f=s-a;c.fillStyle=q.v<0?`rgb(${red})`:`rgb(${P[a].map((z,j)=>Math.round(z+(P[a+1][j]-z)*f)).join()})`;c.fillRect(x,y,Math.round((k+1)*w/W)-x,Math.round((144-i)*rh)-y)}
+ c.fillStyle=`rgb(${bg})`;const G=F.air?F.gaps:W;for(let k=1;k<G;k++)c.fillRect(k*w/G-(F.air?3:1.5)*R,0,(F.air?6:3)*R,H);
+ $('tags').innerHTML=F.air?F.tags.map(a=>`<span style="left:${a[0]*100}%">${a[1]}<small>${a[2]}</small></span>`).join('')+F.wins.map(a=>`<span class="w" style="left:${a[0]*100}%">${a[1]}</span>`).join(''):F.cols.map((n,k)=>`<span style="left:${(k+.5)/W*100}%">${esc(n)}</span>`).join('')+`<span class="w" style="left:50%">${W} columns, tap one for its name</span>`;
+ $('hrs').innerHTML=[143,107,71,35,0].map(i=>`<span>${clockOf(F,i)}</span>`).join('');
+ if(cur){const q=F.rows[cur[1]][cur[0]];c.fillStyle=`rgb(${rgb('ink').join()})`;c.fillRect(0,(143.5-cur[1])*rh-R,w,2*R);$('read').textContent=`${clockOf(F,cur[1])}, ${F.air?F.at(...cur):F.cols[cur[0]]+': '+(q?q.t:'not measured')}`;if(F.air)c.fillRect((cur[0]+.5)*w/W-R,0,2*R,H)}
+ else{let n=0,l=0;const end=F.end;for(const[t,,q]of F.pts)if(t>end-86400){n++;if(q.v<0)l++}
+  let last=-1;for(const[t]of F.pts)if(t>end-86400&&t<=end+60&&t>last)last=t;const old=last<0?'Nothing was measured in the last 24 hours.':end-last>(F.air?900:1500)?`Nobody has measured since ${new Date(last*1000).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit',hour12:false})}.`:'';
+  $('read').textContent=[old,F.warn||(fsrc=='loss'&&bad.wan?'The internet path cannot be read right now.':''),last<0?'':F.air?'Tap the picture to read a moment.':`${l?`${l} of ${n} lost`:`${n} tests, none lost${fsrc=='loss'?' completely':''}`} in 24 hours. Tap the picture to read a moment.`].filter(Boolean).join(' ')}};
+// --- claws: only what has really reported counts as a claw
+const clawv=()=>{const all=boxes().flatMap(b=>{const q=b.subsystems?.claw;return q?.claw_present?(Array.isArray(q.claws)?q.claws:[{...q,device:'claw'}]).map(c=>[c,named(b)]):[]}),well=all.filter(a=>kind(a[0])=='o').length;
+ $('claws').innerHTML=!all.length?'<p>No claw has reported to any box we can read.</p>':`<p class="say">${well<all.length?`${well} of ${all.length} claws answer.`:all.length==1?'The claw answers.':`All ${well} claws answer.`}</p><div class="trio">${all.map(([c,b])=>{const k=kind(c),v=c.battery?.volts,n=typeof v=='number';return `<div class="claw"><header><i class="${cls[k]}"></i><h3>${esc(c.device)}</h3></header><p>${{o:'Answers',x:'Broken',h:'We cannot see it','-':'It has left no report'}[k]}. Reports to ${esc(b)}, read ${ago(now('truth',c.age_s))}.${c.reason?' '+esc(c.reason)+'.':''}</p><dl><dt>Battery</dt><dd>${n?v.toFixed(2)+' V':'unknown'}</dd></dl>${n?`<div class="volt"><i style="width:${Math.max(2,Math.min(100,(v-3.3)/.9*100))}%"></i></div>`:''}</div>`}).join('')}</div><p class="small">Still to come: who hears whom, memory and WiFi. The claws measure it, this page cannot fetch it yet.</p>`};
+// --- the dish
+let yaw=.35;
+const dome=north=>{const el=$('dome');if(!el)return;const R=Math.min(2,devicePixelRatio||1),w=el.width=Math.max(1,el.clientWidth*R),H=el.height=Math.max(1,el.clientHeight*R),c=el.getContext('2d'),C={c:rgb('okink'),p:rgb('look'),x:rgb('bad')},s=Math.min(w*.44,H*.66),cx=w/2,cy=H*.73,tl=.42,S=Math.sin(tl),K=Math.cos(tl);
+ const pr=(x,y,z)=>{const u=x*Math.cos(yaw)-y*Math.sin(yaw),v=x*Math.sin(yaw)+y*Math.cos(yaw);return[cx+u*s,cy-(z*K+v*S)*s,v]};
+ const ring=(q,k)=>{c.beginPath();for(let i=0;i<=72;i++){const a=i/72*2*Math.PI,[x,y]=pr(Math.sin(a)*k,Math.cos(a)*k,q);i?c.lineTo(x,y):c.moveTo(x,y)}c.strokeStyle=`rgb(${rgb('hatch').join()})`;c.globalAlpha=.6;c.lineWidth=R;c.stroke();c.globalAlpha=1};
+ ring(0,1);ring(Math.sin(Math.PI/6),Math.cos(Math.PI/6));
+ for(const d of dots.map(d=>[...pr(d[0],d[1],d[2]),d[3]]).sort((a,b)=>b[2]-a[2])){c.globalAlpha=d[3]=='c'?.28+.5*(1-d[2])/2:1;c.fillStyle=`rgb(${C[d[3]].join()})`;c.beginPath();c.arc(d[0],d[1],(d[3]=='c'?1.25:2.6)*R*(w/R>420?1.15:.9),0,7);c.fill()}c.globalAlpha=1;
+ c.fillStyle=`rgb(${rgb('ink').join()})`;c.font=`600 ${15*R}px system-ui,sans-serif`;c.textAlign='center';c.textBaseline='middle';if(north)for(const[q,a]of[['N',0],['E',.5],['S',1],['W',1.5]]){const[x,y]=pr(Math.sin(a*Math.PI)*1.09,Math.cos(a*Math.PI)*1.09,0);c.fillText(q,x,y)}
+ const[x,y]=pr(0,0,0);c.save();c.translate(x,y);c.rotate(-.12);c.fillRect(-17*R,-7*R,34*R,8*R);c.fillRect(-1.5*R,0,3*R,12*R);c.restore()};
+let dots=[],dkey='';
+const readSky=u=>{const k=String(at.dish);if(k===dkey)return;dkey=k;dots=[];if(!Array.isArray(u.cells)||!u.num_rows||!u.num_cols||typeof u.max_theta_deg!='number')return;
+ const cx=(u.num_cols-1)/2,cy=(u.num_rows-1)/2,R=Math.min(u.num_rows,u.num_cols)/2,S=u.cells_scale||100;
+ u.cells.forEach((v,i)=>{if(typeof v!='number'||v<0)return;const x=i%u.num_cols-cx,y=Math.floor(i/u.num_cols)-cy,r=Math.hypot(x,y);if(r>R)return;const th=r/R*u.max_theta_deg*Math.PI/180,az=Math.atan2(x,-y);dots.push([Math.sin(th)*Math.sin(az),Math.sin(th)*Math.cos(az),Math.cos(th),v<=0?'x':v>=.99*S?'c':'p'])})};
+const num=(v,f)=>typeof v=='number'&&isFinite(v)?f(v):'unknown',mbps=v=>num(v,q=>(q/1e6).toFixed(1)+' Mbps');
+const dishv=()=>{const u=got.dish,s=u?.status,el=$('dish');if(!usable('dish')){el.innerHTML=gone('dish','The dish');return}
+ if(s?.state!=='ok'){el.innerHTML=`<p class="say">No dish answered this box. That does not say the way out is broken.</p><p>${esc(s?.detail||u.detail||'')}</p>`;return}
+ readSky(u);const north=u.reference_frame===1,al=Array.isArray(s.active_alerts)?s.active_alerts:null;
+ el.innerHTML=`<div class="dl"><div><div class="big2"><div><b>${num(s.pop_ping_latency_ms,v=>Math.round(v)+' ms')}</b><span>to the nearest ground station</span></div><div><b>${num(s.pop_ping_drop_rate,v=>(v*100).toFixed(v&&v<.1?1:0)+'%')}</b><span>pings lost, just now</span></div></div>
+ <div class="fl" style="margin-top:24px">${[['Down now',mbps(s.downlink_throughput_bps)],['Up now',mbps(s.uplink_throughput_bps)],['View blocked',num(s.fraction_obstructed,v=>(v*100).toFixed(1)+'% of the time')],['Blocked right now',s.currently_obstructed===true?'yes':s.currently_obstructed===false?'no':'unknown'],['Cable to the dish',num(s.eth_speed_mbps,v=>v+' Mbps')],['Running for',num(s.uptime_s,age)],['Warnings',al?al.map(a=>String(a).replace(/_/g,' ')).join(', ')||'none':'unknown'],['Software',s.software_version||'unknown']].map(a=>`<div><span>${a[0]}</span><b>${esc(a[1])}</b></div>`).join('')}</div>
+ <p class="small">Still to come: the last 24 hours, interruptions, and the power it draws. They are not kept or not read yet.</p></div>
+ <div><canvas class="dome" id="dome" role="img" aria-label="The sky as the dish sees it, a dome of dots. Drag to turn it."></canvas><p style="margin-bottom:0">${dots.length?'The sky over the dish. Red: always blocked. Amber: at times. Empty: it never looked there. Drag to turn.'+(north?'':' This map is not turned to north, so the letters are left out.'):'The dish gave no map of the sky.'}</p></div></div>`;
+ dome(north);let g=null;const q=$('dome');q.onpointerdown=e=>{g=e.clientX;q.setPointerCapture(e.pointerId)};q.onpointermove=e=>{if(g===null)return;yaw+=(e.clientX-g)*.008;g=e.clientX;dome(north)};q.onpointerup=q.onpointercancel=()=>{g=null}};
+// --- what it stands on. A late job is unknown, whatever its last result was
+const jk=j=>j.stale!==false?'h':j.status==='OK'?'o':j.status==='FAIL'||j.status==='FAILED'?'x':j.status==='CONCERN'?'c':'h';
+let jb='';
+const sq=(a,k)=>`<div class="sq">${a.map(q=>`<button class="${q[0]=='c'?'warn':cls[q[0]]}" ${k}="${esc(q[1])}" title="${esc(q[1]+': '+q[2])}" aria-label="${esc(q[1]+': '+q[2])}"></button>`).join('')}</div>`;
+const under=()=>{const v=got.slo?.schedules?.verdicts,J=usable('slo')&&v?.available===true&&Array.isArray(v.jobs)?v.jobs.map(j=>[jk(j),String(j.name).replace(/_/g,' '),`${j.stale===false?'':'late, last result '}${String(j.status).toLowerCase()}, ${ago(now('slo',j.age_s))}${j.message?'. '+String(j.message).slice(0,160):''}`]).sort((a,b)=>'xhco'.indexOf(a[0])-'xhco'.indexOf(b[0])):null;
+ const sel=J&&(J.find(q=>q[1]==jb)||J.find(q=>q[0]!='o')),M=order().filter(b=>!off(b)).map(b=>{const c=b.subsystems?.mini,k=kind(c);return[k,'Mini on '+named(b),k=='o'?'awake':c?.reason||word[k]]});
+ $('under').innerHTML=`<div class="lay"><div><b>Jobs</b><span>on ${esc(got.truth?.noc_host||'this box')}</span></div><div>${J?sq(J,'data-j')+`<p>${J.filter(q=>q[0]=='o').length} of ${J.length} well. ${sel?esc(sel[1]+': '+sel[2]):'Tap one for its name.'}</p>`:usable('slo')?'<p>This box keeps no record of its jobs.</p>':gone('slo','The jobs')}</div></div>
+ <div class="lay"><div><b>Mini</b><span>the watcher on each box</span></div><div>${sq(M,'data-m')}<p>${M.filter(q=>q[0]=='o').length} of ${M.length} awake.${M.some(q=>q[0]=='h')?' The others may be awake too: we cannot hear them.':''}</p></div></div>`};
+const way=()=>{const w=got.wan;if(!usable('wan')||w.freshness?.stale!==false||!Array.isArray(w.rungs)||!['ok','concern','fail'].includes(w.status)){$('path').innerHTML='';$('wan').textContent=!w&&!bad.wan?'Reading the way out.':w&&!bad.wan?w.status==='unknown'?'The way out could not be measured. We do not know how it is.':'The last measurement of the way out is too old to trust, or there is none.':'The way out could not be read. We do not know how it is.';return}
+ const L={lan:'House router',edge:'Internet box',near:'Nearest internet',far:'Far server'};
+ $('path').innerHTML=w.rungs.map(r=>{const n=typeof r.loss_pct=='number',d=n&&r.loss_pct>=100,l=n&&r.loss_pct>=(w.concern_pct||5);return `<div class="stop ${!n?'gone':d?'cut':''}"><b>${esc(L[r.rung]||r.rung)}</b><em>${!n?'unknown':d?'no answer':num(r.avg_ms,q=>(q<10?q.toFixed(1):Math.round(q))+' ms')}</em><span ${l?'style="color:var(--bad)"':''}>${esc(r.label)}, ${n?esc(r.loss_pct)+'% lost':'not measured'}</span></div>`}).join('');
+ $('wan').textContent=`${w.status==='ok'?'The way out is clear.':'The way out has trouble: '+String(w.cause||w.status)+'.'} Measured ${ago(now('wan',w.freshness.age_s))}.`};
+let painted='';
+const skyOnce=()=>{const F=falls[fsrc],k=[fsrc,F?.pts?.length,Math.floor(serverNow()/60),cur,airSay,F?.warn,!!bad.wan,$('fall').clientWidth,rgb('bg')].join();if(k!==painted||F?.of!==F?.pts){sky();painted=k}};
+const SHOW={board,sky:skyOnce,claws:clawv,dish:dishv,under};
+const draw=()=>{const L=lostTruth(),T=got.truth;$('top').classList.toggle('lost',L&&!!T);
+ const s=!L?sentence():T?['This page lost touch with its own box.','Everything below is old. It says nothing about now.']:bad.truth?['The fleet cannot be read.','That says nothing about how the boxes are: '+bad.truth+'.']:['Reading the fleet',''];
+ $('say').textContent=s[0];$('sub').textContent=s[1];
+ put($('views'),Object.entries(V).map(([k,n])=>`<button data-v="${k}" aria-pressed="${k==view}">${n}</button>`).join(''));
+ for(const k in V)$(k).hidden=k!=view;$('key').hidden=view=='sky'||view=='dish';
+ if(T)SHOW[view]();if(T&&seen&&$('dlg').open)pane(...seen,true);
+ const A=L?[]:alerts();$('need').hidden=!A.length;$('todo').innerHTML=A.map(a=>`<li><i style="background:var(--look)"></i><div><b>${esc(a.t)}: ${esc(list(a.on))}</b><span>${esc(String(a.d||'').slice(0,400))}</span></div></li>`).join('');
+ way();$('mail').textContent=usable('mail')?Array.isArray(got.mail.legs)&&got.mail.legs.length&&got.mail.legs.every(l=>l.status==='inert'||l.status==='leftover')&&/^NO DELIVERY ORGAN HERE/.test(got.mail.headline||'')?'This box carries no messages between the meshes, so it has nothing to report. Open this page on a gateway to see them arrive.':got.mail.headline||'The delivery record gave no answer.':bad.mail||got.mail?'The delivery record could not be read.':'Reading the delivery record.';
+ $('who').textContent=T?'Seen from '+(T.noc_host||'a box without a name'):''};
+const safe=()=>{try{draw()}catch(e){console.error(e);$('top').classList.add('lost');$('dlg').close();$('say').textContent='This page has a fault of its own.';$('sub').textContent='It says nothing about the boxes. Open the full fleet page. '+e.message}};
+const tick=()=>{$('clock').textContent=new Date().toLocaleTimeString([],{hour:'2-digit',minute:'2-digit',hour12:false});$('fresh').textContent=at.truth===undefined?'not read yet':'read '+ago(mono()-at.truth);if(got.truth&&lostTruth()&&!$('top').classList.contains('lost'))safe()};
+// a laptop that slept: the page's own timer stood still, the wall clock did not. Whatever was read before is that much older
+let wall=Date.now()/1000-mono();setInterval(()=>{const d=Date.now()/1000-mono()-wall;if(Math.abs(d)>5)wall+=d;if(d>5)for(const k in at)at[k]-=d},1000);
+// one request at a time per feed; an answer of the wrong kind counts as no answer
+// a redraw between press and release would swallow the tap: wait for the release, but never longer than 3 s
+let press=-9,owed=false;
+const redraw=()=>{if(mono()-press<3){owed=true;setTimeout(redraw,3000)}else{owed=false;safe()}};
+const isObj=x=>!!x&&typeof x=='object'&&!Array.isArray(x);
+const shaped=j=>Array.isArray(j.boxes)&&typeof j.fleet_state=='string'&&typeof j.generated_at=='number'&&isObj(j.fanout)&&['server_class_skew','posture_drift'].every(k=>j[k]==null||isObj(j[k]))&&j.boxes.every(b=>isObj(b)&&isObj(b.reachable)&&isObj(b.subsystems)&&Array.isArray(b.escalations)&&b.escalations.every(isObj)&&(b.witnessed==null||Array.isArray(b.witnessed)&&b.witnessed.every(isObj)));
+const load=async k=>{const c=new AbortController(),t=setTimeout(()=>c.abort(),20000);
+ try{const r=await fetch(FEEDS[k][0],{headers:{Accept:'application/json'},signal:c.signal});if(!r.ok)throw Error('answer '+r.status);const j=await r.json();if(!j||typeof j!='object'||Array.isArray(j)||(k=='truth'&&!shaped(j)))throw Error('not the expected answer');got[k]=j;
+  // the truth may be older than its arrival: the same box stamped both times
+  const made=k=='truth'?Date.parse(r.headers.get('Date'))/1000-j.generated_at:0;at[k]=mono()-(made>2?made:0);delete bad[k];if(k=='wan')loadLoss()}
+ catch(e){bad[k]=e.name=='AbortError'?'no answer in 20 s':e.message}finally{clearTimeout(t)}
+ redraw();setTimeout(()=>load(k),FEEDS[k][1]*1000)};
+addEventListener('pointerdown',()=>{press=mono()});for(const e of['pointerup','pointercancel'])addEventListener(e,()=>{press=-9;if(owed)setTimeout(redraw,50)});
+$('views').onclick=e=>{const b=e.target.closest('[data-v]');if(b){view=b.dataset.v;cur=null;safe();if(view=='sky'){loadTrips();loadAir()}}};
+$('board').onclick=e=>{const b=e.target.closest('[data-box]');if(b)pane(b.dataset.box,b.dataset.c)};
+$('under').onclick=e=>{const b=e.target.closest('[data-j]');if(b){jb=b.dataset.j;under()}};
+$('src').onclick=e=>{const b=e.target.closest('[data-f]');if(b){fsrc=b.dataset.f;airPicked=true;cur=null;sky()}};
+$('fall').onclick=e=>{const F=falls[fsrc],q=$('fall').getBoundingClientRect();if(!F.rows)return;const N=F.air?F.n:F.cols.length;if(!N)return;cur=[Math.max(0,Math.min(N-1,Math.floor((e.clientX-q.left)/q.width*N))),Math.max(0,Math.min(143,143-Math.floor((e.clientY-q.top)/q.height*144)))];sky()};
+$('fall').onkeydown=e=>{const F=falls[fsrc],d={ArrowUp:[0,1],ArrowDown:[0,-1],ArrowLeft:[-1,0],ArrowRight:[1,0]}[e.key];if(!d||!F?.rows)return;e.preventDefault();const N=F.air?F.n:F.cols.length;cur=cur?[Math.max(0,Math.min(N-1,cur[0]+d[0])),Math.max(0,Math.min(143,cur[1]+d[1]))]:[0,143];sky()};
+$('d-close').onclick=()=>$('dlg').close();$('dlg').onclick=e=>{if(e.target==$('dlg'))$('dlg').close()};
+addEventListener('resize',()=>{if(view=='sky'||view=='dish')safe()});matchMedia('(prefers-color-scheme:dark)').onchange=safe;
+safe();tick();setInterval(tick,1000);setInterval(()=>{if(view=='sky'){loadTrips();loadAir()}},60000);for(const k in FEEDS)load(k);
+}</script>
+</body>
+</html>

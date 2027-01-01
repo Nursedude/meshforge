@@ -293,6 +293,24 @@ class FleetEndpointsMixin:
             self._serve_json({"status": "error", "reason": "%s: %s" % (type(exc).__name__, exc)},
                              status=200)
 
+    def _serve_fleet_spectrum(self):
+        """Serve the radio waterfall: 24 h of spectrum from every box with an SDR.
+
+        ``?here=1`` answers from this box's own file only; that is what one box
+        asks another, so a question never travels further than one step."""
+        from utils import sdr_spectrum
+        if "here=1" in (self.path.split("?", 1) + [""])[1].split("&"):
+            self._serve_json(sdr_spectrum.local_doc())
+            return
+        from utils import fleet_truth_collector as ftc
+        try:
+            port = int(getattr(self.server, "server_port", 0)) or ftc.DEFAULT_PORT
+        except (AttributeError, TypeError, ValueError):
+            port = ftc.DEFAULT_PORT
+        self._serve_json(sdr_spectrum.fleet_doc(
+            ftc.get_fleet_truth(port=port), socket.gethostname(), ftc.DEFAULT_PORT,
+            ftc._http_get_json, ftc._resolve_peer))
+
     def _serve_fleet_delivery(self):
         """Serve THIS box's delivery view — the domain's END — as JSON.
 

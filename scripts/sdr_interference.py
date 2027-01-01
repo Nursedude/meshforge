@@ -51,6 +51,7 @@ if str(_SRC) not in sys.path:
 import numpy as np  # noqa: E402
 
 from utils import sdr_analysis as sa  # noqa: E402
+from utils import sdr_spectrum  # noqa: E402
 from utils import sdr_view  # noqa: E402
 from utils.paths import MeshForgePaths, path_present  # noqa: E402
 
@@ -596,7 +597,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 prev = next((h for h in reversed(hist)
                              if h.get("mode") == "fleet" and h.get("windows")), None)
                 refs, ref_state = load_references(d)
-                row = dict(base, reference=ref_state, **run_fleet(capture, prev, refs, hist))
+                rec = sdr_spectrum.Recorder(GAIN_AC)
+                row = dict(base, reference=ref_state, **run_fleet(rec.wrap(capture), prev, refs, hist))
+                if not a.stdout:
+                    try:
+                        append_row(d / "spectrum.jsonl", rec.row(base["ts"], DEVICE))
+                    except Exception as e:    # the picture is extra: its loss is told, the run stands
+                        row["spectrum_error"] = f"{type(e).__name__}: {str(e)[:120]}"
         except Exception as e:  # the witness row survives any analysis/IO bug (review #3)
             row = dict(base, status="error", note=f"{type(e).__name__}: {str(e)[:200]}")
         if device == "rtl" and a.mode == "fleet" and not a.set_reference and not absent_why:

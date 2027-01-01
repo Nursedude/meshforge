@@ -119,6 +119,7 @@ then reads the API from your browser's trusted address.
 | GET | `/fleet/dups` | — | Serve the cross-box dedup rollup (dedup/identity arc STEP 4c). |
 | GET | `/fleet/logs` | operator | Return recent journalctl lines for an allowlisted unit. |
 | GET | `/fleet/slo` | — | Serve the MeshAnchor `/fleet/slo` peer contract. |
+| GET | `/fleet/spectrum` | — | Serve the radio waterfall: 24 h of spectrum from every box with an SDR. |
 | GET | `/fleet/tests` | — | Return the list of allowlisted tests + last-fire info per unit. |
 | GET | `/fleet/tracer-fires` | — | Return this host's recent tracer fires for one peer. |
 | GET | `/fleet/uplink` | — | Serve THIS box's Starlink obstruction map, live from the dish. |

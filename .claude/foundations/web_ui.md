@@ -38,6 +38,7 @@ Draft, private, sample names: <https://claude.ai/artifact/We5HxxGp4TK5ScqLzo8Vnt
 | Screen | File | Who sees it | Plan |
 |---|---|---|---|
 | Fleet page | `web/fleet.html`, 1,378 lines, 24 colours | us, a NOC | FIRST. Board, live map, rewind, popups, wall screen |
+| **Fleet monitor** (2027-01-01) | `web/monitor.html`, opened as `/monitor.html` | us, a NOC | the new look with real data, beside the fleet page until it can replace it. Has: board, waterfall, claws, Starlink, underneath. Not yet: live map, rewind, wall screen, claw details, dish history |
 | The map | `web/node_map.html`, 6,335 lines, 60 colours | us, hams | LAST: biggest, easiest to break. Colours first, nothing else |
 | Inbox | `web/inbox.html`, 425 lines | the operator, on a phone | after the fleet page |
 | Line of sight | `web/los_visualization.html`, 878 lines | hams | with the map |
@@ -71,7 +72,7 @@ A fault low down explains many above it: say the router, not the eight boxes beh
 
 | View | What it shows | Data we have | Missing before code |
 |---|---|---|---|
-| Airwaves | ONE waterfall, any source: radio band, round trips, HF later. Tap a moment, the whole page goes there | `sdr/interference.jsonl`: share of time in use per channel, every 5 min | the receiver keeps no spectrum: store one small row of levels per capture. HF: no receiver yet |
+| Airwaves | ONE waterfall, any source: radio band, round trips, HF later. Tap a moment, the whole page goes there | `sdr/interference.jsonl`: share of time in use per channel, every 5 min | written 2027-01-01: `utils/sdr_spectrum.py` keeps one row of levels per run, `/fleet/spectrum` collects them. HF: no receiver yet |
 | Claws | each claw's own health, and who hears whom: a second opinion on a box we cannot reach | `/api/status` `claw` on the claw box: battery, memory, WiFi, per node level and age | only the last reading is kept, so no rewind |
 | Starlink | online share and round trip large, 24 hours of interruptions, the sky as a dome of dots to turn | `/fleet/uplink`: sky map, latency, speeds, warnings | power draw, interruption list and history are not read from the dish |
 

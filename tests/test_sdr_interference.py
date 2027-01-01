@@ -839,3 +839,63 @@ def test_an_analysis_constant_still_moves_the_stamp(monkeypatch):
     mutated = src.replace("\nBURSTS_AC = 4", "\nBURSTS_AC = 5", 1)
     assert mutated != src
     assert _stamp_of(monkeypatch, mutated) != _stamp_of(monkeypatch, src)
+
+
+# --- the radio waterfall's recorder (utils.sdr_spectrum, 2027-01-01)
+
+def test_the_spectrum_recorder_changes_no_verdict_and_marks_what_it_saw():
+    import base64
+    from utils import sdr_spectrum as sp
+    tone = _with_carrier(Q906, 906.3, 906.9, above_db=40)
+    cap = lambda c, g: (None, "gone") if c > 909 else (NEARTX * 0 + 32767, None) if c < 904 else (tone, None)
+    rec = sp.Recorder(si.GAIN_AC)
+    assert si.run_fleet(rec.wrap(cap), None, {}, []) == si.run_fleet(cap, None, {}, [])
+    row = rec.row(1.0, "airspy")
+    assert row["w"]["910.525"] is None and row["w"]["903.625"] is None   # dead, clipped: not "quiet"
+    lv = base64.b64decode(row["w"]["906.300"])
+    assert len(lv) == sp.BINS and "error" not in row
+    top = max(range(sp.BINS), key=lambda i: lv[i])
+    assert abs(906.3 - 1.2 + (top + .5) * 2.4 / sp.BINS - 906.9) < .03
+    assert sorted(lv)[sp.BINS // 2] < 16 < lv[top]
+
+
+def test_a_fault_in_the_recorder_costs_the_picture_not_the_run(monkeypatch):
+    from utils import sdr_spectrum as sp
+    monkeypatch.setattr(sp, "levels", lambda *a: 1 / 0)
+    rec = sp.Recorder(si.GAIN_AC)
+    assert si.run_fleet(rec.wrap(quiet_capture), None, {}, [])["windows"]["906.300"]["status"] == "ok"
+    assert "ZeroDivisionError" in rec.row(1.0, "airspy")["error"]
+
+
+def test_the_waterfall_asks_only_our_own_sdr_boxes_and_keeps_the_silent_one(tmp_path, monkeypatch):
+    from utils import sdr_spectrum as sp
+    f = tmp_path / "spectrum.jsonl"
+    f.write_text("".join(json.dumps({"v": 1, "ts": t, "device": d, "half_mhz": 1.2, "w": {"906.300": None}}) + "\n"
+                         for t, d in ((10.0, "airspy"), (99_000.0, "rtl"), (99_300.0, "airspy"), (9e9, "airspy"))) + "torn{")
+    doc = sp.local_doc(f, now=99_400.0)
+    assert [r[0] for r in doc["rows"]] == [99_300.0]
+    assert sp.local_doc(tmp_path / "none.jsonl")["state"] == "absent"
+    f.write_text("garbled\n")
+    assert sp.local_doc(f, now=99_400.0)["state"] == "unreadable"
+    monkeypatch.setattr(sp, "_cache", {})
+    monkeypatch.setattr(sp, "_had_sdr", set())
+    asked = []
+    ask = lambda truth: sp.fleet_doc(truth, "me", 5000, lambda u, t: asked.append(u), lambda n: (n + ".lan", "dns"))
+    silent = [{"state": "no_answer", "rows": [], "box": "a"}]
+    assert ask({"boxes": [{"alias": "a", "sdr": {"line": "x"}}, {"alias": "b"}]})["boxes"] == silent
+    assert asked == ["http://a.lan:5000/fleet/spectrum?here=1"]
+    # the same box gone dark carries no sdr key any more: it stays, and a box we never heard is named
+    gone = ask({"boxes": [{"alias": "a", "reachable": {"state": "dark"}}, {"alias": "b", "reachable": {"state": "dark"}}]})
+    assert gone["boxes"] == silent and gone["unknown"] == ["b"] and len(asked) == 1
+
+
+def test_another_box_answer_is_whole_or_malformed_and_its_clock_is_put_right():
+    from utils import sdr_spectrum as sp
+    good = {"state": "ok", "half_mhz": 1.2, "bins": 96, "device": "airspy", "generated_at": 4600.0,
+            "rows": [[4500.0, {"906.300": "A" * 128, "903.625": None}]]}
+    got = sp.checked(good, 1000.0)
+    assert got["rows"][0][0] == 900.0 and got["clock_off_s"] == 3600
+    for bad in ({"rows": [None]}, {"rows": {"a": 1}}, {"rows": [[1, {"906.300": "A"}]]}, {"bins": 1e9},
+                {"half_mhz": None}, {"state": "splendid"}, {"rows": good["rows"] * 301}):
+        assert sp.checked(dict(good, **bad), 1000.0) == {"state": "malformed", "rows": []}, bad
+    assert sp.checked(None, 1000.0)["state"] == "no_answer"
