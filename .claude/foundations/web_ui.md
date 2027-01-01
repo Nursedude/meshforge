@@ -67,10 +67,20 @@ Live map, working name **Underneath**: what everything else stands on, from the 
 
 A fault low down explains many above it: say the router, not the eight boxes behind it.
 
+## Three views added to the draft (operator, 2027-01-01: a waterfall for the SDR, "future waterfall could be used for HF and other metrics which is a cornerstone of this mon", claw data, "everything has a place a role", Starlink like its app)
+
+| View | What it shows | Data we have | Missing before code |
+|---|---|---|---|
+| Airwaves | ONE waterfall, any source: radio band, round trips, HF later. Tap a moment, the whole page goes there | `sdr/interference.jsonl`: share of time in use per channel, every 5 min | the receiver keeps no spectrum: store one small row of levels per capture. HF: no receiver yet |
+| Claws | each claw's own health, and who hears whom: a second opinion on a box we cannot reach | `/api/status` `claw` on the claw box: battery, memory, WiFi, per node level and age | only the last reading is kept, so no rewind |
+| Starlink | online share and round trip large, 24 hours of interruptions, the sky as a dome of dots to turn | `/fleet/uplink`: sky map, latency, speeds, warnings | power draw, interruption list and history are not read from the dish |
+
+Starlink's own app (reported late 2026): the same two numbers, an events line over 24 hours, a dome of dots with a compass. Our colours, not theirs.
+
 ## Order of work
 
 1. **Shared colours** in one file that every page reads, with a test that a page adds no colour of its own. MeshAnchor: byte-identical.
-2. **Fleet page**, in slices: sentence and board; popups; live map; wall screen; rewind.
+2. **Fleet page**, in slices: sentence and board; popups; Starlink; claws; airwaves; live map; wall screen; rewind.
 3. Inbox and public map. 4. The map and line of sight. 5. MeshAnchor after each.
 
 Each slice: its data first, tests, a non-author review, looked at on a phone and a big screen, README pictures, then a planned deploy.
