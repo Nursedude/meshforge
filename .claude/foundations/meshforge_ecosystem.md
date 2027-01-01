@@ -26,12 +26,15 @@ the village"). This is new. Nobody here does it alone.
 | Who | Their part |
 |---|---|
 | **The architect**, WH6GXZ | The vision and the design: what we build, for whom, and why. Holds the radios. The last word on what is published, deleted or rolled out |
-| **VolcanoAI Claude** | The app, the twin, the maps, the fleet, the domain roadmap. Reads the lab's public releases before they go out |
-| **Axio Claude** | The Axiometa boards, Watchkeeper, the bench page |
+| **Ahi**, the VolcanoAI Claude ("fire"; named with the operator 2027-01-01) | The app, the twin, the maps, the fleet, the domain roadmap. Reads the lab's public releases before they go out |
+| **Axio**, the lab Claude | The Axiometa boards, Watchkeeper, the bench page |
 | **The reviewer**, a fresh session each time | Did not write it, runs it, says what is wrong |
 | **The watchers**: mini, the probes, the claws | Awake when nobody else is. They report, they do not decide |
 | **The people it is for**: hams, emergency groups, schools, makers, retired engineers | Their use is the real test. Their fault reports outrank our opinion |
 | **The projects we stand on**: Reticulum, Meshtastic, MeshCore, AREDN, Axiometa | We credit them, play nice, and give fixes back |
+
+Ahi and Axio are seats, not persons: whoever sits down there next carries the name, after reading the files. The box is still
+called VolcanoAI, and so is everything that depends on that name.
 
 **The roadmap is recursive: every project has the same shape, one level down.**
 
