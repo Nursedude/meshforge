@@ -2,7 +2,7 @@
 
 > **Status:** ACTIVE — guides all UI development
 > **Originally drafted:** 2026-01-18
-> **Last updated:** 2026-04-24 (GTK removed in v0.5.x — TUI is the sole interface)
+> **Last updated:** 2026-12-31 (web pages: see `web_ui.md`); 2026-04-24 (GTK removed in v0.5.x)
 > **Authors:** WH6GXZ (Nursedude) + Dude AI
 
 ## Core Principle
@@ -34,7 +34,8 @@ No Ctrl+C to escape. Every menu has a cancel/back option.
 | **Browser map (`:5000`)** | C — Core | Folium/Leaflet served by `map_data_service.py` |
 | **External `:8808` map (`meshforge-maps` repo)** | C — Core | Sister visualization repo, optional plugin |
 | **Rich CLI configs** | N — Advanced | Keep for power users |
-| **Web UI (full)** | X — Cut | Don't invest time here |
+| **Web pages (fleet, map, inbox, public map)** | C — Core, for LOOKING | One look and the list of pages: `web_ui.md` (operator 2026-12-31; until then "cut") |
+| **Web pages for settings and repairs** | X — Cut | Those stay in the TUI |
 | **GTK Desktop** | X — Removed in v0.5.x | Historical only; do not resurrect |
 
 ---

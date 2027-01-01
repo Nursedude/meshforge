@@ -18,6 +18,7 @@ Quick navigation for AI assistants. Load only what you need.
 | `foundations/bridge_contract_matrix.md` | **Bridge SSOT** — per edge: kept / lost / translated + pinning test; findings F1–F13 |
 | `foundations/tui_architecture.md` | Handler registry pattern, DialogBackend, adding features |
 | `foundations/ui_design_decisions.md` | TUI design principles |
+| `foundations/web_ui.md` | **Every web screen: one look, the full list, order of work** (read before touching a page) |
 | `foundations/persistent_issues.md` | Recurring bugs & resolution patterns |
 | `foundations/persistent_issues_archive.md` | Resolved issues (historical) |
 | `foundations/ai_principles.md` | Human-centered design philosophy + AI interface guidelines |

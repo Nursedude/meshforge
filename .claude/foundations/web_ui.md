@@ -1,0 +1,84 @@
+# Our screens: one look, one list
+
+The project file for everything a person looks at. Read it before touching any page.
+Operator, 2026-12-31: "big status up top, red only when it mattered", "we are going to have our own style",
+"i need to be a better steward of our UI env". Menus and the TUI: `ui_design_decisions.md`.
+
+**Look at it in the browser, do it in the TUI.** Pages show. Settings, radio setup and repairs stay in the TUI.
+
+## The look (agreed on the fleet draft: "nice i do like the feel")
+
+Draft, private, sample names: <https://claude.ai/artifact/We5HxxGp4TK5ScqLzo8Vnt>. Copy: `~/.local/share/meshforge/drafts/`.
+
+1. **One big sentence on top** says how things are. It must be readable across a room.
+2. **Quiet when well.** The bright red appears only for something broken. If everything is coloured, nobody looks.
+3. **Four states, never two alike:** well (calm green), broken (red, with a cross), **cannot see it (hatched)**, not on this box
+   (dashed outline). Shape as well as colour. Unknown never looks like healthy; switched off says "off".
+4. **Every reading shows its age**, and the age is that of the last good reading.
+5. **Overview first, detail on a tap.** The same panel everywhere: checks, paths, network, logs.
+6. **Compare with normal:** show the usual range, not just a number.
+7. **Draw only what was measured.** A Meshtastic packet does not carry its route, so no invented routes. Dotted = not known.
+   Ask what a curve is OF: "nodes heard" was dropped because its spikes were our own hourly save.
+8. **Plain words.** "We cannot see it", not "indeterminate".
+9. **Works on a phone, on a TV, in light and dark, and with no internet:** no outside fonts, scripts or styles.
+10. **Nothing private on a page that leaves the house.** Public files are built by allowlist, home left out
+    (`scripts/cloud/public_snapshot.py`).
+
+| | Dark | Light |
+|---|---|---|
+| ground / panel | `#15120f` / `#1f1b17` | `#f4efe6` / `#ebe4d7` |
+| text / quiet text | `#f5ede1` / `#b5a897` | `#1d1814` / `#5d5348` |
+| well, and text on it | `#35594d`, `#d4efe2` | `#b9d3c6`, `#173a2e` |
+| broken | `#ff5b3a` | `#d8391b` |
+| look at this, selected | `#f0c56a` | `#8a5a00` |
+| hatching | `#8b7f71` | `#8d8171` |
+
+## Every screen we have (counted 2026-12-31)
+
+| Screen | File | Who sees it | Plan |
+|---|---|---|---|
+| Fleet page | `web/fleet.html`, 1,378 lines, 24 colours | us, a NOC | FIRST. Board, live map, rewind, popups, wall screen |
+| The map | `web/node_map.html`, 6,335 lines, 60 colours | us, hams | LAST: biggest, easiest to break. Colours first, nothing else |
+| Inbox | `web/inbox.html`, 425 lines | the operator, on a phone | after the fleet page |
+| Line of sight | `web/los_visualization.html`, 878 lines | hams | with the map |
+| Public map | `web/cloud/index.html`, 539 lines | the world | after the fleet page; library from our own server |
+| Saved maps | `src/utils/saved_page.py` | anyone you send one to | takes the colours with the map |
+| Login, radio pages | `src/utils/_map_auth_endpoints.py`, `_map_radio_endpoints.py` | the operator | takes the colours |
+| MeshAnchor | its own `web/`: two fleet pages (2,647 and 955 lines), map, line of sight | MeshCore users | follows each page here; decide if it needs two |
+| meshforge-maps | `web/meshforge_maps.html` + its stylesheet | map users | shares the colours |
+| Genesis Bench | the lab session's repository | us, builders | theirs to build; already hatches what it cannot hear |
+| TUI | `src/launcher_tui/` | everybody | stays as it is: whiptail has its own look |
+| README pictures | `docs/img/readme/`: two of the fleet page, three of the map | new users | replaced in the SAME change as the page they show |
+
+Used by nothing we found, same three in MeshAnchor: `artifacts/frequency-calculator.html`, `link-budget-calculator.html`,
+`maidenhead-calculator.html` (last changed 2026-01). Keep or remove: the operator decides.
+
+## What no page shows together yet (operator, 2026-12-31: "we have cron, mini dudeai, claws, a few subnets, m1, routers...")
+
+Counted that evening on the manager box: 42 cron jobs, 25 timers, 16 named hosts on 6 networks. One more view beside Board and
+Live map, working name **Underneath**: what everything else stands on, from the ground up.
+
+| Layer | The question it answers | Where the data is |
+|---|---|---|
+| Networks and routers | can the boxes reach each other, and which router is in the way? | `fleet_naming.json`, the router checks, `/fleet/wan`. No addresses on the page |
+| Jobs | did last night's work get done? Late or silent counts as unknown | cron verdicts, `/fleet/slo` |
+| Mini | is the watcher itself awake on every box? | `mini_dudeai.rollup` |
+| Claws | does each small sensor answer, each on its own? | `/api/fleet/truth` |
+
+A fault low down explains many above it: say the router, not the eight boxes behind it.
+
+## Order of work
+
+1. **Shared colours** in one file that every page reads, with a test that a page adds no colour of its own. MeshAnchor: byte-identical.
+2. **Fleet page**, in slices: sentence and board; popups; live map; wall screen; rewind.
+3. Inbox and public map. 4. The map and line of sight. 5. MeshAnchor after each.
+
+Each slice: its data first, tests, a non-author review, looked at on a phone and a big screen, README pictures, then a planned deploy.
+
+## Open before code
+
+- **Popups:** each box serves only its own history (`/fleet/tracer-fires`, `/api/network/rns/paths`, `/fleet/logs`). The page needs a
+  safe way to ask another box. Logs need a login.
+- **Rewind:** mini keeps every change, nothing keeps the whole board. Needs a small record every few minutes; size it for SD cards.
+- **Live map:** which legs of a message are really recorded (`trace_marks` on a gateway box): read that first.
+- **Roadmap row:** none yet; that file is at its size limit, so something must leave it.
