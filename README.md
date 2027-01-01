@@ -149,6 +149,43 @@ The table lists what is on the page. Tiers are in [capabilities](docs/capabiliti
 
 ### The whole fleet on one web page
 
+One sentence says how things are, large enough to read across a room. Red is kept for what is broken.
+What nobody could look at is hatched, never green.
+
+<p align="center">
+  <img src="docs/img/readme/monitor_board.png" width="100%"
+       alt="The fleet monitor with an invented fleet of 7 boxes. The headline reads: Ridge has a fault. We cannot see Reef. Ridge has one red field for its radio, every field of Reef is hatched, and the other five boxes are calm green. Below it, Needs you says to look at the USB cable first"/>
+  <br><em>The fleet monitor (<strong>Beta</strong>, new in January 2027), at <code>/monitor.html</code> on the map server. The real page
+  drawn with an invented fleet, 2027-01-01 (<code>scripts/readme_monitor_sample.py</code>).</em>
+</p>
+
+| View | The question it answers |
+|------|-------------------------|
+| **Board** | Which box needs me, and what should I look at first? |
+| **Waterfall** | What was on the air, how long did messages take, and where did the internet path lose them, over 24 hours? |
+| **Claws** | Do the small ESP32 sensors answer, and how full are their batteries? |
+| **Starlink** | How good is the link right now, and what is in the way of the dish? |
+| **Underneath** | Did last night's jobs run, and is each box's watcher awake? |
+
+<p align="center">
+  <img src="docs/img/readme/monitor_waterfall.png" width="100%"
+       alt="The waterfall view with invented data: 24 hours of the 900 MHz band, newest at the top, with bright marks on the Reticulum, Meshtastic fast, Meshtastic long range and MeshCore channels. One hour in which nobody listened is hatched across the whole band"/>
+  <br><em>The radio waterfall (<strong>Beta</strong>), invented data. It needs an SDR receiver on one of your boxes, and it listens for a few
+  seconds in every 5 minutes. The hatched hour is a time when nobody listened: that is not the same as quiet.</em>
+</p>
+
+<details>
+<summary><strong>See the Starlink view</strong></summary>
+<br>
+<img src="docs/img/readme/monitor_starlink.png" width="100%"
+     alt="The Starlink view with invented data: 42 ms to the nearest ground station, 0 percent of pings lost, speeds and warnings, and the sky above the dish as a dome of dots with a compass. Two red patches show where something always blocks the view"/>
+<p align="center"><em>Invented readings and an invented sky (<strong>Beta</strong>).</em></p>
+</details>
+
+<details>
+<summary><strong>See the page with every detail, <code>/fleet</code></strong></summary>
+<br>
+
 <p align="center">
   <img src="docs/img/readme/fleet_page_top.png" width="100%"
        alt="The Fleet Truth web page with sample data. The verdict reads FAILED: 3 boxes healthy, 1 failed, 1 dark, 4 of 5 answered, so it cannot be green. Below it are box tiles, a subsystem matrix, watchdog coverage per box, known blind spots, escalations, naming and source errors"/>
@@ -166,9 +203,6 @@ Keep scrolling and the same page shows the box you are on:
 | **Cron verdicts, schedules & services** | Which jobs ran on time, and what did each one say? |
 | **Logs** | What did the services on this box just report? |
 
-<details>
-<summary><strong>See the rest of the page</strong></summary>
-<br>
 <img src="docs/img/readme/fleet_page_box.png" width="100%"
      alt="The lower half of the Fleet Truth page with sample data: internet path loss by rung, a Starlink sky map with one obstruction, delivery sources that read UNKNOWN because no record exists, scheduled job verdicts with 1 concern and 5 OK, 4 timers on cadence, and a log tail"/>
 </details>

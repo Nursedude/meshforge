@@ -49,7 +49,7 @@ Draft, private, sample names: <https://claude.ai/artifact/We5HxxGp4TK5ScqLzo8Vnt
 | meshforge-maps | `web/meshforge_maps.html` + its stylesheet | map users | shares the colours |
 | Genesis Bench | the lab session's repository | us, builders | theirs to build; already hatches what it cannot hear |
 | TUI | `src/launcher_tui/` | everybody | stays as it is: whiptail has its own look |
-| README pictures | `docs/img/readme/`: two of the fleet page, three of the map | new users | replaced in the SAME change as the page they show |
+| README pictures | `docs/img/readme/`: three of the fleet monitor (drawn by `scripts/readme_monitor_sample.py`, invented fleet), two of the fleet page, three of the map | new users | redrawn in the SAME change as the page they show |
 
 Removed 2026-12-31 (operator: "read like never used remove?"): three calculator pages in `artifacts/`, here and in MeshAnchor. The TUI does
 the same: RF tools, amateur radio. They are in git history.
