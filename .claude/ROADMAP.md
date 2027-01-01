@@ -221,9 +221,8 @@ Cut from 60 rows to 21 (op 12-30). A new row takes the place of one; else it goe
   Design: `research/measured_routing_2026_12_29.md`. Step 1 only logs.
   public: Pick the best working route between meshes from measured link health, not just hop count.
   status: planned
-- **R8** [MF] S+F — one RF-leg pane: airtime against budget, per-hop success (never aggregate), dead-hop events — the operator never leaves the app to learn whether RF carries RNS (MF018)
-  With R7 (capture header). Reminder `rf-leg-view-r8`.
-  public: One screen that shows whether the radio link is actually carrying traffic: airtime used, per-hop success, dead hops.
+- **MON-1** [MF] S+F — fleet monitor `/monitor`, live 01-01 (op 01-01: in R8's place). Then: phone names, did messages arrive, dish history (UPL-1), R8's RF leg, WATCH-1's projects. List: `foundations/web_ui.md`. Reminder `rf-leg-view-r8`.
+  public: One web page that says in plain words how your boxes are, what it cannot see, and whether the radio link carries traffic.
   status: planned
 - **Q-CLAIM** [MF][MA] S+F twin→MA — persistent-queue claim races (late `mark_failed`/`mark_delivered` resolve a row they no longer own); cure = per-claim token, grill first. `plans/q_claim_2026_10_23.md`
 - **SEC-POS** [MF] S+F — security posture (op 12-02). `plans/restore1_secpos_2026_12_02.md`
@@ -348,7 +347,6 @@ PRUNED from NEXT 11-14 (operator: no ID-named commit ≥30 d; revisit 12-04):
 - **M6** [MF][MA] S+F — pin wire formats to real bytes: fixtures generated from the installed library, never hand-written keys (the 09-18 `channel_idx` class)
 - **R6** [fork] S offer-back — to SMCI: findings, operator reports.
 - **RNS-UP** [fork] S offer-back — 3 fixes stock 1.5.7 lacks (mf.2 gateway KeyError, mf.3/4 `@rns` detach, mf.11 `rpc_listener`) + RNode v3 IA hold: findings, operator reports (no AI code)
-- **MON-1** [MF] S+F — fleet monitor `/monitor`, live 01-01. Then: phone names, did messages arrive, dish history (UPL-1). List: `foundations/web_ui.md`
 - **M2R-WAKE** [MF][MA] S+F twin→MA — wake-on-announce: make a returning peer's deferred M→R rows due at once — only if the 6f soak shows the ≤5 min cap matters. Provenance 12-29.
 - **JSONL** [MF][MA] S+F twin→MA — ONE append-only JSONL posture, `utils/jsonl_io.py`; move every copy onto it (`mini_dudeai/history.py`, `scripts/sdr_interference.py`, …) (operator 09-24 "queue B").
 - **HX-INERT** [MF][MA] S+F twin→MA — the inert-tier CUT (operator 10-22 "your call": keep, reframed): measure every detector class's disposition on every box; a class `inert` on ALL boxes is cut (with its tests + docs), a class `clean` anywhere is kept — the footprint rule (`clean` everywhere = KEEP, `inert` everywhere = CUT); removal only, never a new instrument

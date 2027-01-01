@@ -100,7 +100,11 @@ Each slice: its data first, tests, a non-author review, looked at on a phone and
 2. A day or two of use before any new view. The operator tries to break it.
 3. Names above the fields on a phone.
 4. **Did messages arrive:** the gateways' delivery record on this page, seen from any box. The heart of it.
-5. Claw details (who hears whom), dish history and power (was UPL-1: the dish's own `get_history`, peak and p95 beside the current line, read only).
-6. Live map, rewind, wall screen.
+5. **Radio leg (was R8):** airtime used against its budget, success per hop (never averaged), dead-hop events, so nobody leaves the
+   app to learn whether the radio carries Reticulum. With R7, the capture header. In the TUI as well.
+6. **Projects (WATCH-1):** Watchkeeper and the Genesis Bench, one switch per project, off says "off". From the bench's status file
+   (contract 1, the lab session's); a file that is old or from another start reads as "cannot see". Never a position, never trial text.
+7. Claw details (who hears whom), dish history and power (was UPL-1: the dish's own `get_history`, peak and p95 beside the current line, read only).
+8. Live map, rewind, wall screen.
 
 Tests that replay every failure a reviewer found: `tests/test_fleet_page.py` pins the rules; the invented fleet is `scripts/readme_monitor_sample.py`.

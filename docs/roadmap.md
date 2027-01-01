@@ -17,7 +17,7 @@ you saw. A report that moves an item's status is credited by issue number.
 - **Planned** — For every message, MeshForge will say which network legs it crossed and whether each one delivered, failed, or cannot be seen. <sub>(ref BIC-2)</sub>
 - **Planned** — Watchkeeper, a small separate instrument that records time, power and climate, built to say what is missing rather than guess. The code is public; we are still testing it ourselves before asking others to build one: github.com/Nursedude/watchkeeper-genesis <sub>(ref WATCH-1)</sub>
 - **Planned** — Pick the best working route between meshes from measured link health, not just hop count. <sub>(ref BIC-6)</sub>
-- **Planned** — One screen that shows whether the radio link is actually carrying traffic: airtime used, per-hop success, dead hops. <sub>(ref R8)</sub>
+- **Planned** — One web page that says in plain words how your boxes are, what it cannot see, and whether the radio link carries traffic. <sub>(ref MON-1)</sub>
 - **Planned** — A central MeshForge or MeshAnchor can read the status of any box you grant, through a key that can only export status, never open a shell. <sub>(ref NRG)</sub>
 - **Planned** — After a boot without network time, MeshForge restarts the radio service once the clock syncs, so the node list never freezes. <sub>(ref CLK-1)</sub>
 - **Planned** — Let a mesh radio user start a private conversation with someone on Reticulum by name. <sub>(ref ADDR-1)</sub>
@@ -32,7 +32,7 @@ you saw. A report that moves an item's status is credited by issue number.
 - **Planned** — For every message, MeshForge will say which network legs it crossed and whether each one delivered, failed, or cannot be seen. <sub>(ref BIC-2)</sub>
 - **Planned** — Watchkeeper, a small separate instrument that records time, power and climate, built to say what is missing rather than guess. The code is public; we are still testing it ourselves before asking others to build one: github.com/Nursedude/watchkeeper-genesis <sub>(ref WATCH-1)</sub>
 - **Planned** — Pick the best working route between meshes from measured link health, not just hop count. <sub>(ref BIC-6)</sub>
-- **Planned** — One screen that shows whether the radio link is actually carrying traffic: airtime used, per-hop success, dead hops. <sub>(ref R8)</sub>
+- **Planned** — One web page that says in plain words how your boxes are, what it cannot see, and whether the radio link carries traffic. <sub>(ref MON-1)</sub>
 - **Planned** — A central MeshForge or MeshAnchor can read the status of any box you grant, through a key that can only export status, never open a shell. <sub>(ref NRG)</sub>
 - **Planned** — After a boot without network time, MeshForge restarts the radio service once the clock syncs, so the node list never freezes. <sub>(ref CLK-1)</sub>
 - **Planned** — Let a mesh radio user start a private conversation with someone on Reticulum by name. <sub>(ref ADDR-1)</sub>
