@@ -155,8 +155,8 @@ Operator's order. **Cut 12-16 until the v0.8.0 tag** (MAP-H back 12-21). Product
 --days 7`, logged in each handoff; a measure, not a gate; operator 11-14).
 
 - **BIC-4** [MF][fork] S+F — our patches onto RNS 1.6.2, so current stock clients hear us, both ways. Gates v0.8.0 (op 12-29: first)
-  1.6.2 refuses our announces + direct sends (0 of 4); 1.6.1 works. Stopgap for new installs: `requirements/nomadnet.txt`. Provenance 12-29.
-  On 1.6.2: moc5 (12-29; stock delivers 52 of 52 overnight, moc2 on old RNS 0 of 52), moc2 (12-30, night running). NEXT: quiet boxes, moc3, moc last; then pins + tags, PUB-TEST.
+  Stock 1.6.2 cannot hear our 1.3.9. Provenance 12-29.
+  On 1.6.2: moc5 + moc2 (nights PASS), moc4 (night running 12-31). NEXT: quiet boxes, moc3, moc last; then pins (written, held) + tags, PUB-TEST.
   public: Prove MeshForge's pinned Reticulum talks to stock Reticulum in both directions on real radios.
   status: planned
 - **REL-1** [MF] S — a release when ready (~quarterly): tag + a changelog a ham can read; each runs the gate-5 virtual drill (brief 42fbS7, 10-27)
@@ -262,6 +262,7 @@ FROM NEXT 12-30 (operator "yes"; back only by taking a place there):
   Candidate `afit21/Reticulum-Smart-MeshCore-Interface` 1.0.0; lands MA-first (its radio), contract shared; R5 containment BEFORE it ships to anyone. Reminder `smci-gates-r4-r5` (paused to 12-14; decide by a WRITTEN test: GO only with a named adopter or a live SMCI upstream, else park R3/R4/R6).
 - **ORC-1** [MF] S+F — oracle-leg residuals: (1) id-less fallback dedup — decide from the gateway journal (recipe: provenance 2026-11-14, moved verbatim, MF012); (3) reply channel by name (low); a real multi-hop query via moc3's tap after a reconnect is unwitnessed. Reminder `oracle-leg-hardening-arc-2026-07-05`. (4) tap is fromId-first → `wire_ids`.
 - **ECOMM** [MF] F — ECOMM kit (OpenWrt One + USB MeshToad + Starlink Mini) hot-swap made real (operator 09-15: in and out of the fleet). Reminder `ecomm-kit-hotswap-posture`.
+- **REMOTE-1** [MF][MA] S+F twin→MA — optional remote access, own devices only, OFF by default, the TUI says on or off. After v0.8.0 (op 12-31). Provenance 12-31
 - **DET-WEDGE** [MF] F — `probe_lxmf_process_wedge` (`watchdog_probes_rns.py`) calls a lab load-run's own transient `unix_wait_for_peer` an rnsd wedge, and its cure text says "restart rnsd" (the #69 race; 10-22, moc); cure: same appendix.
   OWED: no `main_thread_wedge` fire at moc :08 / moc3 :x0 through 10-30; the unit leg `probe_main_thread_wedge` still judges one snapshot.
 - **GATE-REPLAY** [MF] S — every PreToolUse gate replays real traffic before/after through ONE harness (`bench_guard_replay` generalised, not copied; loop_gate, privacy, provenance check join it); counts first, alert after a soak. REPLACES per-gate replay tools (op 11-18)
