@@ -50,8 +50,8 @@ Draft, private, sample names: <https://claude.ai/artifact/We5HxxGp4TK5ScqLzo8Vnt
 | TUI | `src/launcher_tui/` | everybody | stays as it is: whiptail has its own look |
 | README pictures | `docs/img/readme/`: two of the fleet page, three of the map | new users | replaced in the SAME change as the page they show |
 
-Used by nothing we found, same three in MeshAnchor: `artifacts/frequency-calculator.html`, `link-budget-calculator.html`,
-`maidenhead-calculator.html` (last changed 2026-01). Keep or remove: the operator decides.
+Removed 2026-12-31 (operator: "read like never used remove?"): three calculator pages in `artifacts/`, here and in MeshAnchor. The TUI does
+the same: RF tools, amateur radio. They are in git history.
 
 ## What no page shows together yet (operator, 2026-12-31: "we have cron, mini dudeai, claws, a few subnets, m1, routers...")
 
