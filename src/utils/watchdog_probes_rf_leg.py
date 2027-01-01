@@ -249,6 +249,19 @@ def _int_counter(entry: dict, key: str) -> Optional[int]:
     return val
 
 
+def _heard_bytes(entry: dict) -> Optional[int]:
+    """Every byte the radio took in. From RNS 1.6 ``rxb`` holds only what was
+    accepted as new; repeats and refused packets go to ``frxb``. Both mean the
+    receiver works, and before 1.6 ``rxb`` held them all (2027-01-01: kiai read
+    1,319 B new and 68,023 B filtered, and was paged as deaf). No ``frxb`` =
+    an older RNS; one that is not a number = we cannot judge."""
+    new = _int_counter(entry, "rxb")
+    if "frxb" not in entry or new is None:
+        return new
+    filtered = _int_counter(entry, "frxb")
+    return None if filtered is None else new + filtered
+
+
 def _load_gaps(prior: Dict[str, Any]) -> List[List[int]]:
     """``prior``'s gap window as ``[[gap, age_ticks], ...]``, newest last.
 
@@ -393,7 +406,7 @@ def probe_rf_leg_silent(
     for entry in entries:
         key = str(entry.get("name") or f"RNodeInterface[{entry.get('short_name', '?')}]")
         tx = _int_counter(entry, "txb")
-        rx = _int_counter(entry, "rxb")
+        rx = _heard_bytes(entry)
         if tx is None or rx is None:
             unreadable.append(key)
             continue
@@ -420,8 +433,10 @@ def probe_rf_leg_silent(
         if not up:
             # An interface that is down is another probe's subject entirely.
             streak, tx_at_flat_start, gap_valid = 0, tx, False
-        elif tx < last_tx or rx < last_rx:
-            # Counters went backwards: rnsd restarted. Not deafness — and the
+        elif tx < last_tx or rx < last_rx or (prior and bool(prior.get("with_filtered")) != ("frxb" in entry)):
+            # Counters went backwards: rnsd restarted. Or the count itself changed
+            # its meaning (RNS moved to or from 1.6, or this probe did): the jump
+            # is no packet, and the silence before it no cadence. Not deafness — and the
             # next RX gap is measured from the restart, not from the last real
             # RX, so it must not calibrate the cadence (it would undercount).
             streak, tx_at_flat_start, gap_valid = 0, tx, False
@@ -450,7 +465,7 @@ def probe_rf_leg_silent(
             "ever_rx": ever_rx, "last_tx": tx, "last_rx": rx,
             "flat_streak": streak, "tx_at_flat_start": tx_at_flat_start,
             "rx_gap_max": rx_gap_max, "gap_valid": gap_valid,
-            "recent_gaps": recent_gaps,
+            "recent_gaps": recent_gaps, "with_filtered": "frxb" in entry,
         }
 
         required = required_silence_ticks(

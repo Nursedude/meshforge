@@ -612,3 +612,32 @@ class TestStateAndObservability:
         d = disposition()
         assert d["disp"] == "clean"
         assert d["coverage"] == {"judged": 1, "enrolled": 2}
+
+
+def test_repeats_counted_apart_by_rns_1_6_are_still_reception(tmp_path):
+    """kiai, 2027-01-01: after RNS 1.6.2 `rxb` holds only what was new. 68,023 B of repeats went to
+    `frxb`, `rxb` stood at 1,319, and the leg was paged as deaf while it heard both its peers."""
+    def go(frxb, tx):
+        return rf.probe_rf_leg_silent(
+            status=FakeStatus([text_iface()]), raw_stats=[dict(raw(tx, 1319), frxb=frxb)],
+            state_path=str(tmp_path / "s.json"), min_silence_ticks=3, uncalibrated_ticks=3, min_gap_span_ticks=0)
+    assert [go(1000 + 250 * i, 5000 + 300 * i) for i in range(9)] == [None] * 9
+    # the same leg with nothing heard at all still pages
+    assert any(go(3000, 9000 + 300 * i) for i in range(9))
+    # a counter of an unknown kind is not silence
+    reset_dispositions()
+    go("68 kB", 20000)
+    assert disposition()["disp"] == "indeterminate" and "no integer" in disposition()["reason"]
+
+
+def test_the_false_silence_before_the_switch_is_no_cadence(tmp_path):
+    """The state the old probe left on kiai: 470 ticks \"silent\". Counting that as a real gap would have
+    let a deaf radio wait twice as long or more for its alarm."""
+    state = tmp_path / "s.json"
+    key = raw(0, 0)["name"]
+    rf._save_state(str(state), {key: {"ever_rx": True, "last_tx": 5000, "last_rx": 1319, "flat_streak": 470,
+                                      "tx_at_flat_start": 100, "gap_valid": True, "recent_gaps": []}})
+    rf.probe_rf_leg_silent(status=FakeStatus([text_iface()]), raw_stats=[dict(raw(5300, 1319), frxb=68023)],
+                           state_path=str(state))
+    after = rf._load_state(str(state))[key]
+    assert after["recent_gaps"] == [] and after["flat_streak"] == 0

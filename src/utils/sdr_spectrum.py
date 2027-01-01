@@ -152,7 +152,7 @@ def checked(doc: object, now: float) -> Dict:
                 if v is not None and not (isinstance(v, str) and len(v) == size):
                     raise ValueError("levels")
             out.append([float(ts) - (off if abs(off) > CLOCK_OFF_S else 0.0), w])
-    except (KeyError, TypeError, ValueError):
+    except (KeyError, TypeError, ValueError, OverflowError):
         return {"state": "malformed", "rows": []}
     return {"state": "ok", "device": str(doc.get("device"))[:20], "half_mhz": half, "bins": BINS, "rows": out,
             "clock_off_s": round(off) if abs(off) > CLOCK_OFF_S else 0}
