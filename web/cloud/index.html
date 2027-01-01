@@ -320,7 +320,7 @@
     if (ageS > 300) stamp.classList.add("stale");
     else stamp.classList.remove("stale");
 
-    counts.textContent = `${meta.feature_count ?? 0} nodes · region ${meta.region ?? "?"}`;
+    counts.textContent = `${meta.feature_count ?? 0} nodes · positions rounded to about 1 km`;
     renderNetworks(meta.counts_by_network);
   }
 
@@ -475,6 +475,9 @@
       const max = counts.length ? Math.max(...counts) : 0;
 
       let plotted = 0;
+      // Positions come rounded to about 1 km, so several nodes share one spot.
+      // Each is drawn a little apart, in the same order every time.
+      const stacked = new Map();
       for (const f of features) {
         const g = f.geometry;
         const p = f.properties || {};
@@ -483,12 +486,18 @@
         if (typeof lat !== "number" || typeof lon !== "number") continue;
         if (lat === 0 && lon === 0) continue;
 
+        const spot = `${lat},${lon}`;
+        const nth = stacked.get(spot) || 0;
+        stacked.set(spot, nth + 1);
+        const turn = nth * 2.4, out = 0.0018 * Math.sqrt(nth);
+        const at = [lat + out * Math.sin(turn), lon + out * Math.cos(turn)];
+
         const snr = (typeof p.snr === "number") ? p.snr
                   : (typeof p.avg_snr === "number") ? p.avg_snr
                   : null;
         const pktCount = p.packet_count || 0;
 
-        const marker = L.circleMarker([lat, lon], {
+        const marker = L.circleMarker(at, {
           radius: radiusForCount(pktCount, max),
           color: "#0E1E2B",
           weight: 1,

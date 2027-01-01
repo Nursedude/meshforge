@@ -15,6 +15,8 @@
 #   CLOUD_SSH_KEY      path to SSH private key (default: ~/.ssh/id_ed25519)
 #   LOCAL_MAP_URL      URL of the local meshforge-map (default: http://localhost:5000)
 #   REGION             region preset to pull (default: hawaii)
+#   PUBLIC_HIDE        more places to leave out: "lat,lon;lat,lon". This box's
+#                      own radio is always left out (public_snapshot.py)
 #   CACHE_DIR          local working dir (default: /var/lib/meshforge/cloud)
 #
 # Exit codes:
@@ -98,6 +100,9 @@ _on_exit() {
 }
 trap _on_exit EXIT
 SNAPSHOT="$CACHE_DIR/data.geojson.tmp"
+# the map service's whole answer: private, never in PUSH_FILES, removed below
+RAW="$CACHE_DIR/private-raw.geojson.tmp"
+rm -f "$RAW"                               # left by a run that was killed
 STAMP="$CACHE_DIR/last_pushed.txt"
 META="$CACHE_DIR/meta.json.tmp"
 SW="$CACHE_DIR/space_weather.json.tmp"
@@ -111,28 +116,26 @@ AL="$CACHE_DIR/alerts.json.tmp"
 #    server-side; for now the 90s ceiling matches the timer's 120s
 #    cadence with margin.
 URL="$LOCAL_MAP_URL/api/nodes/geojson?region=$REGION"
-if ! curl -sS --max-time 90 -o "$SNAPSHOT" "$URL"; then
+if ! (umask 077; curl -sS --max-time 90 -o "$RAW" "$URL"); then
     err "curl failed against $URL"
+    rm -f "$RAW"
     exit 1
 fi
 
-# 2. Sanity-check the response — must be valid JSON with at least one feature.
-if ! python3 -c "import json,sys; d=json.load(open('$SNAPSHOT')); n=len(d.get('features',[])); sys.exit(0 if n>0 else 3)"; then
-    err "snapshot empty or unparseable (URL=$URL)"
-    rm -f "$SNAPSHOT"
-    exit 1
+# 2. Only what the public page draws goes out, home left out: public_snapshot.py
+#    says what and why. It also makes the counts the page shows, of what is SENT.
+#    1 = the map's answer is empty (retried); 2 = it does not know where home is,
+#    or cannot read what to hide: nothing is sent and the unit fails loudly.
+PUBLIC=$(python3 "$(dirname "${BASH_SOURCE[0]}")/public_snapshot.py" "$RAW" "$SNAPSHOT" \
+    --anchors "$CACHE_DIR/private-homes.json" --hide="${PUBLIC_HIDE:-}")
+public_rc=$?
+rm -f "$RAW"
+if [ "$public_rc" -ne 0 ]; then
+    err "the public file was not made (reason above); nothing sent"
+    [ "$public_rc" -eq 1 ] && exit 1
+    exit 2
 fi
-# Tally per-network counts in the same pass so the audience-facing page
-# can show a slide-14-style "Meshtastic / AREDN / MeshCore" strip.
-read N_FEATURES COUNTS_JSON < <(SNAP="$SNAPSHOT" python3 - <<'PYEOF'
-import json, os
-from collections import Counter
-feats = json.load(open(os.environ['SNAP'])).get('features', [])
-c = Counter((f.get('properties') or {}).get('network') for f in feats)
-c.pop(None, None)
-print(len(feats), json.dumps(dict(c), separators=(',', ':')))
-PYEOF
-)
+read -r N_FEATURES COUNTS_JSON <<< "$PUBLIC"
 
 # 3. Write a small meta.json with the freshness stamp + counts. The
 #    cloud index.html reads this to display "last updated <X>s ago"

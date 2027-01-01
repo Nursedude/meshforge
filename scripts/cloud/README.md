@@ -32,6 +32,15 @@ No Python on the VPS. Caddy + static files only.
 | `templates/cloud/meshforge-cloud-push.timer` | 60s timer |
 | `web/cloud/index.html` | The public demo page |
 
+## What the public file holds
+
+`public_snapshot.py` lets out only what the page draws, leaves out everything
+within 5 km of this box's own radio, and rounds every other position to about
+1 km. Make the first run at home: it learns from the radio where home is. If it
+does not know, it sends nothing and the unit fails. To hide another place, or
+when this box has no radio, add to `/etc/default/meshforge-cloud-push`:
+`PUBLIC_HIDE="lat,lon;lat,lon"`.
+
 ## Day 1 — VPS bootstrap
 
 On the operator's workstation:
