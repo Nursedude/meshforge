@@ -29,6 +29,18 @@ Slices 1 and 2 stand before REACH-1 because its storm check needs a clock that d
 - Power: volts are shown as volts. No "hours left" until the power monitor has been measured on a real supply.
 - One wording for each state, taken from the app's own `view.py`, so TUI, fleet line and web page cannot disagree.
 
+## More than one project, each switched on or off (operator, 2026-12-31 evening)
+
+"having a pane for axio data - watchkeeper - maybe to be able to enable turn the pane on and off when there's another prototype project". Folded into slices 1 and 2, no new slice:
+
+- The pane is called **Projects**. Watchkeeper is the first entry; the next prototype is a second entry, not a second pane.
+- **One contract for all:** each project writes its own `/run/user/<uid>/<project>/status.json` in the same form. A new project that does so appears without new MeshForge code. An unknown reading is shown by its name, state and age.
+- **On or off per project, set in the TUI.** A project seen for the first time is offered, not switched on by itself.
+- **Off is a choice and is said as one:** no pane content, no fleet line, no alarm; the switch list still shows "off". On and silent = UNKNOWN. The two never look alike.
+- Off hides it in MeshForge only. It never stops the project's app or touches its board.
+- When a board moves to the next project, the old entry is switched off; its settings stay.
+- **Needs in the contract (ask the lab session):** a short project name and a title for people, next to `app`.
+
 ## Needs from the lab session (no hurry, before slice 1)
 
 1. The app writes its status to one file, whole or not at all (write aside, then rename), at a fixed path.
