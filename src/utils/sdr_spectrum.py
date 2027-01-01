@@ -17,6 +17,7 @@ samples the watch has already captured.
 from __future__ import annotations
 
 import base64
+import math
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -139,12 +140,12 @@ def checked(doc: object, now: float) -> Dict:
         if state != "ok":
             return {"state": state, "rows": []}
         half, off = float(doc["half_mhz"]), float(doc["generated_at"]) - now
-        if doc["bins"] != BINS or not 0 < half < 50 or off != off:
+        if doc["bins"] != BINS or not 0 < half < 50 or not math.isfinite(off):
             raise ValueError("bins, width or time")
         size = 4 * ((BINS + 2) // 3)
         out = []
         for ts, w in rows:
-            if not isinstance(w, dict) or len(w) > 12:
+            if not isinstance(w, dict) or len(w) > 12 or not math.isfinite(ts):
                 raise ValueError("windows")
             for k, v in w.items():
                 float(k)

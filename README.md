@@ -155,7 +155,7 @@ What nobody could look at is hatched, never green.
 <p align="center">
   <img src="docs/img/readme/monitor_board.png" width="100%"
        alt="The fleet monitor with an invented fleet of 7 boxes. The headline reads: Ridge has a fault. We cannot see Reef. Ridge has one red field for its radio, every field of Reef is hatched, and the other five boxes are calm green. Below it, Needs you says to look at the USB cable first"/>
-  <br><em>The fleet monitor (<strong>Beta</strong>, new in January 2027), at <code>/monitor.html</code> on the map server. The real page
+  <br><em>The fleet monitor (<strong>Beta</strong>, new in January 2027), at <code>/monitor</code> on the map server. The real page
   drawn with an invented fleet, 2027-01-01 (<code>scripts/readme_monitor_sample.py</code>).</em>
 </p>
 

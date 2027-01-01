@@ -348,7 +348,7 @@ PRUNED from NEXT 11-14 (operator: no ID-named commit ≥30 d; revisit 12-04):
 - **M6** [MF][MA] S+F — pin wire formats to real bytes: fixtures generated from the installed library, never hand-written keys (the 09-18 `channel_idx` class)
 - **R6** [fork] S offer-back — to SMCI: findings, operator reports.
 - **RNS-UP** [fork] S offer-back — 3 fixes stock 1.5.7 lacks (mf.2 gateway KeyError, mf.3/4 `@rns` detach, mf.11 `rpc_listener`) + RNode v3 IA hold: findings, operator reports (no AI code)
-- **UPL-1** [MF] F — uplink HEADROOM on `/fleet`: read the dish's own `get_history` ring buffer and render peak/p95 beside the current line. Read-only.
+- **MON-1** [MF] S+F — fleet monitor `/monitor`, live 01-01. Then: phone names, did messages arrive, dish history (UPL-1). List: `foundations/web_ui.md`
 - **M2R-WAKE** [MF][MA] S+F twin→MA — wake-on-announce: make a returning peer's deferred M→R rows due at once — only if the 6f soak shows the ≤5 min cap matters. Provenance 12-29.
 - **JSONL** [MF][MA] S+F twin→MA — ONE append-only JSONL posture, `utils/jsonl_io.py`; move every copy onto it (`mini_dudeai/history.py`, `scripts/sdr_interference.py`, …) (operator 09-24 "queue B").
 - **HX-INERT** [MF][MA] S+F twin→MA — the inert-tier CUT (operator 10-22 "your call": keep, reframed): measure every detector class's disposition on every box; a class `inert` on ALL boxes is cut (with its tests + docs), a class `clean` anywhere is kept — the footprint rule (`clean` everywhere = KEEP, `inert` everywhere = CUT); removal only, never a new instrument

@@ -896,6 +896,6 @@ def test_another_box_answer_is_whole_or_malformed_and_its_clock_is_put_right():
     got = sp.checked(good, 1000.0)
     assert got["rows"][0][0] == 900.0 and got["clock_off_s"] == 3600
     for bad in ({"rows": [None]}, {"rows": {"a": 1}}, {"rows": [[1, {"906.300": "A"}]]}, {"bins": 1e9},
-                {"half_mhz": None}, {"state": "splendid"}, {"rows": good["rows"] * 301}):
+                {"half_mhz": None}, {"generated_at": float("inf")}, {"rows": [[float("nan"), {}]]}, {"state": "splendid"}, {"rows": good["rows"] * 301}):
         assert sp.checked(dict(good, **bad), 1000.0) == {"state": "malformed", "rows": []}, bad
     assert sp.checked(None, 1000.0)["state"] == "no_answer"

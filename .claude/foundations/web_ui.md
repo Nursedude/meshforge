@@ -38,7 +38,7 @@ Draft, private, sample names: <https://claude.ai/artifact/We5HxxGp4TK5ScqLzo8Vnt
 | Screen | File | Who sees it | Plan |
 |---|---|---|---|
 | Fleet page | `web/fleet.html`, 1,378 lines, 24 colours | us, a NOC | FIRST. Board, live map, rewind, popups, wall screen |
-| **Fleet monitor** (2027-01-01) | `web/monitor.html`, opened as `/monitor.html` | us, a NOC | the new look with real data, beside the fleet page until it can replace it. Has: board, waterfall, claws, Starlink, underneath. Not yet: live map, rewind, wall screen, claw details, dish history |
+| **Fleet monitor** (2027-01-01) | `web/monitor.html`, opened as `/monitor` | us, a NOC | the new look with real data, beside the fleet page until it can replace it. Has: board, waterfall, claws, Starlink, underneath. Not yet: live map, rewind, wall screen, claw details, dish history |
 | The map | `web/node_map.html`, 6,335 lines, 60 colours | us, hams | LAST: biggest, easiest to break. Colours first, nothing else |
 | Inbox | `web/inbox.html`, 425 lines | the operator, on a phone | after the fleet page |
 | Line of sight | `web/los_visualization.html`, 878 lines | hams | with the map |
@@ -92,4 +92,15 @@ Each slice: its data first, tests, a non-author review, looked at on a phone and
   safe way to ask another box. Logs need a login.
 - **Rewind:** mini keeps every change, nothing keeps the whole board. Needs a small record every few minutes; size it for SD cards.
 - **Live map:** which legs of a message are really recorded (`trace_marks` on a gateway box): read that first.
-- **Roadmap row:** none yet; that file is at its size limit, so something must leave it.
+- **Roadmap row:** MON-1.
+
+## The monitor: done and next (operator "agreed", 2027-01-01)
+
+1. DONE 2027-01-01: board, waterfall (round trips, internet path), claws, Starlink, underneath; the radio band's feed and recorder.
+2. A day or two of use before any new view. The operator tries to break it.
+3. Names above the fields on a phone.
+4. **Did messages arrive:** the gateways' delivery record on this page, seen from any box. The heart of it.
+5. Claw details (who hears whom), dish history and power (was UPL-1: the dish's own `get_history`, peak and p95 beside the current line, read only).
+6. Live map, rewind, wall screen.
+
+Tests that replay every failure a reviewer found: `tests/test_fleet_page.py` pins the rules; the invented fleet is `scripts/readme_monitor_sample.py`.

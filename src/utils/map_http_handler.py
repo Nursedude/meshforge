@@ -119,7 +119,7 @@ from utils._map_node_endpoints import (  # noqa: F401
 from utils.region_presets import REGION_PRESETS  # noqa: F401
 
 # Pages served while warming (MAP-H H3 #3). path_only is rstrip('/'), so "/" is "".
-_WARMING_PAGE_ROUTES = frozenset({'', '/index.html', '/fleet', '/inbox'})
+_WARMING_PAGE_ROUTES = frozenset({'', '/index.html', '/fleet', '/monitor', '/inbox'})
 
 
 # App-identifying HTTP Server: header (cross-domain fleet presence, Layer 0).
@@ -465,7 +465,7 @@ class MapRequestHandler(
             "/api/region-presets",
             "/api/settings", "/api/websocket/status", "/api/weather",
             "/fleet", "/fleet/slo", "/fleet/cascade", "/fleet/dups",
-            "/fleet/wan", "/fleet/uplink", "/fleet/delivery", "/fleet/spectrum",
+            "/fleet/wan", "/fleet/uplink", "/fleet/delivery", "/fleet/spectrum", "/monitor",
             "/api/fleet/truth",
         ):
             return path_only or "/"
@@ -573,6 +573,8 @@ class MapRequestHandler(
             self._serve_weather()
         elif path_only == '/fleet':
             self._serve_fleet_page()
+        elif path_only == '/monitor':
+            self._serve_fleet_page('monitor.html')
         elif path_only == '/inbox':
             self._serve_inbox_page()
         elif path_only == '/api/inbox':
@@ -888,7 +890,7 @@ class MapRequestHandler(
         else:
             self.send_error(404, f"Map file not found: {map_path}")
 
-    def _serve_fleet_page(self):
+    def _serve_fleet_page(self, name="fleet.html"):
         """Serve the honest fleet NOC visual (`/fleet` → web/fleet.html).
 
         The page is a faithful projection of `/api/fleet/truth` — it reads ONLY
@@ -897,9 +899,9 @@ class MapRequestHandler(
         (aliases + resolution_method only, MF014/MF015).
         """
         if self.web_dir:
-            page_path = Path(self.web_dir) / "fleet.html"
+            page_path = Path(self.web_dir) / name
         else:
-            page_path = Path(__file__).parent.parent.parent / "web" / "fleet.html"
+            page_path = Path(__file__).parent.parent.parent / "web" / name
 
         if page_path.exists():
             with open(page_path, 'rb') as f:

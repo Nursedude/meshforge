@@ -188,7 +188,7 @@ const ROLE={'full-gateway':'gateway','gateway-only':'gateway',primary:'manager',
 const boxes=()=>Array.isArray(got.truth?.boxes)?got.truth.boxes:[];
 const off=b=>b.reachable?.dormant===true;
 const offWord=b=>/declared detached/.test(b.reachable?.reason||'')?'away on purpose':'switched off on purpose';
-const main=b=>off(b)?'-':b.box_state==='healthy'&&now('truth',b.reachable.age_s)>900?'h':kind({state:b.box_state});
+const main=b=>off(b)?'-':b.box_state==='healthy'&&!(now('truth',b.reachable.age_s)<=900)?'h':kind({state:b.box_state});
 const label=c=>NAMES[c]||String(c).replace(/_/g,' ');
 const cols=()=>{const k=new Set(Object.keys(NAMES));for(const b of boxes())for(const s in b.subsystems||{})k.add(s);return[...k].filter(s=>boxes().some(b=>b.subsystems?.[s]))};
 const list=a=>a.length<2?a.join(''):a.slice(0,-1).join(', ')+' and '+a[a.length-1];

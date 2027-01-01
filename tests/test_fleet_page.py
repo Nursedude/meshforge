@@ -357,8 +357,15 @@ class TestMonitorPage:
                 "c.state==='dark'&&c.absent===true?'-':'h';")
         assert src.count(rule) == 1
         # a box counts as well only while its own reading is young
-        assert ("const main=b=>off(b)?'-':b.box_state==='healthy'&&now('truth',b.reachable.age_s)>900?'h'"
+        assert ("const main=b=>off(b)?'-':b.box_state==='healthy'&&!(now('truth',b.reachable.age_s)<=900)?'h'"
                 ":kind({state:b.box_state});") in src
+
+    def test_the_short_address_serves_it_and_the_old_page_links_to_it(self, src, page_source):
+        h = _make_handler()
+        h.path, h.is_warming = "/monitor", False
+        h._dispatch_get("/monitor")
+        assert h.wfile.getvalue().decode() == src
+        assert 'href="/monitor"' in page_source
 
     def test_it_reads_only_these_feeds(self, src):
         paths = set(re.findall(r"'(/(?:api|fleet)/[a-z/-]+)", src))

@@ -19,7 +19,7 @@ from utils.map_data_service import _make_http_server  # noqa: E402
 
 HTML = ["/", "/index.html", "/node_map.html", "/node_map.html?x=1", "/los_visualization.html",
         "/los_visualization.html?latA=19.5&lonA=-155.9&latB=19.6&lonB=-155.8",
-        "/fleet", "/fleet.html?x=1", "/monitor.html", "/inbox", "/login", "/js/", "/no-such-page.html",
+        "/fleet", "/fleet.html?x=1", "/monitor", "/monitor.html", "/inbox", "/login", "/js/", "/no-such-page.html",
         "/no-such-file"]
 
 

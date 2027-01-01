@@ -137,6 +137,7 @@ then reads the API from your browser's trusted address.
 | GET | `/mesh` | — | Serve the Meshtastic web client from disk. |
 | GET | `/mesh/*` | — | Serve the Meshtastic web client from disk. |
 | GET | `/metrics` | — | Prometheus scrape endpoint (/metrics). |
+| GET | `/monitor` | — | Serve the honest fleet NOC visual (`/fleet` → web/fleet.html). |
 | POST | `/api/inbox/send` | operator | POST /api/inbox/send — same gates as /api/radio/message (it keys a licensed transmitter), then ``inbox_api`` validates, sends, records. |
 | POST | `/api/radio/message` | operator | Handle POST /api/radio/message - send a message via radio. |
 | POST | `/api/settings` | operator | Handle POST /api/settings — save map settings. |
