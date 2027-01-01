@@ -4,6 +4,27 @@ Working on MeshForge: tests, gates, and the contribution path.
 
 ## Development
 
+<a id="how-we-work"></a>
+
+### How we work
+
+MeshForge is a network app: it joins radio networks that cannot hear each other, and runs on a
+Raspberry Pi. The aim is to be the most honest one. Every message ends as delivered, dropped
+(where and why) or unknown.
+
+It is also a place to learn. [Watchkeeper](https://github.com/Nursedude/watchkeeper-genesis), a small
+instrument you can build yourself on an Axiometa board, is part of the same family.
+
+- **Every project has the same shape:** a purpose, one owner, a check that can fail, a reader who
+  did not write it, and a record. The [roadmap](roadmap.md) is the one list above them all.
+- **Built by a ham and AI sessions together.** Each session owns its own project. They message
+  each other, but the record is always a file in the repository, and each checks the other's claims.
+- **A person is the architect:** the vision, the design, and the last word on what is published,
+  deleted or rolled out.
+- **It takes a village:** the people who use it, test it and report faults, and the open projects it
+  stands on (Reticulum, Meshtastic, MeshCore, AREDN).
+- **You need no AI** to run, repair or extend it.
+
 <a id="branch-strategy"></a>
 
 ### Branch Strategy

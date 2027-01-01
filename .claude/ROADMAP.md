@@ -4,7 +4,7 @@
 > session notes (`~/.claude/plans/gateway-session-notes-*.md`) say what the last
 > session was doing on that box. This file says where the domain is going and why.
 > Owner: WH6GXZ (operator). Update it when a direction changes, not when a task ends.
-> Last set: 2026-11-13 — the 11-11 niche direction adopted (operator, outside audit). History: `git log`.
+> Last set: 2027-01-01: one domain, its projects, the village = `foundations/meshforge_ecosystem.md`. Niche: 11-13.
 
 ## What we are
 
