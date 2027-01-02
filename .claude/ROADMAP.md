@@ -156,7 +156,7 @@ Operator's order. **Cut 12-16 until the v0.8.0 tag** (MAP-H back 12-21). Product
 
 - **BIC-4** [MF][fork] S+F — our patches onto RNS 1.6.2, so current stock clients hear us, both ways. Gates v0.8.0 (op 12-29: first)
   Stock 1.6.2 cannot hear our 1.3.9. Provenance 12-29.
-  On 1.6.2: moc5 + moc2 (nights PASS), moc4 (night running 12-31). NEXT: quiet boxes, moc3, moc last; then pins (written, held) + tags, PUB-TEST.
+  On 1.6.2, nights PASS: moc5, moc2, moc4, kiai (01-02). NEXT: moc1, meshanchor-server, VolcanoAI, moc3, moc last; then pins (written, held) + tags, PUB-TEST.
   public: Prove MeshForge's pinned Reticulum talks to stock Reticulum in both directions on real radios.
   status: planned
 - **REL-1** [MF] S — a release when ready (~quarterly): tag + a changelog a ham can read; each runs the gate-5 virtual drill (brief 42fbS7, 10-27)
@@ -221,7 +221,7 @@ Cut from 60 rows to 21 (op 12-30). A new row takes the place of one; else it goe
   Design: `research/measured_routing_2026_12_29.md`. Step 1 only logs.
   public: Pick the best working route between meshes from measured link health, not just hop count.
   status: planned
-- **MON-1** [MF] S+F — fleet monitor `/monitor`, live 01-01 (op 01-01: in R8's place). Then: phone names, did messages arrive, dish history (UPL-1), R8's RF leg, WATCH-1's projects. List: `foundations/web_ui.md`. Reminder `rf-leg-view-r8`.
+- **MON-1** [MF] S+F — fleet monitor `/monitor`, live 01-01 (op 01-01: in R8's place). Then: did messages arrive, dish history (UPL-1), R8's RF leg, WATCH-1's projects. List: `foundations/web_ui.md`.
   public: One web page that says in plain words how your boxes are, what it cannot see, and whether the radio link carries traffic.
   status: planned
 - **Q-CLAIM** [MF][MA] S+F twin→MA — persistent-queue claim races (late `mark_failed`/`mark_delivered` resolve a row they no longer own); cure = per-claim token, grill first. `plans/q_claim_2026_10_23.md`
