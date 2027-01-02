@@ -55,9 +55,9 @@ Competitor table: `research/landscape_2026_11_09.md` appendix (stale in parts â€
 
 **What best in class means here:** the most honest multi-radio router: every
 message accounted for, airtime respected, the truth told when we cannot see.
-Not the best dashboard â€” MeshMonitor and MeshDash are ahead there, and we do
-not compete on UI, SSO or API size. (Rows above from their own READMEs,
-2026-10-18; re-check before quoting.) **The ONE thing (operator 11-10):** two
+**Not the most panels. The most honest NOC screen, and one of a kind**
+(op 2027-01-02). MeshMonitor and MeshDash have more panels (READMEs,
+10-18); we do not compete on SSO or API size. **The ONE thing (operator 11-10):** two
 meshes that can't hear each other, joined, with the truth about each message.
 Lead with that; RNS second, as how it scales across boxes. One sentence made
 true, one screen (a message's life), one release. STOP: dashboard breadth, new
