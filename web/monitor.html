@@ -131,7 +131,8 @@ svg{display:block;width:100%;height:170px;overflow:visible}svg text{fill:var(--s
 @media(max-width:760px){
 .lay,.nets{grid-template-columns:minmax(0,1fr)}
 dialog{width:100vw;height:88dvh;margin:auto 0 0;border-left:0;border-top:1px solid var(--line);border-radius:14px 14px 0 0}.dh{padding:16px 16px 0}#pane{padding:16px 16px 32px}.peer{grid-template-columns:minmax(0,1.3fr) minmax(0,1fr) minmax(0,1fr)}.peer>:nth-child(4){display:none}
-.row{grid-template-columns:minmax(0,1fr) 60px;gap:6px 10px;padding:10px 0}.row .cells{grid-column:1/-1;grid-row:2}.row .age{grid-column:2;grid-row:1;align-self:start}.row.head{display:none}
+.row{grid-template-columns:minmax(0,1fr) 60px;gap:6px 10px;padding:10px 0}.row .cells{grid-column:1/-1;grid-row:2}.row .age{grid-column:2;grid-row:1;align-self:start}
+.row.head{position:sticky;top:0;z-index:2;background:var(--bg);grid-template-columns:minmax(0,1fr);padding:8px 0 6px}.row.head>:not(.heads){display:none}.row.head .heads{gap:3px;justify-items:center}.heads span{writing-mode:vertical-rl;transform:rotate(180deg);white-space:nowrap;line-height:1}
 .cells{gap:3px}.c{height:30px;font-size:13px}.two{grid-template-columns:minmax(0,1fr)}.when{text-align:left}
 .path{grid-template-columns:minmax(0,1fr)}.stop{padding:0 0 18px 40px;min-height:64px}.stop::before,.stop:last-child::before{left:10px;right:auto;width:4px;height:auto;top:8px;bottom:-8px}
 .stop:last-child::before{display:none}.stop::after{top:4px}.stop em{float:right}
@@ -165,7 +166,7 @@ dialog{width:100vw;height:88dvh;margin:auto 0 0;border-left:0;border-top:1px sol
 <section class="band need" id="need" hidden><div class="in"><h2>Needs you</h2><ul id="todo"></ul></div></section>
 <section class="band"><div class="in"><h2>The way out</h2><div class="path" id="path"></div><p id="wan"></p></div></section>
 <section class="band"><div class="in"><h2>Did messages arrive?</h2><p id="mail"></p></div></section>
-<section class="band"><div class="in foot small"><span id="who"></span><a href="/fleet">Every detail: the full fleet page</a><a href="/">The map</a></div></section>
+<section class="band"><div class="in foot small"><span id="who"></span><a href="/fleet">The older fleet page, with logs and every detail</a><a href="/">The map</a></div></section>
 </main>
 <dialog id="dlg" aria-labelledby="d-name"><div class="dh"><header><div><h2 id="d-name"></h2><p id="d-role"></p></div><button id="d-close">Close</button></header></div><div id="pane"></div></dialog>
 <script>{

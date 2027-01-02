@@ -98,7 +98,7 @@ Each slice: its data first, tests, a non-author review, looked at on a phone and
 
 1. DONE 2027-01-01: board, waterfall (round trips, internet path), claws, Starlink, underneath; the radio band's feed and recorder.
 2. A day or two of use before any new view. The operator tries to break it.
-3. Names above the fields on a phone.
+3. DONE 2027-01-01: the names of the checks above the board on a phone, in view while scrolling; the link to `/fleet` says it is the older page.
 4. **Did messages arrive:** the gateways' delivery record on this page, seen from any box. The heart of it.
 5. **Radio leg (was R8):** airtime used against its budget, success per hop (never averaged), dead-hop events, so nobody leaves the
    app to learn whether the radio carries Reticulum. With R7, the capture header. In the TUI as well.

@@ -366,6 +366,12 @@ class TestMonitorPage:
         h._dispatch_get("/monitor")
         assert h.wfile.getvalue().decode() == src
         assert 'href="/monitor"' in page_source
+        assert '<a href="/fleet">The older fleet page' in src
+
+    def test_a_phone_keeps_the_names_of_the_checks(self, src):
+        phone = src[src.index("@media(max-width:760px){\n"):]
+        phone = phone[:phone.index("\n}")]
+        assert ".row.head{position:sticky;top:0;" in phone and ".row.head{display:none}" not in src
 
     def test_it_reads_only_these_feeds(self, src):
         paths = set(re.findall(r"'(/(?:api|fleet)/[a-z/-]+)", src))
