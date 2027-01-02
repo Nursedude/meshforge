@@ -22,6 +22,7 @@ Stars, strangers and release cadence are not the yardstick. The stranger test
 stays, with two subjects: a fresh model and a ham with no AI. The harness is a
 deliberate second purpose. The niche is 1+1=2 (operator 11-13): one ham and an AI,
 never a team of AIs and engineers.
+Operator 2027-01-02: "it's just us - you, axio and me - our ui is what we have and the goal is to make it best in class ... being unique - this is the way".
 
 - **RNS is the network stack and the hub.** Cross-mesh traffic goes RNS-first.
   Pairwise radio-to-radio bridges multiply into duplicates and false information.
