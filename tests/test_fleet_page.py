@@ -372,6 +372,9 @@ class TestMonitorPage:
         phone = src[src.index("@media(max-width:760px){\n"):]
         phone = phone[:phone.index("\n}")]
         assert ".row.head{position:sticky;top:0;" in phone and ".row.head{display:none}" not in src
+        assert src.count(".row.head{position:sticky") == 1     # the wide screen stays as it is
+        assert "max-height:108px;overflow:hidden" in phone and ".c,.name{scroll-margin-top:" in phone
+        assert not re.search(r"#board[^{},]*\{[^}]*overflow", src)                     # that would unpin them
 
     def test_it_reads_only_these_feeds(self, src):
         paths = set(re.findall(r"'(/(?:api|fleet)/[a-z/-]+)", src))

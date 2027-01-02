@@ -132,7 +132,7 @@ svg{display:block;width:100%;height:170px;overflow:visible}svg text{fill:var(--s
 .lay,.nets{grid-template-columns:minmax(0,1fr)}
 dialog{width:100vw;height:88dvh;margin:auto 0 0;border-left:0;border-top:1px solid var(--line);border-radius:14px 14px 0 0}.dh{padding:16px 16px 0}#pane{padding:16px 16px 32px}.peer{grid-template-columns:minmax(0,1.3fr) minmax(0,1fr) minmax(0,1fr)}.peer>:nth-child(4){display:none}
 .row{grid-template-columns:minmax(0,1fr) 60px;gap:6px 10px;padding:10px 0}.row .cells{grid-column:1/-1;grid-row:2}.row .age{grid-column:2;grid-row:1;align-self:start}
-.row.head{position:sticky;top:0;z-index:2;background:var(--bg);grid-template-columns:minmax(0,1fr);padding:8px 0 6px}.row.head>:not(.heads){display:none}.row.head .heads{gap:3px;justify-items:center}.heads span{writing-mode:vertical-rl;transform:rotate(180deg);white-space:nowrap;line-height:1}
+.row.head{position:sticky;top:0;z-index:2;background:var(--bg);grid-template-columns:minmax(0,1fr);padding:8px 0 6px}.row.head>:not(.heads){display:none}.row.head .heads{gap:3px;justify-items:center}.heads span{writing-mode:vertical-rl;transform:rotate(180deg);white-space:nowrap;line-height:1;max-height:108px;overflow:hidden;text-overflow:ellipsis}.c,.name{scroll-margin-top:136px}
 .cells{gap:3px}.c{height:30px;font-size:13px}.two{grid-template-columns:minmax(0,1fr)}.when{text-align:left}
 .path{grid-template-columns:minmax(0,1fr)}.stop{padding:0 0 18px 40px;min-height:64px}.stop::before,.stop:last-child::before{left:10px;right:auto;width:4px;height:auto;top:8px;bottom:-8px}
 .stop:last-child::before{display:none}.stop::after{top:4px}.stop em{float:right}
@@ -146,6 +146,7 @@ dialog{width:100vw;height:88dvh;margin:auto 0 0;border-left:0;border-top:1px sol
 .volt{height:10px;border-radius:3px;background:var(--line);overflow:hidden;margin:2px 0 4px}.volt i{display:block;height:100%;background:var(--ok)}
 .sq .warn{background:var(--look)}
 .cells,.heads{grid-template-columns:repeat(var(--n,10),minmax(0,1fr))}
+@media(max-width:760px) and (max-height:500px){.row.head{position:static}.c,.name{scroll-margin-top:0}}
 @media(min-width:761px){.path{grid-template-columns:repeat(auto-fit,minmax(130px,1fr));row-gap:24px}}
 </style>
 </head>
@@ -348,7 +349,7 @@ const draw=()=>{const L=lostTruth(),T=got.truth;$('top').classList.toggle('lost'
  const A=L?[]:alerts();$('need').hidden=!A.length;$('todo').innerHTML=A.map(a=>`<li><i style="background:var(--look)"></i><div><b>${esc(a.t)}: ${esc(list(a.on))}</b><span>${esc(String(a.d||'').slice(0,400))}</span></div></li>`).join('');
  way();$('mail').textContent=usable('mail')?Array.isArray(got.mail.legs)&&got.mail.legs.length&&got.mail.legs.every(l=>l.status==='inert'||l.status==='leftover')&&/^NO DELIVERY ORGAN HERE/.test(got.mail.headline||'')?'This box carries no messages between the meshes, so it has nothing to report. Open this page on a gateway to see them arrive.':got.mail.headline||'The delivery record gave no answer.':bad.mail||got.mail?'The delivery record could not be read.':'Reading the delivery record.';
  $('who').textContent=T?'Seen from '+(T.noc_host||'a box without a name'):''};
-const safe=()=>{try{draw()}catch(e){console.error(e);$('top').classList.add('lost');$('dlg').close();$('say').textContent='This page has a fault of its own.';$('sub').textContent='It says nothing about the boxes. Open the full fleet page. '+e.message}};
+const safe=()=>{try{draw()}catch(e){console.error(e);$('top').classList.add('lost');$('dlg').close();$('say').textContent='This page has a fault of its own.';$('sub').textContent='It says nothing about the boxes. Open the older fleet page. '+e.message}};
 const tick=()=>{$('clock').textContent=new Date().toLocaleTimeString([],{hour:'2-digit',minute:'2-digit',hour12:false});$('fresh').textContent=at.truth===undefined?'not read yet':'read '+ago(mono()-at.truth);if(got.truth&&lostTruth()&&!$('top').classList.contains('lost'))safe()};
 // a laptop that slept: the page's own timer stood still, the wall clock did not. Whatever was read before is that much older
 let wall=Date.now()/1000-mono();setInterval(()=>{const d=Date.now()/1000-mono()-wall;if(Math.abs(d)>5)wall+=d;if(d>5)for(const k in at)at[k]-=d},1000);
