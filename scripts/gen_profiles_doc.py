@@ -1,6 +1,7 @@
 import os
 import sys
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src"))
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "src"))
 from utils.deployment_profiles import list_profiles
 
 ps = list_profiles()
@@ -89,5 +90,5 @@ w("expects this box to run. They are different vocabularies that happen to")
 w("share one file. When they disagree, the role is what the fleet's organs")
 w("check against.\n")
 
-open("/opt/meshforge/.claude/foundations/deployment_profiles.md", "w").write("\n".join(out))
+open(os.path.join(ROOT, ".claude/foundations/deployment_profiles.md"), "w").write("\n".join(out))
 print("wrote", len("\n".join(out)), "chars")

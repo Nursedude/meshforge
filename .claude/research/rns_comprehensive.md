@@ -18,11 +18,11 @@
 
 - The pin for new installs is the `MF-FORK-PIN` block in `requirements/rns.txt`; check with `python3 scripts/rns_version_check.py`.
 - The fleet is moving from `1.3.9+mf.1` to `1.6.2+mf.0` box by box. State: ROADMAP `BIC-4`. Record: provenance 12-29 onward.
-- **Stock 1.6.2 does not hear our 1.3.9 fork.** Both must be 1.6 for an announce to count.
+- **Stock 1.6.2 does not hear our 1.3.9 fork.** A 1.6 node drops an announce without a stamp.
 
 ## What changed in 1.6, as far as it bit us
 
-- **Announces carry a proof of work (a stamp).** It is made once per identity and saved. A client that uses a throwaway
+- **Announces carry a proof of work (a stamp).** It is made once per address and saved (made again if the price goes up). A client that uses a throwaway
   config folder would make it again at every start; `rns_init.keep_stamps_across_starts` prevents that.
   Until a box has its first stamp, nobody hears it: run `scripts/rns_prestamp.py` before the switch.
 - **Every new link costs a small proof of work too.** A far end that announces no price gets the default of 12.5
@@ -33,10 +33,13 @@
 ## The network layer
 
 - No source address in a packet. An address is a 128-bit hash of a public key and a name (`app.aspect`).
-- Keys: X25519 and Ed25519. Links use AES-256-CBC with HMAC; AES-128 exists in the source but is not enabled.
+- Keys: X25519 and Ed25519. Links use AES-256-CBC with HMAC; AES-128 and AES-256-GCM are in the source but not enabled.
 - MTU 500 bytes (464 for data); a link may agree on more where both ends allow it. At most 128 hops.
-- **Routes: fewest hops, then the newest announce. Link quality is not looked at.** That is the gap in ROADMAP `BIC-6`.
-- A node is only reachable after its announce was heard. Announces may use at most 2 % of an interface's airtime.
+- **Routes: the newest announce wins, also over more hops. Of one announce, the copy heard first stays**, even if a later copy
+  came over fewer hops. Exceptions: the route expired or was marked unresponsive; 1.6 also prefers an interface with a higher
+  `gravity` (a setting, 0 by default). Link quality is never looked at. That is the gap in ROADMAP `BIC-6`.
+  Read 2027-01-02 in `Transport.inbound` (`_inbound` in 1.6), the same in 1.3.9+mf.1 and 1.6.2. Older notes here said "fewest hops first": wrong.
+- A node is only reachable after its announce was heard. Announces may use at most 2 % of an interface's airtime unless it is set otherwise.
 - One rnsd per box is the *shared instance*; every other program is its client. `has_path` answers for this process,
   `get_next_hop` for rnsd: do not mix them.
 
@@ -61,7 +64,7 @@ Overhead 112 bytes: two addresses, a signature, time and structure.
 | `PAPER` | as a QR code or text |
 
 - `SENT` is not `DELIVERED`. For `PROPAGATED`, SENT means the propagation node has it. Never show either as "arrived".
-- After 5 tries the router gives up. Our queue decides what happens then, not LXMF.
+- After 5 tries (3 or 4 on a very slow path) the router gives up. Our queue decides what happens then, not LXMF.
 
 ## Programs people use with it
 

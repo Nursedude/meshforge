@@ -75,8 +75,7 @@ Measured 2026-10-01:
   direction**, not by path quality.
 - `utils/link_quality.py` scores links (SNR, RSSI, hops, age, loss), but **only
   the TUI reads it**.
-- RNS picks paths by **hop count, then the newest announce**. It has no notion of
-  link quality (fork `Transport.py` ~1820-1870).
+- RNS takes the **newest announce, even over more hops, and its first copy heard**; link quality plays no part (source, 2027-01-02).
 - R2c showed the cost: the moc3↔VolcanoAI RNode leg dies both ways during
   915 MHz interference bursts, and nothing upstream knows.
 
@@ -220,7 +219,7 @@ Cut from 60 rows to 21 (op 12-30). A new row takes the place of one; else it goe
 - **BIC-6** [MF] S+F — best-available-route: the router uses measured leg health so a flaky RF leg cannot own paths (1.1, not a 1.0 gate)
   Breaker on the hand-off witness first (an rnsd wedge kills all cross-mesh traffic). Needs BIC-2's measurements.
   Design: `research/measured_routing_2026_12_29.md`. Step 1 only logs.
-  public: Pick the best working route between meshes from measured link health, not just hop count.
+  public: Pick the best working route between meshes from measured link health, not from whichever announcement arrived first.
   status: planned
 - **MON-1** [MF] S+F — fleet monitor `/monitor`, live 01-01 (op 01-01: in R8's place). Then: did messages arrive, dish history (UPL-1), R8's RF leg, WATCH-1's projects. List: `foundations/web_ui.md`.
   public: One web page that says in plain words how your boxes are, what it cannot see, and whether the radio link carries traffic.
