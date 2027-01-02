@@ -38,7 +38,8 @@ import sys
 # above omits, so following the docs exactly produced ModuleNotFoundError. Found
 # 2026-08-30 when claw_copy_fleet_channel drove this over ssh, where there is no
 # ambient PYTHONPATH to inherit.
-sys.path.insert(0, "/opt/meshforge/src")
+# From THIS file, never /opt/meshforge: a checkout elsewhere must not import the installed copy.
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src"))
 
 from mini_dudeai.nats_client import request  # noqa: E402
 

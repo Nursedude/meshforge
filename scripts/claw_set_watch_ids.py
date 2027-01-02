@@ -41,11 +41,13 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import sys
 import time
 
-sys.path.insert(0, "/opt/meshforge/src")
+# From THIS file, never /opt/meshforge: a checkout elsewhere must not import the installed copy.
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src"))
 from mini_dudeai.nats_client import NatsError, request  # noqa: E402
 
 CONFIG_PATH = "/config.json"

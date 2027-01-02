@@ -69,3 +69,16 @@ def test_a_claw_that_never_returns_is_unknown_not_refused(monkeypatch):
     monkeypatch.setattr(mod.time, "sleep", lambda s: clock.__setitem__("t", clock["t"] + s))
     monkeypatch.setattr(mod.time, "time", lambda: clock["t"])
     assert mod._reboot_and_verify(SRV, "dudeclaw-02", 1.0, wait_s=30) == 2
+
+
+def test_no_script_imports_the_installed_copy():
+    """A script that puts /opt/meshforge/src first makes every later import in the process come from
+    the installed tree: on a worker with an old copy 50 unrelated tests failed (2027-01-02)."""
+    import re
+    from pathlib import Path
+    scripts = Path(__file__).resolve().parents[1] / "scripts"
+    files = sorted(scripts.rglob("*.py"))
+    assert len(files) > 50
+    bad = [p.name for p in files
+           if re.search(r"""sys\.path\.(insert|append)\([^\n]*["']/opt/meshforge/""", p.read_text(encoding="utf-8"))]
+    assert bad == []
