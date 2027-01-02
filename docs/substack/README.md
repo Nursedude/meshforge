@@ -118,6 +118,10 @@ Published at: https://wh6gxznursedude.substack.com/
 - **2026-10-25 — [1,436 of 1,436: Proving a Bridge Between Two Meshes That Cannot Hear Each Other](2026-10-25-1436-of-1436.md)** _(~9 min — bridges, lab)_ — final in repo; operator posts to Substack
   _The C21 lab run: a 24 h cross-preset bridge test written as a sentence that could fail, four radios, planted controls, PASS — and the five radio and instrument failures found on the way, none of them in the bridge. What it proves, what it does not (the HAT leg, desk-spacing RF), and what the TUI does and does not show yet._
 
+### January 2027
+- **2027-01-01 — [The Village We Built](2027-01-01-the-village-we-built.md)** _(~4 min, year in review)_
+  _A year ago this was a script that set up one radio. On New Year's Day two AI sessions had names, and that afternoon one caught the other about to release a tool that could erase someone's data._
+
 ---
 
 _New posts: add the dated `.md` here and a line in the timeline above. Keep the
