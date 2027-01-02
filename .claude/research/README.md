@@ -10,9 +10,7 @@
 |----------|-------------|
 | `dual_protocol_meshcore.md` | Dual-Protocol Mesh: Meshtastic <> MeshCore bridge research (Alpha) |
 | `meshcore_proxy_analysis.md` | MeshCore-Meshtastic-Proxy firmware analysis for reliability patterns |
-| `rns_comprehensive.md` | Complete Reticulum/RNS protocol documentation |
-| `rns_complete.md` | RNS configuration and setup guide |
-| `rns_integration.md` | RNS integration patterns for MeshForge |
+| `rns_comprehensive.md` | Reticulum + LXMF: limits, what 1.6 changed, what not to copy |
 | `rns_gateway_windows.md` | Windows-specific RNS gateway setup |
 
 ### Feature Integration
@@ -23,7 +21,6 @@
 | `hamclock_complete.md` | HamClock/NOAA API and integration (NOAA primary, HamClock optional) |
 | `hamclock_decoupling.md` | HamClock decoupling session notes |
 | `aredn_integration.md` | AREDN mesh network integration research |
-| `meshforge_enhancement_todos.md` | Prioritized enhancement TODOs from proxy analysis |
 
 ### Meshtastic Technical Notes
 
@@ -53,7 +50,7 @@
 |----------|-------------|
 | `nginx_reliability_patterns.md` | NGINX patterns for MeshForge reliability |
 | `local_mqtt_architecture.md` | Local MQTT bridging design |
-| `uconsole_portable_noc.md` | uConsole portable NOC design |
+| `uconsole_portable_noc.md` | uConsole portable NOC design (history) |
 | `fleet_architecture_2026_06_03.md` | Full fleet diagnosis: per-box roles, routing/messaging/telemetry/RF/transport map, gateway-cornerstone verdict, federation+cloud flow, 4-theme roadmap. +2026-06-04: Theme-A shipped, dual-radio/downlink data plane (§7.6), live config matrix + drift findings (§7.7) |
 | `dudeclaw_second_brain_2026_06_17.md` | **Deep-research findings** (workflow `wf_0e34d5bd-51a`, 21/25 claims 3-vote-verified) for the dude-claw second-brain arc: autonomy ladder = Run-Time Assurance/Simplex (verified filter, not "trust the agent"); edge/brain split (guardrail migrates to the edge); cited power budget (ESP32-S3+WiFi dominant, GPS near-free, LoRa-TX = 1A peak); DTN/BPv7 solo mode (Pi-tier only); 3T cyber-physical naming. Answers the kickoff `.claude/plans/dudeclaw_second_brain_2026_06_18.md` |
 
@@ -75,4 +72,4 @@
 
 ---
 
-*<!--STAT:researchdocs-->66<!--/STAT--> research documents. Updated 2026-12-26.*
+*<!--STAT:researchdocs-->64<!--/STAT--> research documents. Updated 2026-12-26.*

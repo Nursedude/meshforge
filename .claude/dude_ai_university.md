@@ -109,7 +109,7 @@ MeshForge networks should embody self-healing characteristics:
 
 **Key insight**: They're not compatible, but both can use RNS as a bridge layer.
 
-> For detailed protocol configs, see `research/rns_complete.md` and `research/gateway_setup_guide.md`.
+> For detailed protocol configs, see `research/rns_comprehensive.md` and `docs/GATEWAY_BRIDGE_CONFIG_GUIDE.md`.
 
 ---
 
@@ -192,7 +192,7 @@ The in-app Dude AI assistant:
 Content removed from this file lives in canonical locations:
 - **Architecture & code standards** -> `CLAUDE.md`
 - **Meshtastic/RNS protocol details** -> `research/rns_comprehensive.md`
-- **RNS config & gateway setup** -> `research/rns_complete.md`, `research/gateway_setup_guide.md`
+- **RNS config & gateway setup** -> `research/rns_comprehensive.md`, `docs/GATEWAY_BRIDGE_CONFIG_GUIDE.md`
 - **RF engineering formulas** -> `research/lora_physical_layer.md`, `utils/rf.py`
 - **Hardware compatibility** -> `README.md`
 - **UI/UX guidelines** -> `foundations/tui_architecture.md`

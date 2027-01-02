@@ -26,14 +26,13 @@ Quick navigation for AI assistants. Load only what you need.
 ### Active Development
 | File | Purpose |
 |------|---------|
-| `plans/TODO_PRIORITIES.md` | Current task priorities & branch strategy |
+| `ROADMAP.md` | The one list of future work; start here |
 | `plans/missing_features.md` | TUI features gap tracker |
 
 ### RNS/Gateway Research
 | File | Purpose |
 |------|---------|
-| `research/rns_comprehensive.md` | RNS protocol deep dive |
-| `research/rns_complete.md` | RNS configuration guide |
+| `research/rns_comprehensive.md` | RNS + LXMF: limits, what 1.6 changed, what not to copy (2027-01-02) |
 | `research/rns_gateway_windows.md` | Windows RNS gateway setup |
 | `research/gateway_setup_guide.md` | Gateway configuration guide (**SUPERSEDED 2026-06-04** — see `docs/GATEWAY_BRIDGE_CONFIG_GUIDE.md`) |
 | `../docs/GATEWAY_BRIDGE_CONFIG_GUIDE.md` | Gateway/bridge config variants (standalone, fleet roles, dual-radio, LAB flags) + validated templates in `docs/gateway_config_templates/` |
@@ -64,26 +63,22 @@ Quick navigation for AI assistants. Load only what you need.
 | `research/maps_double_tap.md` | Map feature research |
 | `research/session_rns_address_in_use.md` | RNS address conflict resolution |
 | `research/firmware_viability.md` | Firmware flashing viability |
-| `research/meshforge_enhancement_todos.md` | Enhancement backlog |
 | `export/MESHFORGE_INTEGRATION.md` | MQTT integration guide (ecosystem) |
 
 ### Hardware
 | File | Purpose |
 |------|---------|
 | `hardware/clockworkpi.md` | ClockworkPi DevTerm/uConsole |
-| `research/uconsole_portable_noc.md` | Portable NOC design |
+| `research/uconsole_portable_noc.md` | Portable NOC design (history: the uConsole was lost in shipping; kiai is ours) |
 
 ### Plans
 | File | Purpose | Status |
 |------|---------|--------|
-| `plans/TODO_PRIORITIES.md` | **Current task priorities & branch strategy** | Active — start here |
 | `ROADMAP.md` | **Roadmap SSOT** — identity, competition, best-available-route gap, Now/Next/Later | Active |
 | `ROADMAP.md` | the domain's one roadmap (v1.0 criteria in "1.0 = these checks pass"; `plans/v1.0_roadmap.md` deleted 2026-10-22) | Active |
-| `plans/strategic_improvements.md` | Tiered improvement roadmap (Sprints A-C done) | Active |
 | `plans/missing_features.md` | TUI features gap tracker (most now have handlers) | Needs QTH testing |
 | `plans/noc_test_plan.md` | Lab infrastructure & testing procedures | Reference |
 | `plans/qth_test_checklist.md` | Field testing checklist (updated for TUI) | Reference |
-| `plans/deferred-issues.md` | Deferred GitHub issues (1 of 3 completed) | Active |
 | `plans/branch_convergence_guide.md` | main ↔ alpha merge strategy (single-branch model since 2026-04-19) | Reference |
 | `plans/meshanchor_split_plan.md` | MeshCore sister-repo extraction (executed 2026-04-01) | Reference |
 

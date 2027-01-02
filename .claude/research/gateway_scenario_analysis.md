@@ -663,7 +663,6 @@ All technical claims in this document are verified against source code:
 | RF parameter comparison | `dual_protocol_meshcore.md` | 32-44 |
 | MeshCore non-standard scalar | `dual_protocol_meshcore.md` | 59 |
 | Crypto comparison | `dual_protocol_meshcore.md` | 49-57 |
-| RNS identity creation | `rns_comprehensive.md` | 124-136 |
 
 ---
 

@@ -187,6 +187,4 @@ Where `~` = effective user's home (NOT real user when sudo).
 | `src/gateway/rns_bridge.py` | Main bridge - RNS init from main thread |
 | `src/launcher_tui/main.py` | TUI - RNS menu with config validation |
 | `src/commands/rns.py` | RNS commands module |
-| `.claude/research/rns_complete.md` | RNS API reference |
-| `.claude/research/rns_integration.md` | Integration patterns |
 | `.claude/research/rns_comprehensive.md` | Comprehensive RNS docs |

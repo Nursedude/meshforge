@@ -1,5 +1,7 @@
 # uConsole Portable NOC - Research Document
 
+> **HISTORY (2027-01-02).** This uConsole was lost in shipping. **kiai** is the one we built instead; the CM5 is kept for a cyberdeck (ROADMAP, context under the gates).
+
 > **Target Hardware**: uConsole AIO V2 from HackerGadgets
 > **Timeline**: April 2026 build
 > **Architect**: WH6GXZ (Nursedude)

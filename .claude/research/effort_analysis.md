@@ -1,5 +1,7 @@
 # MeshForge Development Effort Analysis
 
+> **HISTORY (2027-01-02).** A snapshot of 2026-03-06. Its counts and estimates describe that day, not today.
+
 > **Date**: 2026-03-06
 > **Analyst**: Dude AI (Claude Code / Opus 4.6)
 > **Architect**: WH6GXZ (Nursedude)

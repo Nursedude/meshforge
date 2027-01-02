@@ -1,5 +1,7 @@
 # HamClock Integration - Complete Reference
 
+> **Status 2027-01-02:** the original HamClock service was announced to end in June 2026; whether it still answers was not checked here. NOAA SWPC is our source, HamClock and OpenHamClock are optional (`src/commands/propagation.py`, `src/commands/hamclock.py`).
+
 > Consolidated documentation for MeshForge HamClock integration
 > Updated: 2026-02-08
 
