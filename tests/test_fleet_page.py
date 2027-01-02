@@ -369,12 +369,24 @@ class TestMonitorPage:
         assert '<a href="/fleet">The older fleet page' in src
 
     def test_a_phone_keeps_the_names_of_the_checks(self, src):
-        phone = src[src.index("@media(max-width:760px){\n"):]
-        phone = phone[:phone.index("\n}")]
-        assert ".row.head{position:sticky;top:0;" in phone and ".row.head{display:none}" not in src
-        assert src.count(".row.head{position:sticky") == 1     # the wide screen stays as it is
+        def block(opening):
+            """What stands between the braces of one @media rule, and nothing after it."""
+            assert src.count(opening) == 1
+            start = end = src.index(opening) + len(opening)
+            depth = 1
+            while depth:
+                depth += {"{": 1, "}": -1}.get(src[end], 0)
+                end += 1
+            return src[start:end - 1]
+
+        phone = block("@media(max-width:760px){\n")
+        assert len(phone) < 4000 and "<script" not in phone
+        pinned = ".row.head{position:sticky;top:0;"
+        assert pinned in phone and src.count(".row.head{position:sticky") == 1         # the wide screen stays as it is
+        assert ".row.head{display:none}" not in src
         assert "max-height:108px;overflow:hidden" in phone and ".c,.name{scroll-margin-top:" in phone
-        assert not re.search(r"#board[^{},]*\{[^}]*overflow", src)                     # that would unpin them
+        assert ".row.head{position:static}" in block("@media(max-width:760px) and (max-height:500px){")
+        assert not re.search(r"(?:#board|#top \.in|(?<![\w.-])\.in)[^{},]*\{[^}]*overflow", src)   # that would unpin them
 
     def test_it_reads_only_these_feeds(self, src):
         paths = set(re.findall(r"'(/(?:api|fleet)/[a-z/-]+)", src))
